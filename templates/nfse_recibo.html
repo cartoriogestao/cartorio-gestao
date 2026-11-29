@@ -47,8 +47,8 @@
   {% if papel in quem_opera and not (viva and viva.situacao in ['EMITIDA', 'ENVIANDO']) %}
   <form method="post" action="{{ url_for('nfse_escolher_tomador', recibo_id=r.id) }}" class="small">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    {% for quem, rotulo in (('interessado', 'Interessado'), ('pagador', 'Pagador')) %}{% if pessoas[quem] %}
-    <label style="display:block"><input type="radio" name="escolha" value="{{ quem }}"{% if (escolha or 'pagador') == quem %} checked{% endif %}>
+    {% for quem in pessoas.candidatos %}{% set rotulo = 'Interessado' if quem == 'interessado' else ('Pagador' if quem == 'pagador' else 'Outro pagador (' ~ quem[7:] ~ ')') %}{% if pessoas[quem] %}
+    <label style="display:block"><input type="radio" name="escolha" value="{{ quem }}"{% if (escolha or pessoas.candidatos[0]) == quem %} checked{% endif %}>
       {{ rotulo }}: {{ pessoas[quem].nome or 'sem nome' }} · {{ mascarar_doc(pessoas[quem].documento) or 'sem CPF/CNPJ' }}</label>
     {% endif %}{% endfor %}
     <button type="submit">Escolher o tomador</button>
@@ -60,6 +60,11 @@
     guardado pelo CPF/CNPJ para o próximo recibo da mesma pessoa.</p>
   <form method="post" action="{{ url_for('nfse_recibo', recibo_id=r.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="origem" value="{{ t.documento }}">
+    <label class="small" style="display:block"><input type="checkbox" name="origem_confere" value="1"> O endereço é mesmo o da outra pessoa (mesma casa): confirmo</label>
+    {% if item.conflito %}<p class="small"><strong>Conflito:</strong> {{ item.conflito }}</p>
+    <label class="small"><input type="checkbox" name="mesma_pessoa" value="1"> É a mesma pessoa, escrita de outro jeito (vale só para este recibo; o nome do cadastro não muda)</label>
+    <label class="small"><input type="checkbox" name="pessoas_diferentes" value="1"> São pessoas diferentes com o mesmo nome (vale só para este recibo e estes documentos)</label>{% endif %}
     <label>CPF ou CNPJ <input name="documento" value="{{ t.documento }}" size="20" required></label>
     <label>Nome <input name="nome" value="{{ t.nome }}" size="40"></label>
     <label>CEP <input name="cep" value="{{ t.cep }}" size="10"></label>

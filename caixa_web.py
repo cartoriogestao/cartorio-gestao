@@ -1171,7 +1171,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         Escolhido o INTERESSADO como tomador, o documento digitado é o dele e não vai para o recibo.
         """
-        if request.form.get("tomador_escolha") != "interessado":
+        # O CPF/CNPJ digitado na tela do tomador é do TOMADOR: só vira o do pagador do recibo quando o escolhido
+        # é o próprio pagador (ou não houve escolha) E o pagador não tem CPF/CNPJ válido — nunca o de
+        # terceiro, nunca por cima de um documento firme.
+        if request.form.get("tomador_escolha") in (None, "", "pagador") \
+                and cpf_cnpj.documento_valido(DPS.digitos(do_lancamento)) is not True:
             informado = (request.form.get("pagador_documento_informado")
                          or request.form.get("tomador_documento") or "").strip()
             if informado:
@@ -1189,7 +1193,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         with db.connect() as con:
             nfse_form = _nfse_do_formulario(con)
             pessoas = {}
-            for quem in ("interessado", "pagador"):
+            for quem in (resolucao["pessoas"] or {}).get("candidatos") or ("interessado", "pagador"):
                 pessoa = (resolucao["pessoas"] or {}).get(quem)
                 if not pessoa:
                     continue
@@ -1214,7 +1218,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         Depois que o recibo já está gravado, e em transação à parte: nada daqui
         muda o teor dele. Com a NFS-e desligada não faz nada. O CPF/CNPJ do pagador
         (ausente ou com dígito que não fecha) é recusado ANTES, na transação do próprio
-        recibo (`NFSE.documento_que_falta_no_recibo`, 29/11/2026), quando há emolumento a
+        recibo (`NFSE.resolver_tomador_do_recibo`, 29/11/2026), quando há emolumento a
         tributar; o que chega aqui sem CPF/CNPJ é o ato gratuito ou só de fundos, ou o
         recibo anterior a `nfse_inicio`. O que ainda pode faltar — nome e endereço do
         tomador — NÃO trava: o recibo SEGUE, marcado «sem condição de gerar nota» (ficha
@@ -1378,6 +1382,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         audit("RECIBO_EMITIDO", "RECIBO", recibo_id,
               {"numero": numero, "ano": ano, "valor": l["valor"]})
+        for tipo, houve in (("mesma_pessoa", resolucao.get("confirmou")),
+                            ("pessoas_diferentes", resolucao.get("confirmou_homonimos"))):
+            if houve:
+                audit("NFSE_TOMADOR_CONFIRMACAO", "RECIBO", recibo_id,
+                      {"tipo": tipo, "documento": NFSE.mascarar_documento(resolucao.get("documento"))})
         if resolucao.get("escolha"):
             audit("NFSE_TOMADOR_ESCOLHIDO", "RECIBO", recibo_id,
                   {"escolha": resolucao["escolha"],
@@ -1577,6 +1586,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
               {"numero": numero, "ano": ano, "protocolo": p["numero"],
                "itens": len(itens), "valor": reais(total),
                "terceiros": reais(total_terceiros)})
+        for tipo, houve in (("mesma_pessoa", resolucao.get("confirmou")),
+                            ("pessoas_diferentes", resolucao.get("confirmou_homonimos"))):
+            if houve:
+                audit("NFSE_TOMADOR_CONFIRMACAO", "RECIBO", recibo_id,
+                      {"tipo": tipo, "documento": NFSE.mascarar_documento(resolucao.get("documento"))})
         if resolucao.get("escolha"):
             audit("NFSE_TOMADOR_ESCOLHIDO", "RECIBO", recibo_id,
                   {"escolha": resolucao["escolha"],
@@ -1723,6 +1737,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     da_nota = CXP.exigir_dados_da_nota(
                         con_nota, valores_da_nota, tipo=request.form.get("tipo"),
                         origem=request.form.get("tomador_origem"),
+                        mesma_pessoa=request.form.get("nfse_mesma_pessoa") == "1",
                         dispensa_motivo=(request.form.get("nfse_dispensa_motivo")
                                          if request.form.get("nfse_dispensa") else None))
             except CXP.ProtocoloError as e:
@@ -1800,7 +1815,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             audit("PROTOCOLO_ABERTO", "PROTOCOLO", pid,
                   {"numero": numero, "interessado": interessado,
                    "ri_protocolo_id": (ligacao or {}).get("ri_protocolo_id"),
-                   **({"nfse_dispensada": da_nota["dispensa"]} if da_nota["dispensa"] else {})})
+                   **({"nfse_dispensada": da_nota["dispensa"]} if da_nota["dispensa"] else {}),
+                   **({"nfse_mesma_pessoa_confirmada": True} if da_nota.get("mesma_pessoa") else {})})
             if ligacao:
                 flash(f"Protocolo {numero} aberto e vinculado à prenotação "
                       f"{ligacao['prenotacao_numero']}/"
@@ -1934,7 +1950,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     with db.connect() as con_nota:
                         da_nota = CXP.exigir_dados_da_nota(
                             con_nota, valores_da_nota, tipo=antigo["tipo"],
-                            origem=request.form.get("tomador_origem"), com_nome_herdado=False)
+                            origem=request.form.get("tomador_origem"), com_nome_herdado=False,
+                            mesma_pessoa=request.form.get("nfse_mesma_pessoa") == "1")
                 except CXP.ProtocoloError as e:
                     herdado_na_ficha = isinstance(e, CXP.HerdadoError)
                     flash(str(e), "danger")

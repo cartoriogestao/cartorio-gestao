@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+{% block title %}Recibo — tomador da NFS-e — Administrativo{% endblock %}
+{% block heading %}<h1>O recibo espera o tomador da nota</h1>{% endblock %}
+{% block content %}
+{# O tomador da NFS-e é UMA pessoa inteira: o interessado (padrão) ou o pagador, à escolha. O recibo NÃO foi
+   gravado (nenhum número foi gasto); o pagamento segue no caixa. O formulário devolve o que veio no POST,
+   na própria resposta, com os dados já preenchidos pelo cadastro (nfse_tomadores). #}
+{% set diferente = resolucao.pessoas.diferente %}
+{% set inicial = resolucao.escolha or ('interessado' if pessoas.interessado else 'pagador') %}
+{% set exige = nfse_form.exige_endereco %}
+<div class="flash {{ 'warning' if resolucao.pergunta else 'danger' }}" style="margin:0 0 12px">
+  {% if resolucao.pergunta %}
+  <strong>O pagador é outra pessoa que o interessado do protocolo.</strong> Escolha quem é o tomador da nota fiscal (NFS-e): a nota sai com os dados de uma pessoa só.
+  {% else %}
+  <strong>{{ resolucao.faltas|join(' ') }}</strong>
+  O recebimento está guardado no caixa; só o recibo espera{% if pagador %} ({{ pagador }}, R$ {{ valor }}){% endif %}.
+  Complete abaixo e tecle <kbd>Enter</kbd>: a nota fiscal (NFS-e) exige esses dados e o recibo sai na hora.
+  {% endif %}
+</div>
+<form method="post" action="{{ acao }}" id="tomador-form" style="max-width:640px">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for k, v in digitado.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  {% if diferente %}
+  <fieldset style="border:1px solid var(--border,#d9dde3);border-radius:6px;margin:0 0 10px;padding:8px 12px">
+    <legend>Tomador da nota</legend>
+    {% for quem, rotulo in (('interessado', 'Interessado do protocolo'), ('pagador', 'Pagador')) %}{% if resolucao.pessoas[quem] %}
+    <label style="display:flex;gap:8px;align-items:flex-start;margin:4px 0">
+      <input type="radio" name="tomador_escolha" value="{{ quem }}" style="width:16px;height:16px;min-height:0;margin-top:3px"{% if inicial == quem %} checked{% endif %}>
+      <span><strong>{{ rotulo }}</strong>: {{ resolucao.pessoas[quem].nome or 'sem nome' }}
+        {% if resolucao.pessoas[quem].documento %}· CPF/CNPJ {{ resolucao.pessoas[quem].documento }}{% else %}· sem CPF/CNPJ{% endif %}</span>
+    </label>
+    {% endif %}{% endfor %}
+  </fieldset>
+  {% endif %}
+  {% set p = pessoas.get(inicial) or {} %}
+  <div class="grid2">
+    <label>CPF/CNPJ * <input name="tomador_documento" value="{{ p.documento or '' }}" inputmode="numeric" autocomplete="off" maxlength="18" required></label>
+    <label>Nome * <input name="tomador_nome" value="{{ p.nome or '' }}" required></label>
+    {% if nfse_form.municipios %}<label style="grid-column:1/-1">Município por nome (e UF) <input id="busca-mun" list="lista-mun" autocomplete="off" placeholder="ex.: São Luís MA — escolha na lista"><datalist id="lista-mun"></datalist></label>{% endif %}
+    <label>CEP{{ ' *' if exige }} <input name="tomador_cep" value="{{ p.cep or '' }}" inputmode="numeric" {{ 'required' if exige }}></label>
+    <label>Município (código IBGE){{ ' *' if exige }} <input name="tomador_municipio" value="{{ p.municipio or '' }}" inputmode="numeric" {{ 'required' if exige }}></label>
+    <label>Logradouro{{ ' *' if exige }} <input name="tomador_logradouro" value="{{ p.logradouro or '' }}" {{ 'required' if exige }}></label>
+    <label>Número{{ ' *' if exige }} <input name="tomador_numero" value="{{ p.numero or '' }}" {{ 'required' if exige }}></label>
+    <label>Bairro{{ ' *' if exige }} <input name="tomador_bairro" value="{{ p.bairro or '' }}" {{ 'required' if exige }}></label>
+    <label>Complemento <input name="tomador_complemento" value="{{ p.complemento or '' }}"></label>
+    <label>E-mail <input name="tomador_email" value="{{ p.email or '' }}"></label>
+  </div>
+  <p><button class="primary">Emitir o recibo</button> <a class="button" href="javascript:history.back()">Voltar</a></p>
+</form>
+<p class="small muted">Os dados ficam no cadastro pelo CPF/CNPJ (o próximo recibo da mesma pessoa já vem preenchido). O recibo continua mostrando quem pagou.</p>
+<script>
+(function () {
+  var f = document.getElementById('tomador-form'), el = function (n) { return f.elements[n]; };
+  var pessoas = {{ pessoas|tojson }}, CAMPOS = ['documento','nome','cep','municipio','logradouro','numero','bairro','complemento','email'];
+  function foco() {
+    var ordem = ['documento','nome'].concat({{ 'true' if exige else 'false' }} ? ['cep','municipio','logradouro','numero','bairro'] : []);
+    for (var i = 0; i < ordem.length; i++) { var c = el('tomador_' + ordem[i]); if (c && !c.value.trim()) { c.focus(); return; } }
+    el('tomador_documento').focus();
+  }
+  function carregar(quem) {
+    var p = pessoas[quem] || {};
+    CAMPOS.forEach(function (k) { el('tomador_' + k).value = p[k] || ''; });
+    var b = document.getElementById('busca-mun'); if (b) b.value = '';
+    foco();
+  }
+  [].forEach.call(f.querySelectorAll('input[name=tomador_escolha]'), function (r) { r.addEventListener('change', function () { carregar(r.value); }); });
+  foco();
+  // o cadastro pelo CPF/CNPJ digitado: só o que está em branco
+  el('tomador_documento').addEventListener('change', function () {
+    var d = el('tomador_documento').value.replace(/\D/g, ''); if (d.length !== 11 && d.length !== 14) return;
+    fetch('{{ url_for("caixa_tomador_nfse") }}?documento=' + d, {credentials: 'same-origin'}).then(function (r) { return r.ok ? r.json() : {}; }).then(function (c) {
+      CAMPOS.forEach(function (k) { var i = el('tomador_' + k); if (k !== 'documento' && i && !i.value && c[k]) i.value = c[k]; });
+    }).catch(function () {});
+  });
+  {% if nfse_form.municipios %}
+  var busca = document.getElementById('busca-mun'), lista = document.getElementById('lista-mun'), t = null;
+  busca.addEventListener('input', function () {
+    var m = /\((\d{7})\)\s*$/.exec(busca.value); if (m) { el('tomador_municipio').value = m[1]; return; }
+    clearTimeout(t); if (busca.value.trim().length < 2) { lista.innerHTML = ''; return; }
+    t = setTimeout(function () { fetch('{{ url_for("caixa_municipios_nfse") }}?q=' + encodeURIComponent(busca.value), {credentials: 'same-origin'}).then(function (r) { return r.ok ? r.json() : []; }).then(function (ms) {
+      lista.innerHTML = ''; ms.forEach(function (x) { var o = document.createElement('option'); o.value = x.nome + ' — ' + x.uf + ' (' + x.codigo + ')'; lista.appendChild(o); }); }).catch(function () {}); }, 250);
+  });
+  {% endif %}
+})();
+</script>
+{% endblock %}

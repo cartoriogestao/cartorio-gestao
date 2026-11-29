@@ -310,6 +310,10 @@ def init_nfse_schema(con) -> None:
     for coluna, tipo in COLUNAS_DO_RECIBO:
         if not bd.tem_coluna("cx_recibos", coluna):
             bd.escrever(f"ALTER TABLE cx_recibos ADD COLUMN {coluna} {tipo}")
+    # `escolha` (interessado | pagador): quem o escrevente escolheu como tomador da nota. A
+    # linha com escolha manda inteira (documento e nome, mesmo em branco): é uma pessoa só.
+    if not bd.tem_coluna("nfse_tomador_do_recibo", "escolha"):
+        bd.escrever("ALTER TABLE nfse_tomador_do_recibo ADD COLUMN escolha TEXT")
 
 
 def _agora() -> datetime:
@@ -752,8 +756,12 @@ def _tomadores_de(bd, recibos: list[Mapping[str, Any]]) -> dict[int, DPS.Tomador
     documentos = {}
     for r in recibos:
         s = sobre.get(int(r["id"]))
-        doc = DPS.digitos((s or {}).get("documento") or r.get("pagador_documento"))
-        nome = ((s or {}).get("nome") or "").strip() or (r.get("pagador") or "").strip()
+        if s and s.get("escolha"):
+            # A ESCOLHA É UMA PESSOA INTEIRA: nunca o nome de um com o documento do outro.
+            doc, nome = DPS.digitos(s.get("documento")), (s.get("nome") or "").strip()
+        else:
+            doc = DPS.digitos((s or {}).get("documento") or r.get("pagador_documento"))
+            nome = ((s or {}).get("nome") or "").strip() or (r.get("pagador") or "").strip()
         if nome.casefold() == "não informado":
             nome = ""
         documentos[int(r["id"])] = (doc, nome)
@@ -889,33 +897,160 @@ def marcar_condicao_do_recibo(con, recibo_id: int, cfg: Mapping[str, str] | None
     return faltas
 
 
-def documento_que_falta_no_recibo(con, recibo_id: int,
-                                  cfg: Mapping[str, str] | None = None) -> list[str]:
-    """Por que o recibo não pode sair sem CPF/CNPJ do pagador, ou [] se pode. Só LÊ.
+def _recibo_que_exige_tomador(con, recibo_id: int, cfg: Mapping[str, str]) -> dict | None:
+    """O `avaliar` do recibo quando ele exige o tomador completo; None quando não exige. Só LÊ.
 
-    DECISÃO DO TITULAR (29/11/2026, «Sim, recusar»): com a NFS-e ligada e emolumento a
-    tributar, o recibo sem CPF/CNPJ válido do pagador NÃO é emitido. A conta é a da nota
-    (`avaliar`): a mesma base, o mesmo ato gratuito, o mesmo tomador. Fica de fora a NFS-e
-    desligada, o ato gratuito ou só de fundos/terceiros, o lançamento que não separa o
-    emolumento dos fundos (chega com base 0 e uma pendência de lançamento, que vai para o aviso;
-    `base is None` é só o percentual do FERJ ilegível), o recibo anterior a `nfse_inicio` (a nota não o
-    alcança) e o cancelado. Nome e endereço faltando NÃO travam: seguem no aviso.
-
-    Chamada DENTRO da transação que grava o recibo (os lançamentos já ligados a ele): quem
-    recebe uma lista não vazia desfaz a transação — o número não é gasto e nada fica pela metade.
+    DECISÃO DO TITULAR (29/11/2026): com a NFS-e ligada e emolumento a tributar, o recibo não
+    sai sem o tomador da nota. A conta é a da nota (`avaliar`): a mesma base, o mesmo ato
+    gratuito. Fica de fora a NFS-e desligada, o ato gratuito ou só de fundos/terceiros, o
+    lançamento que não separa o emolumento dos fundos (chega com base 0 e uma pendência de
+    lançamento, que vai para o aviso; `base is None` é só o percentual do FERJ ilegível), o
+    recibo anterior a `nfse_inicio` (a nota não o alcança) e o cancelado.
     """
-    cfg = cfg if cfg is not None else configuracao(con)
     if not ligada(cfg):
-        return []
+        return None
     r = recibo(con, recibo_id)
     if r is None or r.get("cancelado"):
-        return []
+        return None
     if cfg.get("nfse_inicio") and str(r["data_emissao"])[:10] < cfg["nfse_inicio"]:
-        return []
+        return None
     item = avaliar(con, [r], cfg)[0]
     if item["gratuito"] or item["base"] is None or item["base"] <= 0:
-        return []
-    return faltas_do_documento(item["tomador"], "pagador")      # na tela do recibo, é o pagador
+        return None
+    return item
+
+
+def documento_que_falta_no_recibo(con, recibo_id: int,
+                                  cfg: Mapping[str, str] | None = None) -> list[str]:
+    """Só o CPF/CNPJ do tomador do recibo que exige o tomador, ou [] se pode. Só LÊ."""
+    cfg = cfg if cfg is not None else configuracao(con)
+    item = _recibo_que_exige_tomador(con, recibo_id, cfg)
+    return faltas_do_documento(item["tomador"], "pagador") if item else []
+
+
+# ------------------------------------------- o tomador do recibo: interessado ou pagador
+
+def _nome_normal(nome: Any) -> str:
+    return IB.normalizar_nome(nome)
+
+
+def mesma_pessoa(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """O pagador e o interessado são a mesma pessoa? Só calcula.
+
+    Mesmo documento = mesma pessoa; documentos diferentes = pessoas diferentes, mesmo com o
+    nome igual. Se um dos lados não tem documento, vale o nome igual, sem acento, caixa nem
+    espaço a mais.
+    """
+    da, db = DPS.digitos(a.get("documento")), DPS.digitos(b.get("documento"))
+    if da and db:
+        return da == db
+    return _nome_normal(a.get("nome")) == _nome_normal(b.get("nome"))
+
+
+def pessoas_do_recibo(con, recibo_id: int) -> dict:
+    """Quem pagou e quem é o interessado do protocolo do recibo. Só LÊ.
+
+    O documento do pagador é o do PRÓPRIO lançamento (o recibo pode ter herdado o do
+    interessado, e esse não é do pagador). `interessado` é None sem protocolo ou sem nada nele.
+    """
+    bd = banco(con)
+    r = recibo(con, recibo_id) or {}
+    lancamentos = bd.ler("SELECT pagador_documento FROM cx_lancamentos WHERE recibo_id = %s ORDER BY id",
+                         (int(recibo_id),))
+    proprio = next((str(l["pagador_documento"]).strip() for l in lancamentos
+                    if str(l["pagador_documento"] or "").strip()), "")
+    if not lancamentos:
+        proprio = str(r.get("pagador_documento") or "").strip()
+    nome = (r.get("pagador") or "").strip()
+    pagador = {"nome": "" if nome.casefold() == "não informado" else nome, "documento": proprio}
+    interessado = None
+    p = bd.um("SELECT interessado, interessado_documento FROM cx_protocolos WHERE id = %s",
+              (r["protocolo_id"],)) if r.get("protocolo_id") else None
+    if p and ((p["interessado"] or "").strip() or (p["interessado_documento"] or "").strip()):
+        interessado = {"nome": (p["interessado"] or "").strip(),
+                       "documento": (p["interessado_documento"] or "").strip()}
+    diferente = bool(interessado) and not mesma_pessoa(pagador, interessado)
+    return {"pagador": pagador, "interessado": interessado, "diferente": diferente}
+
+
+def _valores_da_pessoa(pessoa: Mapping[str, Any], form: Mapping[str, Any]) -> dict[str, str]:
+    """Os campos da nota de UMA pessoa: o que veio no formulário manda sobre o que ela já tinha."""
+    v = {k: str(form.get(f"tomador_{k}") or "").strip() for k in CAMPOS_DO_TOMADOR}
+    v["documento"] = v["documento"] or str(form.get("pagador_documento_informado") or "").strip() \
+        or str(pessoa.get("documento") or "").strip()
+    v["nome"] = v["nome"] or str(pessoa.get("nome") or "").strip()
+    return v
+
+
+def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], por: str,
+                               agora: str, cfg: Mapping[str, str] | None = None) -> dict:
+    """Quem é o tomador do recibo e se ele está completo, antes de o recibo sair. ESCREVE só se tudo está em ordem.
+
+    Chamada DENTRO da transação do recibo (os lançamentos já ligados a ele). Devolve
+    `{"ok": True, ...}` ou `{"ok": False, "pergunta": bool, "faltas": [...], "pessoas": ...,
+    "escolha": ..., "valores": ...}`; quem recebe `ok` falso desfaz a transação — o número não
+    é gasto e nada fica pela metade.
+
+    O TOMADOR É UMA PESSOA INTEIRA: o interessado (padrão) ou o pagador, à escolha do escrevente,
+    que só é perguntada quando eles são pessoas diferentes (`mesma_pessoa`). A regra é a da
+    abertura do protocolo, sem cópia: `faltas_do_tomador_do_protocolo` (CPF/CNPJ com dígito, nome e,
+    com `nfse_exige_endereco`, endereço), preenchida pelo cadastro `nfse_tomadores`. O recibo não
+    muda: só a linha de `nfse_tomador_do_recibo` (com a `escolha`) e o cadastro.
+    """
+    cfg = cfg if cfg is not None else configuracao(con)
+    if _recibo_que_exige_tomador(con, recibo_id, cfg) is None:
+        return {"ok": True, "escolha": None}
+    pessoas = pessoas_do_recibo(con, recibo_id)
+    escolha = str(form.get("tomador_escolha") or "")
+    if pessoas["diferente"] and escolha not in ("interessado", "pagador"):
+        return {"ok": False, "pergunta": True, "faltas": [], "pessoas": pessoas, "escolha": "",
+                "valores": {}}
+    quem = escolha if pessoas["diferente"] else "pagador"
+    pessoa = dict(pessoas["interessado"] if quem == "interessado" else pessoas["pagador"])
+    if not pessoas["diferente"] and pessoas["interessado"] and not pessoa["documento"]:
+        pessoa["documento"] = pessoas["interessado"]["documento"]      # a mesma pessoa, com o documento que um dos dois tem
+    valores = _valores_da_pessoa(pessoa, form)
+    faltas = faltas_do_tomador_do_protocolo(con, valores, cfg)
+    if not faltas:
+        try:
+            gravar_tomador(con, recibo_id, completar_do_cadastro(con, valores), por=por,
+                           agora=agora, escolha=quem if pessoas["diferente"] else None)
+        except NfseError as erro:
+            faltas = [str(erro)]
+    if faltas:
+        return {"ok": False, "pergunta": False, "faltas": faltas, "pessoas": pessoas, "escolha": quem,
+                "valores": valores}
+    return {"ok": True, "escolha": quem if pessoas["diferente"] else None, "documento": valores["documento"]}
+
+
+def escolher_tomador(con, recibo_id: int, escolha: str, *, por: str, agora: str,
+                     cfg: Mapping[str, str] | None = None) -> dict:
+    """A escolha do tomador na fila Caixa → NFS-e, enquanto não há nota viva. ESCREVE.
+
+    Grava a pessoa inteira em `nfse_tomador_do_recibo`, mesmo incompleta: o que falta aparece
+    nas pendências do recibo, que seguem a regra de `pendencias_do_tomador`. Nota emitida ou
+    enviando não troca de tomador; a REJEITADA pode ser corrigida.
+    """
+    cfg = cfg if cfg is not None else configuracao(con)
+    if escolha not in ("interessado", "pagador"):
+        raise NfseError("Escolha o interessado ou o pagador.")
+    pessoas = pessoas_do_recibo(con, recibo_id)
+    if not pessoas["diferente"]:
+        raise NfseError("O pagador e o interessado são a mesma pessoa: não há o que escolher.")
+    viva = _nota_viva(banco(con), recibo_id, cfg.get("nfse_ambiente"))
+    if viva and viva["situacao"] in (EMITIDA, ENVIANDO):
+        raise NfseError("A nota deste recibo já foi emitida ou está sendo enviada: o tomador não troca.")
+    pessoa = pessoas[escolha]
+    banco(con).escrever(
+        """INSERT INTO nfse_tomador_do_recibo
+               (recibo_id, documento, nome, escolha, atualizado_por, atualizado_em)
+           VALUES (%s, %s, %s, %s, %s, %s)
+           ON CONFLICT (recibo_id) DO UPDATE SET documento = excluded.documento,
+               nome = excluded.nome, escolha = excluded.escolha,
+               atualizado_por = excluded.atualizado_por, atualizado_em = excluded.atualizado_em""",
+        (int(recibo_id), DPS.digitos(pessoa["documento"]), pessoa["nome"], escolha, por, agora))
+    marcar_condicao_do_recibo(con, recibo_id, cfg)
+    return {"escolha": escolha, "documento": DPS.digitos(pessoa["documento"])}
 
 
 def _remarcar_do_documento(con, documento: str) -> None:
@@ -923,9 +1058,10 @@ def _remarcar_do_documento(con, documento: str) -> None:
     para um vale para todos os dele, e a marca velha não pode ficar mentindo."""
     bd = banco(con)
     cfg = configuracao(con)
-    for r in bd.ler("SELECT id, pagador_documento FROM cx_recibos "
-                    "WHERE nfse_sem_condicao IS NOT NULL ORDER BY id"):
-        if DPS.digitos(r["pagador_documento"]) == documento:
+    for r in bd.ler("SELECT r.id, coalesce(nullif(t.documento, ''), r.pagador_documento) AS documento "
+                    "FROM cx_recibos r LEFT JOIN nfse_tomador_do_recibo t ON t.recibo_id = r.id "
+                    "WHERE r.nfse_sem_condicao IS NOT NULL ORDER BY r.id"):
+        if DPS.digitos(r["documento"]) == documento:
             marcar_condicao_do_recibo(con, r["id"], cfg)
 
 
@@ -1013,7 +1149,7 @@ def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, ag
 
 
 def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
-                   por: str, agora: str) -> DPS.Tomador:
+                   por: str, agora: str, escolha: str | None = None) -> DPS.Tomador:
     """Completa o tomador do recibo. ESCREVE. O teor do recibo não muda."""
     bd = banco(con)
     r = bd.um("SELECT id, pagador, pagador_documento FROM cx_recibos WHERE id = %s",
@@ -1022,15 +1158,20 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
         raise NfseError("Recibo não encontrado.")
     doc, campos = _conferir_campos_do_tomador(valores, r["pagador_documento"])
     nome = campos["nome"]
-    if DPS.digitos(r["pagador_documento"]) != doc or (nome and nome != (r["pagador"] or "")):
+    ja_escolhido = bd.um("SELECT 1 AS um FROM nfse_tomador_do_recibo WHERE recibo_id = %s "
+                         "AND escolha IS NOT NULL", (int(recibo_id),)) is not None
+    if (escolha or ja_escolhido or DPS.digitos(r["pagador_documento"]) != doc
+            or (nome and nome != (r["pagador"] or ""))):
         bd.escrever(
             """INSERT INTO nfse_tomador_do_recibo
-                   (recibo_id, documento, nome, atualizado_por, atualizado_em)
-               VALUES (%s, %s, %s, %s, %s)
+                   (recibo_id, documento, nome, escolha, atualizado_por, atualizado_em)
+               VALUES (%s, %s, %s, %s, %s, %s)
                ON CONFLICT (recibo_id) DO UPDATE SET documento = excluded.documento,
-                   nome = excluded.nome, atualizado_por = excluded.atualizado_por,
+                   nome = excluded.nome,
+                   escolha = coalesce(excluded.escolha, nfse_tomador_do_recibo.escolha),
+                   atualizado_por = excluded.atualizado_por,
                    atualizado_em = excluded.atualizado_em""",
-            (int(recibo_id), doc, nome, por, agora))
+            (int(recibo_id), doc, nome, escolha, por, agora))
     endereco = _gravar_no_cadastro(bd, doc, campos, por=por, agora=agora)
     marcar_condicao_do_recibo(con, recibo_id)
     _remarcar_do_documento(con, doc)

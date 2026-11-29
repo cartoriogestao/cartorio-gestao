@@ -1130,6 +1130,11 @@ PARCELAS = {"emolumentos": "120,03", "ferc": "3,60", "fadep": "4,80", "femp": "4
             "ferrfis": "1,20"}
 
 
+_DADOS_DA_NOTA = {"tomador_documento": TOMADOR, "tomador_nome": "TOMADORA FICTICIA DE TESTE",
+                  "tomador_cep": "65000-000", "tomador_municipio": MUNICIPIO,
+                  "tomador_logradouro": "RUA FICTICIA", "tomador_numero": "10", "tomador_bairro": "CENTRO"}
+
+
 def test_recibo_sem_cpf_com_emolumento_e_recusado_e_o_formulario_volta_pedindo_o_cpf(casa):
     # A regra de 23/11 (o recibo saía marcado) foi trocada em 29/11 pela decisão do titular:
     # NFS-e ligada + emolumento a tributar + pagador sem CPF/CNPJ = recibo recusado.
@@ -1138,24 +1143,23 @@ def test_recibo_sem_cpf_com_emolumento_e_recusado_e_o_formulario_volta_pedindo_o
     resposta = c.post(f"/caixa/recibo/{lid}", data={"csrf_token": _token(c)})
     pagina = resposta.get_data(as_text=True)
     assert resposta.status_code == 200 and "O recebimento está guardado no caixa" in pagina        # não é redirect
-    assert "Falta o CPF ou CNPJ do pagador." in pagina
-    assert 'name="pagador_documento_informado"' in pagina
+    assert "Falta o CPF ou CNPJ do tomador." in pagina
+    assert 'name="tomador_documento"' in pagina
     with db.connect() as con:
         assert banco(con).valor("SELECT count(*) FROM cx_recibos") == 0            # nada gravado
         assert banco(con).valor("SELECT recibo_id FROM cx_lancamentos WHERE id = %s", (lid,)) is None
-    # informado o CPF, o recibo sai com o primeiro número; nome/endereço faltando só MARCAM
+    # só o CPF não basta (a regra agora é a da abertura: CPF, nome e endereço); com tudo, o recibo sai
     resposta = c.post(f"/caixa/recibo/{lid}", data={"csrf_token": _token(c),
                                                     "pagador_documento_informado": TOMADOR})
+    assert resposta.status_code == 200 and "Falta o endereço do tomador" in resposta.get_data(as_text=True)
+    resposta = c.post(f"/caixa/recibo/{lid}", data={"csrf_token": _token(c), **_DADOS_DA_NOTA})
     assert resposta.status_code == 302
     with db.connect() as con:
         r = dict(banco(con).um("SELECT * FROM cx_recibos"))
     assert r["numero"] == 1 and r["pagador_documento"] == TOMADOR
-    assert "Falta o endereço do tomador" in r["nfse_sem_condicao"]
-    assert "Falta o CPF" not in r["nfse_sem_condicao"]
+    assert not r["nfse_sem_condicao"]                       # veio completo: nada a avisar
     # o teor congelado não ganhou nada
     assert "nfse" not in (r["corpo"] or "").lower() and "sem_condicao" not in r["discriminacao"]
-    lista = c.get("/caixa/recibos").get_data(as_text=True)
-    assert "sem condição de gerar nota" in lista            # a marca, na linha do recibo
     assert casa["sefin"].chamadas == []
 
 
@@ -1191,9 +1195,12 @@ def test_com_a_emissao_desligada_o_recibo_nao_ganha_marca(casa):
 
 def test_completar_o_tomador_tira_a_marca_do_recibo_e_dos_outros_do_mesmo_cpf(casa):
     db = casa["db"]
-    primeiro = _emitir_recibo_do_balcao(
-        casa, _lancamento_do_balcao(db, documento=TOMADOR, **PARCELAS))
-    assert primeiro["nfse_sem_condicao"]                    # sem endereço ainda
+    # recibo de antes da regra (carga), marcado «sem condição»: sem endereço ainda
+    primeiro = {"id": _recibo(db, numero=169)}
+    with db.transaction() as con:
+        NFSE.marcar_condicao_do_recibo(con, primeiro["id"])
+    with db.connect() as con:
+        assert banco(con).valor("SELECT nfse_sem_condicao FROM cx_recibos WHERE id = %s", (primeiro["id"],))
     outro = _recibo(db, numero=170)                         # mesmo CPF, de carga
     with db.transaction() as con:
         banco(con).escrever("UPDATE cx_recibos SET nfse_sem_condicao = 'velha' WHERE id = %s",
@@ -1860,17 +1867,20 @@ def test_recibo_com_emolumento_e_sem_cpf_e_recusado_sem_gastar_numero_nem_desfaz
     r = _recibo_do_lancamento(casa, lid)
     pagina = r.get_data(as_text=True)
     assert r.status_code == 200 and "O recebimento está guardado no caixa" in pagina
-    assert "Falta o CPF ou CNPJ do pagador." in pagina and "pagador_documento_informado" in pagina
+    assert "Falta o CPF ou CNPJ do tomador." in pagina and 'name="tomador_documento"' in pagina
     assert _recibos(db) == []                                # nada gravado
     with db.connect() as con:                                # o recebimento está lá, sem recibo
         l = banco(con).um("SELECT recibo_id, valor FROM cx_lancamentos WHERE id = %s", (lid,))
     assert l["recibo_id"] is None and l["valor"] == "134,43"
-    # a tela devolve o formulário; informado o CPF, o recibo sai com o PRIMEIRO número (nenhum foi gasto)
+    # a tela devolve o formulário; informado só o CPF, falta o endereço: segue recusado
     r = _recibo_do_lancamento(casa, lid, pagador_documento_informado="000.000.002-72")
+    assert r.status_code == 200 and "Falta o endereço do tomador" in r.get_data(as_text=True)
+    assert _recibos(db) == []
+    # com os dados da nota, o recibo sai com o PRIMEIRO número (nenhum foi gasto)
+    r = _recibo_do_lancamento(casa, lid, **{**_DADOS_DA_NOTA, "tomador_documento": "000.000.002-72"})
     assert r.status_code == 302
     (rec,) = _recibos(db)
     assert rec["numero"] == 1 and rec["pagador_documento"] == "000.000.002-72"
-    assert "Falta o endereço" in (rec["nfse_sem_condicao"] or "")      # nome/endereço só avisam
 
 
 def test_cpf_informado_com_digito_errado_continua_recusado_e_volta_preenchido(casa):
@@ -1938,32 +1948,43 @@ def test_recibo_do_protocolo_sem_cpf_e_recusado_e_sai_com_o_cpf_informado_na_tel
     db, c = casa["db"], casa["c"]
     pid = _protocolo_pago(db)
     r = c.post(f"/caixa/protocolos/{pid}/recibo", data={"csrf_token": _token(c)})
-    assert r.status_code == 200 and "O recebimento está guardado no caixa" in r.get_data(as_text=True)
+    assert r.status_code == 200 and "Escolha quem é o tomador" in r.get_data(as_text=True)
     assert _recibos(db) == []
     with db.connect() as con:                                # as marcas dos itens foram desfeitas
         assert banco(con).valor("SELECT count(*) FROM cx_protocolo_atos WHERE recibo_id IS NOT NULL") == 0
         assert banco(con).valor("SELECT count(*) FROM cx_lancamentos WHERE recibo_id IS NOT NULL") == 0
     r = c.post(f"/caixa/protocolos/{pid}/recibo", data={
-        "csrf_token": _token(c), "pagador_documento_informado": TOMADOR})
+        "csrf_token": _token(c), "tomador_escolha": "pagador", **_DADOS_DA_NOTA})
     assert r.status_code == 302
     (rec,) = _recibos(db)
     assert rec["numero"] == 1 and rec["pagador_documento"] == TOMADOR
 
 
-def test_recibo_do_protocolo_usa_o_documento_do_interessado_quando_o_pagador_nao_tem(casa):
-    pid = _protocolo_pago(casa["db"], interessado_doc=TOMADOR)
+def test_recibo_do_protocolo_com_o_interessado_escolhido_nao_vira_documento_do_pagador_no_cadastro(casa):
+    db = casa["db"]
+    _endereco(db)                                            # o cadastro do interessado (TOMADOR)
+    pid = _protocolo_pago(db, interessado_doc=TOMADOR)
     c = casa["c"]
-    assert c.post(f"/caixa/protocolos/{pid}/recibo", data={"csrf_token": _token(c)}).status_code == 302
+    r = c.post(f"/caixa/protocolos/{pid}/recibo", data={
+        "csrf_token": _token(c), "tomador_escolha": "interessado",
+        "tomador_documento": TOMADOR, "tomador_nome": "INTERESSADO FICTICIO"})
+    assert r.status_code == 302
+    with db.connect() as con:
+        linha = banco(con).um("SELECT * FROM nfse_tomador_do_recibo")
+    assert linha["escolha"] == "interessado" and linha["documento"] == TOMADOR
 
 
 def test_pagador_diferente_do_interessado_o_documento_que_vale_e_o_do_pagador(casa):
     db, c = casa["db"], casa["c"]
     # o interessado tem CPF válido, mas quem pagou informou um CPF que não fecha: recusa
     pid = _protocolo_pago(db, interessado_doc=TOMADOR, pagador="OUTRA PESSOA", pagador_doc="00000000271")
-    r = c.post(f"/caixa/protocolos/{pid}/recibo", data={"csrf_token": _token(c)})
-    assert r.status_code == 200 and "OUTRA PESSOA" in r.get_data(as_text=True)
     r = c.post(f"/caixa/protocolos/{pid}/recibo", data={
-        "csrf_token": _token(c), "pagador_documento_informado": OUTRO_TOMADOR})
+        "csrf_token": _token(c), "tomador_escolha": "pagador"})
+    assert r.status_code == 200 and "OUTRA PESSOA" in r.get_data(as_text=True)
+    assert "não confere" in r.get_data(as_text=True)
+    r = c.post(f"/caixa/protocolos/{pid}/recibo", data={
+        "csrf_token": _token(c), "tomador_escolha": "pagador",
+        **{**_DADOS_DA_NOTA, "tomador_documento": OUTRO_TOMADOR, "tomador_nome": "OUTRA PESSOA"}})
     assert r.status_code == 302
     (rec,) = _recibos(db)
     assert rec["pagador"] == "OUTRA PESSOA" and rec["pagador_documento"] == OUTRO_TOMADOR
@@ -1976,3 +1997,178 @@ def test_o_que_a_nota_nao_alcanca_nao_e_conferido_pela_funcao(casa):
         assert NFSE.documento_que_falta_no_recibo(con, rid) == ["Falta o CPF ou CNPJ do pagador."]
         assert NFSE.documento_que_falta_no_recibo(con, rid, {**_cfg(db), "nfse_ligada": "0"}) == []
         assert NFSE.documento_que_falta_no_recibo(con, rid, {**_cfg(db), "nfse_inicio": "2999-01-01"}) == []
+
+
+# --------------------- o tomador do recibo: interessado ou pagador, uma pessoa inteira (29/11/2026)
+
+CNPJ_DO_PAGADOR = "00000010000127"      # fictício (o do prestador dos testes, aqui como pagador)
+
+
+def test_mesma_pessoa_pelo_documento_e_so_sem_documento_pelo_nome():
+    P = NFSE.mesma_pessoa
+    assert P({"nome": "A", "documento": TOMADOR}, {"nome": "B", "documento": "000.000.002-72"})
+    assert not P({"nome": "JOAO SILVA", "documento": TOMADOR}, {"nome": "JOAO SILVA", "documento": OUTRO_TOMADOR})
+    assert P({"nome": "João  Silva", "documento": ""}, {"nome": "JOAO SILVA", "documento": TOMADOR})
+    assert not P({"nome": "João", "documento": ""}, {"nome": "Maria", "documento": TOMADOR})
+    assert not P({"nome": "", "documento": ""}, {"nome": "Maria", "documento": ""})
+
+
+def _protocolo_e_lancamento(db, *, interessado, interessado_doc, pagador, pagador_doc, numero="2026.11.930") -> int:
+    """O recibo do protocolo vem de `_protocolo_pago`; aqui só muda quem é quem."""
+    with db.transaction() as con:
+        banco(con).escrever("DELETE FROM cx_protocolo_atos WHERE 1=0")
+    pid = _protocolo_pago(db, interessado_doc=interessado_doc, pagador=pagador, pagador_doc=pagador_doc,
+                          numero=numero)
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE cx_protocolos SET interessado = %s WHERE id = %s", (interessado, pid))
+    return pid
+
+
+def _emitir_protocolo(casa, pid, **extra):
+    c = casa["c"]
+    return c.post(f"/caixa/protocolos/{pid}/recibo", data={"csrf_token": _token(c), **extra})
+
+
+def _linha_do_tomador(db, recibo_id=None):
+    with db.connect() as con:
+        return banco(con).um("SELECT * FROM nfse_tomador_do_recibo ORDER BY recibo_id DESC LIMIT 1")
+
+
+def test_pagador_igual_ao_interessado_nao_pergunta_nada(casa):
+    db = casa["db"]
+    _endereco(db)
+    # mesmo documento, nomes escritos diferente: é a mesma pessoa
+    pid = _protocolo_e_lancamento(db, interessado="JOAO DA SILVA", interessado_doc=TOMADOR,
+                                  pagador="João da Silva", pagador_doc=TOMADOR)
+    r = _emitir_protocolo(casa, pid, tomador_nome="JOAO DA SILVA")
+    assert r.status_code == 302
+    assert (_linha_do_tomador(db) or {}).get("escolha") is None        # sem pergunta, sem escolha
+
+
+def test_diferente_escolhendo_o_interessado_a_nota_leva_o_nome_e_o_documento_dele(casa):
+    db = casa["db"]
+    _endereco(db)                                                      # cadastro do interessado
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
+    r = _emitir_protocolo(casa, pid)
+    assert r.status_code == 200 and "Escolha quem é o tomador" in r.get_data(as_text=True)
+    assert _recibos(db) == []
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_documento=TOMADOR,
+                          tomador_nome="INTERESSADO FICTICIO")
+    assert r.status_code == 302
+    (rec,) = _recibos(db)
+    assert rec["pagador"] == "PAGADORA FICTICIA" and rec["pagador_documento"] == OUTRO_TOMADOR  # o recibo não muda
+    with db.connect() as con:
+        item = NFSE.avaliar_recibo(con, rec["id"], _cfg(db))
+    t = item["tomador"]
+    assert (t.nome, t.documento) == ("INTERESSADO FICTICIO", TOMADOR)   # uma pessoa inteira
+    assert not item["pendencias"] or all("tomador" not in p for p in item["pendencias"])
+
+
+def test_diferente_escolhendo_o_pagador_a_nota_leva_o_pagador(casa):
+    db = casa["db"]
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
+    r = _emitir_protocolo(casa, pid, tomador_escolha="pagador", **{
+        **_DADOS_DA_NOTA, "tomador_documento": OUTRO_TOMADOR, "tomador_nome": "PAGADORA FICTICIA"})
+    assert r.status_code == 302
+    (rec,) = _recibos(db)
+    with db.connect() as con:
+        t = NFSE.avaliar_recibo(con, rec["id"], _cfg(db))["tomador"]
+    assert (t.nome, t.documento) == ("PAGADORA FICTICIA", OUTRO_TOMADOR)
+    assert _linha_do_tomador(db)["escolha"] == "pagador"
+
+
+def test_documento_so_de_um_dos_dois_ainda_pergunta_e_a_pessoa_sem_documento_e_recusada(casa):
+    db = casa["db"]
+    _endereco(db)
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA SEM DOCUMENTO", pagador_doc=None)
+    r = _emitir_protocolo(casa, pid, tomador_escolha="pagador", tomador_nome="PAGADORA SEM DOCUMENTO")
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Falta o CPF ou CNPJ do tomador." in pagina
+    assert _recibos(db) == []                  # o documento do interessado NÃO é emprestado ao pagador
+    assert 'value="PAGADORA SEM DOCUMENTO"' in pagina
+
+
+def test_nome_igual_e_documento_diferente_sao_pessoas_diferentes(casa):
+    db = casa["db"]
+    pid = _protocolo_e_lancamento(db, interessado="MARIA SOUZA", interessado_doc=TOMADOR,
+                                  pagador="Maria  Souza", pagador_doc=OUTRO_TOMADOR)
+    r = _emitir_protocolo(casa, pid)
+    assert r.status_code == 200 and "Escolha quem é o tomador" in r.get_data(as_text=True)
+
+
+def test_pagador_empresa_com_cnpj_escolhido_emite(casa):
+    db = casa["db"]
+    pid = _protocolo_e_lancamento(db, interessado="PESSOA FICTICIA", interessado_doc=TOMADOR,
+                                  pagador="EMPRESA FICTICIA LTDA", pagador_doc=CNPJ_DO_PAGADOR)
+    r = _emitir_protocolo(casa, pid, tomador_escolha="pagador", **{
+        **_DADOS_DA_NOTA, "tomador_documento": CNPJ_DO_PAGADOR, "tomador_nome": "EMPRESA FICTICIA LTDA"})
+    assert r.status_code == 302
+    with db.connect() as con:
+        t = NFSE.avaliar_recibo(con, _recibos(db)[0]["id"], _cfg(db))["tomador"]
+    assert t.documento == CNPJ_DO_PAGADOR and t.nome == "EMPRESA FICTICIA LTDA"
+
+
+def test_a_escolha_fica_na_auditoria_sem_dado_pessoal_a_mais(casa):
+    db = casa["db"]
+    _endereco(db)
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
+    _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_documento=TOMADOR,
+                      tomador_nome="INTERESSADO FICTICIO")
+    with db.connect() as con:
+        linhas = banco(con).ler("SELECT details FROM audit_logs WHERE action = 'NFSE_TOMADOR_ESCOLHIDO'")
+    assert len(linhas) == 1
+    detalhe = linhas[0]["details"]
+    assert '"interessado"' in detalhe and TOMADOR not in detalhe and "INTERESSADO" not in detalhe
+
+
+def _recibo_de_protocolo_diferente(db, numero=190):
+    """Recibo de carga ligado a um protocolo cujo interessado não é o pagador."""
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR,
+                                  numero=f"2026.11.{numero}")
+    rid = _recibo(db, numero=numero, documento=OUTRO_TOMADOR, pagador="PAGADORA FICTICIA")
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE cx_recibos SET protocolo_id = %s WHERE id = %s", (pid, rid))
+        banco(con).escrever("UPDATE cx_lancamentos SET recibo_id = %s WHERE protocolo_id = %s", (rid, pid))
+    return rid
+
+
+def test_na_fila_o_escrevente_troca_o_tomador_enquanto_nao_ha_nota(casa):
+    db, c = casa["db"], casa["c"]
+    _endereco(db)
+    rid = _recibo_de_protocolo_diferente(db)
+    pagina = c.get(f"/caixa/nfse/recibo/{rid}").get_data(as_text=True)
+    assert "O pagador é outra pessoa que o interessado" in pagina
+    c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "interessado"})
+    with db.connect() as con:
+        t = NFSE.avaliar_recibo(con, rid, _cfg(db))["tomador"]
+    assert t.documento == TOMADOR and t.nome == "INTERESSADO FICTICIO" and t.tem_endereco
+    c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "pagador"})
+    with db.connect() as con:
+        t = NFSE.avaliar_recibo(con, rid, _cfg(db))["tomador"]
+    assert t.documento == OUTRO_TOMADOR and t.nome == "PAGADORA FICTICIA"
+    assert not t.tem_endereco                                           # o endereço é de quem se escolhe
+
+
+def test_nota_emitida_nao_troca_de_tomador(casa):
+    db, c = casa["db"], casa["c"]
+    _endereco(db)
+    _endereco(db, OUTRO_TOMADOR)
+    rid = _recibo_de_protocolo_diferente(db)
+    c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "interessado"})
+    assert _emitir(casa, rid).status_code == 200
+    antes = _linha_do_tomador(db)
+    r = c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "pagador"},
+               follow_redirects=True)
+    assert "já foi emitida" in r.get_data(as_text=True)
+    assert _linha_do_tomador(db)["documento"] == antes["documento"] == TOMADOR
+
+
+def test_sem_pessoas_diferentes_a_fila_nao_oferece_escolha(casa):
+    rid = _recibo(casa["db"], numero=191)
+    pagina = casa["c"].get(f"/caixa/nfse/recibo/{rid}").get_data(as_text=True)
+    assert "O pagador é outra pessoa" not in pagina

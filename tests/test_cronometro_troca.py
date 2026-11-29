@@ -161,10 +161,11 @@ def test_rota_trocar(cg_casa_logada):
            data={"csrf_token": tok}, headers=cab)
 
 
-def test_aba_aberta_antes_de_entrar_de_novo_recebe_400_em_html(cg_casa_logada):
+def test_aba_aberta_antes_de_entrar_de_novo_recebe_400_com_o_motivo(cg_casa_logada):
     """Por que a tela dizia «Falha de rede»: o login troca o token; a aba que
-    ficou aberta manda o velho, o servidor responde 400 em HTML, e o JS caía no
-    `catch` da rede. Agora ele diz para recarregar a página."""
+    ficou aberta manda o velho, o servidor respondia 400 em HTML, e o JS caía no
+    `catch` da rede. Desde a T028 (N6) o 400 a quem manda por script é JSON, com a
+    frase; e o JS ainda sabe o que fazer se vier HTML."""
     from conftest import cg_login
     c = cg_casa_logada["c"]
     velho = _token(c.get("/administrativo/produtividade").get_data(as_text=True))
@@ -172,7 +173,8 @@ def test_aba_aberta_antes_de_entrar_de_novo_recebe_400_em_html(cg_casa_logada):
     r = c.post("/administrativo/produtividade/api/cronometro/iniciar",
                data={"csrf_token": velho, "categoria": PR.CATEGORIA_PADRAO, "tarefa": "X"},
                headers={"X-CSRF-Token": velho})
-    assert r.status_code == 400 and r.get_json(silent=True) is None
+    assert r.status_code == 400 and r.get_json()["sessao"] == "token" and r.get_json()["ok"] is False
+    assert "entre de novo e repita" in r.get_json()["erro"]
     from pathlib import Path
     js = (Path(__file__).resolve().parents[1] / "static" / "produtividade_rapida.js").read_text(
         encoding="utf-8")

@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 
 import modulos as MOD
 import modo_reserva as MRES
+import sessao_web as SESW
 import contingencia as CONT
 import banco_pg
 import titulo_aba as TITULOABA
@@ -728,23 +729,79 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         "comunicacao_avisos_visto", "comunicacao_lida",
         "produtividade_api_crono_status", "produtividade_api_crono_encerrar_esquecidos",
         "ri_onus_sugestao", "ri_transcricao_andamento", "revisao_previa_andamento",
-        "senhas_tv_estado"})
+        "senhas_tv_estado", "sessao_estado"})
     # O mesmo endereço, com e sem a pessoa: o parâmetro diz que foi a tela que pediu. A foto da
     # conversa que se carrega sozinha não renova; a que a pessoa abre, sim.
     CARGAS_AUTOMATICAS = frozenset({
         ("comunicacao_anexo", "auto"), ("minuta_ia_pedido", "andamento"),
         ("ri_qualificacao_ia_ver", "andamento"), ("cobranca_ficha", "andamento")})
+    # As duas que respondem mesmo com a sessão vencida: a que diz que venceu, e o painel da TV,
+    # que é público e não depende de quem entrou naquele navegador.
+    AUTOMATICAS_QUE_SEGUEM = frozenset({"sessao_estado", "senhas_tv_estado"})
+    # Entrar, sair e sondar: a sessão vencida se apaga aqui e o pedido segue.
+    PORTAS_DA_ENTRADA = frozenset({
+        "login", "login_dois_fatores", "login_dois_fatores_cadastrar", "setup", "health"})
+
+    def consulta_automatica() -> bool:
+        """A tela pediu sozinha, sem ninguém mexer?"""
+        return request.endpoint in ENDPOINTS_QUE_NAO_RENOVAM_A_SESSAO or any(
+            request.endpoint == e and request.args.get(p) for e, p in CARGAS_AUTOMATICAS)
 
     def renova_a_sessao() -> bool:
-        """Este pedido é atividade de gente? (o que a tela pede sozinha não é)"""
-        # QUEM DIGITA UM ATO LONGO SEM TROCAR DE TELA ESTÁ TRABALHANDO: a consulta do minuto leva
-        # `ativo=1` quando houve tecla ou clique desde a anterior. Sem isto, tirar a renovação da
-        # consulta faria o texto digitado por mais que o prazo se perder no «Salvar».
-        if request.endpoint == "produtividade_api_crono_status":
+        """Este pedido é atividade de gente? (o que a tela pede sozinha não é)
+
+        QUEM DIGITA UM ATO LONGO SEM TROCAR DE TELA ESTÁ TRABALHANDO: a consulta da sessão leva
+        `ativo=1` quando houve tecla, clique, rolagem ou texto inserido (`static/sessao.js`).
+        """
+        if request.endpoint == "sessao_estado":
             return request.args.get("ativo") == "1"
-        if any(request.endpoint == e and request.args.get(p) for e, p in CARGAS_AUTOMATICAS):
-            return False
-        return request.endpoint not in ENDPOINTS_QUE_NAO_RENOVAM_A_SESSAO
+        return not consulta_automatica()
+
+    def prazo_de_inatividade_minutos() -> int:
+        return max(10, parse_int(db.get_setting("session_timeout_minutes", "60")) or 60)
+
+    def motivo_do_fim_da_sessao():
+        """Por que a sessão deste pedido acabou, ou None se ela vale. Só LÊ.
+
+        Chaves de `sessao_web.FRASES`. Nenhuma delas se desfaz com um pedido: o prazo já passou,
+        a senha já mudou, o cadastro já foi desativado.
+        """
+        # A SESSÃO DE QUEM FOI DESATIVADO (ou apagado) ACABA AQUI — e não
+        # rota a rota: `login_required` só olha o cookie. Ver `current_user`.
+        if current_user() is None:
+            return "desativado"
+        # A SENHA MUDOU DEPOIS DO LOGIN (M3) — ou a sessão é de antes do
+        # carimbo existir: as duas acabam aqui, e quem é o dono entra de novo.
+        carimbo = session.get("cred")
+        if not carimbo or not secrets.compare_digest(
+                str(carimbo), carimbo_da_senha(session["user_id"])):
+            return "senha"
+        now = datetime.now()
+        # O PRAZO ABSOLUTO (B7): conta do login, e não do último clique.
+        try:
+            inicio = datetime.fromisoformat(session.get("inicio") or "")
+        except ValueError:
+            inicio = None
+        if inicio is None or now - inicio > timedelta(hours=prazo_absoluto_horas()):
+            return "prazo"
+        last = session.get("last_activity")
+        if last:
+            try:
+                elapsed = now - datetime.fromisoformat(last)
+                if elapsed.total_seconds() > prazo_de_inatividade_minutos() * 60:
+                    return "inatividade"
+            except Exception:
+                pass
+        return None
+
+    def encerrar_a_sessao(motivo: str) -> str:
+        """Apaga a sessão e deixa só o motivo, que a entrada mostra até alguém entrar."""
+        session.clear()
+        session["fim"] = motivo
+        return SESW.frase(motivo, prazo_absoluto_horas())
+
+    app.jinja_env.globals["frase_do_fim_da_sessao"] = lambda: SESW.frase(
+        session.get("fim"), prazo_absoluto_horas())
 
     @app.before_request
     def before_request():
@@ -791,46 +848,21 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         if not db.has_users() and request.endpoint not in {"setup", "static", "health"}:
             return redirect(url_for("setup"))
         if session.get("user_id"):
-            # A SESSÃO DE QUEM FOI DESATIVADO (ou apagado) ACABA AQUI — e não
-            # rota a rota: `login_required` só olha o cookie. Ver `current_user`.
-            if current_user() is None:
-                session.clear()
-                flash("Sessão encerrada: este usuário foi desativado.", "warning")
-                return redirect(url_for("login"))
-            # A SENHA MUDOU DEPOIS DO LOGIN (M3) — ou a sessão é de antes do
-            # carimbo existir: as duas acabam aqui, e quem é o dono entra de novo.
-            carimbo = session.get("cred")
-            if not carimbo or not secrets.compare_digest(
-                    str(carimbo), carimbo_da_senha(session["user_id"])):
-                session.clear()
-                flash("Sessão encerrada: a senha desta conta foi trocada. "
-                      "Entre de novo.", "warning")
-                return redirect(url_for("login"))
-            now = datetime.now()
-            # O PRAZO ABSOLUTO (B7): conta do login, e não do último clique.
-            try:
-                inicio = datetime.fromisoformat(session.get("inicio") or "")
-            except ValueError:
-                inicio = None
-            horas = prazo_absoluto_horas()
-            if inicio is None or now - inicio > timedelta(hours=horas):
-                session.clear()
-                flash(f"Sessão encerrada: passou do prazo de {horas} horas "
-                      f"desde a entrada. Entre de novo.", "warning")
-                return redirect(url_for("login"))
-            timeout = max(10, parse_int(db.get_setting("session_timeout_minutes", "60")) or 60)
-            last = session.get("last_activity")
-            if last:
-                try:
-                    elapsed = now - datetime.fromisoformat(last)
-                    if elapsed.total_seconds() > timeout * 60:
-                        session.clear()
-                        flash("Sessão encerrada por inatividade.", "warning")
-                        return redirect(url_for("login"))
-                except Exception:
-                    pass
-            if renova_a_sessao():
-                session["last_activity"] = now.isoformat(timespec="seconds")
+            motivo = motivo_do_fim_da_sessao()
+            if motivo and consulta_automatica():
+                # A CONSULTA QUE A TELA FAZ SOZINHA NÃO ENCERRA NADA (T028, N6): se limpasse a
+                # sessão, o recado se perdia e o «Salvar» seguinte chegava sem saber por quê.
+                if request.endpoint not in AUTOMATICAS_QUE_SEGUEM:
+                    return SESW.recusa(SESW.frase(motivo, prazo_absoluto_horas()),
+                                       status=401, situacao="vencida", so_json=True)
+            elif motivo:
+                frase = encerrar_a_sessao(motivo)
+                if request.endpoint not in PORTAS_DA_ENTRADA:
+                    if request.method not in ("GET", "HEAD") or SESW.pedido_por_script():
+                        return SESW.recusa(frase, status=401, situacao="vencida")
+                    return redirect(url_for("login", next=request.path))
+            elif renova_a_sessao():
+                session["last_activity"] = datetime.now().isoformat(timespec="seconds")
             # O ROBÔ NÃO ENTRA NO QUE É DE GENTE (revisão de segurança de
             # 22/10/2026, A6). Até aqui a única guarda do robô era a do selo
             # automático; com a credencial dele — que mora num script — se
@@ -873,7 +905,14 @@ def _montar_app(test_config: dict | None = None) -> Flask:
                         return redirect(url_for("dashboard"))
                     flash("A página estava desatualizada. Confira e envie de novo.", "warning")
                     return redirect(url_for(request.endpoint, **request.args.to_dict()))
-                abort(400, "Token CSRF inválido.")
+                # A RECUSA É A MESMA, MAS DIZ O QUE HOUVE (T028, N6): o token velho nunca é
+                # aceito; a página explica como voltar e mostra o que se digitou.
+                if session.get("user_id"):
+                    return SESW.recusa("A página foi aberta antes da sua última entrada no sistema.",
+                                       status=400, situacao="token")
+                fim = SESW.frase(session.get("fim"), prazo_absoluto_horas())
+                return SESW.recusa(fim or "A página estava desatualizada.", status=400,
+                                   situacao="vencida" if fim else "token")
         # MODULO DESLIGADO NAO ABRE, E A GUARDA E AQUI — nao no menu.
         #
         # Tirar o link e deixar a rota de pe esconde a porta sem tranca-la:
@@ -4071,6 +4110,10 @@ def _montar_app(test_config: dict | None = None) -> Flask:
 
     # A COMUNICAÇÃO (T028, 28/11/2026): o mensageiro de todos e os avisos da
     # gerência, pela coluna da direita. A regra em `comunicacao`/`comunicacao_avisos`.
+    SESW.registrar_rotas(
+        app, login_required=login_required, motivo_do_fim=motivo_do_fim_da_sessao,
+        prazos=lambda: (prazo_de_inatividade_minutos(), prazo_absoluto_horas()),
+        horas=prazo_absoluto_horas)
     import comunicacao_web
     comunicacao_web.registrar_rotas(
         app, db, login_required, roles_required, audit, fmt_date

@@ -2664,7 +2664,7 @@ def test_mesmo_endereco_de_outra_pessoa_so_passa_com_a_saida_explicita(casa):
     assert "Dados do tomador gravados" in r.get_data(as_text=True)
 
 
-def _nota_enviando_com_tentativa(casa, pfx, numero, *, sefin_ja_aceitou: bool):
+def _nota_enviando_com_tentativa(casa, pfx, numero, *, sefin_ja_aceitou: bool, tentativas: int = 1):
     db = casa["db"]
     _endereco(db)
     pid = _protocolo_simples(db, "TOMADORA FICTICIA DE TESTE", TOMADOR, numero=f"2026.11.{numero}")
@@ -2678,8 +2678,8 @@ def _nota_enviando_com_tentativa(casa, pfx, numero, *, sefin_ja_aceitou: bool):
     if sefin_ja_aceitou:
         provedor.emitir(nota["xml_dps"].encode("utf-8"))      # a Sefin aceitou e a resposta se perdeu
     with db.transaction() as con:                              # queda no meio: já saiu uma vez; o tomador está em conflito
-        banco(con).escrever("UPDATE nfse_notas SET tentativas = 1, tomador_nome = 'BRUNO TESTE' WHERE id = %s",
-                            (nota["id"],))
+        banco(con).escrever("UPDATE nfse_notas SET tentativas = %s, tomador_nome = 'BRUNO TESTE' WHERE id = %s",
+                            (tentativas, nota["id"]))
         banco(con).escrever("UPDATE cx_protocolos SET interessado = 'ANA TESTE', interessado_documento = %s "
                             "WHERE id = %s", (TOMADOR, pid))
         banco(con).escrever("UPDATE cx_recibos SET pagador = 'BRUNO TESTE' WHERE id = %s", (rid,))
@@ -3059,3 +3059,57 @@ def test_d3_mesmo_cpf_com_nomes_diferentes_pergunta_uma_vez_so_com_a_confirmacao
         det = banco(con).valor("SELECT details FROM audit_logs WHERE action = 'NFSE_TOMADOR_CONFIRMACAO'")
         t = NFSE.avaliar_recibo(con, _recibos(db)[0]["id"], _cfg(db))["tomador"]
     assert "mesma_pessoa" in det and (t.nome, t.documento) == ("ANA TESTE", TOMADOR)
+
+
+# ------------- R1 (reverificação): a Sefin é consultada ANTES de barrar, mesmo sem tentativa registrada
+
+class ProvedorQueNaoSabe:
+    """Embrulha o provedor: a consulta da DPS falha (rede fora do ar, ou resposta que não diz se existe)."""
+
+    def __init__(self, real, erro):
+        self._real, self._erro = real, erro
+
+    def consultar_dps(self, id_dps):
+        raise self._erro
+
+    def __getattr__(self, nome):
+        return getattr(self._real, nome)
+
+
+def test_r1_queda_depois_do_aceite_sem_tentativa_registrada_recupera_a_nota_e_mostra_o_tomador_da_sefin(casa, pfx):
+    db = casa["db"]
+    rid, nota, cfg, cert, provedor = _nota_enviando_com_tentativa(casa, pfx, 250, sefin_ja_aceitou=True, tentativas=0)
+    final = NFSE.enviar(db, nota["id"], provedor, usuario="teste")
+    assert final["situacao"] == NFSE.EMITIDA and final["chave"]
+    assert casa["sefin"].posts_de_dps() == 1                              # a DPS não foi mandada de novo
+    assert "Sefin" in final["mensagem"] and "TOMADORA FICTICIA DE TESTE" in final["mensagem"]
+    assert final["tomador_nome"] == "TOMADORA FICTICIA DE TESTE"          # o que está na Sefin, e a casa mostra
+
+
+def test_r1_queda_antes_do_aceite_so_vira_rejeitada_com_a_certeza_de_que_a_sefin_nao_tem_a_dps(casa, pfx):
+    db = casa["db"]
+    rid, nota, cfg, cert, provedor = _nota_enviando_com_tentativa(casa, pfx, 251, sefin_ja_aceitou=False, tentativas=0)
+    final = NFSE.enviar(db, nota["id"], provedor, usuario="teste")
+    assert final["situacao"] == NFSE.REJEITADA and casa["sefin"].posts_de_dps() == 0
+
+
+@pytest.mark.parametrize("erro", [PROV.Indisponivel("fora do ar"), PROV.Recusa("não sei", [])])
+def test_r1_consulta_que_nao_responde_deixa_a_nota_em_enviando_e_nao_a_rejeita(casa, pfx, erro):
+    db = casa["db"]
+    rid, nota, cfg, cert, provedor = _nota_enviando_com_tentativa(casa, pfx, 252, sefin_ja_aceitou=True, tentativas=0)
+    final = NFSE.enviar(db, nota["id"], ProvedorQueNaoSabe(provedor, erro), usuario="teste")
+    assert final["situacao"] == NFSE.ENVIANDO and casa["sefin"].posts_de_dps() == 1     # nada novo saiu
+
+
+def test_r1_cancelar_a_rejeitada_por_bloqueio_consulta_antes_e_nao_gera_nota_em_dobro(casa, pfx):
+    db = casa["db"]
+    rid, nota, cfg, cert, provedor = _nota_enviando_com_tentativa(casa, pfx, 253, sefin_ja_aceitou=True, tentativas=0)
+    with db.transaction() as con:      # o estado do relatório: já REJEITADA pelo código anterior, mas a Sefin a tem
+        banco(con).escrever("UPDATE nfse_notas SET situacao = 'REJEITADA' WHERE id = %s", (nota["id"],))
+    with pytest.raises(NFSE.NfseError, match="virou nota no emissor"):
+        NFSE.cancelar(db, nota["id"], provedor=provedor, certificado=cert, cfg=cfg, motivo="1",
+                      justificativa="Tomador lançado errado no recibo", usuario="teste")
+    with db.connect() as con:
+        n = NFSE.nota(con, nota["id"])
+    assert n["situacao"] == NFSE.EMITIDA and n["chave"]                  # recuperada, não cancelada à toa
+    assert casa["sefin"].posts_de_dps() == 1

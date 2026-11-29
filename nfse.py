@@ -86,6 +86,7 @@ BASE NORMATIVA
 from __future__ import annotations
 
 import dataclasses
+import html
 import json
 import os
 import re
@@ -1889,6 +1890,43 @@ def _mesmo_ambiente(nota: Mapping[str, Any], provedor) -> None:
                         f"Gestor para tratar dela.")
 
 
+def _tomador_da_sefin(xml: str) -> tuple[str, str] | None:
+    """(documento, nome) do tomador no XML que a Sefin guarda, ou None se não se lê. Só calcula."""
+    toma = re.search(r"<toma>(.*?)</toma>", xml or "", re.S)
+    if not toma:
+        return None
+    doc = re.search(r"<(?:CPF|CNPJ)>(\d+)</", toma.group(1))
+    nome = re.search(r"<xNome>(.*?)</xNome>", toma.group(1), re.S)
+    return (doc.group(1) if doc else "", html.unescape(nome.group(1)).strip() if nome else "")
+
+
+def _recuperar_pela_chave(db, nota_id: int, provedor, chave: str, frase: str, usuario: str) -> dict:
+    """A DPS já virou nota na Sefin: grava a chave. E MOSTRA o tomador que está lá, se difere do da casa. ESCREVE."""
+    try:
+        emitida = provedor.consultar(chave)
+    except PROV.ProvedorError:
+        emitida = PROV.Emitida(chave=chave)
+    final = _registrar(db, nota_id, operacao="EMITIR", resultado="ok", mensagem=frase,
+                       usuario=usuario, emitida=emitida)
+    na_sefin = _tomador_da_sefin(emitida.xml)
+    if na_sefin and (DPS.digitos(na_sefin[0]), _nome_normal(na_sefin[1])) != (
+            DPS.digitos(final["tomador_documento"]), _nome_normal(final["tomador_nome"])):
+        aviso = (f"O tomador na Sefin é «{na_sefin[1]}» ({mascarar_documento(na_sefin[0])}) e difere do que a "
+                 f"casa tinha («{final['tomador_nome']}»). A nota vale com o da Sefin.")
+        with db.transaction() as con:
+            bd = banco(con)
+            bd.escrever("UPDATE nfse_notas SET tomador_documento = %s, tomador_nome = %s, mensagem = %s "
+                        "WHERE id = %s", (na_sefin[0], na_sefin[1], _curto(frase + " " + aviso), int(nota_id)))
+            _evento(bd, nota_id, "EMITIR", "alerta", aviso, usuario, _carimbo(_agora()))
+        final = nota_por_id(db, nota_id)
+    return final
+
+
+def nota_por_id(db, nota_id: int) -> dict:
+    with db.connect() as con:
+        return banco(con).um("SELECT * FROM nfse_notas WHERE id = %s", (int(nota_id),))
+
+
 def enviar(db, nota_id: int, provedor, *, usuario: str) -> dict:
     """Manda a DPS ao emissor e grava a resposta. **Fora de transação.**
 
@@ -1918,19 +1956,24 @@ def enviar(db, nota_id: int, provedor, *, usuario: str) -> dict:
             homonimos=(linha.get("homonimo") or "").split(";"))
 
     def _pela_chave(chave: str, frase: str) -> dict:
-        try:
-            emitida = provedor.consultar(chave)
-        except PROV.ProvedorError:
-            emitida = PROV.Emitida(chave=chave)
-        return _registrar(db, nota_id, operacao="EMITIR", resultado="ok", mensagem=frase,
-                          usuario=usuario, emitida=emitida)
+        return _recuperar_pela_chave(db, nota_id, provedor, chave, frase, usuario)
 
     try:
-        if int(nota["tentativas"] or 0) > 0:
-            chave = provedor.consultar_dps(nota["id_dps"])
+        # A SEFIN SE CONSULTA ANTES DE BARRAR (e do reenvio): a queda pode ter vindo DEPOIS do aceite, com
+        # `tentativas` ainda 0 — barrar sem perguntar deixaria a nota valendo lá e a casa tentando outra.
+        if int(nota["tentativas"] or 0) > 0 or conflito:
+            try:
+                chave = provedor.consultar_dps(nota["id_dps"])
+            except PROV.ProvedorError as erro:
+                if not conflito:
+                    raise
+                # a Sefin não disse se a DPS existe: a nota fica em ENVIANDO (nada novo sai, nada se rejeita)
+                return _registrar(db, nota_id, operacao="EMITIR", resultado="indisponivel",
+                                  mensagem=f"Conflito no tomador e a Sefin não respondeu se a DPS existe ({erro}): "
+                                           "tente de novo.", usuario=usuario, situacao=ENVIANDO)
             if chave:
                 return _pela_chave(chave, "A DPS já tinha virado nota: chave recuperada.")
-        if conflito:
+        if conflito:       # a Sefin disse, com certeza (404), que não existe: só aqui a nota é barrada e corrigível
             return _registrar(db, nota_id, operacao="EMITIR", resultado="bloqueada",
                               mensagem="DPS não enviada, conflito no tomador: " + conflito,
                               usuario=usuario, situacao=REJEITADA)
@@ -2023,13 +2066,17 @@ def cancelar(db, nota_id: int, *, provedor, certificado: DPS.CertificadoA1,
     if n["situacao"] != EMITIDA:
         try:
             chave = (provedor.consultar_dps(n["id_dps"])
-                     if n["situacao"] == ENVIANDO else None)
+                     if n["situacao"] in (ENVIANDO, REJEITADA) else None)
         except PROV.ProvedorError as erro:
             raise NfseError(f"Não consegui perguntar ao emissor se a DPS virou nota "
                             f"({erro}). Tente de novo.") from erro
         if chave:
-            raise NfseError("Esta DPS virou nota no emissor. Reenvie para gravar a "
-                            "chave, e depois cancele a nota.")
+            if n["situacao"] == REJEITADA:        # rejeitada aqui, mas a Sefin a aceitou: grava a chave já
+                _recuperar_pela_chave(db, nota_id, provedor, chave,
+                                      "A DPS já tinha virado nota: chave recuperada.", usuario)
+            raise NfseError("Esta DPS virou nota no emissor" + (" (a chave foi recuperada)"
+                            if n["situacao"] == REJEITADA else ". Reenvie para gravar a chave") +
+                            ", e depois cancele a nota.")
         return _registrar(db, nota_id, operacao="CANCELAR", resultado="ok",
                           mensagem=f"{rotulo}: {justificativa}", usuario=usuario,
                           situacao=CANCELADA, visto=n)

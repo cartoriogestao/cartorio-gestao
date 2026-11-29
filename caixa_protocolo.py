@@ -105,7 +105,8 @@ def valores_do_tomador(form) -> dict[str, str]:
 
 def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
                          dispensa_motivo: str | None = None,
-                         origem: str | None = None, com_nome_herdado: bool = True) -> dict:
+                         origem: str | None = None, com_nome_herdado: bool = True,
+                         mesma_pessoa: bool = False) -> dict:
     """O balcão não salva o protocolo sem os dados que a NFS-e pede. Só LÊ; recusa com `ProtocoloError`.
 
     DECISÃO DO TITULAR (29/11/2026): CPF/CNPJ válido e nome do tomador, e o
@@ -145,12 +146,18 @@ def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
             "O CPF/CNPJ foi trocado depois do preenchimento automático, e ainda estão na tela "
             f"dados do cadastro do outro CPF/CNPJ ({', '.join(herdados)}). Confira e corrija; "
             "se forem mesmo estes, é só salvar de novo.")
+    # A INVARIANTE (documento e nome de uma pessoa só): o nome não pode ser outro que o do cadastro do
+    # CPF/CNPJ sem o escrevente confirmar «é a mesma pessoa, escrita de outro jeito» (o cadastro não muda).
+    conflito = NFSE.conflito_do_tomador(con, valores.get("documento"), valores.get("nome"), pessoas={},
+                                        confirmada=mesma_pessoa)
+    if conflito:
+        raise ProtocoloError("O protocolo não foi salvo: " + conflito)
     faltas = NFSE.faltas_do_tomador_do_protocolo(con, valores)
     if faltas:
         raise ProtocoloError(
             "O protocolo não foi salvo: faltam dados que a nota fiscal (NFS-e) exige. "
             + " ".join(faltas))
-    return {"exigido": True, "dispensa": ""}
+    return {"exigido": True, "dispensa": "", "mesma_pessoa": bool(mesma_pessoa)}
 
 
 def proximo_numero(con, data_abertura: str) -> str:

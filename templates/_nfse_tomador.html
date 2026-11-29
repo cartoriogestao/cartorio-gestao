@@ -23,6 +23,7 @@
     <label>Bairro{{ ast }} <input name="tomador_bairro" value="{{ d.get('tomador_bairro', '') if digitado else (cad.bairro or '') }}" {{ obrig }}></label>
     <label>Complemento <input name="tomador_complemento" value="{{ d.get('tomador_complemento', '') if digitado else (cad.complemento or '') }}"></label>
   </div>
+  <label class="small" style="display:block;margin-top:6px"><input type="checkbox" name="nfse_mesma_pessoa" value="1"{% if d.get('nfse_mesma_pessoa') %} checked{% endif %}> Só se o sistema avisar que o CPF/CNPJ é de outro nome no cadastro: é a mesma pessoa, escrita de outro jeito (o cadastro não muda)</label>
   {% if pedir_dispensa %}
   <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px">
     <input type="checkbox" name="nfse_dispensa" value="1" id="nfse-dispensa" style="width:16px;height:16px;min-height:0;margin-top:2px"{% if d.get('nfse_dispensa') %} checked{% endif %}>

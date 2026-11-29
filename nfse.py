@@ -787,6 +787,19 @@ def _tomadores_de(bd, recibos: list[Mapping[str, Any]]) -> dict[int, DPS.Tomador
     return saida
 
 
+def faltas_do_municipio(con, municipio: Any, existentes: set[str] | None = None) -> list[str]:
+    """O município de 7 dígitos existe em `ib_municipios`? Só quando a tabela tem linhas. Só LÊ."""
+    cod = DPS.digitos(municipio)
+    if len(cod) != 7:
+        return []
+    if existentes is None:
+        if not municipios_carregados(con):
+            return []
+        achou = banco(con).um("SELECT 1 AS um FROM ib_municipios WHERE codigo_ibge = %s", (int(cod),))
+        return [] if achou else [f"O município {cod} não existe na tabela do IBGE: confira o código."]
+    return [] if cod in existentes else [f"O município {cod} não existe na tabela do IBGE: confira o código."]
+
+
 def faltas_do_documento(tomador: DPS.Tomador, quem: str = "tomador") -> list[str]:
     """CPF/CNPJ do tomador ausente ou com dígito que não fecha. Só calcula.
 
@@ -835,6 +848,12 @@ def avaliar(con, recibos: list[Mapping[str, Any]], cfg: Mapping[str, str]) -> li
         for k, p_ in pessoas_.items():
             if (k == "interessado" or re.fullmatch(r"pagador\d*", k)) and p_:
                 docs_conhecidos.add(DPS.digitos(p_.get("documento")))
+    codigos = sorted({DPS.digitos(t.municipio) for t in tomadores.values() if len(DPS.digitos(t.municipio)) == 7})
+    municipios_ok = None
+    if codigos and municipios_carregados(bd):
+        municipios_ok = {str(int(m["codigo_ibge"])) for m in bd.ler(
+            "SELECT codigo_ibge FROM ib_municipios WHERE codigo_ibge = ANY(%s) ORDER BY codigo_ibge",
+            ([int(c) for c in codigos],))}
     nomes_do_cadastro = {c["documento"]: (c["nome"] or "") for c in bd.ler(
         "SELECT documento, nome FROM nfse_tomadores WHERE documento = ANY(%s) ORDER BY documento",
         (sorted(d for d in docs_conhecidos if d),))}
@@ -870,6 +889,8 @@ def avaliar(con, recibos: list[Mapping[str, Any]], cfg: Mapping[str, str]) -> li
             pendencias.append("Sem emolumento a tributar (ato gratuito, ou recibo só de "
                               "fundos ou de valores de terceiros).")
         pendencias += pendencias_do_tomador(tomador, cfg)
+        if municipios_ok is not None and tomador.tem_endereco:
+            pendencias += faltas_do_municipio(None, tomador.municipio, municipios_ok)
         # A INVARIANTE: o par (documento, nome) do tomador é de uma pessoa só. Conflito não emite.
         conflito = ""
         if not gratuito and not r.get("cancelado"):
@@ -983,10 +1004,11 @@ def _par_confirmado(documento: Any, nome: Any) -> str:
 def relacao_entre_pessoas(a: Mapping[str, Any], b: Mapping[str, Any]) -> str:
     """«sim», «nao» ou «duvida»: o pagador e o interessado são a mesma pessoa? Só calcula.
 
-    Documentos diferentes = pessoas diferentes, mesmo com o nome igual. Mesmo documento com nomes
-    diferentes (além de acento, caixa, espaço e pontuação) = DÚVIDA, e o escrevente responde. Se só um
-    lado tem documento e os nomes são iguais (homônimo), também é dúvida; sem documento nos dois, o nome
-    igual é a mesma pessoa.
+    Documentos diferentes = pessoas diferentes, mesmo com o nome igual (homônimos). Mesmo documento com
+    nomes diferentes (além de acento, caixa, espaço e pontuação) = DÚVIDA, e o escrevente responde.
+    Nome igual e um dos lados SEM documento = a MESMA pessoa, sem pergunta (é o atendimento comum: o
+    lançamento não traz CPF); a nota leva nome e CPF do lado que tem o documento, inteiros. Sem documento
+    nos dois, o nome igual é a mesma pessoa; nome diferente, pessoas diferentes.
     """
     da, db = DPS.digitos(a.get("documento")), DPS.digitos(b.get("documento"))
     na, nb = _nome_normal(a.get("nome")), _nome_normal(b.get("nome"))
@@ -994,8 +1016,6 @@ def relacao_entre_pessoas(a: Mapping[str, Any], b: Mapping[str, Any]) -> str:
         if da != db:
             return "nao"
         return "duvida" if (na and nb and na != nb) else "sim"
-    if da or db:
-        return "duvida" if (na and nb and na == nb) else "nao"
     return "sim" if na == nb else "nao"
 
 
@@ -1214,13 +1234,19 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
         return {"ok": True, "escolha": None}
     pessoas = pessoas_do_recibo(con, recibo_id)
     escolha = str(form.get("tomador_escolha") or "")
-    if pessoas["diferente"] and escolha not in ("interessado", "pagador"):
+    if pessoas["diferente"] and escolha not in pessoas["candidatos"]:
         return {"ok": False, "pergunta": True, "faltas": [], "pessoas": pessoas, "escolha": "",
                 "valores": {}, "origem": "", "veio": {}}
-    quem = escolha if pessoas["diferente"] else "pagador"
-    pessoa = dict(pessoas["interessado"] if quem == "interessado" else pessoas["pagador"])
-    if not pessoas["diferente"] and pessoas["interessado"] and not pessoa["documento"]:
-        pessoa["documento"] = pessoas["interessado"]["documento"]      # a mesma pessoa, com o documento que um dos dois tem
+    if pessoas["diferente"]:
+        quem = escolha
+    else:
+        # A MESMA PESSOA (o atendimento comum): a pessoa INTEIRA é a que tem o documento — nome e CPF do
+        # mesmo lado, nunca misturados; sem documento em nenhum, o interessado.
+        presentes = [k for k in ("interessado", "pagador") if pessoas.get(k)]
+        quem = next((k for k in presentes if DPS.digitos(pessoas[k].get("documento"))),
+                    next((k for k in presentes if str(pessoas[k].get("nome") or "").strip()), None)
+                    or (presentes[0] if presentes else "pagador"))
+    pessoa = dict(pessoas[quem])
     # A PESSOA ESCOLHIDA NÃO VIRA OUTRA NESTA TELA: o CPF/CNPJ válido e o nome que ela já tem não
     # mudam (o que se digitou de terceiro é ignorado); só se completa o que falta ou se corrige o
     # documento inválido. O endereço, esse sim, se completa e se corrige.
@@ -1293,9 +1319,9 @@ def escolher_tomador(con, recibo_id: int, escolha: str, *, por: str, agora: str,
     enviando não troca de tomador; a REJEITADA pode ser corrigida.
     """
     cfg = cfg if cfg is not None else configuracao(con)
-    if escolha not in ("interessado", "pagador"):
-        raise NfseError("Escolha o interessado ou o pagador.")
     pessoas = pessoas_do_recibo(con, recibo_id)
+    if escolha not in pessoas["candidatos"]:
+        raise NfseError("Escolha o interessado ou um dos pagadores do recibo.")
     if not pessoas["diferente"]:
         raise NfseError("O pagador e o interessado são a mesma pessoa: não há o que escolher.")
     viva = _nota_viva(banco(con), recibo_id, cfg.get("nfse_ambiente"))
@@ -1636,6 +1662,8 @@ def faltas_do_tomador_do_protocolo(con, valores: Mapping[str, Any],
                           **{k: v[k] for k in CAMPOS_DO_TOMADOR
                              if k not in ("documento", "nome")})
     frases = pendencias_do_tomador(tomador, cfg)
+    if not frases and tomador.tem_endereco:
+        frases = faltas_do_municipio(con, tomador.municipio)           # município que não existe
     if not frases:
         return []
     faltam = []
@@ -1660,8 +1688,9 @@ def gravar_tomador_do_protocolo(con, valores: Mapping[str, Any], *,
     CPF/CNPJ (`_remarcar_do_documento`): o teor e o hash não mudam.
     """
     doc, campos = _conferir_campos_do_tomador(completar_do_cadastro(con, valores))
+    # o protocolo nunca troca o nome que o cadastro já tem para o CPF/CNPJ (só completa o que falta)
     endereco = _gravar_no_cadastro(banco(con), doc, campos, por=por, agora=agora,
-                                   preservar_opcionais=True)
+                                   preservar_opcionais=True, preservar_nome=True)
     _remarcar_do_documento(con, doc)
     return DPS.Tomador(documento=doc, **endereco)
 

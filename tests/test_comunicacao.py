@@ -238,6 +238,91 @@ def test_destino_uma_pessoa_e_um_grupo_por_atribuicao(casa):
         assert banco(con).valor("SELECT destino_rotulo FROM cm_avisos WHERE id=%s", (aid2,)) == "Grupo Registro de Imóveis"
 
 
+# ---------------------------------------- o destino marcado é o destino preenchido
+
+@pytest.mark.parametrize("tipo, grupo, pessoa, frase", [
+    (CA.TODOS, False, True, "«Toda a equipe» está marcado, mas há uma pessoa na lista"),
+    (CA.TODOS, True, False, "«Toda a equipe» está marcado, mas há um grupo na lista"),
+    (CA.DESTINO_GRUPO, True, True, "«Um grupo» está marcado, mas há uma pessoa na lista"),
+    (CA.DESTINO_PESSOA, True, True, "«Uma pessoa» está marcado, mas há um grupo na lista"),
+])
+def test_destino_que_nao_combina_e_recusado_e_nada_sai(casa, tipo, grupo, pessoa, frase):
+    """Escolher a pessoa sem marcar «Uma pessoa» mandava a toda a equipe (verificação de
+    29/11/2026). O POST direto é também o caso de quem está sem script."""
+    gina = _entrar(casa, "gina")
+    _post(gina, "/comunicacao/grupos/novo", nome="Balcão", membros=str(casa["ids"]["ester"]))
+    with casa["db"].connect() as con:
+        gid = banco(con).valor("SELECT id FROM cm_conversas WHERE tipo='GRUPO'")
+    r = _post(gina, "/comunicacao/avisos/novo", titulo="Ligar para o cliente", texto="",
+              urgencia=CA.NORMAL, destino_tipo=tipo, grupo_id=str(gid) if grupo else "",
+              pessoa_id=str(casa["ids"]["ana"]) if pessoa else "")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and frase in html and "não foi enviado" in html
+    assert 'value="Ligar para o cliente"' in html       # o que foi digitado fica
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT COUNT(*) FROM cm_avisos") == 0
+
+
+def test_destino_que_combina_vai_so_a_quem_foi_escolhido(casa):
+    aid = _aviso(casa, destino_tipo=CA.DESTINO_PESSOA, pessoa_id=str(casa["ids"]["ana"]), grupo_id="")
+    with casa["db"].connect() as con:
+        assert [d["user_id"] for d in CA.detalhe(con, aid, agora=_t())["destinos"]] == [casa["ids"]["ana"]]
+
+
+def test_a_lista_marca_o_botao_dela_no_script(casa):
+    html = _tela(_entrar(casa, "gina"), "/comunicacao/avisos/novo")
+    assert "data-cm-aviso-form" in html and 'name="pessoa_id"' in html and 'name="grupo_id"' in html
+    js = (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
+    assert 'querySelectorAll("[data-cm-aviso-form]").forEach(ligarDestino)' in js
+    for pedaco in ('select[name="grupo_id"]', 'select[name="pessoa_id"]', ".checked = true", "limparOutras"):
+        assert pedaco in js[js.index("function ligarDestino"):js.index("O MENSAGEIRO */")]
+
+
+# --------------------------------------------- as perguntas automáticas e a sessão
+
+def _atividade(c, marca: str | None = None) -> str | None:
+    with c.session_transaction() as s:
+        if marca:
+            s["last_activity"] = marca
+        return s.get("last_activity")
+
+
+def _automaticas(casa) -> tuple:
+    ana, ester = _entrar(casa, "ana"), _entrar(casa, "ester")
+    _post(ana, f"/comunicacao/para/{casa['ids']['ester']}/enviar", texto="Bom dia", token="t-sessao")
+    with casa["db"].connect() as con:
+        cid = banco(con).valor("SELECT id FROM cm_conversas WHERE tipo='DIRETA'")
+    _token(ester)
+    return ester, (
+        lambda: ester.get("/comunicacao/estado.json"),
+        lambda: ester.get(f"/comunicacao/c/{cid}/novas?depois=0"),
+        lambda: _post(ester, "/comunicacao/avisos/visto", fetch=True, ids="1"),
+        lambda: _post(ester, f"/comunicacao/c/{cid}/lida", fetch=True, ate="1"),
+    )
+
+
+def test_a_chamada_automatica_nao_renova_a_sessao_e_a_tela_comum_renova(casa):
+    _envelhecer(casa, _aviso(casa), 70)
+    c, chamadas = _automaticas(casa)
+    marca = (datetime.now() - timedelta(minutes=50)).isoformat(timespec="seconds")
+    _atividade(c, marca)
+    for chamar in chamadas:
+        assert chamar().status_code == 200
+        assert _atividade(c) == marca, "a chamada automática renovou a sessão"
+    assert c.get("/minha-rotina").status_code == 200
+    assert _atividade(c) > marca, "a tela comum deixou de renovar a sessão"
+
+
+@pytest.mark.parametrize("qual", range(4))
+def test_a_sessao_vencida_e_encerrada_tambem_na_chamada_automatica(casa, qual):
+    c, chamadas = _automaticas(casa)
+    _atividade(c, (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds"))
+    r = chamadas[qual]()
+    assert r.status_code in (302, 303) and "login" in r.headers["Location"]
+    with c.session_transaction() as s:
+        assert not s.get("user_id")
+
+
 # =============================================================== R4–R8: a tela de quem recebe
 
 @pytest.mark.parametrize("layout", ["novo", "antigo"])
@@ -275,7 +360,32 @@ def test_grau_3_o_cartao_completo_no_canto_superior_direito(casa, layout):
     assert "GINA DE TESTE" in cartao and "Estou fazendo" in cartao and "Recolher por 5 min" in cartao
     css = (RAIZ / "static" / "comunicacao.css").read_text(encoding="utf-8")
     regra = re.search(r"\.cm-cartao\{([^}]*)\}", css).group(1)
-    assert "position:fixed" in regra and "top:" in regra and "right:" in regra
+    assert "margin:8px 16px 8px auto" in regra     # encostado à direita
+
+
+def test_o_cartao_ocupa_espaco_proprio_e_nao_flutua_sobre_a_tela(casa):
+    """R7: flutuando, cobria busca, filtros e abas da direita, e rolar não os trazia de
+    volta (verificação de 29/11/2026). O contrato é o do estilo; a medição é na tela."""
+    css = (RAIZ / "static" / "comunicacao.css").read_text(encoding="utf-8")
+    regras = [corpo for seletor, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+              if re.search(r"\.cm-cartao(?![\w-])", seletor)]
+    assert regras
+    for regra in regras:
+        assert "position:fixed" not in regra and "position:absolute" not in regra, regra
+    # layout novo: no fluxo da coluna, entre as barras do alto e a área que rola
+    assert re.search(r'\[data-layout="novo"\] \.cm-cartao\{position:static;order:1;', css)
+    assert ".cg-area:has(.cm-cartao)>.cg-rolagem{order:2;" in css
+    # a janela que a casa abre fica por cima dele
+    assert int(re.search(r"\.cm-cartao\{[^}]*z-index:(\d+)", css).group(1)) < 30
+    # o script não volta a pôr posição no cartão
+    assert "--cm-topo" not in css + (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
+    # nos dois layouts ele nasce dentro da área de trabalho, antes do conteúdo
+    _envelhecer(casa, _aviso(casa), 70)
+    for layout, abre, conteudo in (("novo", '<div class="cg-area">', 'id="conteudo"'),
+                                   ("antigo", '<main class="main">', '<header class="topbar">')):
+        html = _tela(_entrar(casa, "ester", layout))
+        assert html.index(abre) < html.index('class="cm-cartao') < html.index(conteudo), layout
+        assert "Fechar" not in html[html.index('class="cm-cartao'):].split("</section>")[0]
 
 
 def test_no_grau_maximo_o_trabalho_continua(casa):

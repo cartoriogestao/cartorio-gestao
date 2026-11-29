@@ -1914,7 +1914,7 @@ tela, maior, fica em **Trabalho → Comunicação**.
   - Ele **insiste até a pessoa marcar «Estou fazendo»**, em três graus:
     1. **Sinal:** o botão da coluna fica âmbar, com o número.
     2. **Faixa:** uma linha no alto da tela, sem botão de fechar.
-    3. **Cartão:** o aviso inteiro no canto superior direito.
+    3. **Cartão:** o aviso inteiro no alto à direita, sem cobrir a tela de trabalho.
   - Os tempos dependem da urgência escolhida:
     - **Normal:** faixa aos 15 minutos e cartão aos 60;
     - **Urgente:** faixa na hora e cartão aos 10 minutos;

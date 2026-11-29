@@ -76,25 +76,38 @@
 .cm-b{min-height:0;height:26px;padding:0 10px;font-size:12.4px;display:inline-flex;align-items:center}
 .cm-mais{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;background:rgba(0,0,0,.07);font-size:11.5px;font-weight:600}
 
-/* ---------------------------------------------------------------- o cartão (grau 3) */
-.cm-cartao{position:fixed;top:var(--cm-topo,12px);right:84px;z-index:905;width:min(360px,calc(100vw - 32px));max-height:60vh;
-  overflow:auto;background:#fff;color:var(--cm-tinta);border:2px solid var(--cm-cartao);border-radius:10px;
-  padding:10px 14px 12px;font-size:13.4px;line-height:1.4;
-  box-shadow:0 14px 34px -12px rgba(20,32,44,.55);
+/* ---------------------------------------------------------------- o cartão (grau 3)
+ * EM ESPAÇO PRÓPRIO, E NÃO FLUTUANDO: fixo por cima da tela, cobria a busca, os filtros e as abas
+ * da direita sem que rolar os trouxesse de volta (verificação de 29/11/2026). Agora a tela começa
+ * abaixo dele. No layout novo fica entre as barras do alto e a área que rola (`order`), sempre à
+ * vista, e os menus do alto («Novo», sino) abrem por cima dele. No antigo, a página inteira rola:
+ * ele gruda no alto, e o que passar por baixo aparece rolando para cima. O z-index é baixo de
+ * propósito: janela que a casa abre fica por cima. O texto longo rola dentro; os botões ficam. */
+.cm-cartao{position:sticky;top:8px;z-index:20;display:flex;flex-direction:column;flex:none;
+  width:min(620px,calc(100% - 32px));max-height:min(calc(36vh / var(--cg-escala,1)),340px);overflow:auto;
+  margin:8px 16px 8px auto;background:#fff;color:var(--cm-tinta);border:2px solid var(--cm-cartao);
+  border-radius:10px;padding:8px 14px 10px;font-size:13.4px;line-height:1.4;
+  box-shadow:0 6px 18px -10px rgba(20,32,44,.55);
   animation:cm-respira 45s ease-in-out 3s infinite}
-[data-layout="novo"] .cm-cartao{top:var(--cm-topo,58px);z-index:44}
-.cm-gaveta-aberta .cm-cartao{right:484px}
+[data-layout="novo"] .cm-cartao{position:static;order:1;flex:0 20 auto;min-height:124px}
+[data-layout="novo"] .cm-cartao:has(.cm-cartao-texto){min-height:152px}
+/* tela baixa, letra grande ou mais de uma barra vermelha: quem encolhe primeiro é o texto do cartão */
+.cg-area:has(.cm-cartao)>.cg-rolagem{order:2;flex:1 1 34%}
+/* o campo focado pelo teclado não para embaixo do cartão que acompanha a rolagem */
+html:not([data-layout="novo"]):has(.cm-cartao){scroll-padding-top:38vh}
 .cm-cartao.cm-imediata{border-color:var(--cm-imediata)}
 .cm-cartao-topo{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;text-transform:uppercase;
   letter-spacing:.03em;color:var(--cm-cinza)}
-.cm-cartao-t{font-size:16px;margin:4px 0 2px;line-height:1.25}
-.cm-cartao-de{margin:0 0 8px;font-size:12.4px;color:var(--cm-cinza)}
-.cm-cartao-texto{margin:0 0 10px;white-space:normal;overflow-wrap:anywhere}
-.cm-cartao-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.cm-cartao>*{flex:none}
+.cm-cartao-t{font-size:16px;margin:2px 0 1px;line-height:1.25}
+.cm-cartao-de{margin:0 0 6px;font-size:12.4px;color:var(--cm-cinza)}
+.cm-cartao>.cm-cartao-texto{flex:0 1 auto;min-height:20px;overflow:auto;margin:0 0 8px;white-space:normal;
+  overflow-wrap:anywhere}
+.cm-cartao-acoes{position:sticky;bottom:0;background:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .cm-cartao-acoes form{margin:0}
 @keyframes cm-respira{
-  0%,94%,100%{box-shadow:0 14px 34px -12px rgba(20,32,44,.55)}
-  97%{box-shadow:0 0 0 7px rgba(31,58,95,.18),0 14px 34px -12px rgba(20,32,44,.55)}
+  0%,94%,100%{box-shadow:0 6px 18px -10px rgba(20,32,44,.55)}
+  97%{box-shadow:0 0 0 7px rgba(31,58,95,.18),0 6px 18px -10px rgba(20,32,44,.55)}
 }
 @media (prefers-reduced-motion:reduce){
   .cm-cartao{animation:none;border-width:3px}
@@ -233,7 +246,9 @@ html:not([data-layout="novo"]) .cm-toast{right:18px;bottom:248px}
   .cm-app.cm-com-conversa .cm-lista{display:none}
   .cm-app:not(.cm-com-conversa) .cm-conversa{display:none}
   .cm-voltar{display:inline}
-  .cm-cartao,[data-layout="novo"] .cm-cartao{top:8px;left:8px;right:8px;width:auto;max-height:50vh}
+  .cm-cartao,[data-layout="novo"] .cm-cartao{position:sticky;top:4px;order:0;flex:none;width:auto;margin:6px 8px;
+    max-height:calc(40vh / var(--cg-escala,1))}
+  html:has(.cm-cartao){scroll-padding-top:42vh}
   .cg-apoio .cm-atalho-caixa{flex:1}
   .cg-apoio .cm-gaveta{top:auto;right:0;left:0;bottom:56px;width:auto;height:70vh}
   .cg-app:has(.cm-gaveta:not([hidden])) .cg-area{margin-right:0}

@@ -1991,13 +1991,13 @@ def test_pagador_diferente_do_interessado_o_documento_que_vale_e_o_do_pagador(ca
     assert rec["pagador"] == "OUTRA PESSOA" and rec["pagador_documento"] == OUTRO_TOMADOR
 
 
-def test_o_que_a_nota_nao_alcanca_nao_e_conferido_pela_funcao(casa):
+def test_o_que_a_nota_nao_alcanca_nao_exige_o_tomador(casa):
     db = casa["db"]
     rid = _recibo(db, numero=180, documento=None)            # recibo de carga, sem CPF, com emolumento
     with db.connect() as con:
-        assert NFSE.documento_que_falta_no_recibo(con, rid) == ["Falta o CPF ou CNPJ do pagador."]
-        assert NFSE.documento_que_falta_no_recibo(con, rid, {**_cfg(db), "nfse_ligada": "0"}) == []
-        assert NFSE.documento_que_falta_no_recibo(con, rid, {**_cfg(db), "nfse_inicio": "2999-01-01"}) == []
+        assert NFSE._recibo_que_exige_tomador(con, rid, _cfg(db)) is not None
+        assert NFSE._recibo_que_exige_tomador(con, rid, {**_cfg(db), "nfse_ligada": "0"}) is None
+        assert NFSE._recibo_que_exige_tomador(con, rid, {**_cfg(db), "nfse_inicio": "2999-01-01"}) is None
 
 
 # --------------------- o tomador do recibo: interessado ou pagador, uma pessoa inteira (29/11/2026)

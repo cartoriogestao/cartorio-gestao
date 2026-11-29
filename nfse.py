@@ -981,14 +981,6 @@ def _recibo_que_exige_tomador(con, recibo_id: int, cfg: Mapping[str, str]) -> di
     return item
 
 
-def documento_que_falta_no_recibo(con, recibo_id: int,
-                                  cfg: Mapping[str, str] | None = None) -> list[str]:
-    """Só o CPF/CNPJ do tomador do recibo que exige o tomador, ou [] se pode. Só LÊ."""
-    cfg = cfg if cfg is not None else configuracao(con)
-    item = _recibo_que_exige_tomador(con, recibo_id, cfg)
-    return faltas_do_documento(item["tomador"], "pagador") if item else []
-
-
 # ------------------------------------------- o tomador do recibo: interessado ou pagador
 
 def _nome_normal(nome: Any) -> str:
@@ -1970,12 +1962,6 @@ def emitir(db, recibo_id: int, *, provedor, certificado: DPS.CertificadoA1,
     if nota["situacao"] == EMITIDA:
         return nota
     return enviar(db, int(nota["id"]), provedor, usuario=usuario)
-
-
-def recibos_do_lote(con, cfg: Mapping[str, str], data: str) -> list[int]:
-    """Os recibos do dia que a emissão em lote leva: os prontos e os que ficaram no meio."""
-    grupos = fila(con, cfg, data=data, limite=1000)
-    return [int(i["recibo"]["id"]) for i in grupos["prontos"] + grupos["enviando"]]
 
 
 def emitir_lote(db, data: str, *, provedor, certificado: DPS.CertificadoA1,

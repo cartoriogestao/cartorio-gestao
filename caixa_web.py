@@ -1218,7 +1218,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         Depois que o recibo já está gravado, e em transação à parte: nada daqui
         muda o teor dele. Com a NFS-e desligada não faz nada. O CPF/CNPJ do pagador
         (ausente ou com dígito que não fecha) é recusado ANTES, na transação do próprio
-        recibo (`NFSE.documento_que_falta_no_recibo`, 29/11/2026), quando há emolumento a
+        recibo (`NFSE.resolver_tomador_do_recibo`, 29/11/2026), quando há emolumento a
         tributar; o que chega aqui sem CPF/CNPJ é o ato gratuito ou só de fundos, ou o
         recibo anterior a `nfse_inicio`. O que ainda pode faltar — nome e endereço do
         tomador — NÃO trava: o recibo SEGUE, marcado «sem condição de gerar nota» (ficha

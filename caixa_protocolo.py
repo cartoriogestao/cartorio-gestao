@@ -122,7 +122,7 @@ def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
         balcão declara a dispensa com motivo escrito (`dispensa_motivo`, o mínimo
         de sempre), que fica na auditoria. A dispensa vale para ABRIR, não para o
         recibo: se este vier com emolumento a tributar e sem CPF/CNPJ válido do
-        pagador, o recibo é recusado (`nfse.documento_que_falta_no_recibo`), e o
+        pagador, o recibo é recusado (`nfse.resolver_tomador_do_recibo`), e o
         escrevente informa o documento na própria tela da recusa; nome e endereço
         faltando seguem na marca «sem condição de gerar nota».
 

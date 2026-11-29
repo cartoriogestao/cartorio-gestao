@@ -13,6 +13,38 @@
   var cronoAtual = null;
   var SESSAO_MUDOU = "Esta aba ficou desatualizada (você entrou de novo no sistema?). " +
     "Aperte F5 para recarregar a página e tente outra vez — o cronômetro não se perdeu.";
+  var STORAGE_DIGITADO = "prod_rapida_digitado";
+
+  /* HOUVE GENTE DESDE A CONSULTA ANTERIOR? (29/11/2026) A consulta do minuto não segura mais a
+     sessão sozinha; quem digita um ato longo sem trocar de tela segura, com `ativo=1`. */
+  var houveGente = false;
+  ["keydown", "pointerdown", "wheel"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) { if (e.isTrusted) houveGente = true; },
+      { capture: true, passive: true });
+  });
+
+  /* A sessão caiu com a atividade digitada: ela volta depois do F5 e da entrada, na mesma aba e
+     só para a mesma pessoa. */
+  function camposDigitados() {
+    return Array.prototype.slice.call(painel.querySelectorAll(
+      "form input[name]:not([type=hidden])"));
+  }
+  function guardarDigitado() {
+    try {
+      var d = { usuario: caixa.getAttribute("data-usuario"), valores: camposDigitados().map(function (c) {
+        return c.value;
+      }) };
+      if (d.valores.join("")) window.sessionStorage.setItem(STORAGE_DIGITADO, JSON.stringify(d));
+    } catch (e) { /* sem armazenamento: fica na tela até o F5 */ }
+  }
+  function devolverDigitado() {
+    try {
+      var d = JSON.parse(window.sessionStorage.getItem(STORAGE_DIGITADO) || "null");
+      window.sessionStorage.removeItem(STORAGE_DIGITADO);
+      if (!d || d.usuario !== caixa.getAttribute("data-usuario")) return;
+      camposDigitados().forEach(function (c, i) { if (!c.value && d.valores[i]) c.value = d.valores[i]; });
+    } catch (e) { /* nada a devolver */ }
+  }
 
   var CATS_PADRAO = [
     "1 - Operacional",
@@ -48,6 +80,7 @@
         // entrou de novo em outra aba (o login troca o token e o servidor
         // responde 400 em HTML), ou a sessão caiu e veio a tela de login.
         // Antes, isso aparecia como «Falha de rede» e o botão parecia quebrado.
+        guardarDigitado();
         return { ok: false, erro: SESSAO_MUDOU };
       });
     });
@@ -444,6 +477,7 @@
     painel = caixa.querySelector("[data-prod-painel]");
 
     preencherTodosCats(CATS_PADRAO);
+    devolverDigitado();
 
     caixa.querySelector("[data-prod-abrir]").addEventListener("click", function (ev) {
       ev.stopPropagation();
@@ -592,7 +626,9 @@
     // minuto, a regra do expediente (aviso às 14h15; sem confirmação, fecha às
     // 14h30 com horário de 14h15). Ordem do oficial, 11/10/2026.
     function lerStatus() {
-      return getJson(caixa.getAttribute("data-url-status")).then(function (j) {
+      var ativo = houveGente;
+      houveGente = false;
+      return getJson(caixa.getAttribute("data-url-status") + (ativo ? "?ativo=1" : "")).then(function (j) {
         if (!j || !j.ok) return;
         if (j.cronometro) mostrarCrono(j.cronometro);
         else if (cronoAtual) mostrarCrono(null);

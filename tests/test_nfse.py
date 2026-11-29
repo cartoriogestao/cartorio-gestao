@@ -34,6 +34,7 @@ sys.path.insert(0, str(RAIZ / "tests"))
 
 import nfse as NFSE  # noqa: E402
 import nfse_dps as DPS  # noqa: E402
+import ibge_schema as IB  # noqa: E402
 import nfse_provedor as PROV  # noqa: E402
 from bd_nativo import banco  # noqa: E402
 from conftest import cg_login  # noqa: E402
@@ -1129,24 +1130,46 @@ PARCELAS = {"emolumentos": "120,03", "ferc": "3,60", "fadep": "4,80", "femp": "4
             "ferrfis": "1,20"}
 
 
-def test_recibo_sem_cpf_nasce_marcado_e_o_balcao_ve_o_aviso_sem_ser_travado(casa):
-    lid = _lancamento_do_balcao(casa["db"], **PARCELAS)
-    r = _emitir_recibo_do_balcao(casa, lid)          # o recibo SAIU (302 para a impressão)
-    assert "Falta o CPF ou CNPJ do tomador" in r["nfse_sem_condicao"]
+def test_recibo_sem_cpf_com_emolumento_e_recusado_e_o_formulario_volta_pedindo_o_cpf(casa):
+    # A regra de 23/11 (o recibo saía marcado) foi trocada em 29/11 pela decisão do titular:
+    # NFS-e ligada + emolumento a tributar + pagador sem CPF/CNPJ = recibo recusado.
+    db, c = casa["db"], casa["c"]
+    lid = _lancamento_do_balcao(db, **PARCELAS)
+    resposta = c.post(f"/caixa/recibo/{lid}", data={"csrf_token": _token(c)})
+    pagina = resposta.get_data(as_text=True)
+    assert resposta.status_code == 200 and "O recebimento está guardado no caixa" in pagina        # não é redirect
+    assert "Falta o CPF ou CNPJ do pagador." in pagina
+    assert 'name="pagador_documento_informado"' in pagina
+    with db.connect() as con:
+        assert banco(con).valor("SELECT count(*) FROM cx_recibos") == 0            # nada gravado
+        assert banco(con).valor("SELECT recibo_id FROM cx_lancamentos WHERE id = %s", (lid,)) is None
+    # informado o CPF, o recibo sai com o primeiro número; nome/endereço faltando só MARCAM
+    resposta = c.post(f"/caixa/recibo/{lid}", data={"csrf_token": _token(c),
+                                                    "pagador_documento_informado": TOMADOR})
+    assert resposta.status_code == 302
+    with db.connect() as con:
+        r = dict(banco(con).um("SELECT * FROM cx_recibos"))
+    assert r["numero"] == 1 and r["pagador_documento"] == TOMADOR
     assert "Falta o endereço do tomador" in r["nfse_sem_condicao"]
-    # o teor congelado não ganhou nada, e o hash segue o de sempre
+    assert "Falta o CPF" not in r["nfse_sem_condicao"]
+    # o teor congelado não ganhou nada
     assert "nfse" not in (r["corpo"] or "").lower() and "sem_condicao" not in r["discriminacao"]
-    c = casa["c"]
     lista = c.get("/caixa/recibos").get_data(as_text=True)
-    assert "SEM CONDIÇÃO DE GERAR NFS-e" in lista          # o aviso (flash), na tela seguinte
     assert "sem condição de gerar nota" in lista            # a marca, na linha do recibo
     assert casa["sefin"].chamadas == []
 
 
-def test_recibo_com_cpf_que_nao_fecha_o_digito_nasce_marcado(casa):
-    lid = _lancamento_do_balcao(casa["db"], documento="00000000271", **PARCELAS)
-    r = _emitir_recibo_do_balcao(casa, lid)
-    assert "não confere (dígito verificador)" in r["nfse_sem_condicao"]
+def test_recibo_com_cpf_que_nao_fecha_o_digito_e_recusado_e_o_cpf_volta_no_formulario(casa):
+    db, c = casa["db"], casa["c"]
+    lid = _lancamento_do_balcao(db, documento="00000000271", **PARCELAS)
+    resposta = c.post(f"/caixa/recibo/{lid}", data={"csrf_token": _token(c)})
+    pagina = resposta.get_data(as_text=True)
+    assert resposta.status_code == 200 and "não confere (dígito verificador)" in pagina
+    resposta = c.post(f"/caixa/recibo/{lid}", data={"csrf_token": _token(c),
+                                                    "pagador_documento_informado": "000.000.002-71"})
+    assert 'value="000.000.002-71"' in resposta.get_data(as_text=True)       # o formulário volta com o que se digitou
+    with db.connect() as con:
+        assert banco(con).valor("SELECT count(*) FROM cx_recibos") == 0
 
 
 def test_recibo_com_cpf_valido_e_endereco_no_cadastro_nasce_sem_marca(casa):
@@ -1384,13 +1407,15 @@ def _abrir_protocolo(casa, **campos):
              "interessado": "CLIENTE FICTICIO DE TESTE", "telefone": "(99) 99999-9999",
              **campos}
     resposta = c.post("/caixa/protocolos", data=dados, follow_redirects=False)
+    casa["ultima"] = resposta.get_data(as_text=True)
     with casa["db"].connect() as con:
         n = banco(con).valor("SELECT count(*) FROM cx_protocolos")
     return resposta, int(n)
 
 
 def _mensagem_de_recusa(casa) -> str:
-    return casa["c"].get("/caixa/protocolos").get_data(as_text=True)
+    """A recusa devolve a tela na própria resposta (200), e não um redirect."""
+    return casa["ultima"]
 
 
 def test_protocolo_com_todos_os_dados_da_nota_abre_e_grava_o_cadastro(casa):
@@ -1413,7 +1438,7 @@ def test_falta_de_qualquer_campo_da_nota_recusa_o_protocolo_no_servidor(casa, ca
     dados = {"interessado_documento": TOMADOR, **ENDERECO_DO_FORM}
     dados[campo] = ""
     resposta, n = _abrir_protocolo(casa, **dados)
-    assert resposta.status_code == 302 and n == 0           # nada foi gravado
+    assert resposta.status_code == 200 and n == 0           # a tela volta; nada foi gravado
     pagina = _mensagem_de_recusa(casa)
     assert "O protocolo não foi salvo" in pagina and "Preencha:" in pagina
     assert rotulo in pagina.split("Preencha:")[1][:200]
@@ -1523,7 +1548,7 @@ def test_editar_ficha_antiga_sem_mexer_nos_dados_da_nota_nao_trava(casa):
     # mas o que se digita não entra pela metade: CPF novo sem endereço é recusado
     r = c.post(f"/caixa/protocolos/{pid}", data={
         "csrf_token": _token(c), "acao": "contato", "interessado_documento": TOMADOR})
-    assert r.status_code == 302
+    assert r.status_code == 200                              # recusada: a tela volta
     with db.connect() as con:
         assert banco(con).valor(
             "SELECT interessado_documento FROM cx_protocolos WHERE id = %s", (pid,)) is None
@@ -1551,3 +1576,403 @@ def test_a_gravacao_do_cadastro_no_protocolo_nao_apaga_o_email_de_quem_ja_tinha(
     with db.connect() as con:
         c = banco(con).um("SELECT * FROM nfse_tomadores WHERE documento = %s", (TOMADOR,))
     assert c["email"] == "a@b.com" and c["logradouro"] == "RUA FICTICIA"
+
+
+# ------------------- consertos do #570: a recusa devolve a tela, o CPF trocado não herda, a grade
+
+DIGITADO = {"interessado": "JOANA DIGITADA FICTICIA", "telefone": "(99) 91111-2222",
+            "email": "joana@exemplo.invalid", "assunto": "ASSUNTO-DIGITADO-123",
+            "observacao": "OBS-DIGITADA-456", "documento_numero": "DOC-789",
+            "documento_descricao": "DESCRICAO-DIGITADA", "previsao_entrega": "2026-12-30",
+            "atribuicao": "RTD", "tomador_complemento": "APTO 9"}
+
+
+def _postar_novo(casa, **campos):
+    c = casa["c"]
+    dados = {"csrf_token": _token(c), "acao": "novo", "atribuicao": "NOTAS",
+             "interessado": "CLIENTE FICTICIO DE TESTE", "telefone": "(99) 99999-9999", **campos}
+    return c.post("/caixa/protocolos", data=dados)
+
+
+def test_a_recusa_devolve_a_tela_com_tudo_o_que_foi_digitado_e_sem_redirect(casa):
+    r = _postar_novo(casa, **{**DIGITADO, "interessado_documento": "00000000271",   # dígito errado
+                              **ENDERECO_DO_FORM, "tomador_bairro": "BAIRRO-DIGITADO-321"})
+    assert r.status_code == 200                              # a tela, e não um redirect
+    pagina = r.get_data(as_text=True)
+    assert "não confere (dígito verificador)" in pagina
+    for valor in ("JOANA DIGITADA FICTICIA", "(99) 91111-2222", "joana@exemplo.invalid",
+                  "ASSUNTO-DIGITADO-123", "OBS-DIGITADA-456", "DOC-789", "DESCRICAO-DIGITADA",
+                  "2026-12-30", "00000000271", "RUA FICTICIA", "BAIRRO-DIGITADO-321", "APTO 9"):
+        assert f'value="{valor}"' in pagina, valor
+    assert '<option value="RTD" selected>' in pagina
+    # nada de dado pessoal na sessão (cookie): só a mensagem vai pela via normal do flash
+    with casa["c"].session_transaction() as s:
+        assert "JOANA" not in str(dict(s)) and "00000000271" not in str(dict(s))
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT count(*) FROM cx_protocolos") == 0
+
+
+def test_a_recusa_de_so_calculo_e_da_dispensa_curta_tambem_devolve_o_que_foi_digitado(casa):
+    r = _postar_novo(casa, **DIGITADO, nfse_dispensa="1", nfse_dispensa_motivo="curto")
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "escreva por que o atendimento" in pagina
+    assert 'name="nfse_dispensa" value="1" id="nfse-dispensa" style="width:16px;height:16px;'\
+        'min-height:0;margin-top:2px" checked' in pagina
+    assert 'value="curto"' in pagina and 'value="ASSUNTO-DIGITADO-123"' in pagina
+    r = _postar_novo(casa, tipo="ORCAMENTO", **DIGITADO, interessado_documento="1")
+    # só cálculo abre; e o formulário recusado por outro motivo mantém o tipo escolhido
+    assert r.status_code == 302
+
+
+def test_a_recusa_antiga_do_contato_tambem_devolve_a_tela(casa):
+    r = _postar_novo(casa, **{**DIGITADO, "telefone": "", "email": ""})
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and 'value="ASSUNTO-DIGITADO-123"' in pagina
+
+
+def test_cpf_trocado_depois_do_preenchimento_nao_grava_o_endereco_do_outro_no_cadastro(casa):
+    db = casa["db"]
+    _endereco(db)                                            # cadastro do CPF A (TOMADOR)
+    # a tela foi preenchida pelo CPF A e o balcão trocou para B sem a tela limpar
+    r = _postar_novo(casa, interessado_documento=OUTRO_TOMADOR, tomador_origem=TOMADOR,
+                     **{**ENDERECO_DO_FORM, "tomador_logradouro": "RUA FICTICIA",
+                        "tomador_cep": "65000000"}, interessado="NOME DE B")
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "ainda estão na tela dados do cadastro do outro CPF/CNPJ" in pagina
+    assert "logradouro" in pagina.split("do outro CPF/CNPJ")[1][:120]
+    with db.connect() as con:
+        assert banco(con).valor("SELECT count(*) FROM cx_protocolos") == 0
+        assert banco(con).um("SELECT 1 FROM nfse_tomadores WHERE documento = %s",
+                             (OUTRO_TOMADOR,)) is None
+    # a tela devolvida não leva a origem: quem confere e salva de novo é aceito
+    assert 'name="tomador_origem" value=""' in pagina
+    r = _postar_novo(casa, interessado_documento=OUTRO_TOMADOR,
+                     **{**ENDERECO_DO_FORM, "tomador_logradouro": "RUA FICTICIA"},
+                     interessado="NOME DE B")
+    assert r.status_code == 302
+
+
+def test_origem_igual_ao_documento_ou_vazia_nao_atrapalha(casa):
+    _endereco(casa["db"])
+    assert _postar_novo(casa, interessado_documento=TOMADOR, tomador_origem=TOMADOR,
+                        **ENDERECO_DO_FORM).status_code == 302
+    assert _postar_novo(casa, interessado_documento=TOMADOR, tomador_origem="",
+                        **ENDERECO_DO_FORM).status_code == 302
+
+
+def test_ficha_recusada_devolve_a_tela_na_aba_dos_dados_com_o_que_foi_digitado(casa):
+    db = casa["db"]
+    with db.transaction() as con:
+        pid = int(banco(con).escrever(
+            """INSERT INTO cx_protocolos (numero, data_abertura, atribuicao, interessado,
+                   situacao, criado_em) VALUES ('2026.10.901', '2026-10-19', 'NOTAS',
+                   'ANTIGO FICTICIO', 'ABERTO', '2026-10-19T10:00:00') RETURNING id""")[0]["id"])
+    c = casa["c"]
+    r = c.post(f"/caixa/protocolos/{pid}", data={
+        "csrf_token": _token(c), "acao": "contato", "telefone": "(99) 93333-4444",
+        "interessado_documento": "00000000271", "documento_numero": "NUM-FICHA-1",
+        "tomador_cep": "65000000", "tomador_municipio": MUNICIPIO,
+        "tomador_logradouro": "RUA DA FICHA", "tomador_numero": "3", "tomador_bairro": "B"})
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "não confere (dígito verificador)" in pagina
+    for v in ("(99) 93333-4444", "00000000271", "NUM-FICHA-1", "RUA DA FICHA"):
+        assert f'value="{v}"' in pagina, v
+    assert f'action="/caixa/protocolos/{pid}#dados"' in pagina
+    with db.connect() as con:
+        assert banco(con).valor("SELECT telefone FROM cx_protocolos WHERE id = %s", (pid,)) is None
+
+
+def test_o_bloco_da_nota_ocupa_as_duas_colunas_e_a_ficha_nao_marca_asterisco_indevido(casa):
+    c, db = casa["c"], casa["db"]
+    abertura = c.get("/caixa/protocolos").get_data(as_text=True)
+    assert "grid-column:1/-1" in abertura.split('class="cx-nfse"')[1][:200]
+    assert "CEP * <input" in abertura or "CEP * " in abertura
+    with db.transaction() as con:
+        pid = int(banco(con).escrever(
+            """INSERT INTO cx_protocolos (numero, data_abertura, atribuicao, interessado,
+                   situacao, criado_em) VALUES ('2026.10.902', '2026-10-19', 'NOTAS',
+                   'ANTIGO FICTICIO', 'ABERTO', '2026-10-19T10:00:00') RETURNING id""")[0]["id"])
+    ficha = c.get(f"/caixa/protocolos/{pid}").get_data(as_text=True)
+    bloco = ficha.split('class="cx-nfse"')[1].split("</fieldset>")[0]
+    assert "grid-column:1/-1" in bloco[:200]
+    assert "<label>CEP <input" in bloco and "CEP *" not in bloco   # não é obrigatório ali
+
+
+# ------------- 2ª rodada dos consertos: a ficha nasce com a origem, «mexeu» pelo cadastro, município por nome
+
+def _ficha_com(db, *, documento=None, interessado="ANTIGO FICTICIO", numero="2026.10.910") -> int:
+    with db.transaction() as con:
+        return int(banco(con).escrever(
+            """INSERT INTO cx_protocolos (numero, data_abertura, atribuicao, interessado,
+                   interessado_documento, situacao, criado_em)
+               VALUES (%s, '2026-10-19', 'NOTAS', %s, %s, 'ABERTO', '2026-10-19T10:00:00')
+               RETURNING id""", (numero, interessado, documento))[0]["id"])
+
+
+def _municipios(db, linhas=(("2111300", "MA", "São Luís"), ("2100055", "MA", "Açailândia"),
+                            ("3550308", "SP", "São Paulo"))) -> None:
+    with db.transaction() as con:
+        for cod, uf, nome in linhas:
+            banco(con).escrever(
+                """INSERT INTO ib_municipios (codigo_ibge, codigo_uf, codigo_mun, uf, nome, nome_norm)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (int(cod), int(cod[:2]), cod[2:], uf, nome, IB.normalizar_nome(nome)))
+
+
+def test_a_ficha_com_cadastro_nasce_com_a_origem_e_com_o_que_veio_dele(casa):
+    db = casa["db"]
+    _endereco(db)
+    pid = _ficha_com(db, documento=TOMADOR)
+    pagina = casa["c"].get(f"/caixa/protocolos/{pid}").get_data(as_text=True)
+    assert f'name="tomador_origem" value="{TOMADOR}"' in pagina
+    assert '"logradouro": "RUA FICTICIA"' in pagina and '"bairro": "CENTRO"' in pagina
+    # sem cadastro (ou sem documento), nasce vazia
+    outra = _ficha_com(db, documento=OUTRO_TOMADOR, numero="2026.10.911")
+    pagina = casa["c"].get(f"/caixa/protocolos/{outra}").get_data(as_text=True)
+    assert 'name="tomador_origem" value=""' in pagina
+
+
+def test_ficha_com_cpf_trocado_para_b_nao_leva_o_endereco_de_a(casa):
+    db, c = casa["db"], casa["c"]
+    _endereco(db)
+    with db.transaction() as con:                            # o nome do cadastro de A é o do protocolo
+        banco(con).escrever("UPDATE nfse_tomadores SET nome = 'ANTIGO FICTICIO' WHERE documento = %s",
+                            (TOMADOR,))
+    pid = _ficha_com(db, documento=TOMADOR)
+    r = c.post(f"/caixa/protocolos/{pid}", data={
+        "csrf_token": _token(c), "acao": "contato", "interessado_documento": OUTRO_TOMADOR,
+        "tomador_origem": TOMADOR, **ENDERECO_DO_FORM, "tomador_logradouro": "RUA FICTICIA"})
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "dados do cadastro do outro CPF/CNPJ" in pagina
+    aviso = pagina.split("dados do cadastro do outro CPF/CNPJ")[1][:80]
+    assert "logradouro" in aviso and "nome" not in aviso     # o nome da ficha é do protocolo
+    assert 'name="tomador_origem" value=""' in pagina        # salvar de novo vale
+    with db.connect() as con:
+        assert banco(con).um("SELECT 1 FROM nfse_tomadores WHERE documento = %s", (OUTRO_TOMADOR,)) is None
+        assert banco(con).valor("SELECT interessado_documento FROM cx_protocolos WHERE id = %s", (pid,)) == TOMADOR
+
+
+def test_recusa_na_abertura_devolve_a_origem_e_o_que_veio_do_cadastro(casa):
+    _endereco(casa["db"])
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE nfse_tomadores SET nome = 'CADASTRADA FICTICIA' WHERE documento = %s",
+                            (TOMADOR,))
+    # a recusa é de outro assunto (sem telefone/e-mail): a origem e o preenchido voltam
+    r = _postar_novo(casa, interessado="CADASTRADA FICTICIA", interessado_documento=TOMADOR,
+                     tomador_origem=TOMADOR, telefone="", **ENDERECO_DO_FORM)
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200
+    assert f'name="tomador_origem" value="{TOMADOR}"' in pagina
+    assert '"logradouro": "RUA FICTICIA"' in pagina and '"nome": "CADASTRADA FICTICIA"' in pagina
+    # a recusa por dado do outro CPF/CNPJ devolve a origem vazia (senão salvar de novo nunca valeria)
+    r = _postar_novo(casa, interessado="NOME", interessado_documento=OUTRO_TOMADOR,
+                     tomador_origem=TOMADOR, **ENDERECO_DO_FORM)
+    assert 'name="tomador_origem" value=""' in r.get_data(as_text=True)
+
+
+def test_ficha_com_cadastro_incompleto_troca_so_o_telefone_sem_ser_recusada(casa):
+    db, c = casa["db"], casa["c"]
+    with db.transaction() as con:                            # cadastro só com o CEP
+        banco(con).escrever("INSERT INTO nfse_tomadores (documento, cep) VALUES (%s, '65000000')",
+                            (TOMADOR,))
+    pid = _ficha_com(db, documento=TOMADOR)
+    r = c.post(f"/caixa/protocolos/{pid}", data={
+        "csrf_token": _token(c), "acao": "contato", "telefone": "(99) 94444-5555",
+        "interessado_documento": TOMADOR, "tomador_origem": TOMADOR,
+        "tomador_cep": "65000-000"})                          # o que a ficha mostrou, intacto
+    assert r.status_code == 302
+    with db.connect() as con:
+        assert banco(con).valor("SELECT telefone FROM cx_protocolos WHERE id = %s", (pid,)) == "(99) 94444-5555"
+    # mexer no endereço, aí sim, exige o conjunto
+    r = c.post(f"/caixa/protocolos/{pid}", data={
+        "csrf_token": _token(c), "acao": "contato", "interessado_documento": TOMADOR,
+        "tomador_cep": "65000-001"})
+    assert r.status_code == 200 and "Falta o endereço do tomador" in r.get_data(as_text=True)
+
+
+def test_mudou_o_tomador_compara_com_o_cadastro_e_nao_com_o_vazio(casa):
+    db = casa["db"]
+    _endereco(db)
+    with db.connect() as con:
+        igual = {"documento": TOMADOR, "cep": "65000-000", "municipio": MUNICIPIO,
+                 "logradouro": "RUA FICTICIA", "numero": "10", "bairro": "CENTRO"}
+        assert not NFSE.mudou_o_tomador(con, igual, TOMADOR)
+        assert NFSE.mudou_o_tomador(con, {**igual, "numero": "11"}, TOMADOR)
+        assert NFSE.mudou_o_tomador(con, {**igual, "documento": OUTRO_TOMADOR}, TOMADOR)
+        assert not NFSE.mudou_o_tomador(con, {"documento": ""}, "")      # sem nada, nada mudou
+
+
+def test_municipio_por_nome_so_aparece_com_a_tabela_povoada(casa):
+    db, c = casa["db"], casa["c"]
+    with db.connect() as con:
+        assert not NFSE.municipios_carregados(con) and NFSE.buscar_municipios(con, "sao luis") == []
+    pagina = c.get("/caixa/protocolos").get_data(as_text=True)
+    assert 'id="nfse-municipio-busca"' not in pagina and 'name="tomador_municipio"' in pagina  # como hoje
+    assert c.get("/caixa/protocolos/municipios?q=sao").get_json() == []
+    _municipios(db)
+    with db.connect() as con:
+        assert NFSE.municipios_carregados(con)
+    assert 'id="nfse-municipio-busca"' in c.get("/caixa/protocolos").get_data(as_text=True)
+    assert 'name="tomador_municipio"' in c.get("/caixa/protocolos").get_data(as_text=True)
+
+
+def test_busca_de_municipio_por_nome_uf_e_codigo(casa):
+    db, c = casa["db"], casa["c"]
+    _municipios(db)
+    achou = c.get("/caixa/protocolos/municipios?q=sao lu").get_json()
+    assert achou == [{"codigo": "2111300", "nome": "São Luís", "uf": "MA"}]       # sem acento, prefixo
+    assert [m["uf"] for m in c.get("/caixa/protocolos/municipios?q=são").get_json()] == ["MA", "SP"]
+    assert c.get("/caixa/protocolos/municipios?q=sao/SP").get_json()[0]["codigo"] == "3550308"
+    assert c.get("/caixa/protocolos/municipios?q=sao pa MA").get_json() == []     # UF filtra
+    assert c.get("/caixa/protocolos/municipios?q=a").get_json() == []             # curto demais
+    assert c.get("/caixa/protocolos/municipios?codigo=2100055").get_json()[0]["nome"] == "Açailândia"
+    assert c.get("/caixa/protocolos/municipios?codigo=2100").get_json() == []
+
+
+def test_com_a_tabela_povoada_o_codigo_digitado_continua_valendo_e_grava(casa):
+    _municipios(casa["db"])
+    r = _postar_novo(casa, interessado_documento=TOMADOR, **{**ENDERECO_DO_FORM,
+                                                              "tomador_municipio": "2111300"})
+    assert r.status_code == 302
+    with casa["db"].connect() as con:
+        assert banco(con).um("SELECT municipio FROM nfse_tomadores WHERE documento = %s",
+                             (TOMADOR,))["municipio"] == "2111300"
+
+
+# ------------- 29/11/2026, «Sim, recusar»: recibo com emolumento e sem CPF/CNPJ do pagador não sai
+#
+# NFS-e ligada + base tributável > 0 + pagador sem CPF/CNPJ (ou dígito que não fecha) = recibo recusado
+# na própria transação: sem número gasto, sem efeito parcial; a tela pede o documento e o recibo sai.
+
+def _recibos(db) -> list[dict]:
+    with db.connect() as con:
+        return [dict(r) for r in banco(con).ler("SELECT * FROM cx_recibos ORDER BY id")]
+
+
+def _recibo_do_lancamento(casa, lancamento_id: int, **extra):
+    c = casa["c"]
+    return c.post(f"/caixa/recibo/{lancamento_id}", data={"csrf_token": _token(c), **extra})
+
+
+def test_recibo_com_emolumento_e_sem_cpf_e_recusado_sem_gastar_numero_nem_desfazer_o_recebimento(casa):
+    db = casa["db"]
+    lid = _lancamento_do_balcao(db, **PARCELAS)              # sem CPF
+    r = _recibo_do_lancamento(casa, lid)
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "O recebimento está guardado no caixa" in pagina
+    assert "Falta o CPF ou CNPJ do pagador." in pagina and "pagador_documento_informado" in pagina
+    assert _recibos(db) == []                                # nada gravado
+    with db.connect() as con:                                # o recebimento está lá, sem recibo
+        l = banco(con).um("SELECT recibo_id, valor FROM cx_lancamentos WHERE id = %s", (lid,))
+    assert l["recibo_id"] is None and l["valor"] == "134,43"
+    # a tela devolve o formulário; informado o CPF, o recibo sai com o PRIMEIRO número (nenhum foi gasto)
+    r = _recibo_do_lancamento(casa, lid, pagador_documento_informado="000.000.002-72")
+    assert r.status_code == 302
+    (rec,) = _recibos(db)
+    assert rec["numero"] == 1 and rec["pagador_documento"] == "000.000.002-72"
+    assert "Falta o endereço" in (rec["nfse_sem_condicao"] or "")      # nome/endereço só avisam
+
+
+def test_cpf_informado_com_digito_errado_continua_recusado_e_volta_preenchido(casa):
+    db = casa["db"]
+    lid = _lancamento_do_balcao(db, **PARCELAS)
+    r = _recibo_do_lancamento(casa, lid, pagador_documento_informado="000.000.002-71")
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "não confere (dígito verificador)" in pagina
+    assert 'value="000.000.002-71"' in pagina and _recibos(db) == []
+
+
+def test_cpf_do_lancamento_com_digito_errado_tambem_e_recusado(casa):
+    lid = _lancamento_do_balcao(casa["db"], documento="00000000271", **PARCELAS)
+    r = _recibo_do_lancamento(casa, lid)
+    assert r.status_code == 200 and "não confere" in r.get_data(as_text=True)
+    assert _recibos(casa["db"]) == []
+
+
+def test_recibo_gratuito_so_de_fundos_nfse_desligada_e_anterior_ao_inicio_seguem_saindo_sem_cpf(casa):
+    db = casa["db"]
+    # ato gratuito
+    r = _recibo_do_lancamento(casa, _lancamento_do_balcao(db, forma="GRATUITO", valor="10,00"))
+    assert r.status_code == 302
+    # só de fundos (sem emolumento a tributar)
+    r = _recibo_do_lancamento(casa, _lancamento_do_balcao(db, ferc="3,60", valor="3,60"))
+    assert r.status_code == 302
+    # recibo que a nota não alcança (nfse_inicio no futuro)
+    with db.transaction() as con:
+        NFSE.gravar_configuracao(con, {**CONFIG_LIGADA, "nfse_inicio": "2999-01-01"})
+    assert _recibo_do_lancamento(casa, _lancamento_do_balcao(db, **PARCELAS)).status_code == 302
+    # NFS-e desligada
+    with db.transaction() as con:
+        NFSE.gravar_configuracao(con, {**CONFIG_LIGADA, "nfse_ligada": "0"})
+    assert _recibo_do_lancamento(casa, _lancamento_do_balcao(db, **PARCELAS)).status_code == 302
+    assert len(_recibos(db)) == 4
+
+
+def _protocolo_pago(db, *, interessado_doc=None, pagador="PAGADORA DO PROTOCOLO", pagador_doc=None,
+                    numero="2026.11.920") -> int:
+    with db.transaction() as con:
+        bd = banco(con)
+        pid = int(bd.escrever(
+            """INSERT INTO cx_protocolos (numero, data_abertura, atribuicao, interessado,
+                   interessado_documento, situacao, criado_em)
+               VALUES (%s, %s, 'NOTAS', 'INTERESSADO FICTICIO', %s, 'PAGO', %s) RETURNING id""",
+            (numero, date.today().isoformat(), interessado_doc,
+             date.today().isoformat() + "T09:00:00"))[0]["id"])
+        lid = int(bd.escrever(
+            """INSERT INTO cx_lancamentos (data, natureza, sentido, forma_pagamento, valor, pagador,
+                   pagador_documento, emolumentos, ferc, fadep, femp, ferrfis, protocolo_id,
+                   numero, ano, criado_em)
+               VALUES (%s, 'RECEBIMENTO', 'ENTRADA', 'PIX', '134,43', %s, %s, '120,03', '3,60', '4,80',
+                       '4,80', '1,20', %s, 902, 2026, %s) RETURNING id""",
+            (date.today().isoformat(), pagador, pagador_doc, pid,
+             date.today().isoformat() + "T10:00:00"))[0]["id"])
+        bd.escrever(
+            """INSERT INTO cx_protocolo_atos (protocolo_id, descricao, codigo_ato, quantidade,
+                   valor_total, emolumentos, ferc, fadep, femp, ferrfis, quitado, quitado_em, lancamento_id)
+               VALUES (%s, 'Certidão', '16.3', 1, '134,43', '120,03', '3,60', '4,80', '4,80', '1,20', 1, %s, %s)""",
+            (pid, date.today().isoformat() + "T10:00:00", lid))
+    return pid
+
+
+def test_recibo_do_protocolo_sem_cpf_e_recusado_e_sai_com_o_cpf_informado_na_tela(casa):
+    db, c = casa["db"], casa["c"]
+    pid = _protocolo_pago(db)
+    r = c.post(f"/caixa/protocolos/{pid}/recibo", data={"csrf_token": _token(c)})
+    assert r.status_code == 200 and "O recebimento está guardado no caixa" in r.get_data(as_text=True)
+    assert _recibos(db) == []
+    with db.connect() as con:                                # as marcas dos itens foram desfeitas
+        assert banco(con).valor("SELECT count(*) FROM cx_protocolo_atos WHERE recibo_id IS NOT NULL") == 0
+        assert banco(con).valor("SELECT count(*) FROM cx_lancamentos WHERE recibo_id IS NOT NULL") == 0
+    r = c.post(f"/caixa/protocolos/{pid}/recibo", data={
+        "csrf_token": _token(c), "pagador_documento_informado": TOMADOR})
+    assert r.status_code == 302
+    (rec,) = _recibos(db)
+    assert rec["numero"] == 1 and rec["pagador_documento"] == TOMADOR
+
+
+def test_recibo_do_protocolo_usa_o_documento_do_interessado_quando_o_pagador_nao_tem(casa):
+    pid = _protocolo_pago(casa["db"], interessado_doc=TOMADOR)
+    c = casa["c"]
+    assert c.post(f"/caixa/protocolos/{pid}/recibo", data={"csrf_token": _token(c)}).status_code == 302
+
+
+def test_pagador_diferente_do_interessado_o_documento_que_vale_e_o_do_pagador(casa):
+    db, c = casa["db"], casa["c"]
+    # o interessado tem CPF válido, mas quem pagou informou um CPF que não fecha: recusa
+    pid = _protocolo_pago(db, interessado_doc=TOMADOR, pagador="OUTRA PESSOA", pagador_doc="00000000271")
+    r = c.post(f"/caixa/protocolos/{pid}/recibo", data={"csrf_token": _token(c)})
+    assert r.status_code == 200 and "OUTRA PESSOA" in r.get_data(as_text=True)
+    r = c.post(f"/caixa/protocolos/{pid}/recibo", data={
+        "csrf_token": _token(c), "pagador_documento_informado": OUTRO_TOMADOR})
+    assert r.status_code == 302
+    (rec,) = _recibos(db)
+    assert rec["pagador"] == "OUTRA PESSOA" and rec["pagador_documento"] == OUTRO_TOMADOR
+
+
+def test_o_que_a_nota_nao_alcanca_nao_e_conferido_pela_funcao(casa):
+    db = casa["db"]
+    rid = _recibo(db, numero=180, documento=None)            # recibo de carga, sem CPF, com emolumento
+    with db.connect() as con:
+        assert NFSE.documento_que_falta_no_recibo(con, rid) == ["Falta o CPF ou CNPJ do pagador."]
+        assert NFSE.documento_que_falta_no_recibo(con, rid, {**_cfg(db), "nfse_ligada": "0"}) == []
+        assert NFSE.documento_que_falta_no_recibo(con, rid, {**_cfg(db), "nfse_inicio": "2999-01-01"}) == []

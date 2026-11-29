@@ -361,6 +361,51 @@ def test_grau_3_o_cartao_completo_no_canto_superior_direito(casa, layout):
     css = (RAIZ / "static" / "comunicacao.css").read_text(encoding="utf-8")
     regra = re.search(r"\.cm-cartao\{([^}]*)\}", css).group(1)
     assert "margin:8px 16px 8px auto" in regra     # encostado à direita
+    # no alto: gruda no alto da janela (antigo e tela estreita), e no novo vem logo depois das
+    # barras e das abas, antes da área que rola; em nenhum dos dois nasce depois do conteúdo
+    assert re.search(r"position:sticky;top:[0-8]px", regra)
+    assert re.search(r'\[data-layout="novo"\] \.cm-cartao\{position:static;order:1;', css)
+    assert ".cg-area:has(.cm-cartao)>.cg-rolagem{order:2;" in css
+    casca = (RAIZ / "static" / "casca.css").read_text(encoding="utf-8")
+    assert re.search(r"\.cg-area\{display:flex;flex-direction:column;", casca)
+    conteudo = html.index('id="conteudo"' if layout == "novo" else '<header class="topbar">')
+    assert html.index('class="cm-cartao') < conteudo
+    # nada o empurra para baixo nem o tira do fluxo
+    for seletor, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if re.search(r"\.cm-cartao(?![\w-])[^ >]*$", seletor.strip()):
+            assert not re.search(r"(?:^|;)(?:bottom|left|right|inset|transform|float):|margin[^:;]*:[^;]*-\d", corpo), seletor
+
+
+def test_quando_falta_altura_o_cartao_vira_uma_linha_com_os_botoes(casa):
+    """N1 (reverificação de 29/11/2026): letra 150% e janela baixa deixavam 0 a 39 px para
+    trabalhar. O contrato é o do estilo e do script; a medição é na tela."""
+    css = (RAIZ / "static" / "comunicacao.css").read_text(encoding="utf-8")
+    js = (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
+    # a área de trabalho pede 300 px da tela (a letra grande não os aumenta) e o cartão cede antes
+    assert "flex:1 1 calc(300px / var(--cg-escala,1))" in css and "flex:0 999 auto" in css
+    assert "MINIMO_DE_TRABALHO = 300" in js and 'classList.add("cm-curto")' in js
+    linha = re.search(r"html \.cm-cartao\.cm-curto[^{]*\{([^}]*)\}", css).group(1)
+    assert "min-height:0" in linha and "flex:none" in linha and "row nowrap" in linha
+    assert "position:" not in linha and "display:none" not in linha
+    # decide ao abrir, ao mudar o aviso e ao mudar o tamanho de qualquer coisa do alto
+    corpo = js[js.index("function ligarMoldura"):js.index("O AVISO NOVO */")]
+    assert corpo.count("caberNaTela();") >= 2 and "ResizeObserver" in corpo and '"resize"' in corpo
+    # na linha ficam «Estou fazendo», «Recolher» e «Ler»; some só o que se lê na gaveta
+    _envelhecer(casa, _aviso(casa), 70)
+    html = _tela(_entrar(casa, "ester", "novo"))
+    cartao = html[html.index('class="cm-cartao'):].split("</section>")[0]
+    assert re.search(r'class="button cm-ler" href="/comunicacao\?[^"]*aba=avisos[^"]*" data-cm-ver-aviso', cartao)
+    some = "".join(s for s, c in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+                   if "cm-curto" in s and "display:none" in c and ":not(.cm-curto)" not in s)
+    assert "form" not in some and "button" not in some and ".cm-cartao-acoes>a:not(.cm-ler)" in some
+
+
+def test_o_campo_em_uso_continua_a_vista_quando_o_cartao_chega():
+    """N2: no alto da área, o campo em que se digitava sumia até a próxima tecla."""
+    js = (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
+    semPular = js[js.index("function semPular"):js.index("function faltaDoCampo")]
+    assert "var campoEstava = faltaDoCampo(rolagem) === 0" in semPular
+    assert semPular.index("rolagem.scrollTop +=") < semPular.index("if (campoEstava) { campoAVista(rolagem); }")
 
 
 def test_o_cartao_ocupa_espaco_proprio_e_nao_flutua_sobre_a_tela(casa):

@@ -91,13 +91,28 @@
     var versao = null;
     var vistosEnviados = {};
 
-    function abrir(url) {
-      if (!gaveta) { if (url) { window.location.href = url.replace("/comunicacao/painel", "/comunicacao"); } return; }
+    /* O endereço é montado aqui, com o caminho fixo e só estes parâmetros: o que
+       a tela traz (um link, o aviso de mensagem) diz QUAL conversa, e não para onde ir. */
+    function consulta(href) {
+      var partes = [];
+      try {
+        var p = new URL(href || "", ORIGEM).searchParams;
+        ["c", "para", "aviso"].forEach(function (k) {
+          var n = parseInt(p.get(k), 10);
+          if (n > 0) { partes.push(k + "=" + encodeURIComponent(n)); }
+        });
+        if (p.get("aba") === "avisos") { partes.push("aba=avisos"); }
+      } catch (e) { return ""; }
+      return partes.length ? "?" + partes.join("&") : "";
+    }
+
+    function abrir(href) {
+      var q = href ? consulta(href) : "";
+      if (!gaveta) { if (href) { window.location.href = "/comunicacao" + q; } return; }
       gaveta.hidden = false;
       botao.setAttribute("aria-expanded", "true");
       document.documentElement.classList.add("cm-gaveta-aberta");
-      if (url) { quadro.src = url; }
-      else if (!quadro.getAttribute("src")) { quadro.src = quadro.getAttribute("data-cm-endereco"); }
+      if (href || !quadro.getAttribute("src")) { quadro.src = "/comunicacao/painel" + q; }
       try { quadro.focus(); } catch (e) { /* nada */ }
     }
 
@@ -107,14 +122,6 @@
       botao.setAttribute("aria-expanded", "false");
       document.documentElement.classList.remove("cm-gaveta-aberta");
       botao.focus();
-    }
-
-    function paraPainel(href) {
-      try {
-        var u = new URL(href, ORIGEM);
-        if (u.pathname === "/comunicacao") { u.pathname = "/comunicacao/painel"; }
-        return u.pathname + u.search + u.hash;
-      } catch (e) { return null; }
     }
 
     if (botao) {
@@ -159,10 +166,8 @@
     document.addEventListener("click", function (e) {
       var a = e.target.closest && e.target.closest("[data-cm-ver-aviso]");
       if (!a || !gaveta || e.ctrlKey || e.metaKey || e.shiftKey) { return; }
-      var destino = paraPainel(a.getAttribute("href"));
-      if (!destino) { return; }
       e.preventDefault();
-      abrir(destino);
+      abrir(a.getAttribute("href"));
     });
 
     function idsNaTela() {

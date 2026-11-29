@@ -291,7 +291,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         except CM.SemAcesso:
             abort(404)
         except CM.ComunicacaoErro as erro:
-            return _resposta_do_envio(conversa_id, None, str(erro))
+            return _resposta_do_envio(conversa_id, None, erro.mensagem)
         return _resposta_do_envio(conversa_id, mid)
 
     @app.route("/comunicacao/para/<int:pessoa_id>/enviar", methods=["POST"])
@@ -307,8 +307,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                 agora=agora(), anexo_id=anexo, token=request.form.get("token"))
         except CM.ComunicacaoErro as erro:
             if _quer_json():
-                return jsonify(ok=False, erro=str(erro)), 400
-            flash(str(erro), "error")
+                return jsonify(ok=False, erro=erro.mensagem), 400
+            flash(erro.mensagem, "error")
             return redirect(_url_app(para=pessoa_id))
         return _resposta_do_envio(cid, mid)
 
@@ -338,7 +338,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         except CM.SemAcesso:
             abort(404)
         except CM.ComunicacaoErro as erro:
-            return _resposta_do_envio(conversa_id, None, str(erro))
+            return _resposta_do_envio(conversa_id, None, erro.mensagem)
         return _resposta_do_envio(conversa_id, mensagem_id)
 
     @app.route("/comunicacao/m/<int:mensagem_id>/editar", methods=["POST"])
@@ -390,7 +390,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                          descricao=request.form.get("descricao", ""),
                                          criado_por=uid, agora=agora(), ip=_ip())
             except CM.ComunicacaoErro as erro:
-                flash(str(erro), "error")
+                flash(erro.mensagem, "error")
             else:
                 flash("Grupo criado.", "success")
                 return redirect(_url_app(c=cid))
@@ -416,7 +416,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             except CM.SemAcesso as erro:
                 abort(404 if "não encontrado" in str(erro) else 403)
             except CM.ComunicacaoErro as erro:
-                flash(str(erro), "error")
+                flash(erro.mensagem, "error")
             else:
                 flash(frase, "success")
                 if acao in ("sair", "arquivar"):
@@ -489,8 +489,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             abort(404)
         except CM.ComunicacaoErro as erro:
             if _quer_json():
-                return jsonify(ok=False, erro=str(erro)), 400
-            flash(str(erro), "error")
+                return jsonify(ok=False, erro=erro.mensagem), 400
+            flash(erro.mensagem, "error")
         if _quer_json():
             return jsonify(ok=True)
         return _cm_voltar(url_for("comunicacao_inicio", aba="avisos"))
@@ -560,7 +560,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                    destino_tipo=destino_tipo, destino_ref=ref, por=uid,
                                    papel=usuario_papel(), agora=agora(), ip=_ip())
             except CM.ComunicacaoErro as erro:
-                flash(str(erro), "error")
+                flash(erro.mensagem, "error")
             except PermissionError:
                 abort(403)
             else:

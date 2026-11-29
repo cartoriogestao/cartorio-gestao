@@ -50,7 +50,9 @@
     <label>Complemento <input name="tomador_complemento" value="{{ p.complemento or '' }}"></label>
     <label>E-mail <input name="tomador_email" value="{{ p.email or '' }}"></label>
   </div>
-  {% if resolucao.conflito %}
+  {% if resolucao.conflito and resolucao.conflito_tipo == 'homonimo' %}
+  <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_pessoas_diferentes" value="1"{% if resolucao.confirmou_homonimos %} checked{% endif %}> São pessoas diferentes com o mesmo nome (vale só para este recibo e estes documentos)</label>
+  {% elif resolucao.conflito %}
   <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_mesma_pessoa" value="1"{% if resolucao.confirmou %} checked{% endif %}> É a mesma pessoa, escrita de outro jeito (vale só para este recibo; o nome do cadastro não muda)</label>
   {% endif %}
   <p><button class="primary">Emitir o recibo</button> <a class="button" href="javascript:history.back()">Voltar</a></p>

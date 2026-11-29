@@ -1378,6 +1378,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         audit("RECIBO_EMITIDO", "RECIBO", recibo_id,
               {"numero": numero, "ano": ano, "valor": l["valor"]})
+        for tipo, houve in (("mesma_pessoa", resolucao.get("confirmou")),
+                            ("pessoas_diferentes", resolucao.get("confirmou_homonimos"))):
+            if houve:
+                audit("NFSE_TOMADOR_CONFIRMACAO", "RECIBO", recibo_id,
+                      {"tipo": tipo, "documento": NFSE.mascarar_documento(resolucao.get("documento"))})
         if resolucao.get("escolha"):
             audit("NFSE_TOMADOR_ESCOLHIDO", "RECIBO", recibo_id,
                   {"escolha": resolucao["escolha"],
@@ -1577,6 +1582,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
               {"numero": numero, "ano": ano, "protocolo": p["numero"],
                "itens": len(itens), "valor": reais(total),
                "terceiros": reais(total_terceiros)})
+        for tipo, houve in (("mesma_pessoa", resolucao.get("confirmou")),
+                            ("pessoas_diferentes", resolucao.get("confirmou_homonimos"))):
+            if houve:
+                audit("NFSE_TOMADOR_CONFIRMACAO", "RECIBO", recibo_id,
+                      {"tipo": tipo, "documento": NFSE.mascarar_documento(resolucao.get("documento"))})
         if resolucao.get("escolha"):
             audit("NFSE_TOMADOR_ESCOLHIDO", "RECIBO", recibo_id,
                   {"escolha": resolucao["escolha"],

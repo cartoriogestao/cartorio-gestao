@@ -61,6 +61,8 @@
   <form method="post" action="{{ url_for('nfse_recibo', recibo_id=r.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="origem" value="{{ t.documento }}">
+    <label class="small" style="display:block"><input type="checkbox" name="fixar_nome" value="1"> Fixar este nome como o nome do CPF/CNPJ no cadastro (só se ele está sem nome; fica registrado)</label>
+    <label class="small" style="display:block"><input type="checkbox" name="corrigir_nome" value="1"> Corrigir o nome do cadastro para o nome abaixo — motivo (mín. 10): <input name="motivo" size="30" maxlength="200"></label>
     <label class="small" style="display:block"><input type="checkbox" name="origem_confere" value="1"> O endereço é mesmo o da outra pessoa (mesma casa): confirmo</label>
     {% if item.conflito %}<p class="small"><strong>Conflito:</strong> {{ item.conflito }}</p>
     <label class="small"><input type="checkbox" name="mesma_pessoa" value="1"> É a mesma pessoa, escrita de outro jeito (vale só para este recibo; o nome do cadastro não muda)</label>

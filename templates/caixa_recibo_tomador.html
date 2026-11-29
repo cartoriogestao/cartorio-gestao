@@ -51,9 +51,23 @@
     <label>Complemento <input name="tomador_complemento" value="{{ p.complemento or '' }}"></label>
     <label>E-mail <input name="tomador_email" value="{{ p.email or '' }}"></label>
   </div>
-  {% if resolucao.conflito and resolucao.conflito_tipo == 'homonimo' %}
+  {% if resolucao.herdado %}
+  <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_origem_confere" value="1"> O endereço é mesmo o mesmo (mesma casa): confirmo</label>
+  {% endif %}
+  {% if 'sem_nome' in (resolucao.conflito_tipos or []) %}
+  <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_fixar_nome" value="1"> Fixar este nome como o nome do CPF/CNPJ no cadastro (fica registrado)</label>
+  {% endif %}
+  {% if 'cadastro' in (resolucao.conflito_tipos or []) %}
+  <fieldset class="small" style="border:1px solid var(--border,#d9dde3);border-radius:6px;margin:0 0 8px;padding:6px 10px">
+    <legend>O nome do cadastro está errado?</legend>
+    <label style="display:block"><input type="checkbox" name="tomador_corrigir_nome" value="1"> Corrigir o nome do cadastro para o nome acima (um passo só)</label>
+    <label style="display:block">Motivo (mínimo 10 caracteres) <input name="tomador_motivo" maxlength="200" minlength="10"></label>
+  </fieldset>
+  {% endif %}
+  {% if 'homonimo' in (resolucao.conflito_tipos or []) %}
   <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_pessoas_diferentes" value="1"{% if resolucao.confirmou_homonimos %} checked{% endif %}> São pessoas diferentes com o mesmo nome (vale só para este recibo e estes documentos)</label>
-  {% elif resolucao.conflito or resolucao.pessoas.duvida %}
+  {% endif %}
+  {% if 'mesma_pessoa' in (resolucao.conflito_tipos or []) or 'cadastro' in (resolucao.conflito_tipos or []) or resolucao.pessoas.duvida %}
   <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_mesma_pessoa" value="1"{% if resolucao.confirmou %} checked{% endif %}> É a mesma pessoa, escrita de outro jeito (vale só para este recibo; o nome do cadastro não muda)</label>
   {% endif %}
   <p><button class="primary">Emitir o recibo</button> <a class="button" href="javascript:history.back()">Voltar</a></p>

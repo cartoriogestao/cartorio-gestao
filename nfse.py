@@ -86,6 +86,7 @@ BASE NORMATIVA
 from __future__ import annotations
 
 import dataclasses
+import html
 import json
 import os
 import re
@@ -787,10 +788,33 @@ def _tomadores_de(bd, recibos: list[Mapping[str, Any]]) -> dict[int, DPS.Tomador
     return saida
 
 
+UFS_DO_IBGE = frozenset({11, 12, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 33, 35,
+                         41, 42, 43, 50, 51, 52, 53})
+
+
+def municipio_ibge_valido(codigo: Any) -> bool:
+    """O código IBGE de 7 dígitos fecha? UF existente e dígito verificador (pesos 1,2,1,2,1,2). Só calcula.
+
+    Vale com a tabela `ib_municipios` vazia: 2111300, 2105302 e 2100055 fecham; 9999999 não.
+    """
+    cod = DPS.digitos(codigo)
+    if len(cod) != 7 or int(cod[:2]) not in UFS_DO_IBGE:
+        return False
+    soma = 0
+    for d, peso in zip(cod[:6], (1, 2, 1, 2, 1, 2)):
+        p = int(d) * peso
+        soma += p // 10 + p % 10
+    return (10 - soma % 10) % 10 == int(cod[6])
+
+
 def faltas_do_municipio(con, municipio: Any, existentes: set[str] | None = None) -> list[str]:
-    """O município de 7 dígitos existe em `ib_municipios`? Só quando a tabela tem linhas. Só LÊ."""
+    """O município de 7 dígitos fecha (UF e dígito) e existe em `ib_municipios` (se há tabela)? Só LÊ."""
     cod = DPS.digitos(municipio)
     if len(cod) != 7:
+        return []
+    if not municipio_ibge_valido(cod):
+        return [f"O código de município {cod} não é um código IBGE válido (UF ou dígito verificador): confira."]
+    if existentes is None and con is None:
         return []
     if existentes is None:
         if not municipios_carregados(con):
@@ -889,7 +913,7 @@ def avaliar(con, recibos: list[Mapping[str, Any]], cfg: Mapping[str, str]) -> li
             pendencias.append("Sem emolumento a tributar (ato gratuito, ou recibo só de "
                               "fundos ou de valores de terceiros).")
         pendencias += pendencias_do_tomador(tomador, cfg)
-        if municipios_ok is not None and tomador.tem_endereco:
+        if tomador.tem_endereco:
             pendencias += faltas_do_municipio(None, tomador.municipio, municipios_ok)
         # A INVARIANTE: o par (documento, nome) do tomador é de uma pessoa só. Conflito não emite.
         conflito = ""
@@ -906,7 +930,8 @@ def avaliar(con, recibos: list[Mapping[str, Any]], cfg: Mapping[str, str]) -> li
             conflito = conflito_do_tomador(
                 con, tomador.documento, tomador.nome, pessoas=pessoas, escolha=linha.get("escolha"),
                 confirmada=confirmada, homonimos=(linha.get("homonimo") or "").split(";"),
-                cadastro={"nome": nomes_do_cadastro.get(DPS.digitos(tomador.documento), "")})
+                cadastro={"nome": nomes_do_cadastro.get(DPS.digitos(tomador.documento), ""),
+                          "existe": DPS.digitos(tomador.documento) in nomes_do_cadastro})
             if conflito:
                 pendencias.append("Conflito no tomador: " + conflito)
         try:
@@ -1022,21 +1047,30 @@ def chave_do_homonimo(documento: Any, outro_documento: Any, nome: Any) -> str:
 
 def conflitos_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str, Any],
                          escolha: str | None = None, confirmada: bool = False,
-                         homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None
-                         ) -> list[dict]:
+                         homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None,
+                         fixar_nome: bool = False) -> list[dict]:
     """Os conflitos do par (documento, nome) do tomador: `[{"tipo", "frase", "chave"}]`. Só LÊ.
 
     Tipos: «mesma_pessoa» (o documento é o de outra pessoa do recibo, ou o do cadastro, com outro
     nome: se for a mesma pessoa, escrita de outro jeito, o escrevente confirma) e «homonimo» (o nome é o
     de outra pessoa do recibo, com outro documento: se forem pessoas diferentes, o escrevente confirma
     «são pessoas diferentes com o mesmo nome»; a confirmação é da chave documento|outro|nome).
-    `cadastro`: o nome que o cadastro tem para o documento, se já lido (evita consulta).
+    `cadastro`: `{"nome", "existe"}` do documento, se já lido (evita consulta). Tipo «sem_nome»: o cadastro
+    do CPF/CNPJ existe e não tem nome — o nome só entra por ação explícita (`fixar_nome`), nunca calado.
+    Tipo «cadastro» também é a correção do nome errado do cadastro (`corrigir_nome_do_cadastro`).
     """
     doc, n = DPS.digitos(documento), _nome_normal(nome)
     if not doc and not n:
         return []
     homonimos = set(homonimos or ())
     achados: list[dict] = []
+    # a pessoa escolhida compara o nome com o que ELA mesma já tinha (a ficha não a transforma em outra)
+    propria = pessoas.get(escolha) if escolha else None
+    if propria and doc and DPS.digitos(propria.get("documento")) == doc and _nome_normal(propria.get("nome")) \
+            and n and _nome_normal(propria.get("nome")) != n and not confirmada:
+        achados.append({"tipo": "mesma_pessoa", "chave": "", "frase": (
+            f"O tomador escolhido é «{propria['nome']}» e o nome informado é «{str(nome).strip()}». Se for a "
+            "mesma pessoa, escrita de outro jeito, confirme; se não, corrija.")})
     quem_compara = [k for k in pessoas if (k == "interessado" or re.fullmatch(r"pagador\d*", k))
                     and pessoas.get(k) and k != escolha]
     for k in quem_compara:
@@ -1056,18 +1090,26 @@ def conflitos_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str
                     f"que tem outro CPF/CNPJ ({mascarar_documento(od)}). Se forem pessoas diferentes com o mesmo "
                     "nome, confirme; se não, corrija o CPF/CNPJ ou o nome.")})
     if doc:
-        cad = (cadastro if cadastro is not None else cadastro_do_tomador(con, doc)).get("nome", "")
+        cad_reg = cadastro if cadastro is not None else cadastro_do_tomador(con, doc)
+        cad = cad_reg.get("nome", "")
+        existe = bool(cad_reg.get("existe", bool(cad_reg)))
         if _nome_normal(cad) and n and _nome_normal(cad) != n and not confirmada:
-            achados.append({"tipo": "mesma_pessoa", "chave": "", "frase": (
+            achados.append({"tipo": "cadastro", "chave": "", "frase": (
                 f"O cadastro do CPF/CNPJ {mascarar_documento(doc)} é de «{cad}», e o nome do tomador "
-                f"é «{str(nome).strip()}». Se for a mesma pessoa, escrita de outro jeito, confirme; "
-                "se não, corrija o CPF/CNPJ. O cadastro não é alterado.")})
+                f"é «{str(nome).strip()}». Se for a mesma pessoa, escrita de outro jeito, confirme (o nome "
+                "do cadastro e os dados dele não mudam); se o nome do cadastro é que está errado, corrija-o "
+                "(com motivo, fica registrado); se não, corrija o CPF/CNPJ.")})
+        elif existe and not _nome_normal(cad) and n and not fixar_nome:
+            achados.append({"tipo": "sem_nome", "chave": "", "frase": (
+                f"O CPF/CNPJ {mascarar_documento(doc)} está no cadastro sem nome: fixe «{str(nome).strip()}» como "
+                "o nome dele para emitir (fica registrado) ou corrija o CPF/CNPJ.")})
     return achados
 
 
 def conflito_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str, Any],
                         escolha: str | None = None, confirmada: bool = False,
-                        homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None) -> str:
+                        homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None,
+                        fixar_nome: bool = False) -> str:
     """A frase do primeiro conflito do par (documento, nome), ou "". Só LÊ.
 
     A INVARIANTE DA NFS-e: nunca sai nota, nem se grava cadastro, com o nome de um e o CPF/CNPJ de outro.
@@ -1077,7 +1119,8 @@ def conflito_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str,
     `homonimos`: as confirmações «são pessoas diferentes com o mesmo nome» (ver `conflitos_do_tomador`).
     """
     achados = conflitos_do_tomador(con, documento, nome, pessoas=pessoas, escolha=escolha,
-                                   confirmada=confirmada, homonimos=homonimos, cadastro=cadastro)
+                                   confirmada=confirmada, homonimos=homonimos, cadastro=cadastro,
+                                   fixar_nome=fixar_nome)
     return achados[0]["frase"] if achados else ""
 
 
@@ -1254,30 +1297,56 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
     # O CPF/CNPJ trocado depois do preenchimento automático não leva o cadastro do outro (defeito B):
     # o navegador limpa o que veio dele; aqui é a rede do servidor, e a tela volta com a origem limpa.
     origem = DPS.digitos(form.get("tomador_origem"))
-    herdados = herdados_de_outro_cadastro(con, valores, origem, com_nome=not nome_firme) if origem else []
-    faltas, conflito, tipo_do_conflito, homonimos = [], "", "", set()
+    # TAMBÉM CONTRA O CPF/CNPJ DAS OUTRAS PESSOAS DO RECIBO (sem JavaScript, a tela manda o endereço da outra):
+    # a prova é a estrita (logradouro E número, ou o nome); a saída é «o endereço é o mesmo» (mesma casa).
+    origens = {origem} | {DPS.digitos(p.get("documento")) for k, p in pessoas.items()
+                          if (k == "interessado" or re.fullmatch(r"pagador\d*", k)) and p and k != quem}
+    origens = {o for o in origens if o and o != DPS.digitos(valores["documento"])}
+    herdados: list[str] = []
+    if str(form.get("tomador_origem_confere") or "") != "1":
+        for o in sorted(origens):
+            herdados = herdados_de_outro_cadastro(con, valores, o, com_nome=not nome_firme)
+            if herdados:
+                break
+    faltas, conflito, tipo_do_conflito, homonimos, eventos = [], "", "", set(), []
+    tipos_do_conflito: list[str] = []
     confirmou = str(form.get("tomador_mesma_pessoa") or "") == "1"
     confirmou_homonimos = str(form.get("tomador_pessoas_diferentes") or "") == "1"
+    fixar = str(form.get("tomador_fixar_nome") or "") == "1"
+    corrigir = str(form.get("tomador_corrigir_nome") or "") == "1"
+    motivo = str(form.get("tomador_motivo") or "").strip()
     if herdados:
-        faltas = ["O CPF/CNPJ foi trocado depois do preenchimento automático, e ainda estão na tela dados "
-                  f"do cadastro do outro CPF/CNPJ ({', '.join(herdados)}). Confira e corrija; se forem "
-                  "mesmo estes, é só salvar de novo."]
+        faltas = ["Estão na tela dados do cadastro de outra pessoa "
+                  f"({', '.join(herdados)}): o CPF/CNPJ foi trocado depois do preenchimento automático. Confira e "
+                  "corrija; se o endereço é mesmo o mesmo (mesma casa), marque «o endereço é o mesmo» e salve de novo."]
     else:
         faltas = faltas_do_tomador_do_protocolo(con, valores, cfg)
         # A INVARIANTE: o par (documento, nome) é de uma pessoa só — a tela pergunta de quem é o documento
         achados = conflitos_do_tomador(con, valores["documento"], valores["nome"], pessoas=pessoas,
                                        escolha=quem if pessoas["diferente"] else None, confirmada=confirmou)
+        # NOME EM BRANCO NO CADASTRO: o que o protocolo já provou (a pessoa do recibo que tem ESTE documento e
+        # ESTE nome) fixa o nome sem perguntar — é o recibo comum; sem essa prova, só por ação explícita.
+        if any(a["tipo"] == "sem_nome" for a in achados) and any(
+                DPS.digitos(p.get("documento")) == DPS.digitos(valores["documento"])
+                and _nome_normal(p.get("nome")) == _nome_normal(valores["nome"])
+                for k, p in pessoas.items() if (k == "interessado" or re.fullmatch(r"pagador\d*", k)) and p):
+            fixar = True
+        if fixar:
+            achados = [a for a in achados if a["tipo"] != "sem_nome"]
+        if corrigir:                    # a correção do nome do cadastro (com motivo) resolve o conflito de cadastro
+            achados = [a for a in achados if a["tipo"] != "cadastro"]
         if confirmou_homonimos:         # «são pessoas diferentes com o mesmo nome»: vale para estas chaves
             homonimos = {a["chave"] for a in achados if a["tipo"] == "homonimo"}
             achados = [a for a in achados if a["tipo"] != "homonimo"]
         if achados:
             conflito, tipo_do_conflito = achados[0]["frase"], achados[0]["tipo"]
-            faltas = [conflito] + faltas
+            tipos_do_conflito = [a["tipo"] for a in achados]
+            faltas = [a["frase"] for a in achados] + faltas
     # recibo em que nada foi digitado e sem escolha só CONFERE: regravar o cadastro a cada recibo
     # apagaria complemento e e-mail e trocaria o nome pelo do caixa.
     digitou = any(str(form.get(f"tomador_{k}") or "").strip() for k in CAMPOS_DO_TOMADOR) \
         or bool(str(form.get("pagador_documento_informado") or "").strip())
-    if not faltas and (digitou or pessoas["diferente"]):
+    if not faltas and (digitou or pessoas["diferente"] or fixar or corrigir or confirmou or homonimos):
         # o nome do cadastro só muda se a pessoa de fato o editou (≠ do que a tela preencheu)
         preenchido = str(pessoa.get("nome") or "").strip() \
             or cadastro_do_tomador(con, valores["documento"]).get("nome", "")
@@ -1286,7 +1355,9 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
             gravar_tomador(con, recibo_id, completar_do_cadastro(con, valores), por=por,
                            agora=agora, escolha=quem if pessoas["diferente"] else None,
                            preservar_cadastro=True, preservar_nome=not editou_o_nome,
-                           confirmada=confirmou, atualizar_cadastro=digitou, homonimos=homonimos)
+                           confirmada=confirmou, atualizar_cadastro=digitou or fixar or corrigir,
+                           homonimos=homonimos, fixar_nome=fixar, corrigir_nome=corrigir, motivo=motivo,
+                           eventos=eventos)
         except NfseError as erro:
             faltas = [str(erro)]
     if faltas:
@@ -1296,10 +1367,11 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
         return {"ok": False, "pergunta": False, "faltas": faltas, "pessoas": pessoas, "escolha": quem,
                 "valores": valores, "origem": origem_devolvida, "veio": veio,
                 "documento_firme": documento_firme, "conflito": bool(conflito),
-                "conflito_tipo": tipo_do_conflito, "confirmou": confirmou,
+                "conflito_tipo": tipo_do_conflito, "conflito_tipos": tipos_do_conflito, "confirmou": confirmou,
+                "herdado": bool(herdados),
                 "confirmou_homonimos": confirmou_homonimos}
     return {"ok": True, "escolha": quem if pessoas["diferente"] else None, "documento": valores["documento"],
-            "confirmou": confirmou, "confirmou_homonimos": bool(homonimos)}
+            "confirmou": confirmou, "confirmou_homonimos": bool(homonimos), "eventos": eventos}
 
 
 def escolher_tomador(con, recibo_id: int, escolha: str, *, por: str, agora: str,
@@ -1330,6 +1402,29 @@ def escolher_tomador(con, recibo_id: int, escolha: str, *, por: str, agora: str,
         (int(recibo_id), DPS.digitos(pessoa["documento"]), pessoa["nome"], escolha, por, agora))
     marcar_condicao_do_recibo(con, recibo_id, cfg)
     return {"escolha": escolha, "documento": DPS.digitos(pessoa["documento"])}
+
+
+def recibo_exigira_tomador(con, lancamentos: list[Mapping[str, Any]], *,
+                           emolumentos_sem_lancamento: int | None = None) -> bool:
+    """O recibo que está para nascer, com estes lançamentos, exigirá o tomador da nota? Só LÊ.
+
+    A mesma conta de `avaliar` (`base_do_recibo`): NFS-e ligada, base > 0, não gratuito, de hoje em diante
+    de `nfse_inicio`. Serve para saber, ANTES de gravar o recibo, se o CPF/CNPJ digitado na tela do tomador
+    pode ir ao recibo (D9): ato gratuito ou com a NFS-e desligada não aceita documento de terceiro por POST.
+    """
+    cfg = configuracao(con)
+    if not ligada(cfg):
+        return False
+    if cfg.get("nfse_inicio") and datetime.now().date().isoformat() < cfg["nfse_inicio"]:
+        return False
+    try:
+        pct = percentual_ferj(cfg)
+    except NfseError:
+        return False
+    stub = {"id": 0, "discriminacao": json.dumps(
+        {"fundos": {"emolumentos": reais(emolumentos_sem_lancamento)}}) if emolumentos_sem_lancamento else "{}"}
+    base, pendencias = base_do_recibo(stub, list(lancamentos), pct)
+    return not pendencias and base is not None and base > 0
 
 
 def _remarcar_do_documento(con, documento: str) -> None:
@@ -1405,23 +1500,39 @@ def _conferir_campos_do_tomador(valores: Mapping[str, Any],
 
 def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, agora: str,
                         preservar_opcionais: bool = False,
-                        preservar_nome: bool = False) -> dict[str, str]:
+                        preservar_nome: bool = False,
+                        so_completar: bool = False) -> dict[str, str]:
     """O upsert de `nfse_tomadores`, a única tabela do cadastro do tomador.
 
-    `preservar_opcionais`: complemento e e-mail em branco NÃO apagam o que o
-    cadastro já guarda (o protocolo do balcão só tem o e-mail do contato, e
-    deixá-lo vazio não é pedir para esquecer o da nota). `preservar_nome`: o nome que o
-    cadastro já tem não é trocado pelo que o caixa escreveu (o mesmo CPF, escrito de outro jeito).
+    `preservar_opcionais`: complemento e e-mail em branco NÃO apagam o que o cadastro já guarda.
+    `preservar_nome`: o nome que o cadastro já tem FICA (só se completa o vazio). `so_completar`: nenhum
+    campo que o cadastro já tem é sobrescrito — só os vazios se preenchem («é a mesma pessoa» não escreve
+    endereço, complemento nem e-mail por cima do que existe). Sem mudança nenhuma, não grava (autor e data
+    do cadastro não se mexem à toa).
     """
     endereco = {k: campos[k] for k in CAMPOS_DO_TOMADOR if k not in ("documento",)}
     opcionais = ("complemento", "email") if preservar_opcionais else ()
 
+    def mantem_o_existente(k: str) -> bool:
+        return so_completar or (k == "nome" and preservar_nome)
+
     def atribuicao(k: str) -> str:
-        if k == "nome" and preservar_nome:      # o nome que o cadastro já tem FICA; só se completa o vazio
-            return "nome = COALESCE(NULLIF(nfse_tomadores.nome, ''), excluded.nome)"
+        if mantem_o_existente(k):               # o que o cadastro já tem FICA; só se completa o vazio
+            return f"{k} = COALESCE(NULLIF(nfse_tomadores.{k}, ''), excluded.{k})"
         if k in opcionais:                      # em branco não apaga
             return f"{k} = COALESCE(NULLIF(excluded.{k}, ''), nfse_tomadores.{k})"
         return f"{k} = excluded.{k}"
+    existente = bd.um("SELECT * FROM nfse_tomadores WHERE documento = %s", (doc,))
+    if existente:
+        def final(k: str) -> str:
+            antigo, novo = str(existente.get(k) or ""), str(endereco[k] or "")
+            if mantem_o_existente(k):
+                return antigo or novo
+            if k in opcionais:
+                return novo or antigo
+            return novo
+        if all(final(k) == str(existente.get(k) or "") for k in endereco):
+            return endereco                      # nada mudaria: não se grava (autor e data ficam)
     bd.escrever(
         f"""INSERT INTO nfse_tomadores (documento, {', '.join(endereco)},
                    atualizado_por, atualizado_em)
@@ -1434,14 +1545,42 @@ def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, ag
     return endereco
 
 
+def corrigir_nome_do_cadastro(con, documento: Any, nome: Any, motivo: Any, *, por: str, agora: str) -> dict:
+    """A correção PRÓPRIA do nome errado do cadastro de um CPF/CNPJ: com motivo, e quem chama audita. ESCREVE.
+
+    É a única via que TROCA o nome de um cadastro que já tem nome (a ficha não o apaga, a confirmação «é a
+    mesma pessoa» não o muda). Não aceita nome em branco nem motivo curto (o mínimo de sempre).
+    """
+    doc, novo, motivo = DPS.digitos(documento), str(nome or "").strip(), str(motivo or "").strip()
+    if not doc or cpf_cnpj.documento_valido(doc) is not True:
+        raise NfseError("Informe o CPF/CNPJ válido do cadastro a corrigir.")
+    if not novo:
+        raise NfseError("Informe o nome correto: o nome do cadastro não se apaga.")
+    if len(motivo) < 10:
+        raise NfseError("Escreva o motivo da correção do nome do cadastro (pelo menos 10 caracteres).")
+    bd = banco(con)
+    antigo = (bd.um("SELECT nome FROM nfse_tomadores WHERE documento = %s", (doc,)) or {}).get("nome", "")
+    if not bd.um("SELECT 1 AS um FROM nfse_tomadores WHERE documento = %s", (doc,)):
+        raise NfseError("Este CPF/CNPJ não tem cadastro: grave o tomador, que o cria com o nome.")
+    bd.escrever("UPDATE nfse_tomadores SET nome = %s, atualizado_por = %s, atualizado_em = %s WHERE documento = %s",
+                (novo, por, agora, doc))
+    return {"documento": doc, "tinha_nome": bool(antigo), "motivo": motivo}
+
+
 def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
                    por: str, agora: str, escolha: str | None = None,
                    preservar_cadastro: bool = False,
                    preservar_nome: bool = False,
                    confirmada: bool = False, origem: Any = None,
                    atualizar_cadastro: bool = True, origem_confere: bool = False,
-                   homonimos: Iterable[str] = ()) -> DPS.Tomador:
+                   homonimos: Iterable[str] = (), fixar_nome: bool = False,
+                   corrigir_nome: bool = False, motivo: str = "",
+                   eventos: list | None = None) -> DPS.Tomador:
     """Completa o tomador do recibo. ESCREVE. O teor do recibo não muda.
+
+    O NOME DO CADASTRO: nome em branco na ficha NÃO o apaga (mantém o que o recibo/cadastro já tinham); o
+    cadastro sem nome só ganha nome com `fixar_nome` (ação explícita); o nome errado só se troca com
+    `corrigir_nome` e `motivo` (`corrigir_nome_do_cadastro`). `eventos` recebe o que a rota deve auditar.
 
     NUNCA GRAVA CONFLITO (`conflito_do_tomador`): o par (documento, nome) é de uma pessoa só, e o
     cadastro de um CPF/CNPJ não é sobrescrito com o de outro (`herdados_de_outro_cadastro`, com a
@@ -1456,10 +1595,19 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
     if not r:
         raise NfseError("Recibo não encontrado.")
     doc, campos = _conferir_campos_do_tomador(valores, r["pagador_documento"])
-    nome = campos["nome"]
-    linha = bd.um("SELECT escolha FROM nfse_tomador_do_recibo WHERE recibo_id = %s", (int(recibo_id),)) or {}
+    linha = bd.um("SELECT escolha, nome FROM nfse_tomador_do_recibo WHERE recibo_id = %s", (int(recibo_id),)) or {}
     pessoas = pessoas_do_recibo(con, recibo_id)
     propria = escolha or linha.get("escolha")
+    if not campos["nome"]:               # nome em branco não apaga nada: vale o que já se sabia
+        campos = {**campos, "nome": (linha.get("nome") or cadastro_do_tomador(con, doc).get("nome")
+                                     or (pessoas.get(propria) or {}).get("nome") or r["pagador"] or "")}
+    nome = campos["nome"]
+    for frase in faltas_do_municipio(con, campos["municipio"]):        # D8: município que não existe não se grava
+        raise NfseError(frase)
+    if corrigir_nome:                    # a correção PRÓPRIA do nome do cadastro (motivo + auditoria)
+        feito = corrigir_nome_do_cadastro(con, doc, nome, motivo, por=por, agora=agora)
+        if eventos is not None:
+            eventos.append({"acao": "NFSE_CADASTRO_NOME_CORRIGIDO", "documento": doc, "motivo": feito["motivo"]})
     # SÓ A ORIGEM DA TELA (o CPF/CNPJ de que o navegador tirou o preenchimento), com a saída
     # «o endereço é o mesmo» (`origem_confere`): o cônjuge que mora na mesma casa não fica sem saída.
     herdou = [DPS.digitos(origem)] if (DPS.digitos(origem) and DPS.digitos(origem) != doc
@@ -1474,9 +1622,12 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
         nome = nome_do_dono_do_documento(con, doc, pessoas) or nome
         campos = {**campos, "nome": nome}
     conflito = conflito_do_tomador(con, doc, nome, pessoas=pessoas, escolha=propria, confirmada=confirmada,
-                                   homonimos=homonimos)
+                                   homonimos=homonimos, fixar_nome=fixar_nome)
     if conflito:
         raise NfseError(conflito)
+    if fixar_nome and not cadastro_do_tomador(con, doc).get("nome", "") and cadastro_do_tomador(con, doc):
+        if eventos is not None:
+            eventos.append({"acao": "NFSE_CADASTRO_NOME_FIXADO", "documento": doc})
     if (escolha or linha or DPS.digitos(r["pagador_documento"]) != doc
             or (nome and nome != (r["pagador"] or "")) or confirmada or homonimos):
         bd.escrever(
@@ -1495,7 +1646,7 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
         # confirmar «é a mesma pessoa» NÃO troca o nome do cadastro
         endereco = _gravar_no_cadastro(bd, doc, campos, por=por, agora=agora,
                                        preservar_opcionais=preservar_cadastro,
-                                       preservar_nome=preservar_nome or confirmada)
+                                       preservar_nome=True, so_completar=confirmada)
     else:
         endereco = {k: campos[k] for k in CAMPOS_DO_TOMADOR if k != "documento"}
     marcar_condicao_do_recibo(con, recibo_id)
@@ -1889,6 +2040,43 @@ def _mesmo_ambiente(nota: Mapping[str, Any], provedor) -> None:
                         f"Gestor para tratar dela.")
 
 
+def _tomador_da_sefin(xml: str) -> tuple[str, str] | None:
+    """(documento, nome) do tomador no XML que a Sefin guarda, ou None se não se lê. Só calcula."""
+    toma = re.search(r"<toma>(.*?)</toma>", xml or "", re.S)
+    if not toma:
+        return None
+    doc = re.search(r"<(?:CPF|CNPJ)>(\d+)</", toma.group(1))
+    nome = re.search(r"<xNome>(.*?)</xNome>", toma.group(1), re.S)
+    return (doc.group(1) if doc else "", html.unescape(nome.group(1)).strip() if nome else "")
+
+
+def _recuperar_pela_chave(db, nota_id: int, provedor, chave: str, frase: str, usuario: str) -> dict:
+    """A DPS já virou nota na Sefin: grava a chave. E MOSTRA o tomador que está lá, se difere do da casa. ESCREVE."""
+    try:
+        emitida = provedor.consultar(chave)
+    except PROV.ProvedorError:
+        emitida = PROV.Emitida(chave=chave)
+    final = _registrar(db, nota_id, operacao="EMITIR", resultado="ok", mensagem=frase,
+                       usuario=usuario, emitida=emitida)
+    na_sefin = _tomador_da_sefin(emitida.xml)
+    if na_sefin and (DPS.digitos(na_sefin[0]), _nome_normal(na_sefin[1])) != (
+            DPS.digitos(final["tomador_documento"]), _nome_normal(final["tomador_nome"])):
+        aviso = (f"O tomador na Sefin é «{na_sefin[1]}» ({mascarar_documento(na_sefin[0])}) e difere do que a "
+                 f"casa tinha («{final['tomador_nome']}»). A nota vale com o da Sefin.")
+        with db.transaction() as con:
+            bd = banco(con)
+            bd.escrever("UPDATE nfse_notas SET tomador_documento = %s, tomador_nome = %s, mensagem = %s "
+                        "WHERE id = %s", (na_sefin[0], na_sefin[1], _curto(frase + " " + aviso), int(nota_id)))
+            _evento(bd, nota_id, "EMITIR", "alerta", aviso, usuario, _carimbo(_agora()))
+        final = nota_por_id(db, nota_id)
+    return final
+
+
+def nota_por_id(db, nota_id: int) -> dict:
+    with db.connect() as con:
+        return banco(con).um("SELECT * FROM nfse_notas WHERE id = %s", (int(nota_id),))
+
+
 def enviar(db, nota_id: int, provedor, *, usuario: str) -> dict:
     """Manda a DPS ao emissor e grava a resposta. **Fora de transação.**
 
@@ -1907,30 +2095,38 @@ def enviar(db, nota_id: int, provedor, *, usuario: str) -> dict:
     # diferentes, ela não SAI de novo. Mas a Sefin pode ter aceitado a DPS antes da queda: por isso a
     # consulta pela chave vem PRIMEIRO, e só o envio novo é barrado — a nota fica REJEITADA (corrigível,
     # com o mesmo número de DPS), e não presa em ENVIANDO.
+    # UM CRITÉRIO SÓ, o da fila (`avaliar`): sem laço entre o que a fila aceita e o que o envio recusa. Conflito
+    # no tomador, ou o tomador da DPS guardada que já não é o do recibo (o nome do cadastro foi corrigido, a
+    # escolha mudou): barra o envio novo; a nota REJEITADA é refeita (preparar) com o tomador de agora.
     with db.connect() as con:
-        linha = banco(con).um("SELECT * FROM nfse_tomador_do_recibo WHERE recibo_id = %s",
-                              (int(nota["recibo_id"]),)) or {}
-        conflito = conflito_do_tomador(
-            con, nota["tomador_documento"], nota["tomador_nome"],
-            pessoas=pessoas_do_recibo(con, int(nota["recibo_id"])), escolha=linha.get("escolha"),
-            confirmada=linha.get("confirmada") == _par_confirmado(nota["tomador_documento"],
-                                                                    nota["tomador_nome"]),
-            homonimos=(linha.get("homonimo") or "").split(";"))
+        item = avaliar_recibo(con, int(nota["recibo_id"]), configuracao(con))
+    conflito = ""
+    if item and not item["gratuito"]:
+        conflito = item["conflito"]
+        if not conflito and (DPS.digitos(item["tomador"].documento), _nome_normal(item["tomador"].nome)) != (
+                DPS.digitos(nota["tomador_documento"]), _nome_normal(nota["tomador_nome"])):
+            conflito = ("o tomador desta DPS («" + str(nota["tomador_nome"]) + "») já não é o do recibo («"
+                        + item["tomador"].nome + "»): ela será refeita com o tomador de agora.")
 
     def _pela_chave(chave: str, frase: str) -> dict:
-        try:
-            emitida = provedor.consultar(chave)
-        except PROV.ProvedorError:
-            emitida = PROV.Emitida(chave=chave)
-        return _registrar(db, nota_id, operacao="EMITIR", resultado="ok", mensagem=frase,
-                          usuario=usuario, emitida=emitida)
+        return _recuperar_pela_chave(db, nota_id, provedor, chave, frase, usuario)
 
     try:
-        if int(nota["tentativas"] or 0) > 0:
-            chave = provedor.consultar_dps(nota["id_dps"])
+        # A SEFIN SE CONSULTA ANTES DE BARRAR (e do reenvio): a queda pode ter vindo DEPOIS do aceite, com
+        # `tentativas` ainda 0 — barrar sem perguntar deixaria a nota valendo lá e a casa tentando outra.
+        if int(nota["tentativas"] or 0) > 0 or conflito:
+            try:
+                chave = provedor.consultar_dps(nota["id_dps"])
+            except PROV.ProvedorError as erro:
+                if not conflito:
+                    raise
+                # a Sefin não disse se a DPS existe: a nota fica em ENVIANDO (nada novo sai, nada se rejeita)
+                return _registrar(db, nota_id, operacao="EMITIR", resultado="indisponivel",
+                                  mensagem=f"Conflito no tomador e a Sefin não respondeu se a DPS existe ({erro}): "
+                                           "tente de novo.", usuario=usuario, situacao=ENVIANDO)
             if chave:
                 return _pela_chave(chave, "A DPS já tinha virado nota: chave recuperada.")
-        if conflito:
+        if conflito:       # a Sefin disse, com certeza (404), que não existe: só aqui a nota é barrada e corrigível
             return _registrar(db, nota_id, operacao="EMITIR", resultado="bloqueada",
                               mensagem="DPS não enviada, conflito no tomador: " + conflito,
                               usuario=usuario, situacao=REJEITADA)
@@ -2023,13 +2219,17 @@ def cancelar(db, nota_id: int, *, provedor, certificado: DPS.CertificadoA1,
     if n["situacao"] != EMITIDA:
         try:
             chave = (provedor.consultar_dps(n["id_dps"])
-                     if n["situacao"] == ENVIANDO else None)
+                     if n["situacao"] in (ENVIANDO, REJEITADA) else None)
         except PROV.ProvedorError as erro:
             raise NfseError(f"Não consegui perguntar ao emissor se a DPS virou nota "
                             f"({erro}). Tente de novo.") from erro
         if chave:
-            raise NfseError("Esta DPS virou nota no emissor. Reenvie para gravar a "
-                            "chave, e depois cancele a nota.")
+            if n["situacao"] == REJEITADA:        # rejeitada aqui, mas a Sefin a aceitou: grava a chave já
+                _recuperar_pela_chave(db, nota_id, provedor, chave,
+                                      "A DPS já tinha virado nota: chave recuperada.", usuario)
+            raise NfseError("Esta DPS virou nota no emissor" + (" (a chave foi recuperada)"
+                            if n["situacao"] == REJEITADA else ". Reenvie para gravar a chave") +
+                            ", e depois cancele a nota.")
         return _registrar(db, nota_id, operacao="CANCELAR", resultado="ok",
                           mensagem=f"{rotulo}: {justificativa}", usuario=usuario,
                           situacao=CANCELADA, visto=n)

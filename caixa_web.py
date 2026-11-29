@@ -216,6 +216,14 @@ def aprovacao_de_outra_pessoa(db, *, usuario_id: int, aprovador: str | None, sen
     return str(quem["full_name"] or quem["username"] or nome), ""
 
 
+class _ReciboSemDocumento(Exception):
+    """A NFS-e recusa o recibo: falta o CPF/CNPJ válido do pagador (desfaz a transação)."""
+
+    def __init__(self, faltas, pagador, valor):
+        super().__init__("; ".join(faltas))
+        self.faltas, self.pagador, self.valor = list(faltas), pagador, valor
+
+
 def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str):
     """Pendura as rotas do caixa no app ja construido."""
 
@@ -1158,17 +1166,36 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
     # ----------------------------------------------------------- recibos
 
+    def _documento_do_pagador(do_lancamento, do_interessado):
+        """O CPF/CNPJ do pagador no recibo: o que o escrevente informou na tela da recusa, senão o de sempre."""
+        informado = (request.form.get("pagador_documento_informado") or "").strip()
+        return informado or do_lancamento or do_interessado
+
+    def _recusar_recibo(faltas, pagador, valor):
+        """A NFS-e recusou o recibo por falta de CPF/CNPJ: a tela volta (200) pedindo o documento.
+
+        Nada foi gravado (a transação foi desfeita). O formulário leva o que veio no POST,
+        renderizado aqui e sem sessão; o recebimento segue no caixa.
+        """
+        return render_template(
+            "caixa_recibo_cpf.html", faltas=faltas, pagador=pagador, valor=valor,
+            digitado={k: v for k, v in request.form.items()
+                      if k not in ("csrf_token", "pagador_documento_informado")},
+            informado=(request.form.get("pagador_documento_informado") or "").strip(),
+            acao=request.path)
+
     def _avisar_nfse_do_recibo(recibo_id: int, numero: int, ano: int) -> None:
         """P1 (23/11/2026): o recibo nasce sabendo se dá nota, e o balcão vê.
 
         Depois que o recibo já está gravado, e em transação à parte: nada daqui
-        impede o recibo nem muda o teor dele. Com a NFS-e desligada não faz
-        nada. Faltando CPF/CNPJ (ou dígito que não fecha), nome ou endereço do
-        tomador, o recibo SEGUE — a decisão é conservadora: o balcão não é
-        travado —, mas fica marcado «sem condição de gerar nota» (ficha e
-        lista de recibos) e o aviso sai na tela, e não calado. O endereço vem
-        do cadastro `nfse_tomadores` pelo CPF/CNPJ, quando já houve uma nota
-        ou uma correção para a mesma pessoa.
+        muda o teor dele. Com a NFS-e desligada não faz nada. O CPF/CNPJ do pagador
+        (ausente ou com dígito que não fecha) é recusado ANTES, na transação do próprio
+        recibo (`NFSE.documento_que_falta_no_recibo`, 29/11/2026), quando há emolumento a
+        tributar; o que chega aqui sem CPF/CNPJ é o ato gratuito ou só de fundos, ou o
+        recibo anterior a `nfse_inicio`. O que ainda pode faltar — nome e endereço do
+        tomador — NÃO trava: o recibo SEGUE, marcado «sem condição de gerar nota» (ficha
+        e lista de recibos), e o aviso sai na tela, e não calado. O endereço vem do cadastro
+        `nfse_tomadores` pelo CPF/CNPJ, quando já houve uma nota ou uma correção.
         """
         try:
             with db.transaction() as con:
@@ -1261,59 +1288,68 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 itens = []
                 fundos = {f: "0,00" for f in fundos}
 
-        with db.transaction() as con:
-            bd = banco(con)
-            bd.travar("cx_recibos.numero")
-            # A MARCA DO RECIBO SE CONFERE DEPOIS DA TRAVA: lida antes, dois
-            # cliques passavam juntos e o mesmo lançamento saía em dois recibos.
-            marca = bd.um("SELECT recibo_id FROM cx_lancamentos WHERE id=%s FOR UPDATE",
-                          (lancamento_id,))
-            if marca and marca["recibo_id"]:
-                flash("Este lançamento já tem recibo.", "warning")
-                return redirect(url_for("caixa"))
-            ultimo = bd.valor("SELECT MAX(numero) AS n FROM cx_recibos WHERE ano=%s",
-                              (ano,))
-            numero = int((ultimo or 0)) + 1
-            r = {"numero": numero, "ano": ano, "pagador": pagador,
-                 "pagador_documento": l["pagador_documento"],
-                 "protocolo_numero": l["protocolo_numero"],
-                 "valor_total": l["valor"], "valor_extenso": por_extenso(centavos(l["valor"])),
-                 "forma_pagamento": FORMAS_PAGAMENTO.get(l["forma_pagamento"] or "", ""),
-                 "observacao": observacao}
-            # O contato do cliente fica gravado inteiro no recibo (e prova de
-            # quem pagou); a mascara so acontece na hora de imprimir.
-            corpo = json.dumps(
-                {"itens": itens, "fundos": fundos,
-                 "documento": l["pagador_documento"] or l["interessado_documento"],
-                 "telefone": l["telefone"],
-                 "lancamento": f"{l['numero']}/{l['ano']}" if l["numero"] else None,
-                 **({"orcamento": True} if orcamento else {}),
-                 **({"terceiros": terceiros, "total_serventia": "0,00",
-                     "total_terceiros": l["valor"]} if terceiros else {})},
-                ensure_ascii=False)
-            h = hash_recibo(numero, ano, pagador, l["valor"],
-                            date.today().isoformat(), corpo)
-            recibo_id = int(bd.escrever(
-                """INSERT INTO cx_recibos
-                   (numero, ano, data_emissao, protocolo_id, protocolo_numero,
-                    pagador, pagador_documento, valor_total, valor_extenso,
-                    forma_pagamento, discriminacao, corpo, observacao,
-                    hash_recibo, criado_em)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                   RETURNING id""",
-                (numero, ano, date.today().isoformat(), l["protocolo_id"],
-                 l["protocolo_numero"], pagador,
-                 l["pagador_documento"] or l["interessado_documento"],
-                 l["valor"], r["valor_extenso"], r["forma_pagamento"],
-                 corpo, corpo, r["observacao"], h, db.now()))[0]["id"])
-            bd.escrever("UPDATE cx_lancamentos SET recibo_id=%s WHERE id=%s",
-                        (recibo_id, lancamento_id))
-            # O CÓDIGO DE ACOMPANHAMENTO NASCE AQUI, no POST que emite o
-            # recibo (portal do cliente, 26/10/2026): a impressão logo abaixo
-            # é um GET, e GET não abre transação de escrita. Lançamento sem
-            # protocolo não tem o que acompanhar; protesto não ganha código.
-            if l["protocolo_id"]:
-                ACOMP.codigo_para_o_papel(con, l["protocolo_id"])
+        try:
+            with db.transaction() as con:
+                bd = banco(con)
+                bd.travar("cx_recibos.numero")
+                # A MARCA DO RECIBO SE CONFERE DEPOIS DA TRAVA: lida antes, dois
+                # cliques passavam juntos e o mesmo lançamento saía em dois recibos.
+                marca = bd.um("SELECT recibo_id FROM cx_lancamentos WHERE id=%s FOR UPDATE",
+                              (lancamento_id,))
+                if marca and marca["recibo_id"]:
+                    flash("Este lançamento já tem recibo.", "warning")
+                    return redirect(url_for("caixa"))
+                ultimo = bd.valor("SELECT MAX(numero) AS n FROM cx_recibos WHERE ano=%s",
+                                  (ano,))
+                numero = int((ultimo or 0)) + 1
+                r = {"numero": numero, "ano": ano, "pagador": pagador,
+                     "pagador_documento": _documento_do_pagador(l["pagador_documento"], l["interessado_documento"]),
+                     "protocolo_numero": l["protocolo_numero"],
+                     "valor_total": l["valor"], "valor_extenso": por_extenso(centavos(l["valor"])),
+                     "forma_pagamento": FORMAS_PAGAMENTO.get(l["forma_pagamento"] or "", ""),
+                     "observacao": observacao}
+                # O contato do cliente fica gravado inteiro no recibo (e prova de
+                # quem pagou); a mascara so acontece na hora de imprimir.
+                corpo = json.dumps(
+                    {"itens": itens, "fundos": fundos,
+                     "documento": r["pagador_documento"],
+                     "telefone": l["telefone"],
+                     "lancamento": f"{l['numero']}/{l['ano']}" if l["numero"] else None,
+                     **({"orcamento": True} if orcamento else {}),
+                     **({"terceiros": terceiros, "total_serventia": "0,00",
+                         "total_terceiros": l["valor"]} if terceiros else {})},
+                    ensure_ascii=False)
+                h = hash_recibo(numero, ano, pagador, l["valor"],
+                                date.today().isoformat(), corpo)
+                recibo_id = int(bd.escrever(
+                    """INSERT INTO cx_recibos
+                       (numero, ano, data_emissao, protocolo_id, protocolo_numero,
+                        pagador, pagador_documento, valor_total, valor_extenso,
+                        forma_pagamento, discriminacao, corpo, observacao,
+                        hash_recibo, criado_em)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                       RETURNING id""",
+                    (numero, ano, date.today().isoformat(), l["protocolo_id"],
+                     l["protocolo_numero"], pagador,
+                     r["pagador_documento"],
+                     l["valor"], r["valor_extenso"], r["forma_pagamento"],
+                     corpo, corpo, r["observacao"], h, db.now()))[0]["id"])
+                bd.escrever("UPDATE cx_lancamentos SET recibo_id=%s WHERE id=%s",
+                            (recibo_id, lancamento_id))
+                # O CÓDIGO DE ACOMPANHAMENTO NASCE AQUI, no POST que emite o
+                # recibo (portal do cliente, 26/10/2026): a impressão logo abaixo
+                # é um GET, e GET não abre transação de escrita. Lançamento sem
+                # protocolo não tem o que acompanhar; protesto não ganha código.
+                if l["protocolo_id"]:
+                    ACOMP.codigo_para_o_papel(con, l["protocolo_id"])
+                # A NFS-e EXIGE O CPF/CNPJ DO PAGADOR (decisão do titular, 29/11/2026): sem ele o
+                # recibo não sai. Com a transação ainda aberta, desfaz tudo: o número não é gasto
+                # e o lançamento segue como está — o recebimento não se perde, só o recibo espera.
+                faltas = NFSE.documento_que_falta_no_recibo(con, recibo_id)
+                if faltas:
+                    raise _ReciboSemDocumento(faltas, pagador, l["valor"])
+        except _ReciboSemDocumento as recusa:
+            return _recusar_recibo(recusa.faltas, recusa.pagador, recusa.valor)
 
         audit("RECIBO_EMITIDO", "RECIBO", recibo_id,
               {"numero": numero, "ano": ano, "valor": l["valor"]})
@@ -1401,8 +1437,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         primeiro = itens[0] if itens else {}
         pagador = ((primeiro.get("pagador") or p["interessado"] or "").strip()
                    or "Não informado")
-        documento = (primeiro.get("pagador_documento")
-                     or p["interessado_documento"])
+        documento = _documento_do_pagador(primeiro.get("pagador_documento"),
+                                          p["interessado_documento"])
         # TODAS AS FORMAS, COM O VALOR DE CADA UMA (F005): «Dinheiro R$ 400,00;
         # Cartão (Parcela Express) R$ 600,00». A forma do primeiro item só
         # dizia a verdade quando o protocolo inteiro foi pago de um jeito — e,
@@ -1424,79 +1460,87 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             forma = "; ".join(f"{rotulo or 'Forma não informada'} R$ {reais(valor)}"
                               for rotulo, valor in por_forma.items())
 
-        with db.transaction() as con:
-            bd = banco(con)
-            bd.travar("cx_recibos.numero")
-            # A MARCA DO RECIBO SE CONFERE DEPOIS DA TRAVA, como no recibo do
-            # lançamento: lida antes, dois cliques passavam juntos e o mesmo
-            # dinheiro saía em dois recibos.
-            com_recibo = {r["id"] for r in bd.ler(
-                """SELECT id, recibo_id FROM cx_lancamentos
-                    WHERE id = ANY(%s) ORDER BY id FOR UPDATE""",
-                ([int(i["lancamento_id"]) for i in itens if i["lancamento_id"]]
-                 + [t["lancamento_id"] for t in terceiros],))
-                if r["recibo_id"]}
-            # O item pago pelo depósito leva a marca nele mesmo (não tem
-            # lançamento), conferida do mesmo jeito: presa, depois da trava.
-            itens_com_recibo = {r["id"] for r in bd.ler(
-                """SELECT id, recibo_id FROM cx_protocolo_atos
-                    WHERE id = ANY(%s) ORDER BY id FOR UPDATE""",
-                ([int(i["id"]) for i in pelo_deposito],)) if r["recibo_id"]}
-            ja = [i for i in itens if i["lancamento_id"] in com_recibo
-                  or (not i["lancamento_id"] and i["id"] in itens_com_recibo)]
-            ja += [t for t in terceiros if t["lancamento_id"] in com_recibo]
-            if ja:
-                flash(f"{len(ja)} serviço(s) deste protocolo já estão num recibo. "
-                      f"Dois recibos do mesmo dinheiro é o que ninguém consegue "
-                      f"conferir depois.", "danger")
-                return redirect(url_for("caixa_protocolo",
-                                        protocolo_id=protocolo_id))
-            ultimo = bd.valor(
-                "SELECT MAX(numero) AS n FROM cx_recibos WHERE ano=%s",
-                (ano,))
-            numero = int(ultimo or 0) + 1
-            extenso = por_extenso(total)
-            corpo = json.dumps(
-                {"itens": [dict(i) for i in itens], "fundos": fundos,
-                 "documento": documento, "telefone": p["telefone"],
-                 "protocolo": p["numero"], "de_protocolo": True,
-                 **({"terceiros": terceiros,
-                     "total_serventia": reais(total_serventia),
-                     "total_terceiros": reais(total_terceiros)} if terceiros else {})},
-                ensure_ascii=False, default=str)
-            h = hash_recibo(numero, ano, pagador, reais(total),
-                            date.today().isoformat(), corpo)
-            recibo_id = int(bd.escrever(
-                """INSERT INTO cx_recibos
-                   (numero, ano, data_emissao, protocolo_id, protocolo_numero,
-                    pagador, pagador_documento, valor_total, valor_extenso,
-                    forma_pagamento, discriminacao, corpo, observacao,
-                    hash_recibo, criado_em)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                   RETURNING id""",
-                (numero, ano, date.today().isoformat(), protocolo_id,
-                 p["numero"], pagador, documento, reais(total), extenso, forma,
-                 corpo, corpo,
-                 # recibo quitado: sem aviso de mero cálculo — e, do que o cliente pagou noutro dia,
-                 # as duas datas (pedido do oficial, 03/11/2026)
-                 _pago_e_registrado(itens),
-                 h, db.now()))[0]["id"])
-            # TODOS OS LANÇAMENTOS DO RECIBO FICAM MARCADOS. Sem isso, o mesmo
-            # dinheiro sairia num segundo recibo — e dois recibos do mesmo
-            # pagamento é o que ninguém consegue conferir depois.
-            for i in itens:
-                if i["lancamento_id"]:
+        try:
+            with db.transaction() as con:
+                bd = banco(con)
+                bd.travar("cx_recibos.numero")
+                # A MARCA DO RECIBO SE CONFERE DEPOIS DA TRAVA, como no recibo do
+                # lançamento: lida antes, dois cliques passavam juntos e o mesmo
+                # dinheiro saía em dois recibos.
+                com_recibo = {r["id"] for r in bd.ler(
+                    """SELECT id, recibo_id FROM cx_lancamentos
+                        WHERE id = ANY(%s) ORDER BY id FOR UPDATE""",
+                    ([int(i["lancamento_id"]) for i in itens if i["lancamento_id"]]
+                     + [t["lancamento_id"] for t in terceiros],))
+                    if r["recibo_id"]}
+                # O item pago pelo depósito leva a marca nele mesmo (não tem
+                # lançamento), conferida do mesmo jeito: presa, depois da trava.
+                itens_com_recibo = {r["id"] for r in bd.ler(
+                    """SELECT id, recibo_id FROM cx_protocolo_atos
+                        WHERE id = ANY(%s) ORDER BY id FOR UPDATE""",
+                    ([int(i["id"]) for i in pelo_deposito],)) if r["recibo_id"]}
+                ja = [i for i in itens if i["lancamento_id"] in com_recibo
+                      or (not i["lancamento_id"] and i["id"] in itens_com_recibo)]
+                ja += [t for t in terceiros if t["lancamento_id"] in com_recibo]
+                if ja:
+                    flash(f"{len(ja)} serviço(s) deste protocolo já estão num recibo. "
+                          f"Dois recibos do mesmo dinheiro é o que ninguém consegue "
+                          f"conferir depois.", "danger")
+                    return redirect(url_for("caixa_protocolo",
+                                            protocolo_id=protocolo_id))
+                ultimo = bd.valor(
+                    "SELECT MAX(numero) AS n FROM cx_recibos WHERE ano=%s",
+                    (ano,))
+                numero = int(ultimo or 0) + 1
+                extenso = por_extenso(total)
+                corpo = json.dumps(
+                    {"itens": [dict(i) for i in itens], "fundos": fundos,
+                     "documento": documento, "telefone": p["telefone"],
+                     "protocolo": p["numero"], "de_protocolo": True,
+                     **({"terceiros": terceiros,
+                         "total_serventia": reais(total_serventia),
+                         "total_terceiros": reais(total_terceiros)} if terceiros else {})},
+                    ensure_ascii=False, default=str)
+                h = hash_recibo(numero, ano, pagador, reais(total),
+                                date.today().isoformat(), corpo)
+                recibo_id = int(bd.escrever(
+                    """INSERT INTO cx_recibos
+                       (numero, ano, data_emissao, protocolo_id, protocolo_numero,
+                        pagador, pagador_documento, valor_total, valor_extenso,
+                        forma_pagamento, discriminacao, corpo, observacao,
+                        hash_recibo, criado_em)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                       RETURNING id""",
+                    (numero, ano, date.today().isoformat(), protocolo_id,
+                     p["numero"], pagador, documento, reais(total), extenso, forma,
+                     corpo, corpo,
+                     # recibo quitado: sem aviso de mero cálculo — e, do que o cliente pagou noutro dia,
+                     # as duas datas (pedido do oficial, 03/11/2026)
+                     _pago_e_registrado(itens),
+                     h, db.now()))[0]["id"])
+                # TODOS OS LANÇAMENTOS DO RECIBO FICAM MARCADOS. Sem isso, o mesmo
+                # dinheiro sairia num segundo recibo — e dois recibos do mesmo
+                # pagamento é o que ninguém consegue conferir depois.
+                for i in itens:
+                    if i["lancamento_id"]:
+                        bd.escrever("UPDATE cx_lancamentos SET recibo_id=%s WHERE id=%s",
+                                    (recibo_id, i["lancamento_id"]))
+                    else:
+                        bd.escrever("UPDATE cx_protocolo_atos SET recibo_id=%s WHERE id=%s",
+                                    (recibo_id, i["id"]))
+                for t in terceiros:
                     bd.escrever("UPDATE cx_lancamentos SET recibo_id=%s WHERE id=%s",
-                                (recibo_id, i["lancamento_id"]))
-                else:
-                    bd.escrever("UPDATE cx_protocolo_atos SET recibo_id=%s WHERE id=%s",
-                                (recibo_id, i["id"]))
-            for t in terceiros:
-                bd.escrever("UPDATE cx_lancamentos SET recibo_id=%s WHERE id=%s",
-                            (recibo_id, t["lancamento_id"]))
-            # O código de acompanhamento nasce no POST, como no recibo do
-            # lançamento — a impressão é o GET seguinte.
-            ACOMP.codigo_para_o_papel(con, protocolo_id)
+                                (recibo_id, t["lancamento_id"]))
+                # O código de acompanhamento nasce no POST, como no recibo do
+                # lançamento — a impressão é o GET seguinte.
+                ACOMP.codigo_para_o_papel(con, protocolo_id)
+                # A NFS-e EXIGE O CPF/CNPJ DO PAGADOR (decisão do titular, 29/11/2026): ver o
+                # recibo do lançamento. Desfaz a transação inteira, número e marcas dos itens.
+                faltas = NFSE.documento_que_falta_no_recibo(con, recibo_id)
+                if faltas:
+                    raise _ReciboSemDocumento(faltas, pagador, reais(total))
+        except _ReciboSemDocumento as recusa:
+            return _recusar_recibo(recusa.faltas, recusa.pagador, recusa.valor)
 
         audit("RECIBO_DO_PROTOCOLO", "RECIBO", recibo_id,
               {"numero": numero, "ano": ano, "protocolo": p["numero"],
@@ -1544,17 +1588,46 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
     # -------------------------------------------------------- protocolos
 
-    def _nfse_do_formulario(con, documento=None) -> dict:
+    def _nfse_do_formulario(con, documento=None, *, digitado=None, limpar_origem=False,
+                            ficha=False) -> dict:
         """O que os formulários do protocolo precisam saber da NFS-e. Só LÊ.
 
         `ligada` e `exige_endereco` decidem se os campos do tomador aparecem e
         se são obrigatórios; `cadastro` é o que `nfse_tomadores` já guarda para
         o CPF/CNPJ (a ficha abre com ele preenchido).
+
+        `origem` e `veio` são o estado do preenchimento automático, para o
+        navegador continuar limpando o que veio do cadastro quando o CPF/CNPJ for
+        trocado: na ficha nascem do cadastro do documento gravado; na tela devolvida
+        depois de uma recusa, do que o balcão mandou (e vazios quando a recusa foi
+        justamente a de dado do outro CPF/CNPJ, para que salvar de novo valha).
+        `base` é o que o servidor compara para saber se a ficha foi «mexida».
         """
         cfg = NFSE.configuracao(con)
+        cad = NFSE.cadastro_do_tomador(con, documento)
+        campos = NFSE.CAMPOS_DO_ENDERECO + ("complemento",)
+        if digitado is None:
+            origem = DPS.digitos(documento) if (ficha and cad) else ""
+            veio = {k: cad[k] for k in campos if cad.get(k)} if origem else {}
+        else:
+            origem = "" if limpar_origem else DPS.digitos(digitado.get("tomador_origem"))
+            veio = (NFSE.preenchido_pelo_cadastro(
+                con, CXP.valores_do_tomador(digitado), origem, com_nome=not ficha)
+                if origem else {})
         return {"ligada": NFSE.ligada(cfg),
                 "exige_endereco": str(cfg.get("nfse_exige_endereco") or "1") == "1",
-                "cadastro": NFSE.cadastro_do_tomador(con, documento)}
+                "cadastro": cad, "origem": origem, "veio": veio,
+                "base": {"documento": DPS.digitos(documento) if ficha else "",
+                         **{k: cad.get(k, "") for k in campos}},
+                "municipios": NFSE.municipios_carregados(con)}
+
+    @app.route("/caixa/protocolos/municipios")
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def caixa_municipios_nfse():
+        """Município por nome (e UF) ou por código, de `ib_municipios`. Só LÊ. [] sem a tabela povoada."""
+        with db.connect() as con:
+            return jsonify(NFSE.buscar_municipios(
+                con, termo=request.args.get("q"), codigo=request.args.get("codigo")))
 
     @app.route("/caixa/protocolos/tomador-nfse")
     @roles_required("ADMIN", "MANAGER", "USER")
@@ -1576,18 +1649,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     @roles_required("ADMIN", "MANAGER", "USER", metodos=("POST",))
     def caixa_protocolos():
         """Protocolo geral. Por padrão mostra o que continua em aberto."""
-        if request.method == "POST" and request.form.get("acao") == "novo":
+        # A RECUSA DEVOLVE A TELA, E NÃO UM REDIRECT: o formulário volta com TUDO o
+        # que foi digitado (`digitado`) e a mensagem em cima. Com o redirect o balcão
+        # redigitava o formulário inteiro — agora com o endereço da nota, são nove
+        # campos a mais. Nada vai para a sessão nem para o cookie: o dado pessoal
+        # só viaja nesta resposta.
+        recusa = {"herdado": False}
+
+        def _abrir_protocolo():
+            """Abre o protocolo e devolve o redirect; devolve None quando recusa (já com flash)."""
             interessado = (request.form.get("interessado") or "").strip()
             if not interessado:
                 flash("Informe o interessado.", "danger")
-                return redirect(url_for("caixa_protocolos"))
+                return None
             # TELEFONE OU E-MAIL, PELO MENOS UM — ordem do oficial, 10/10/2026.
             # Só ao ABRIR: a edição da ficha antiga não trava por isso.
             try:
                 CONTATO.exigir(request.form.get("telefone"), request.form.get("email"))
             except CONTATO.ContatoError as e:
                 flash(str(e), "danger")
-                return redirect(url_for("caixa_protocolos"))
+                return None
             # SEM ATRIBUIÇÃO O PROTOCOLO NÃO ABRE. O formulário vinha com RI
             # já marcado (a primeira opção), e a firma paga ficava fora da
             # lista do selo, que só aceita FIRMAS, NOTAS ou vazio.
@@ -1595,7 +1676,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 atribuicao = CXP.atribuicao_escolhida(request.form.get("atribuicao"))
             except CXP.ProtocoloError as e:
                 flash(str(e), "danger")
-                return redirect(url_for("caixa_protocolos"))
+                return None
             # OS DADOS DA NFS-e SÃO OBRIGATÓRIOS (decisão do titular, 29/11/2026):
             # o protocolo não abre sem CPF/CNPJ válido e nome do tomador e sem o
             # endereço completo — a regra é a da emissão (`nfse.pendencias_do_tomador`).
@@ -1606,11 +1687,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 with db.connect() as con_nota:
                     da_nota = CXP.exigir_dados_da_nota(
                         con_nota, valores_da_nota, tipo=request.form.get("tipo"),
+                        origem=request.form.get("tomador_origem"),
                         dispensa_motivo=(request.form.get("nfse_dispensa_motivo")
                                          if request.form.get("nfse_dispensa") else None))
             except CXP.ProtocoloError as e:
+                recusa["herdado"] = isinstance(e, CXP.HerdadoError)
                 flash(str(e), "danger")
-                return redirect(url_for("caixa_protocolos"))
+                return None
             hoje = date.today()
             # Numeracao no formato do E-Oficio: AAAA.MM.sequencial do mes.
             # Manter o mesmo padrao evita ter dois jeitos de citar protocolo
@@ -1678,7 +1761,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         ligacao = CXP.vincular_ri(con, pid, ri_numero)
             except (CXP.ProtocoloError, NFSE.NfseError) as e:
                 flash(str(e), "danger")
-                return redirect(url_for("caixa_protocolos"))
+                return None
             audit("PROTOCOLO_ABERTO", "PROTOCOLO", pid,
                   {"numero": numero, "interessado": interessado,
                    "ri_protocolo_id": (ligacao or {}).get("ri_protocolo_id"),
@@ -1690,6 +1773,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             else:
                 flash(f"Protocolo {numero} aberto.", "success")
             return redirect(url_for("caixa_protocolo", protocolo_id=pid))
+
+        digitado = None
+        if request.method == "POST" and request.form.get("acao") == "novo":
+            resposta = _abrir_protocolo()
+            if resposta is not None:
+                return resposta
+            digitado = request.form
 
         # Por padrao: o que AINDA anda no balcao — ABERTO e A_PAGAR.
         # So ABERTO escondia OP com custas lancadas (ex.: 2026.09.23 Edilson,
@@ -1728,9 +1818,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         with db.connect() as con_ri:
             prenotacoes_ri = CXP.prenotacoes_abertas(con_ri)
             calculos_quitados = len(CXP.calculos_quitados(con_ri))
-            nfse_form = _nfse_do_formulario(con_ri)
+            nfse_form = _nfse_do_formulario(con_ri, digitado=digitado,
+                                            limpar_origem=recusa["herdado"])
         return render_template("caixa_protocolos.html", rows=rows, resumo=resumo,
-                               nfse_form=nfse_form,
+                               nfse_form=nfse_form, digitado=digitado,
                                calculos_quitados=calculos_quitados,
                                por_atrib=por_atrib, situacao=situacao,
                                atribuicao=atribuicao, busca=busca, total=total,
@@ -1779,6 +1870,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     # O AUDITOR ve a tela; o que ela GRAVA (POST) exige papel que pratica ato.
     @roles_required("ADMIN", "MANAGER", "USER", metodos=("POST",))
     def caixa_protocolo(protocolo_id):
+        digitado = None
+        herdado_na_ficha = False
         if request.method == "POST" and request.form.get("acao") == "contato":
             # Telefone e e-mail mudam com frequencia e nao sao ato: podem ser
             # corrigidos direto, com registro na auditoria.
@@ -1793,46 +1886,55 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 abort(404)
             valores_da_nota = {**CXP.valores_do_tomador(request.form),
                                "nome": (antigo["interessado"] or "").strip()}
-            mexeu_na_nota = (
-                DPS.digitos(valores_da_nota["documento"])
-                != DPS.digitos(antigo["interessado_documento"])
-                or any(valores_da_nota[k] for k in ("cep", "municipio", "logradouro",
-                                                    "numero", "bairro", "complemento")))
+            # «MEXEU» É COMPARADO COM O QUE O CADASTRO JÁ TINHA, e não com o vazio: o
+            # endereço que a ficha mostra vem do cadastro (mesmo incompleto), e trocar só o
+            # telefone não pode ser recusado por isso.
+            with db.connect() as con_nota:
+                mexeu_na_nota = NFSE.mudou_o_tomador(
+                    con_nota, valores_da_nota, antigo["interessado_documento"])
             da_nota = {"exigido": False, "dispensa": ""}
+            recusou = False
             if mexeu_na_nota:
                 try:
                     with db.connect() as con_nota:
                         da_nota = CXP.exigir_dados_da_nota(
-                            con_nota, valores_da_nota, tipo=antigo["tipo"])
+                            con_nota, valores_da_nota, tipo=antigo["tipo"],
+                            origem=request.form.get("tomador_origem"), com_nome_herdado=False)
                 except CXP.ProtocoloError as e:
+                    herdado_na_ficha = isinstance(e, CXP.HerdadoError)
                     flash(str(e), "danger")
-                    return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
-            with db.transaction() as con:
-                if da_nota["exigido"]:
-                    try:
-                        NFSE.gravar_tomador_do_protocolo(
-                            con, valores_da_nota, por=usuario_nome(), agora=db.now())
-                    except NFSE.NfseError as e:
-                        flash(str(e), "danger")
-                        return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
-                banco(con).escrever(
-                    """UPDATE cx_protocolos SET telefone=%s, email=%s,
-                       interessado_documento=%s, previsao_entrega=%s,
-                       documento_tipo=%s, documento_numero=%s,
-                       documento_descricao=%s WHERE id=%s""",
-                    ((request.form.get("telefone") or "").strip() or None,
-                     (request.form.get("email") or "").strip() or None,
-                     (request.form.get("interessado_documento") or "").strip() or None,
-                     (request.form.get("previsao_entrega") or "").strip() or None,
-                     (request.form.get("documento_tipo") or "").strip() or None,
-                     (request.form.get("documento_numero") or "").strip() or None,
-                     (request.form.get("documento_descricao") or "").strip() or None,
-                     protocolo_id))
-            audit("PROTOCOLO_CONTATO_ATUALIZADO", "PROTOCOLO", protocolo_id,
-                  {"telefone": request.form.get("telefone"),
-                   "email": request.form.get("email")})
-            flash("Contato atualizado.", "success")
-            return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
+                    recusou = True
+            if not recusou:
+                try:
+                    with db.transaction() as con:
+                        if da_nota["exigido"]:
+                            NFSE.gravar_tomador_do_protocolo(
+                                con, valores_da_nota, por=usuario_nome(), agora=db.now())
+                        banco(con).escrever(
+                            """UPDATE cx_protocolos SET telefone=%s, email=%s,
+                               interessado_documento=%s, previsao_entrega=%s,
+                               documento_tipo=%s, documento_numero=%s,
+                               documento_descricao=%s WHERE id=%s""",
+                            ((request.form.get("telefone") or "").strip() or None,
+                             (request.form.get("email") or "").strip() or None,
+                             (request.form.get("interessado_documento") or "").strip() or None,
+                             (request.form.get("previsao_entrega") or "").strip() or None,
+                             (request.form.get("documento_tipo") or "").strip() or None,
+                             (request.form.get("documento_numero") or "").strip() or None,
+                             (request.form.get("documento_descricao") or "").strip() or None,
+                             protocolo_id))
+                except NFSE.NfseError as e:
+                    flash(str(e), "danger")
+                    recusou = True
+            if recusou:
+                # a tela volta com o que foi digitado, na própria resposta (sem sessão)
+                digitado = request.form
+            else:
+                audit("PROTOCOLO_CONTATO_ATUALIZADO", "PROTOCOLO", protocolo_id,
+                      {"telefone": request.form.get("telefone"),
+                       "email": request.form.get("email")})
+                flash("Contato atualizado.", "success")
+                return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
 
         # O CÓDIGO DE ACOMPANHAMENTO — portal do cliente, 26/10/2026. «Gerar»
         # cria o código do protocolo que ainda não tem (o de antes do portal,
@@ -2087,8 +2189,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         with db.connect() as con:
             terceiros_do_protocolo = RMR.do_protocolo(con, protocolo_id)
-            nfse_form = _nfse_do_formulario(con, p["interessado_documento"])
-        return render_template("caixa_protocolo.html", p=p, atos=atos, nfse_form=nfse_form,
+            nfse_form = _nfse_do_formulario(con, p["interessado_documento"], digitado=digitado,
+                                            limpar_origem=herdado_na_ficha, ficha=True)
+        return render_template("caixa_protocolo.html", p=p, atos=atos, nfse_form=nfse_form, digitado=digitado,
                                terceiros_do_protocolo=terceiros_do_protocolo,
                                terceiros_sem_recibo=[t for t in terceiros_do_protocolo
                                                      if t["lancamento_vivo"]

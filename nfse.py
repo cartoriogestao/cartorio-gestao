@@ -92,6 +92,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 import cpf_cnpj
+import ibge_schema as IB
 import custas as CU
 import nfse_dps as DPS
 import nfse_provedor as PROV
@@ -768,12 +769,21 @@ def _tomadores_de(bd, recibos: list[Mapping[str, Any]]) -> dict[int, DPS.Tomador
     return saida
 
 
-def pendencias_do_tomador(tomador: DPS.Tomador, cfg: Mapping[str, str]) -> list[str]:
-    faltas = []
+def faltas_do_documento(tomador: DPS.Tomador, quem: str = "tomador") -> list[str]:
+    """CPF/CNPJ do tomador ausente ou com dígito que não fecha. Só calcula.
+
+    É a parte da regra que TRAVA o recibo (a pedido do titular, 29/11/2026); o resto
+    de `pendencias_do_tomador` (nome, endereço) segue no aviso «sem condição».
+    """
     if not tomador.documento:
-        faltas.append("Falta o CPF ou CNPJ do tomador.")
-    elif cpf_cnpj.documento_valido(tomador.documento) is not True:
-        faltas.append("O CPF/CNPJ do tomador não confere (dígito verificador).")
+        return [f"Falta o CPF ou CNPJ do {quem}."]
+    if cpf_cnpj.documento_valido(tomador.documento) is not True:
+        return [f"O CPF/CNPJ do {quem} não confere (dígito verificador)."]
+    return []
+
+
+def pendencias_do_tomador(tomador: DPS.Tomador, cfg: Mapping[str, str]) -> list[str]:
+    faltas = faltas_do_documento(tomador)
     if not tomador.nome.strip():
         faltas.append("Falta o nome do tomador.")
     if str(cfg.get("nfse_exige_endereco") or "1") == "1" and not tomador.tem_endereco:
@@ -877,6 +887,35 @@ def marcar_condicao_do_recibo(con, recibo_id: int, cfg: Mapping[str, str] | None
     banco(con).escrever("UPDATE cx_recibos SET nfse_sem_condicao = %s WHERE id = %s",
                         (" ".join(faltas) or None, int(recibo_id)))
     return faltas
+
+
+def documento_que_falta_no_recibo(con, recibo_id: int,
+                                  cfg: Mapping[str, str] | None = None) -> list[str]:
+    """Por que o recibo não pode sair sem CPF/CNPJ do pagador, ou [] se pode. Só LÊ.
+
+    DECISÃO DO TITULAR (29/11/2026, «Sim, recusar»): com a NFS-e ligada e emolumento a
+    tributar, o recibo sem CPF/CNPJ válido do pagador NÃO é emitido. A conta é a da nota
+    (`avaliar`): a mesma base, o mesmo ato gratuito, o mesmo tomador. Fica de fora a NFS-e
+    desligada, o ato gratuito ou só de fundos/terceiros, o lançamento que não separa o
+    emolumento dos fundos (chega com base 0 e uma pendência de lançamento, que vai para o aviso;
+    `base is None` é só o percentual do FERJ ilegível), o recibo anterior a `nfse_inicio` (a nota não o
+    alcança) e o cancelado. Nome e endereço faltando NÃO travam: seguem no aviso.
+
+    Chamada DENTRO da transação que grava o recibo (os lançamentos já ligados a ele): quem
+    recebe uma lista não vazia desfaz a transação — o número não é gasto e nada fica pela metade.
+    """
+    cfg = cfg if cfg is not None else configuracao(con)
+    if not ligada(cfg):
+        return []
+    r = recibo(con, recibo_id)
+    if r is None or r.get("cancelado"):
+        return []
+    if cfg.get("nfse_inicio") and str(r["data_emissao"])[:10] < cfg["nfse_inicio"]:
+        return []
+    item = avaliar(con, [r], cfg)[0]
+    if item["gratuito"] or item["base"] is None or item["base"] <= 0:
+        return []
+    return faltas_do_documento(item["tomador"], "pagador")      # na tela do recibo, é o pagador
 
 
 def _remarcar_do_documento(con, documento: str) -> None:
@@ -1034,6 +1073,99 @@ def completar_do_cadastro(con, valores: Mapping[str, Any]) -> dict[str, str]:
     for k in ("nome",) + CAMPOS_DO_ENDERECO:
         saida[k] = saida[k] or cadastro.get(k, "")
     return saida
+
+
+def _norma(k: str, v: Any) -> str:
+    v = str(v or "").strip()
+    return DPS.digitos(v) if k in ("cep", "municipio") else v
+
+
+def preenchido_pelo_cadastro(con, valores: Mapping[str, Any], origem: Any, *,
+                             com_nome: bool = True) -> dict[str, str]:
+    """Dos campos da tela, os que ainda são iguais ao cadastro do CPF/CNPJ `origem`. Só LÊ.
+
+    É o que o preenchimento automático pôs e ninguém mexeu: o navegador o limpa ao
+    trocar o documento, e a tela devolvida pelo servidor o recebe de volta para
+    continuar limpando. `com_nome=False` na ficha, onde o nome é o do protocolo.
+    """
+    cad = cadastro_do_tomador(con, origem)
+    campos = (("nome",) if com_nome else ()) + CAMPOS_DO_ENDERECO + ("complemento", "email")
+    return {k: str(valores.get(k) or "").strip() for k in campos
+            if _norma(k, valores.get(k)) and _norma(k, valores.get(k)) == _norma(k, cad.get(k))}
+
+
+def herdados_de_outro_cadastro(con, valores: Mapping[str, Any], origem: Any, *,
+                               com_nome: bool = True) -> list[str]:
+    """Os campos que a tela preencheu pelo cadastro de OUTRO CPF/CNPJ e ficaram. Só LÊ.
+
+    `origem` é o CPF/CNPJ de que o navegador tirou o preenchimento automático. Se o
+    documento foi trocado depois e o endereço (ou o nome) do cadastro antigo seguiu
+    na tela, gravar daria ao novo CPF/CNPJ o endereço de outra pessoa. O navegador
+    limpa esses campos ao trocar o documento; isto é a rede de proteção do servidor.
+    Valor igual ao que o cadastro do documento novo já guarda não conta.
+    """
+    antigo, doc = DPS.digitos(origem), DPS.digitos(valores.get("documento"))
+    if not antigo or antigo == doc:
+        return []
+    de_agora = cadastro_do_tomador(con, doc)
+    return [ROTULOS_DO_TOMADOR[k]
+            for k in preenchido_pelo_cadastro(con, valores, antigo, com_nome=com_nome)
+            if _norma(k, valores.get(k)) != _norma(k, de_agora.get(k))]
+
+
+def mudou_o_tomador(con, valores: Mapping[str, Any], documento_antigo: Any) -> bool:
+    """O CPF/CNPJ mudou, ou o endereço digitado difere do que o cadastro já guardava? Só LÊ.
+
+    A ficha antiga só ganha a regra da nota quando se mexe nela: o endereço que
+    veio do cadastro (mesmo incompleto) não é «mexer», e trocar só o telefone salva.
+    """
+    if DPS.digitos(valores.get("documento")) != DPS.digitos(documento_antigo):
+        return True
+    cad = cadastro_do_tomador(con, documento_antigo)
+    return any(_norma(k, valores.get(k)) != _norma(k, cad.get(k))
+               for k in CAMPOS_DO_ENDERECO + ("complemento",))
+
+
+# --------------------------------------------- município por nome (só com `ib_municipios`)
+
+def municipios_carregados(con) -> bool:
+    """A tabela do IBGE tem linhas? Só a carga do acervo a popula; sem ela, a tela é a de sempre."""
+    bd = banco(con)
+    return bd.tem_tabela("ib_municipios") and bd.um("SELECT 1 AS um FROM ib_municipios LIMIT 1") is not None
+
+
+def buscar_municipios(con, termo: Any = "", codigo: Any = "", limite: int = 15) -> list[dict]:
+    """Municípios por nome (e UF, se vier no fim: «são luís ma», «sao luis/MA»), ou pelo código. Só LÊ.
+
+    Sem a tabela povoada devolve []. O nome é comparado pela mesma normalização de
+    quem grava (`ibge_schema.normalizar_nome`: sem acento e em minúscula).
+    """
+    if not municipios_carregados(con):
+        return []
+    bd = banco(con)
+    cod = DPS.digitos(codigo)
+    if cod:
+        linhas = bd.ler("SELECT codigo_ibge, nome, uf FROM ib_municipios WHERE codigo_ibge = %s",
+                        (int(cod),)) if len(cod) == 7 else []
+    else:
+        palavras = IB.normalizar_nome(str(termo or "").replace("/", " ").replace("-", " ")).split()
+
+        def procurar(nome: str, uf: str) -> list:
+            if len(nome) < 2:
+                return []
+            return bd.ler(
+                """SELECT codigo_ibge, nome, uf FROM ib_municipios
+                    WHERE nome_norm LIKE %s AND (%s = '' OR uf = %s)
+                    ORDER BY (nome_norm = %s) DESC, nome_norm, uf LIMIT %s""",
+                (nome.replace("%", "").replace("_", "") + "%", uf, uf, nome, int(limite)))
+        linhas = []
+        # a última palavra de duas letras pode ser a UF («são luís ma») ou o começo do nome
+        # («são lu»): vale como UF se a tabela a tem e acha algo; senão, é parte do nome.
+        if len(palavras) > 1 and len(palavras[-1]) == 2:
+            linhas = procurar(" ".join(palavras[:-1]), palavras[-1].upper())
+        if not linhas:
+            linhas = procurar(" ".join(palavras), "")
+    return [{"codigo": str(int(l["codigo_ibge"])), "nome": l["nome"], "uf": l["uf"]} for l in linhas]
 
 
 def faltas_do_tomador_do_protocolo(con, valores: Mapping[str, Any],

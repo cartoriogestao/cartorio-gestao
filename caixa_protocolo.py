@@ -71,6 +71,10 @@ class ProtocoloError(ValueError):
     """Erro de regra, com mensagem pronta para o balcao."""
 
 
+class HerdadoError(ProtocoloError):
+    """Ficou na tela dado do cadastro de outro CPF/CNPJ (o documento foi trocado depois)."""
+
+
 def atribuicao_escolhida(valor) -> str:
     """A atribuição que a pessoa escolheu ao abrir o protocolo. Só calcula.
 
@@ -100,7 +104,8 @@ def valores_do_tomador(form) -> dict[str, str]:
 
 
 def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
-                         dispensa_motivo: str | None = None) -> dict:
+                         dispensa_motivo: str | None = None,
+                         origem: str | None = None, com_nome_herdado: bool = True) -> dict:
     """O balcão não salva o protocolo sem os dados que a NFS-e pede. Só LÊ; recusa com `ProtocoloError`.
 
     DECISÃO DO TITULAR (29/11/2026): CPF/CNPJ válido e nome do tomador, e o
@@ -114,8 +119,11 @@ def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
       - Atendimento SEM EMOLUMENTO A TRIBUTAR (gratuito, ou só fundos): quando
         se abre o protocolo ainda não há item, e a base só existe depois. O
         balcão declara a dispensa com motivo escrito (`dispensa_motivo`, o mínimo
-        de sempre), que fica na auditoria. Se o recibo sair com base > 0 e sem os
-        dados, a marca «sem condição de gerar nota» do recibo o mostra do mesmo jeito.
+        de sempre), que fica na auditoria. A dispensa vale para ABRIR, não para o
+        recibo: se este vier com emolumento a tributar e sem CPF/CNPJ válido do
+        pagador, o recibo é recusado (`nfse.documento_que_falta_no_recibo`), e o
+        escrevente informa o documento na própria tela da recusa; nome e endereço
+        faltando seguem na marca «sem condição de gerar nota».
 
     Devolve `{"exigido": bool, "dispensa": motivo ou ""}`.
     """
@@ -131,6 +139,12 @@ def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
                 "emolumento a tributar (ato gratuito, só fundos). Sem essa frase, "
                 "preencha o CPF/CNPJ e o endereço do tomador.")
         return {"exigido": False, "dispensa": motivo}
+    herdados = NFSE.herdados_de_outro_cadastro(con, valores, origem, com_nome=com_nome_herdado)
+    if herdados:
+        raise HerdadoError(
+            "O CPF/CNPJ foi trocado depois do preenchimento automático, e ainda estão na tela "
+            f"dados do cadastro do outro CPF/CNPJ ({', '.join(herdados)}). Confira e corrija; "
+            "se forem mesmo estes, é só salvar de novo.")
     faltas = NFSE.faltas_do_tomador_do_protocolo(con, valores)
     if faltas:
         raise ProtocoloError(

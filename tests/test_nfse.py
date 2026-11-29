@@ -2332,7 +2332,7 @@ def test_recibo_com_cpf_trocado_de_a_para_b_nao_grava_o_endereco_de_a_no_cadastr
              "tomador_numero": "10", "tomador_bairro": "CENTRO", "tomador_complemento": "APTO 1"}
     r = c.post(f"/caixa/recibo/{lid}", data=dados)
     pagina = r.get_data(as_text=True)
-    assert r.status_code == 200 and "dados do cadastro do outro CPF/CNPJ" in pagina
+    assert r.status_code == 200 and "dados do cadastro de outra pessoa" in pagina
     assert 'name="tomador_origem" value=""' in pagina        # a tela volta com a origem limpa
     assert _recibos(db) == []
     with db.connect() as con:
@@ -2419,7 +2419,7 @@ def test_recibo_com_cpf_trocado_de_a_para_b_nao_grava_o_endereco_de_a_no_cadastr
              "tomador_numero": "10", "tomador_bairro": "CENTRO", "tomador_complemento": "APTO 1"}
     r = c.post(f"/caixa/recibo/{lid}", data=dados)
     pagina = r.get_data(as_text=True)
-    assert r.status_code == 200 and "dados do cadastro do outro CPF/CNPJ" in pagina
+    assert r.status_code == 200 and "dados do cadastro de outra pessoa" in pagina
     assert 'name="tomador_origem" value=""' in pagina        # a tela volta com a origem limpa
     assert _recibos(db) == []
     with db.connect() as con:
@@ -3007,19 +3007,32 @@ def test_d7_o_cpf_do_depositante_e_o_digitado_no_recibo_nao_se_perdem(casa):
     assert pessoas["deposito"] and "pagador" in pessoas["candidatos"]
 
 
-def test_d8_municipio_inexistente_e_barrado_so_quando_a_tabela_do_ibge_existe(casa):
+def test_d8_municipio_invalido_e_barrado_pelo_digito_e_o_inexistente_pela_tabela_quando_ela_existe(casa):
     db = casa["db"]
+    assert NFSE.municipio_ibge_valido("2111300") and NFSE.municipio_ibge_valido("2105302")
+    assert not NFSE.municipio_ibge_valido("9999999") and not NFSE.municipio_ibge_valido("2100000")
     dados = {**ENDERECO_DO_FORM, "tomador_municipio": "9999999"}
-    assert _abrir_protocolo(casa, interessado_documento=TOMADOR, **dados)[1] == 1        # sem tabela: como sempre
+    resposta, n = _abrir_protocolo(casa, interessado_documento=TOMADOR, **dados)    # sem tabela: o dígito já barra
+    assert n == 0 and "não é um código IBGE válido" in casa["ultima"]
     _municipios(db)
-    resposta, n = _abrir_protocolo(casa, interessado_documento=OUTRO_TOMADOR, **dados)
-    assert n == 1 and "não existe na tabela do IBGE" in casa["ultima"]
-    assert _abrir_protocolo(casa, interessado_documento=OUTRO_TOMADOR, **{**dados, "tomador_municipio": "2111300"})[1] == 2
-    with db.transaction() as con:                          # e a fila mostra o que já está gravado errado
-        banco(con).escrever("UPDATE nfse_tomadores SET municipio = '9999999' WHERE documento = %s", (TOMADOR,))
+    # código que FECHA o dígito mas não está na tabela: barrado pela tabela
+    resposta, n = _abrir_protocolo(casa, interessado_documento=OUTRO_TOMADOR, **{**dados, "tomador_municipio": "2100105"})
+    assert n == 0 and "não existe na tabela do IBGE" in casa["ultima"]
+    assert _abrir_protocolo(casa, interessado_documento=OUTRO_TOMADOR, **{**dados, "tomador_municipio": "2111300"})[1] == 1
+    # a ficha da fila também recusa, e a fila mostra o que já está gravado errado
+    c = casa["c"]
     rid = _recibo(db, numero=241)
+    r = c.post(f"/caixa/nfse/recibo/{rid}", data={
+        "csrf_token": _token(c), "documento": TOMADOR, "nome": "TOMADORA FICTICIA DE TESTE", "origem": TOMADOR,
+        "cep": "65000-000", "municipio": "9999999", "logradouro": "RUA", "numero": "1", "bairro": "B"},
+        follow_redirects=True)
+    assert "não é um código IBGE válido" in r.get_data(as_text=True)
+    with db.transaction() as con:
+        banco(con).escrever("INSERT INTO nfse_tomadores (documento, nome, cep, municipio, logradouro, numero, bairro) "
+                            "VALUES (%s, 'TOMADORA FICTICIA DE TESTE', '65000000', '9999999', 'R', '1', 'B') "
+                            "ON CONFLICT (documento) DO UPDATE SET municipio = '9999999'", (TOMADOR,))
     with db.connect() as con:
-        assert any("não existe na tabela do IBGE" in p for p in NFSE.avaliar_recibo(con, rid, _cfg(db))["pendencias"])
+        assert any("não é um código IBGE válido" in p for p in NFSE.avaliar_recibo(con, rid, _cfg(db))["pendencias"])
 
 
 def test_d9_o_cpf_de_terceiro_nao_muda_o_documento_do_recibo(casa):
@@ -3246,3 +3259,112 @@ def test_r2_a_pessoa_escolhida_nao_vira_outra_nem_sem_cadastro_que_a_denuncie(ca
     assert "O tomador escolhido é" in r.get_data(as_text=True)
     with db.connect() as con:
         assert banco(con).um("SELECT 1 FROM nfse_tomadores WHERE documento = %s", (TOMADOR,)) is None
+
+
+# ------------- R4, R6, D9 e R9 da reverificação
+
+def test_r4_o_envio_usa_o_mesmo_criterio_da_fila_e_a_dps_desatualizada_e_refeita_sem_laco(casa, pfx):
+    db = casa["db"]
+    _endereco(db)
+    pid = _protocolo_simples(db, "TOMADORA FICTICIA DE TESTE", TOMADOR, numero="2026.11.270")
+    rid = _recibo(db, numero=270)
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE cx_recibos SET protocolo_id = %s WHERE id = %s", (pid, rid))
+    cfg, cert = _cfg(db), DPS.abrir_pfx(pfx, SENHA_DO_A1)
+    with db.transaction() as con:
+        nota = NFSE.preparar(con, rid, cfg=cfg, certificado=cert, usuario="teste")
+    with db.transaction() as con:      # o nome do cadastro é corrigido DEPOIS da DPS montada
+        NFSE.corrigir_nome_do_cadastro(con, TOMADOR, "TOMADORA MARIA FICTICIA", "Nome completo da certidão",
+                                       por="t", agora="2026-11-29T10:00:00")
+        banco(con).escrever("UPDATE cx_protocolos SET interessado = 'TOMADORA MARIA FICTICIA' WHERE id = %s", (pid,))
+        banco(con).escrever("UPDATE cx_recibos SET pagador = 'TOMADORA MARIA FICTICIA' WHERE id = %s", (rid,))
+    provedor = NFSE.provedor_da_casa(cfg, cert)
+    barrada = NFSE.enviar(db, nota["id"], provedor, usuario="teste")
+    assert barrada["situacao"] == NFSE.REJEITADA and "já não é o do recibo" in barrada["mensagem"]
+    assert casa["sefin"].posts_de_dps() == 0
+    with db.transaction() as con:
+        refeita = NFSE.preparar(con, rid, cfg=cfg, certificado=cert, usuario="teste")     # sem laço: monta com o de agora
+    final = NFSE.enviar(db, refeita["id"], provedor, usuario="teste")
+    assert final["situacao"] == NFSE.EMITIDA and refeita["numero_dps"] == nota["numero_dps"]
+    assert "<xNome>TOMADORA MARIA FICTICIA</xNome>" in final["xml_dps"]
+
+
+def test_r6_varias_confirmacoes_aparecem_todas_de_uma_vez_e_uma_so_rodada_resolve(casa):
+    db = casa["db"]
+    _cadastro_completo(db, TOMADOR, nome="ANA T")                                   # nome abreviado no cadastro
+    pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR,
+                                  pagador="ANA TESTE", pagador_doc=OUTRO_TOMADOR, numero="2026.11.971")
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado")
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200
+    assert 'name="tomador_pessoas_diferentes"' in pagina and 'name="tomador_mesma_pessoa"' in pagina   # as DUAS
+    assert "mesmo nome" in pagina and "O cadastro do CPF/CNPJ" in pagina                                # as duas frases
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_pessoas_diferentes="1",
+                          tomador_mesma_pessoa="1")
+    assert r.status_code == 302                                                    # uma rodada, e sai
+    with db.connect() as con:
+        item = NFSE.avaliar_recibo(con, _recibos(db)[0]["id"], _cfg(db))
+    assert item["conflito"] == "" and item["tomador"].documento == TOMADOR
+
+
+def test_d9_cpf_de_terceiro_nao_vai_ao_recibo_gratuito_nem_com_a_nfse_desligada(casa):
+    db, c = casa["db"], casa["c"]
+    lid = _lancamento_do_balcao(db, forma="GRATUITO", valor="10,00", pagador="PAGADOR GRATUITO")
+    r = _recibo_do_lancamento(casa, lid, tomador_documento=OUTRO_TOMADOR, tomador_escolha="pagador")
+    assert r.status_code == 302
+    assert _recibos(db)[0]["pagador_documento"] in (None, "")                       # o recibo gratuito não ganha CPF
+    with db.transaction() as con:
+        NFSE.gravar_configuracao(con, {**CONFIG_LIGADA, "nfse_ligada": "0"})
+    lid2 = _lancamento_do_balcao(db, pagador="PAGADOR DESLIGADO", **PARCELAS)
+    r = _recibo_do_lancamento(casa, lid2, tomador_documento=OUTRO_TOMADOR, tomador_escolha="pagador")
+    assert r.status_code == 302 and _recibos(db)[-1]["pagador_documento"] in (None, "")
+
+
+def test_d9_sem_javascript_o_endereco_da_outra_pessoa_nao_vai_para_o_tomador_sem_a_saida_explicita(casa):
+    db = casa["db"]
+    _cadastro_completo(db, TOMADOR, nome="ANA TESTE")
+    pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR,
+                                  pagador="BRUNO TESTE", pagador_doc=OUTRO_TOMADOR, numero="2026.11.972")
+    dados = dict(tomador_escolha="pagador", tomador_documento=OUTRO_TOMADOR, tomador_nome="BRUNO TESTE",
+                 tomador_cep="65000-000", tomador_municipio=MUNICIPIO, tomador_logradouro="RUA FICTICIA",
+                 tomador_numero="10", tomador_bairro="CENTRO")             # o endereço da ANA, sem tomador_origem
+    r = _emitir_protocolo(casa, pid, **dados)
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "dados do cadastro de outra pessoa" in pagina and _recibos(db) == []
+    assert 'name="tomador_origem_confere"' in pagina
+    r = _emitir_protocolo(casa, pid, tomador_origem_confere="1", **dados)       # a mesma casa: a saída explícita
+    assert r.status_code == 302
+
+
+def test_r9_confirmar_sem_mandar_campos_grava_a_confirmacao_e_a_ficha_nao_troca_nota_emitida(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db, TOMADOR, nome="ANA TESTE")
+    pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR,
+                                  pagador="ANA TESTE", pagador_doc=TOMADOR, numero="2026.11.973")
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE cx_lancamentos SET pagador = 'ANA MARIA TESTE' WHERE protocolo_id = %s", (pid,))
+    assert _emitir_protocolo(casa, pid).status_code == 200                          # nomes diferentes: conflito
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_mesma_pessoa="1")   # sem campos de dados
+    assert r.status_code == 302
+    rid = _recibos(db)[0]["id"]
+    assert _linha_do_tomador(db)["confirmada"]                                      # gravada: o recibo não sai «sem condição»
+    with db.connect() as con:
+        assert NFSE.avaliar_recibo(con, rid, _cfg(db))["conflito"] == ""
+    _emitir(casa, rid)                                                              # a nota sai
+    r = c.post(f"/caixa/nfse/recibo/{rid}", data={
+        "csrf_token": _token(c), "documento": TOMADOR, "nome": "ANA TESTE", "origem": TOMADOR, "cep": "65000-000",
+        "municipio": MUNICIPIO, "logradouro": "OUTRA RUA", "numero": "1", "bairro": "X"}, follow_redirects=True)
+    assert "já foi emitida" in r.get_data(as_text=True)
+    assert _cadastro(db)["logradouro"] == "RUA FICTICIA"
+
+
+def test_r9_confirmar_no_recibo_comum_sem_campos_tambem_grava_a_confirmacao(casa):
+    db = casa["db"]
+    _cadastro_completo(db, TOMADOR, nome="ANA T")                                   # só o cadastro conflita
+    pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR, pagador=None,
+                                  pagador_doc=None, numero="2026.11.974")
+    assert _emitir_protocolo(casa, pid).status_code == 200
+    assert _emitir_protocolo(casa, pid, tomador_mesma_pessoa="1").status_code == 302
+    assert _linha_do_tomador(db)["confirmada"]
+    with db.connect() as con:
+        assert NFSE.avaliar_recibo(con, _recibos(db)[0]["id"], _cfg(db))["conflito"] == ""

@@ -124,6 +124,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 abort(403)
             try:
                 with db.transaction() as con:
+                    viva = NFSE._nota_viva(banco(con), recibo_id, cfg.get("nfse_ambiente"))
+                    if viva and viva["situacao"] in (NFSE.EMITIDA, NFSE.ENVIANDO):
+                        raise NFSE.NfseError("A nota deste recibo já foi emitida ou está sendo enviada: o tomador não troca.")
                     eventos: list = []
                     tomador = NFSE.gravar_tomador(
                         con, recibo_id, request.form, por=usuario_nome(), agora=db.now(),

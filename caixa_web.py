@@ -1166,7 +1166,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
     # ----------------------------------------------------------- recibos
 
-    def _documento_do_pagador(do_lancamento, do_interessado):
+    def _documento_do_pagador(do_lancamento, do_interessado, exigira=True):
         """O CPF/CNPJ do pagador no recibo: o que o escrevente informou na tela do tomador, senão o de sempre.
 
         Escolhido o INTERESSADO como tomador, o documento digitado é o dele e não vai para o recibo.
@@ -1174,7 +1174,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         # O CPF/CNPJ digitado na tela do tomador é do TOMADOR: só vira o do pagador do recibo quando o escolhido
         # é o próprio pagador (ou não houve escolha) E o pagador não tem CPF/CNPJ válido — nunca o de
         # terceiro, nunca por cima de um documento firme.
-        if request.form.get("tomador_escolha") in (None, "", "pagador") \
+        if exigira and request.form.get("tomador_escolha") in (None, "", "pagador") \
                 and cpf_cnpj.documento_valido(DPS.digitos(do_lancamento)) is not True:
             informado = (request.form.get("pagador_documento_informado")
                          or request.form.get("tomador_documento") or "").strip()
@@ -1331,7 +1331,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                   (ano,))
                 numero = int((ultimo or 0)) + 1
                 r = {"numero": numero, "ano": ano, "pagador": pagador,
-                     "pagador_documento": _documento_do_pagador(l["pagador_documento"], l["interessado_documento"]),
+                     "pagador_documento": _documento_do_pagador(
+                         l["pagador_documento"], l["interessado_documento"],
+                         exigira=NFSE.recibo_exigira_tomador(con, [dict(l)])),
                      "protocolo_numero": l["protocolo_numero"],
                      "valor_total": l["valor"], "valor_extenso": por_extenso(centavos(l["valor"])),
                      "forma_pagamento": FORMAS_PAGAMENTO.get(l["forma_pagamento"] or "", ""),
@@ -1479,8 +1481,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         primeiro = itens[0] if itens else {}
         pagador = ((primeiro.get("pagador") or p["interessado"] or "").strip()
                    or "Não informado")
+        with db.connect() as con_exige:       # o CPF digitado só vai ao recibo se ele EXIGIRÁ o tomador (D9)
+            ids_dos_lancamentos = [int(i["lancamento_id"]) for i in itens if i["lancamento_id"]]
+            lancamentos_do_recibo = [dict(x) for x in banco(con_exige).ler(
+                "SELECT * FROM cx_lancamentos WHERE id = ANY(%s) ORDER BY id", (ids_dos_lancamentos,))] \
+                if ids_dos_lancamentos else []
+            exigira = NFSE.recibo_exigira_tomador(
+                con_exige, lancamentos_do_recibo,
+                emolumentos_sem_lancamento=sum(centavos(i["emolumentos"]) for i in itens
+                                               if not i["lancamento_id"]) or None)
         documento = _documento_do_pagador(primeiro.get("pagador_documento"),
-                                          p["interessado_documento"])
+                                          p["interessado_documento"], exigira=exigira)
         # TODAS AS FORMAS, COM O VALOR DE CADA UMA (F005): «Dinheiro R$ 400,00;
         # Cartão (Parcela Express) R$ 600,00». A forma do primeiro item só
         # dizia a verdade quando o protocolo inteiro foi pago de um jeito — e,

@@ -51,6 +51,9 @@
     <label>Complemento <input name="tomador_complemento" value="{{ p.complemento or '' }}"></label>
     <label>E-mail <input name="tomador_email" value="{{ p.email or '' }}"></label>
   </div>
+  {% if resolucao.herdado %}
+  <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_origem_confere" value="1"> O endereço é mesmo o mesmo (mesma casa): confirmo</label>
+  {% endif %}
   {% if 'sem_nome' in (resolucao.conflito_tipos or []) %}
   <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_fixar_nome" value="1"> Fixar este nome como o nome do CPF/CNPJ no cadastro (fica registrado)</label>
   {% endif %}

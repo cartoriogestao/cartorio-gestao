@@ -9,8 +9,9 @@
 OS GRAUS (plano aprovado pelo titular em 28/11/2026)
     1 SINAL   o botão «Comunicação» da coluna da direita ganha contador e cor.
     2 FAIXA   uma linha no alto da área de trabalho, sem botão de fechar.
-    3 CARTÃO  o aviso inteiro no canto superior direito; a tela continua
-              clicável e digitável (não é modal, não escurece, não toma o foco).
+    3 CARTÃO  o aviso inteiro no alto à direita, em espaço próprio: nada fica
+              embaixo dele, e a tela continua clicável e digitável (não é modal,
+              não escurece, não toma o foco).
 
     O grau sai do TEMPO DESDE O ENVIO e da urgência que quem mandou escolheu
     (`URGENCIAS`): a ideia é a do GoAlert (target/goalert, `escalation.Step`,
@@ -194,6 +195,28 @@ def destinatarios(con, destino_tipo: str, destino_ref: Any, *, de: int) -> tuple
             raise CM.ComunicacaoErro("O aviso é para outra pessoa, não para você.")
         return [int(p["id"])], p["nome"]
     raise CM.ComunicacaoErro("Escolha para quem vai o aviso.")
+
+
+def destino_do_formulario(destino_tipo: str, grupo_id: Any, pessoa_id: Any) -> Any:
+    """O destino marcado tem de ser o destino preenchido. Só confere.
+
+    A lista da pessoa preenchida com «Toda a equipe» marcado mandava a todos a cobrança
+    de um só (verificação de 29/11/2026) — e aviso enviado não se corrige, só se encerra.
+    Aqui se recusa, também para quem está sem script.
+    """
+    grupo, pessoa = str(grupo_id or "").strip(), str(pessoa_id or "").strip()
+    if destino_tipo == TODOS and (grupo or pessoa):
+        o_que, botao = ("uma pessoa", "Uma pessoa") if pessoa else ("um grupo", "Um grupo")
+        raise CM.ComunicacaoErro(
+            f"O aviso não foi enviado: «Toda a equipe» está marcado, mas há {o_que} na lista. "
+            f"Marque «{botao}» ou limpe a lista.")
+    if destino_tipo == DESTINO_GRUPO and pessoa:
+        raise CM.ComunicacaoErro("O aviso não foi enviado: «Um grupo» está marcado, mas há uma pessoa na "
+                                 "lista. Marque «Uma pessoa» ou limpe a lista de pessoas.")
+    if destino_tipo == DESTINO_PESSOA and grupo:
+        raise CM.ComunicacaoErro("O aviso não foi enviado: «Uma pessoa» está marcado, mas há um grupo na "
+                                 "lista. Marque «Um grupo» ou limpe a lista de grupos.")
+    return {DESTINO_GRUPO: grupo, DESTINO_PESSOA: pessoa}.get(destino_tipo)
 
 
 def criar(con, *, titulo: str, texto: str, urgencia: str, destino_tipo: str,

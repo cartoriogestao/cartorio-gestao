@@ -257,40 +257,54 @@
       ocupado = true;
       buscar("/comunicacao/estado.json").then(function (j) {
         mostrarContagem(j);
-        if (j.versao !== versao) { redesenhar(j.html); versao = j.versao; posicionar(); }
+        if (j.versao !== versao) { semPular(function () { redesenhar(j.html); }); versao = j.versao; }
         contarVisto();
         avisoDeMensagem(j.ultima);
       }).catch(function () { /* sem rede: tenta na próxima */ })
         .then(function () { ocupado = false; });
     }
 
-    /* O cartão fica logo abaixo da barra de busca: as barras vermelhas da casa (FERJ/FERC
-       e as outras que não se fecham) continuam inteiras à vista, com os campos delas. */
-    var quadroPedido = false;
-    function posicionar() {
-      quadroPedido = false;
-      /* Layout novo: logo abaixo da barra de busca. Antigo: logo abaixo das barras, à
-         altura do título da tela (a faixa da direita do título costuma estar vazia). */
-      var busca = document.querySelector(".cg-topo");
-      var titulo = document.querySelector(".main > .topbar");
-      var y = busca ? busca.getBoundingClientRect().bottom + 8
-        : (titulo ? titulo.getBoundingClientRect().top + 8 : 12);
-      y = Math.round(y);
-      document.documentElement.style.setProperty("--cm-topo", Math.max(8, y) + "px");
+    /* O cartão ocupa espaço próprio: quando ele chega ou sai com a pessoa no meio da tela, a
+       área de trabalho (layout novo) rola o mesmo tanto, e o que está sob o mouse não foge. */
+    function semPular(mudar) {
+      var rolagem = document.querySelector(".cg-rolagem");
+      var marco = rolagem && rolagem.querySelector(".content");
+      var antes = marco ? marco.getBoundingClientRect().top : 0;
+      mudar();
+      if (marco) { rolagem.scrollTop += marco.getBoundingClientRect().top - antes; }
     }
-    function pedirPosicao() {
-      if (!quadroPedido) { quadroPedido = true; window.requestAnimationFrame(posicionar); }
-    }
-    window.addEventListener("resize", pedirPosicao);
-    window.addEventListener("scroll", pedirPosicao, { passive: true });
 
     if (!caixa && !document.querySelector("[data-cm-insistencia]")) { return; }
-    posicionar();
     contarVisto();
     window.setInterval(function () { if (!document.hidden) { atualizar(); } }, 30000);
     document.addEventListener("visibilitychange", function () { if (!document.hidden) { atualizar(); } });
     /* A gaveta NÃO reabre sozinha na tela seguinte: ela ocupa a lateral, e quem
        abre é a pessoa (o clique, o Alt+M, o «Ler» da faixa ou o aviso de mensagem). */
+  }
+
+  /* =================================================================== O AVISO NOVO */
+
+  /* Escolher na lista marca o botão dela, e marcar um botão limpa as outras listas: o que
+     está marcado é o que vai. O servidor recusa o que não combina, com ou sem este script. */
+  function ligarDestino(form) {
+    var listas = { GRUPO: form.querySelector('select[name="grupo_id"]'),
+                   PESSOA: form.querySelector('select[name="pessoa_id"]') };
+    function limparOutras(tipo) {
+      Object.keys(listas).forEach(function (k) {
+        if (k !== tipo && listas[k]) { listas[k].value = ""; }
+      });
+    }
+    Object.keys(listas).forEach(function (tipo) {
+      if (!listas[tipo]) { return; }
+      listas[tipo].addEventListener("change", function () {
+        if (!listas[tipo].value) { return; }
+        form.querySelector('input[name="destino_tipo"][value="' + tipo + '"]').checked = true;
+        limparOutras(tipo);
+      });
+    });
+    form.querySelectorAll('input[name="destino_tipo"]').forEach(function (r) {
+      r.addEventListener("change", function () { if (r.checked) { limparOutras(r.value); } });
+    });
   }
 
   /* =================================================================== O MENSAGEIRO */
@@ -640,6 +654,7 @@
     var app = document.querySelector("[data-cm-app]");
     if (app) { ligarMensageiro(app); }
     ligarFiltros();
+    document.querySelectorAll("[data-cm-aviso-form]").forEach(ligarDestino);
   }
 
   if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", iniciar); }

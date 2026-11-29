@@ -550,9 +550,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         uid = usuario_id()
         if request.method == "POST":
             destino_tipo = request.form.get("destino_tipo", "")
-            ref = {CA.DESTINO_GRUPO: request.form.get("grupo_id"),
-                   CA.DESTINO_PESSOA: request.form.get("pessoa_id")}.get(destino_tipo)
             try:
+                ref = CA.destino_do_formulario(destino_tipo, request.form.get("grupo_id"),
+                                               request.form.get("pessoa_id"))
                 with db.transaction() as con:
                     aid = CA.criar(con, titulo=request.form.get("titulo", ""),
                                    texto=request.form.get("texto", ""),

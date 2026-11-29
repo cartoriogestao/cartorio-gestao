@@ -717,9 +717,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     # tela logada: a mesma regra.
     # A tela do superusuário (12/11/2026) pergunta pelo andamento a cada 4 s:
     # a mesma regra.
+    # A Comunicação (T028): `estado.json` a cada 30 s em toda tela, as mensagens novas a cada
+    # 4 s e os dois recados que o script manda sozinho («mostrei» e «li até aqui»).
     ENDPOINTS_QUE_NAO_RENOVAM_A_SESSAO = frozenset({
         "whatsapp_novas", "whatsapp_lista_parcial", "whatsapp_nao_respondidas",
-        "superusuario_andamento"})
+        "superusuario_andamento", "comunicacao_estado", "comunicacao_novas",
+        "comunicacao_avisos_visto", "comunicacao_lida"})
 
     @app.before_request
     def before_request():

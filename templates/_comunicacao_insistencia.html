@@ -3,12 +3,14 @@
   da coluna da direita (`_comunicacao_atalho.html`).
 
   GRAU 2, FAIXA: uma linha no alto da área de trabalho. Sem botão de fechar.
-  GRAU 3, CARTÃO: o aviso inteiro, fixo no canto superior direito.
+  GRAU 3, CARTÃO: o aviso inteiro, no alto à direita da área de trabalho.
 
   O CARTÃO NÃO TRAVA O TRABALHO («ate permita a continuidade do trabalho»):
     não é modal (sem `aria-modal`, sem fundo escuro, sem `inert` na página), não
-    toma o foco de quem digita e só ocupa o próprio retângulo — o resto da tela
-    continua clicável. «Recolher por 5 min» desce a faixa para terminar o ato.
+    toma o foco de quem digita e NÃO FICA POR CIMA de nada: ocupa espaço próprio, e
+    a tela começa abaixo dele (flutuando, cobria a busca, os filtros e as abas da
+    direita — verificação de 29/11/2026). No layout antigo ele acompanha a rolagem; o
+    que ficar embaixo aparece rolando para cima. «Recolher por 5 min» desce a faixa.
   E INSISTE SEM AGREDIR (o «harmonicamente»): sem som, sem piscar; uma borda que
   «respira» devagar a cada 45 s, parada para quem pediu menos movimento
   (`prefers-reduced-motion`, em `comunicacao.css`).

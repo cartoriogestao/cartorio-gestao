@@ -216,12 +216,12 @@ def aprovacao_de_outra_pessoa(db, *, usuario_id: int, aprovador: str | None, sen
     return str(quem["full_name"] or quem["username"] or nome), ""
 
 
-class _ReciboSemDocumento(Exception):
-    """A NFS-e recusa o recibo: falta o CPF/CNPJ válido do pagador (desfaz a transação)."""
+class _ReciboPedeTomador(Exception):
+    """A NFS-e pede, antes do recibo, quem é o tomador ou o que falta nele (desfaz a transação)."""
 
-    def __init__(self, faltas, pagador, valor):
-        super().__init__("; ".join(faltas))
-        self.faltas, self.pagador, self.valor = list(faltas), pagador, valor
+    def __init__(self, resolucao, pagador, valor):
+        super().__init__("; ".join(resolucao.get("faltas") or ["escolha do tomador"]))
+        self.resolucao, self.pagador, self.valor = resolucao, pagador, valor
 
 
 def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str):
@@ -1167,21 +1167,45 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     # ----------------------------------------------------------- recibos
 
     def _documento_do_pagador(do_lancamento, do_interessado):
-        """O CPF/CNPJ do pagador no recibo: o que o escrevente informou na tela da recusa, senão o de sempre."""
-        informado = (request.form.get("pagador_documento_informado") or "").strip()
-        return informado or do_lancamento or do_interessado
+        """O CPF/CNPJ do pagador no recibo: o que o escrevente informou na tela do tomador, senão o de sempre.
 
-    def _recusar_recibo(faltas, pagador, valor):
-        """A NFS-e recusou o recibo por falta de CPF/CNPJ: a tela volta (200) pedindo o documento.
+        Escolhido o INTERESSADO como tomador, o documento digitado é o dele e não vai para o recibo.
+        """
+        if request.form.get("tomador_escolha") != "interessado":
+            informado = (request.form.get("pagador_documento_informado")
+                         or request.form.get("tomador_documento") or "").strip()
+            if informado:
+                return informado
+        return do_lancamento or do_interessado
+
+    def _recusar_recibo(resolucao, pagador, valor):
+        """A NFS-e pede o tomador (a escolha e/ou o que falta): a tela volta (200) pedindo ali mesmo.
 
         Nada foi gravado (a transação foi desfeita). O formulário leva o que veio no POST,
-        renderizado aqui e sem sessão; o recebimento segue no caixa.
+        renderizado aqui e sem sessão; o recebimento segue no caixa. Os dados já vêm
+        preenchidos pelo cadastro `nfse_tomadores`.
         """
+        firmes = {}
+        with db.connect() as con:
+            nfse_form = _nfse_do_formulario(con)
+            pessoas = {}
+            for quem in ("interessado", "pagador"):
+                pessoa = (resolucao["pessoas"] or {}).get(quem)
+                if not pessoa:
+                    continue
+                valores = (resolucao["valores"] if resolucao.get("escolha") == quem
+                           else NFSE._valores_da_pessoa(pessoa, {}))
+                pessoas[quem] = NFSE.completar_do_cadastro(con, valores)
+                # o documento válido e o nome que a pessoa já tem não mudam nesta tela
+                firmes[quem] = {
+                    "documento": cpf_cnpj.documento_valido(DPS.digitos(pessoa.get("documento"))) is True,
+                    "nome": bool(str(pessoa.get("nome") or "").strip())}
         return render_template(
-            "caixa_recibo_cpf.html", faltas=faltas, pagador=pagador, valor=valor,
+            "caixa_recibo_tomador.html", resolucao=resolucao, pagador=pagador, valor=valor,
+            pessoas=pessoas, nfse_form=nfse_form, firmes=firmes,
             digitado={k: v for k, v in request.form.items()
-                      if k not in ("csrf_token", "pagador_documento_informado")},
-            informado=(request.form.get("pagador_documento_informado") or "").strip(),
+                      if k != "csrf_token" and not k.startswith("tomador_")
+                      and k != "pagador_documento_informado"},
             acao=request.path)
 
     def _avisar_nfse_do_recibo(recibo_id: int, numero: int, ano: int) -> None:
@@ -1342,17 +1366,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 # protocolo não tem o que acompanhar; protesto não ganha código.
                 if l["protocolo_id"]:
                     ACOMP.codigo_para_o_papel(con, l["protocolo_id"])
-                # A NFS-e EXIGE O CPF/CNPJ DO PAGADOR (decisão do titular, 29/11/2026): sem ele o
-                # recibo não sai. Com a transação ainda aberta, desfaz tudo: o número não é gasto
-                # e o lançamento segue como está — o recebimento não se perde, só o recibo espera.
-                faltas = NFSE.documento_que_falta_no_recibo(con, recibo_id)
-                if faltas:
-                    raise _ReciboSemDocumento(faltas, pagador, l["valor"])
-        except _ReciboSemDocumento as recusa:
-            return _recusar_recibo(recusa.faltas, recusa.pagador, recusa.valor)
+                # O TOMADOR DA NOTA (decisão do titular, 29/11/2026): com emolumento a tributar, o recibo
+                # só sai com o interessado ou o pagador (uma pessoa inteira) completo para a nota. Com a
+                # transação ainda aberta, desfaz tudo: o número não é gasto e o recebimento segue no caixa.
+                resolucao = NFSE.resolver_tomador_do_recibo(
+                    con, recibo_id, form=request.form, por=usuario_nome(), agora=db.now())
+                if not resolucao["ok"]:
+                    raise _ReciboPedeTomador(resolucao, pagador, l["valor"])
+        except _ReciboPedeTomador as recusa:
+            return _recusar_recibo(recusa.resolucao, recusa.pagador, recusa.valor)
 
         audit("RECIBO_EMITIDO", "RECIBO", recibo_id,
               {"numero": numero, "ano": ano, "valor": l["valor"]})
+        if resolucao.get("escolha"):
+            audit("NFSE_TOMADOR_ESCOLHIDO", "RECIBO", recibo_id,
+                  {"escolha": resolucao["escolha"],
+                   "documento": NFSE.mascarar_documento(resolucao.get("documento"))})
         _avisar_nfse_do_recibo(recibo_id, numero, ano)
         return redirect(url_for("caixa_recibo_odt", recibo_id=recibo_id))
 
@@ -1534,18 +1563,24 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 # O código de acompanhamento nasce no POST, como no recibo do
                 # lançamento — a impressão é o GET seguinte.
                 ACOMP.codigo_para_o_papel(con, protocolo_id)
-                # A NFS-e EXIGE O CPF/CNPJ DO PAGADOR (decisão do titular, 29/11/2026): ver o
-                # recibo do lançamento. Desfaz a transação inteira, número e marcas dos itens.
-                faltas = NFSE.documento_que_falta_no_recibo(con, recibo_id)
-                if faltas:
-                    raise _ReciboSemDocumento(faltas, pagador, reais(total))
-        except _ReciboSemDocumento as recusa:
-            return _recusar_recibo(recusa.faltas, recusa.pagador, recusa.valor)
+                # O TOMADOR DA NOTA (decisão do titular, 29/11/2026): com emolumento a tributar, o recibo
+                # só sai com o interessado ou o pagador (uma pessoa inteira) completo para a nota. Com a
+                # transação ainda aberta, desfaz tudo: o número não é gasto e o recebimento segue no caixa.
+                resolucao = NFSE.resolver_tomador_do_recibo(
+                    con, recibo_id, form=request.form, por=usuario_nome(), agora=db.now())
+                if not resolucao["ok"]:
+                    raise _ReciboPedeTomador(resolucao, pagador, reais(total))
+        except _ReciboPedeTomador as recusa:
+            return _recusar_recibo(recusa.resolucao, recusa.pagador, recusa.valor)
 
         audit("RECIBO_DO_PROTOCOLO", "RECIBO", recibo_id,
               {"numero": numero, "ano": ano, "protocolo": p["numero"],
                "itens": len(itens), "valor": reais(total),
                "terceiros": reais(total_terceiros)})
+        if resolucao.get("escolha"):
+            audit("NFSE_TOMADOR_ESCOLHIDO", "RECIBO", recibo_id,
+                  {"escolha": resolucao["escolha"],
+                   "documento": NFSE.mascarar_documento(resolucao.get("documento"))})
         _avisar_nfse_do_recibo(recibo_id, numero, ano)
         return redirect(url_for("caixa_recibo_odt", recibo_id=recibo_id))
 

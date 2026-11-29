@@ -27,6 +27,7 @@ from flask import Response, abort, flash, redirect, render_template, request, ur
 import csv_seguro as CSVS
 import nfse as NFSE
 import nfse_dps as DPS
+from bd_nativo import banco
 
 QUEM_OPERA = ("ADMIN", "MANAGER", "USER")
 QUEM_VE = ("ADMIN", "MANAGER", "USER", "AUDITOR")
@@ -136,12 +137,34 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 abort(404)
             notas = NFSE.notas_do_recibo(con, recibo_id)
             rastro = {n["id"]: NFSE.eventos(con, n["id"]) for n in notas}
+            pessoas = NFSE.pessoas_do_recibo(con, recibo_id)
+            escolha = (banco(con).um("SELECT escolha FROM nfse_tomador_do_recibo WHERE recibo_id = %s",
+                                     (recibo_id,)) or {}).get("escolha")
         return render_template(
             "nfse_recibo.html", item=item, notas=notas, rastro=rastro, cfg=cfg,
+            pessoas=pessoas, escolha=escolha, mascarar_doc=NFSE.mascarar_documento,
             ligada=NFSE.ligada(cfg), situacoes=NFSE.SITUACOES, reais=NFSE.reais,
             motivos=DPS.MOTIVOS_DE_CANCELAMENTO, papel=usuario_papel(),
             quem_opera=QUEM_OPERA, quem_cancela=QUEM_CANCELA,
             mascarar=NFSE.mascarar_documento, fmt_date=fmt_date)
+
+    @app.route("/caixa/nfse/recibo/<int:recibo_id>/tomador", methods=["POST"])
+    @login_required
+    @roles_required(*QUEM_OPERA)
+    def nfse_escolher_tomador(recibo_id):
+        """Quem é o tomador da nota: o interessado do protocolo ou o pagador. Enquanto não há nota viva."""
+        try:
+            with db.transaction() as con:
+                feito = NFSE.escolher_tomador(con, recibo_id, request.form.get("escolha") or "",
+                                              por=usuario_nome(), agora=db.now(), cfg=_cfg())
+        except NFSE.NfseError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("nfse_recibo", recibo_id=recibo_id))
+        audit("NFSE_TOMADOR_ESCOLHIDO", "cx_recibos", recibo_id,
+              {"escolha": feito["escolha"], "documento": NFSE.mascarar_documento(feito["documento"])})
+        flash("Tomador da nota escolhido: o " + ("interessado" if feito["escolha"] == "interessado"
+                                                  else "pagador") + ".", "success")
+        return redirect(url_for("nfse_recibo", recibo_id=recibo_id))
 
     @app.route("/caixa/nfse/recibo/<int:recibo_id>/emitir", methods=["POST"])
     @login_required

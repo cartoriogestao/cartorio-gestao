@@ -352,12 +352,13 @@ def _recibo(db, *, numero: int, documento: str | None = TOMADOR,
     return int(rid)
 
 
-def _endereco(db, documento: str = TOMADOR) -> None:
+def _endereco(db, documento: str = TOMADOR, nome: str = "TOMADORA FICTICIA DE TESTE") -> None:
+    """O cadastro do tomador (com NOME: o cadastro sem nome é a pendência «fixe o nome do CPF/CNPJ»)."""
     with db.transaction() as con:
         banco(con).escrever(
             """INSERT INTO nfse_tomadores (documento, nome, cep, municipio, logradouro,
-                   numero, bairro) VALUES (%s, '', '65000000', %s, 'RUA FICTICIA', '10',
-                   'CENTRO')""", (documento, MUNICIPIO))
+                   numero, bairro) VALUES (%s, %s, '65000000', %s, 'RUA FICTICIA', '10',
+                   'CENTRO')""", (documento, nome, MUNICIPIO))
 
 
 def _token(cliente) -> str:
@@ -1178,7 +1179,7 @@ def test_recibo_com_cpf_que_nao_fecha_o_digito_e_recusado_e_o_cpf_volta_no_formu
 
 def test_recibo_com_cpf_valido_e_endereco_no_cadastro_nasce_sem_marca(casa):
     db = casa["db"]
-    _endereco(db)                       # o endereço que o cadastro já guarda por CPF
+    _endereco(db, nome="PAGADORA FICTICIA DE TESTE")   # o endereço que o cadastro já guarda por CPF
     lid = _lancamento_do_balcao(db, documento=TOMADOR, **PARCELAS)
     r = _emitir_recibo_do_balcao(casa, lid)
     assert not r["nfse_sem_condicao"]
@@ -1469,7 +1470,7 @@ def test_cep_ou_municipio_de_tamanho_errado_recusa_o_protocolo(casa):
 
 def test_o_cadastro_preenche_o_endereco_e_o_balcao_nao_digita_de_novo(casa):
     db = casa["db"]
-    _endereco(db)                                            # o que `nfse_tomadores` já guarda
+    _endereco(db, nome="CLIENTE FICTICIO DE TESTE")    # o que `nfse_tomadores` já guarda
     resposta, n = _abrir_protocolo(casa, interessado_documento=TOMADOR)   # sem endereço no form
     assert resposta.status_code == 302 and n == 1
     # e o formulário se preenche pelo CPF/CNPJ (o que o JavaScript chama)
@@ -1483,7 +1484,7 @@ def test_o_cadastro_preenche_o_endereco_e_o_balcao_nao_digita_de_novo(casa):
 
 def test_o_que_o_balcao_digita_atualiza_o_cadastro_e_o_recibo_nasce_sem_marca(casa):
     db = casa["db"]
-    _endereco(db)
+    _endereco(db, nome="CLIENTE FICTICIO DE TESTE")
     _abrir_protocolo(casa, interessado_documento=TOMADOR,
                      **{**ENDERECO_DO_FORM, "tomador_logradouro": "RUA NOVA", "email": "a@b.com"})
     with db.connect() as con:
@@ -1661,7 +1662,7 @@ def test_cpf_trocado_depois_do_preenchimento_nao_grava_o_endereco_do_outro_no_ca
 
 
 def test_origem_igual_ao_documento_ou_vazia_nao_atrapalha(casa):
-    _endereco(casa["db"])
+    _endereco(casa["db"], nome="CLIENTE FICTICIO DE TESTE")
     assert _postar_novo(casa, interessado_documento=TOMADOR, tomador_origem=TOMADOR,
                         **ENDERECO_DO_FORM).status_code == 302
     assert _postar_novo(casa, interessado_documento=TOMADOR, tomador_origem="",
@@ -1963,7 +1964,7 @@ def test_recibo_do_protocolo_sem_cpf_e_recusado_e_sai_com_o_cpf_informado_na_tel
 
 def test_recibo_do_protocolo_com_o_interessado_escolhido_nao_vira_documento_do_pagador_no_cadastro(casa):
     db = casa["db"]
-    _endereco(db)                                            # o cadastro do interessado (TOMADOR)
+    _endereco(db, nome="INTERESSADO FICTICIO")         # o cadastro do interessado (TOMADOR)
     pid = _protocolo_pago(db, interessado_doc=TOMADOR)
     c = casa["c"]
     r = c.post(f"/caixa/protocolos/{pid}/recibo", data={
@@ -2040,7 +2041,7 @@ def _linha_do_tomador(db, recibo_id=None):
 
 def test_pagador_igual_ao_interessado_nao_pergunta_nada(casa):
     db = casa["db"]
-    _endereco(db)
+    _endereco(db, nome="JOAO DA SILVA")
     # mesmo documento, nomes escritos diferente: é a mesma pessoa
     pid = _protocolo_e_lancamento(db, interessado="JOAO DA SILVA", interessado_doc=TOMADOR,
                                   pagador="João da Silva", pagador_doc=TOMADOR)
@@ -2051,7 +2052,7 @@ def test_pagador_igual_ao_interessado_nao_pergunta_nada(casa):
 
 def test_diferente_escolhendo_o_interessado_a_nota_leva_o_nome_e_o_documento_dele(casa):
     db = casa["db"]
-    _endereco(db)                                                      # cadastro do interessado
+    _endereco(db, nome="INTERESSADO FICTICIO")          # cadastro do interessado
     pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
                                   pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
     r = _emitir_protocolo(casa, pid)
@@ -2117,7 +2118,7 @@ def test_pagador_empresa_com_cnpj_escolhido_emite(casa):
 
 def test_a_escolha_fica_na_auditoria_sem_dado_pessoal_a_mais(casa):
     db = casa["db"]
-    _endereco(db)
+    _endereco(db, nome="INTERESSADO FICTICIO")
     pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
                                   pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
     _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_documento=TOMADOR,
@@ -2160,8 +2161,8 @@ def test_na_fila_o_escrevente_troca_o_tomador_enquanto_nao_ha_nota(casa):
 
 def test_nota_emitida_nao_troca_de_tomador(casa):
     db, c = casa["db"], casa["c"]
-    _endereco(db)
-    _endereco(db, OUTRO_TOMADOR)
+    _endereco(db, nome="INTERESSADO FICTICIO")
+    _endereco(db, OUTRO_TOMADOR, nome="PAGADORA FICTICIA")
     rid = _recibo_de_protocolo_diferente(db)
     c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "interessado"})
     assert _emitir(casa, rid).status_code == 200
@@ -2360,7 +2361,7 @@ def test_a_tela_devolve_a_origem_e_o_que_veio_do_cadastro_quando_a_recusa_e_de_o
 
 def test_a_pessoa_escolhida_nao_vira_outra_documento_e_nome_validos_nao_mudam(casa):
     db = casa["db"]
-    _endereco(db)
+    _endereco(db, nome="INTERESSADO FICTICIO")
     pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
                                   pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
     # digitou o CPF e o nome de um terceiro: valem os da pessoa escolhida
@@ -2447,7 +2448,7 @@ def test_a_tela_devolve_a_origem_e_o_que_veio_do_cadastro_quando_a_recusa_e_de_o
 
 def test_a_pessoa_escolhida_nao_vira_outra_documento_e_nome_validos_nao_mudam(casa):
     db = casa["db"]
-    _endereco(db)
+    _endereco(db, nome="INTERESSADO FICTICIO")
     pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
                                   pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
     # digitou o CPF e o nome de um terceiro: valem os da pessoa escolhida
@@ -2680,8 +2681,8 @@ def _nota_enviando_com_tentativa(casa, pfx, numero, *, sefin_ja_aceitou: bool, t
     with db.transaction() as con:                              # queda no meio: já saiu uma vez; o tomador está em conflito
         banco(con).escrever("UPDATE nfse_notas SET tentativas = %s, tomador_nome = 'BRUNO TESTE' WHERE id = %s",
                             (tentativas, nota["id"]))
-        banco(con).escrever("UPDATE cx_protocolos SET interessado = 'ANA TESTE', interessado_documento = %s "
-                            "WHERE id = %s", (TOMADOR, pid))
+        banco(con).escrever("UPDATE cx_protocolos SET interessado = 'TOMADORA FICTICIA DE TESTE', "
+                            "interessado_documento = %s WHERE id = %s", (TOMADOR, pid))
         banco(con).escrever("UPDATE cx_recibos SET pagador = 'BRUNO TESTE' WHERE id = %s", (rid,))
     return rid, nota, cfg, cert, provedor
 
@@ -2972,7 +2973,7 @@ def test_d7_o_cpf_do_depositante_e_o_digitado_no_recibo_nao_se_perdem(casa):
     db, c = casa["db"], casa["c"]
     pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR,
                                   pagador="PAGADOR DIGITADO", pagador_doc=None, numero="2026.11.953")
-    _endereco(db, OUTRO_TOMADOR)
+    _endereco(db, OUTRO_TOMADOR, nome="PAGADOR DIGITADO")
     # (b) o CPF do pagador, digitado no recibo, sobrevive à troca na fila (interessado e volta)
     r = _emitir_protocolo(casa, pid, tomador_escolha="pagador", **{
         **_DADOS_DA_NOTA, "tomador_documento": OUTRO_TOMADOR, "tomador_nome": "PAGADOR DIGITADO"})
@@ -3113,3 +3114,135 @@ def test_r1_cancelar_a_rejeitada_por_bloqueio_consulta_antes_e_nao_gera_nota_em_
         n = NFSE.nota(con, nota["id"])
     assert n["situacao"] == NFSE.EMITIDA and n["chave"]                  # recuperada, não cancelada à toa
     assert casa["sefin"].posts_de_dps() == 1
+
+
+# ------------- R2, R3, R5, R7 e D5 da reverificação: o nome só entra e só muda por ação explícita
+
+def _auditoria(db, acao):
+    with db.connect() as con:
+        return [r["details"] for r in banco(con).ler("SELECT details FROM audit_logs WHERE action = %s", (acao,))]
+
+
+def test_r2_a_ficha_nao_apaga_o_nome_do_cadastro_nem_aceita_outro_nome_para_a_pessoa_escolhida(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db, TOMADOR, nome="INTERESSADO FICTICIO")
+    rid = _recibo_de_protocolo_diferente(db, numero=260)
+    c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "interessado"})
+    campos = {"csrf_token": _token(c), "documento": TOMADOR, "origem": TOMADOR, "cep": "65000-000",
+              "municipio": MUNICIPIO, "logradouro": "RUA FICTICIA", "numero": "10", "bairro": "CENTRO",
+              "complemento": "APTO 1", "email": "cadastro@exemplo.invalid"}
+    c.post(f"/caixa/nfse/recibo/{rid}", data={**campos, "nome": ""})               # nome em branco
+    assert _cadastro(db)["nome"] == "INTERESSADO FICTICIO"                          # não se apaga
+    assert _linha_do_tomador(db)["nome"] == "INTERESSADO FICTICIO"                  # nem o da linha do recibo
+    r = c.post(f"/caixa/nfse/recibo/{rid}", data={**campos, "nome": "BRUNO TESTE"}, follow_redirects=True)
+    assert "é de" in r.get_data(as_text=True) or "escolhido é" in r.get_data(as_text=True)
+    assert _cadastro(db)["nome"] == "INTERESSADO FICTICIO"
+    with db.connect() as con:
+        assert NFSE.avaliar_recibo(con, rid, _cfg(db))["tomador"].nome == "INTERESSADO FICTICIO"
+
+
+def test_r3_nome_errado_no_cadastro_nao_emite_e_se_corrige_em_um_passo_com_motivo_e_auditoria(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db, TOMADOR, nome="BRUNO TESTE")                              # o cadastro está errado
+    pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR, pagador="ANA TESTE",
+                                  pagador_doc=TOMADOR, numero="2026.11.960")
+    r = _emitir_protocolo(casa, pid)
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "o nome do cadastro é que está errado" in pagina and _recibos(db) == []
+    assert 'name="tomador_corrigir_nome"' in pagina
+    r = _emitir_protocolo(casa, pid, tomador_corrigir_nome="1", tomador_motivo="curto")      # motivo curto
+    assert r.status_code == 200 and _recibos(db) == [] and _cadastro(db)["nome"] == "BRUNO TESTE"
+    r = _emitir_protocolo(casa, pid, tomador_corrigir_nome="1", tomador_motivo="Nome digitado errado no primeiro cadastro")
+    assert r.status_code == 302 and _cadastro(db)["nome"] == "ANA TESTE"
+    (det,) = _auditoria(db, "NFSE_CADASTRO_NOME_CORRIGIDO")
+    assert "Nome digitado errado" in det and TOMADOR not in det
+    _emitir(casa, _recibos(db)[0]["id"])
+    assert "<xNome>ANA TESTE</xNome>" in _nota_do_recibo(db, _recibos(db)[0]["id"])["xml_dps"]
+
+
+def test_corrigir_nome_do_cadastro_nao_aceita_nome_em_branco_motivo_curto_nem_cadastro_inexistente(casa):
+    db = casa["db"]
+    _cadastro_completo(db, TOMADOR, nome="ANA TESTE")
+    with db.transaction() as con:
+        for nome, motivo, doc in (("", "motivo bem escrito", TOMADOR), ("X", "curto", TOMADOR),
+                                  ("X", "motivo bem escrito", OUTRO_TOMADOR)):
+            with pytest.raises(NFSE.NfseError):
+                NFSE.corrigir_nome_do_cadastro(con, doc, nome, motivo, por="t", agora="2026-11-29T10:00:00")
+    assert _cadastro(db)["nome"] == "ANA TESTE"
+
+
+def test_r5_recibo_antigo_com_cadastro_sem_nome_nao_depende_do_protocolo_e_pede_fixar_o_nome(casa):
+    db, c = casa["db"], casa["c"]
+    with db.transaction() as con:                 # o cadastro existe, com endereço, e SEM nome
+        banco(con).escrever(
+            """INSERT INTO nfse_tomadores (documento, nome, cep, municipio, logradouro, numero, bairro)
+               VALUES (%s, '', '65000000', %s, 'RUA FICTICIA', '10', 'CENTRO')""", (TOMADOR, MUNICIPIO))
+    rid = _recibo_de_nome_de_um_e_cpf_de_outro(db, numero=261)                      # BRUNO TESTE com o CPF A
+    with db.transaction() as con:                 # o protocolo muda de dono: a prova de hoje some
+        banco(con).escrever("UPDATE cx_protocolos SET interessado = 'OUTRA PESSOA', interessado_documento = %s "
+                            "WHERE id = (SELECT protocolo_id FROM cx_recibos WHERE id = %s)", (OUTRO_TOMADOR, rid))
+    with db.connect() as con:
+        item = NFSE.avaliar_recibo(con, rid, _cfg(db))
+    assert "está no cadastro sem nome" in item["conflito"]                          # não emite: o nome é ação explícita
+    _emitir(casa, rid)
+    with db.connect() as con:
+        assert NFSE.notas_do_recibo(con, rid) == []
+    c.post(f"/caixa/nfse/recibo/{rid}", data={
+        "csrf_token": _token(c), "documento": TOMADOR, "nome": "BRUNO TESTE", "origem": TOMADOR,
+        "cep": "65000-000", "municipio": MUNICIPIO, "logradouro": "RUA FICTICIA", "numero": "10",
+        "bairro": "CENTRO", "fixar_nome": "1"})
+    assert _cadastro(db)["nome"] == "BRUNO TESTE" and _auditoria(db, "NFSE_CADASTRO_NOME_FIXADO")
+    with db.connect() as con:
+        assert NFSE.avaliar_recibo(con, rid, _cfg(db))["conflito"] == ""
+
+
+def test_recibo_comum_com_cadastro_sem_nome_fixa_o_nome_sozinho_pelo_dado_da_abertura(casa):
+    db = casa["db"]
+    with db.transaction() as con:
+        banco(con).escrever(
+            """INSERT INTO nfse_tomadores (documento, nome, cep, municipio, logradouro, numero, bairro)
+               VALUES (%s, '', '65000000', %s, 'RUA FICTICIA', '10', 'CENTRO')""", (TOMADOR, MUNICIPIO))
+    pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR, pagador=None,
+                                  pagador_doc=None, numero="2026.11.962")
+    assert _emitir_protocolo(casa, pid).status_code == 302                          # zero pergunta
+    assert _cadastro(db)["nome"] == "ANA TESTE"
+
+
+def test_r7_confirmar_a_mesma_pessoa_so_preenche_o_vazio_e_nao_sobrescreve_endereco_complemento_nem_email(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db, TOMADOR, nome="ANA TESTE")
+    antes = _cadastro(db)
+    rid = _recibo_de_nome_de_um_e_cpf_de_outro(db, numero=262)
+    c.post(f"/caixa/nfse/recibo/{rid}", data={
+        "csrf_token": _token(c), "documento": TOMADOR, "nome": "BRUNO TESTE", "origem": TOMADOR,
+        "cep": "65000-999", "municipio": MUNICIPIO, "logradouro": "RUA DO BRUNO", "numero": "99",
+        "bairro": "OUTRO", "complemento": "", "email": "", "mesma_pessoa": "1"})
+    depois = _cadastro(db)
+    for k in ("cep", "logradouro", "numero", "bairro", "complemento", "email", "nome"):
+        assert depois[k] == antes[k], k                      # nada do que o cadastro tinha foi sobrescrito ou apagado
+
+
+def test_d5_escolha_sem_mudanca_nao_regrava_o_cadastro_nem_troca_autor_e_data(casa):
+    db = casa["db"]
+    _cadastro_completo(db, TOMADOR, nome="INTERESSADO FICTICIO")
+    antes = _cadastro(db)
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR, numero="2026.11.963")
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_documento=TOMADOR,
+                          tomador_nome="INTERESSADO FICTICIO", tomador_cep="65000000", tomador_municipio=MUNICIPIO,
+                          tomador_logradouro="RUA FICTICIA", tomador_numero="10", tomador_bairro="CENTRO",
+                          tomador_complemento="APTO 1", tomador_email="cadastro@exemplo.invalid")
+    assert r.status_code == 302 and _cadastro(db) == antes         # o que a tela manda é o que já estava: não grava
+
+
+def test_r2_a_pessoa_escolhida_nao_vira_outra_nem_sem_cadastro_que_a_denuncie(casa):
+    db, c = casa["db"], casa["c"]
+    rid = _recibo_de_protocolo_diferente(db, numero=263)                            # sem cadastro nenhum
+    c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "interessado"})
+    r = c.post(f"/caixa/nfse/recibo/{rid}", data={
+        "csrf_token": _token(c), "documento": TOMADOR, "nome": "BRUNO TESTE", "origem": TOMADOR,
+        "cep": "65000-000", "municipio": MUNICIPIO, "logradouro": "RUA FICTICIA", "numero": "10",
+        "bairro": "CENTRO"}, follow_redirects=True)
+    assert "O tomador escolhido é" in r.get_data(as_text=True)
+    with db.connect() as con:
+        assert banco(con).um("SELECT 1 FROM nfse_tomadores WHERE documento = %s", (TOMADOR,)) is None

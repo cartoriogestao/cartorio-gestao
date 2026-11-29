@@ -907,7 +907,8 @@ def avaliar(con, recibos: list[Mapping[str, Any]], cfg: Mapping[str, str]) -> li
             conflito = conflito_do_tomador(
                 con, tomador.documento, tomador.nome, pessoas=pessoas, escolha=linha.get("escolha"),
                 confirmada=confirmada, homonimos=(linha.get("homonimo") or "").split(";"),
-                cadastro={"nome": nomes_do_cadastro.get(DPS.digitos(tomador.documento), "")})
+                cadastro={"nome": nomes_do_cadastro.get(DPS.digitos(tomador.documento), ""),
+                          "existe": DPS.digitos(tomador.documento) in nomes_do_cadastro})
             if conflito:
                 pendencias.append("Conflito no tomador: " + conflito)
         try:
@@ -1023,21 +1024,30 @@ def chave_do_homonimo(documento: Any, outro_documento: Any, nome: Any) -> str:
 
 def conflitos_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str, Any],
                          escolha: str | None = None, confirmada: bool = False,
-                         homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None
-                         ) -> list[dict]:
+                         homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None,
+                         fixar_nome: bool = False) -> list[dict]:
     """Os conflitos do par (documento, nome) do tomador: `[{"tipo", "frase", "chave"}]`. Só LÊ.
 
     Tipos: «mesma_pessoa» (o documento é o de outra pessoa do recibo, ou o do cadastro, com outro
     nome: se for a mesma pessoa, escrita de outro jeito, o escrevente confirma) e «homonimo» (o nome é o
     de outra pessoa do recibo, com outro documento: se forem pessoas diferentes, o escrevente confirma
     «são pessoas diferentes com o mesmo nome»; a confirmação é da chave documento|outro|nome).
-    `cadastro`: o nome que o cadastro tem para o documento, se já lido (evita consulta).
+    `cadastro`: `{"nome", "existe"}` do documento, se já lido (evita consulta). Tipo «sem_nome»: o cadastro
+    do CPF/CNPJ existe e não tem nome — o nome só entra por ação explícita (`fixar_nome`), nunca calado.
+    Tipo «cadastro» também é a correção do nome errado do cadastro (`corrigir_nome_do_cadastro`).
     """
     doc, n = DPS.digitos(documento), _nome_normal(nome)
     if not doc and not n:
         return []
     homonimos = set(homonimos or ())
     achados: list[dict] = []
+    # a pessoa escolhida compara o nome com o que ELA mesma já tinha (a ficha não a transforma em outra)
+    propria = pessoas.get(escolha) if escolha else None
+    if propria and doc and DPS.digitos(propria.get("documento")) == doc and _nome_normal(propria.get("nome")) \
+            and n and _nome_normal(propria.get("nome")) != n and not confirmada:
+        achados.append({"tipo": "mesma_pessoa", "chave": "", "frase": (
+            f"O tomador escolhido é «{propria['nome']}» e o nome informado é «{str(nome).strip()}». Se for a "
+            "mesma pessoa, escrita de outro jeito, confirme; se não, corrija.")})
     quem_compara = [k for k in pessoas if (k == "interessado" or re.fullmatch(r"pagador\d*", k))
                     and pessoas.get(k) and k != escolha]
     for k in quem_compara:
@@ -1057,18 +1067,26 @@ def conflitos_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str
                     f"que tem outro CPF/CNPJ ({mascarar_documento(od)}). Se forem pessoas diferentes com o mesmo "
                     "nome, confirme; se não, corrija o CPF/CNPJ ou o nome.")})
     if doc:
-        cad = (cadastro if cadastro is not None else cadastro_do_tomador(con, doc)).get("nome", "")
+        cad_reg = cadastro if cadastro is not None else cadastro_do_tomador(con, doc)
+        cad = cad_reg.get("nome", "")
+        existe = bool(cad_reg.get("existe", bool(cad_reg)))
         if _nome_normal(cad) and n and _nome_normal(cad) != n and not confirmada:
-            achados.append({"tipo": "mesma_pessoa", "chave": "", "frase": (
+            achados.append({"tipo": "cadastro", "chave": "", "frase": (
                 f"O cadastro do CPF/CNPJ {mascarar_documento(doc)} é de «{cad}», e o nome do tomador "
-                f"é «{str(nome).strip()}». Se for a mesma pessoa, escrita de outro jeito, confirme; "
-                "se não, corrija o CPF/CNPJ. O cadastro não é alterado.")})
+                f"é «{str(nome).strip()}». Se for a mesma pessoa, escrita de outro jeito, confirme (o nome "
+                "do cadastro e os dados dele não mudam); se o nome do cadastro é que está errado, corrija-o "
+                "(com motivo, fica registrado); se não, corrija o CPF/CNPJ.")})
+        elif existe and not _nome_normal(cad) and n and not fixar_nome:
+            achados.append({"tipo": "sem_nome", "chave": "", "frase": (
+                f"O CPF/CNPJ {mascarar_documento(doc)} está no cadastro sem nome: fixe «{str(nome).strip()}» como "
+                "o nome dele para emitir (fica registrado) ou corrija o CPF/CNPJ.")})
     return achados
 
 
 def conflito_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str, Any],
                         escolha: str | None = None, confirmada: bool = False,
-                        homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None) -> str:
+                        homonimos: Iterable[str] = (), cadastro: Mapping[str, Any] | None = None,
+                        fixar_nome: bool = False) -> str:
     """A frase do primeiro conflito do par (documento, nome), ou "". Só LÊ.
 
     A INVARIANTE DA NFS-e: nunca sai nota, nem se grava cadastro, com o nome de um e o CPF/CNPJ de outro.
@@ -1078,7 +1096,8 @@ def conflito_do_tomador(con, documento: Any, nome: Any, *, pessoas: Mapping[str,
     `homonimos`: as confirmações «são pessoas diferentes com o mesmo nome» (ver `conflitos_do_tomador`).
     """
     achados = conflitos_do_tomador(con, documento, nome, pessoas=pessoas, escolha=escolha,
-                                   confirmada=confirmada, homonimos=homonimos, cadastro=cadastro)
+                                   confirmada=confirmada, homonimos=homonimos, cadastro=cadastro,
+                                   fixar_nome=fixar_nome)
     return achados[0]["frase"] if achados else ""
 
 
@@ -1256,9 +1275,13 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
     # o navegador limpa o que veio dele; aqui é a rede do servidor, e a tela volta com a origem limpa.
     origem = DPS.digitos(form.get("tomador_origem"))
     herdados = herdados_de_outro_cadastro(con, valores, origem, com_nome=not nome_firme) if origem else []
-    faltas, conflito, tipo_do_conflito, homonimos = [], "", "", set()
+    faltas, conflito, tipo_do_conflito, homonimos, eventos = [], "", "", set(), []
+    tipos_do_conflito: list[str] = []
     confirmou = str(form.get("tomador_mesma_pessoa") or "") == "1"
     confirmou_homonimos = str(form.get("tomador_pessoas_diferentes") or "") == "1"
+    fixar = str(form.get("tomador_fixar_nome") or "") == "1"
+    corrigir = str(form.get("tomador_corrigir_nome") or "") == "1"
+    motivo = str(form.get("tomador_motivo") or "").strip()
     if herdados:
         faltas = ["O CPF/CNPJ foi trocado depois do preenchimento automático, e ainda estão na tela dados "
                   f"do cadastro do outro CPF/CNPJ ({', '.join(herdados)}). Confira e corrija; se forem "
@@ -1268,17 +1291,29 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
         # A INVARIANTE: o par (documento, nome) é de uma pessoa só — a tela pergunta de quem é o documento
         achados = conflitos_do_tomador(con, valores["documento"], valores["nome"], pessoas=pessoas,
                                        escolha=quem if pessoas["diferente"] else None, confirmada=confirmou)
+        # NOME EM BRANCO NO CADASTRO: o que o protocolo já provou (a pessoa do recibo que tem ESTE documento e
+        # ESTE nome) fixa o nome sem perguntar — é o recibo comum; sem essa prova, só por ação explícita.
+        if any(a["tipo"] == "sem_nome" for a in achados) and any(
+                DPS.digitos(p.get("documento")) == DPS.digitos(valores["documento"])
+                and _nome_normal(p.get("nome")) == _nome_normal(valores["nome"])
+                for k, p in pessoas.items() if (k == "interessado" or re.fullmatch(r"pagador\d*", k)) and p):
+            fixar = True
+        if fixar:
+            achados = [a for a in achados if a["tipo"] != "sem_nome"]
+        if corrigir:                    # a correção do nome do cadastro (com motivo) resolve o conflito de cadastro
+            achados = [a for a in achados if a["tipo"] != "cadastro"]
         if confirmou_homonimos:         # «são pessoas diferentes com o mesmo nome»: vale para estas chaves
             homonimos = {a["chave"] for a in achados if a["tipo"] == "homonimo"}
             achados = [a for a in achados if a["tipo"] != "homonimo"]
         if achados:
             conflito, tipo_do_conflito = achados[0]["frase"], achados[0]["tipo"]
-            faltas = [conflito] + faltas
+            tipos_do_conflito = [a["tipo"] for a in achados]
+            faltas = [a["frase"] for a in achados] + faltas
     # recibo em que nada foi digitado e sem escolha só CONFERE: regravar o cadastro a cada recibo
     # apagaria complemento e e-mail e trocaria o nome pelo do caixa.
     digitou = any(str(form.get(f"tomador_{k}") or "").strip() for k in CAMPOS_DO_TOMADOR) \
         or bool(str(form.get("pagador_documento_informado") or "").strip())
-    if not faltas and (digitou or pessoas["diferente"]):
+    if not faltas and (digitou or pessoas["diferente"] or fixar or corrigir):
         # o nome do cadastro só muda se a pessoa de fato o editou (≠ do que a tela preencheu)
         preenchido = str(pessoa.get("nome") or "").strip() \
             or cadastro_do_tomador(con, valores["documento"]).get("nome", "")
@@ -1287,7 +1322,9 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
             gravar_tomador(con, recibo_id, completar_do_cadastro(con, valores), por=por,
                            agora=agora, escolha=quem if pessoas["diferente"] else None,
                            preservar_cadastro=True, preservar_nome=not editou_o_nome,
-                           confirmada=confirmou, atualizar_cadastro=digitou, homonimos=homonimos)
+                           confirmada=confirmou, atualizar_cadastro=digitou or fixar or corrigir,
+                           homonimos=homonimos, fixar_nome=fixar, corrigir_nome=corrigir, motivo=motivo,
+                           eventos=eventos)
         except NfseError as erro:
             faltas = [str(erro)]
     if faltas:
@@ -1297,10 +1334,10 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
         return {"ok": False, "pergunta": False, "faltas": faltas, "pessoas": pessoas, "escolha": quem,
                 "valores": valores, "origem": origem_devolvida, "veio": veio,
                 "documento_firme": documento_firme, "conflito": bool(conflito),
-                "conflito_tipo": tipo_do_conflito, "confirmou": confirmou,
+                "conflito_tipo": tipo_do_conflito, "conflito_tipos": tipos_do_conflito, "confirmou": confirmou,
                 "confirmou_homonimos": confirmou_homonimos}
     return {"ok": True, "escolha": quem if pessoas["diferente"] else None, "documento": valores["documento"],
-            "confirmou": confirmou, "confirmou_homonimos": bool(homonimos)}
+            "confirmou": confirmou, "confirmou_homonimos": bool(homonimos), "eventos": eventos}
 
 
 def escolher_tomador(con, recibo_id: int, escolha: str, *, por: str, agora: str,
@@ -1406,23 +1443,39 @@ def _conferir_campos_do_tomador(valores: Mapping[str, Any],
 
 def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, agora: str,
                         preservar_opcionais: bool = False,
-                        preservar_nome: bool = False) -> dict[str, str]:
+                        preservar_nome: bool = False,
+                        so_completar: bool = False) -> dict[str, str]:
     """O upsert de `nfse_tomadores`, a única tabela do cadastro do tomador.
 
-    `preservar_opcionais`: complemento e e-mail em branco NÃO apagam o que o
-    cadastro já guarda (o protocolo do balcão só tem o e-mail do contato, e
-    deixá-lo vazio não é pedir para esquecer o da nota). `preservar_nome`: o nome que o
-    cadastro já tem não é trocado pelo que o caixa escreveu (o mesmo CPF, escrito de outro jeito).
+    `preservar_opcionais`: complemento e e-mail em branco NÃO apagam o que o cadastro já guarda.
+    `preservar_nome`: o nome que o cadastro já tem FICA (só se completa o vazio). `so_completar`: nenhum
+    campo que o cadastro já tem é sobrescrito — só os vazios se preenchem («é a mesma pessoa» não escreve
+    endereço, complemento nem e-mail por cima do que existe). Sem mudança nenhuma, não grava (autor e data
+    do cadastro não se mexem à toa).
     """
     endereco = {k: campos[k] for k in CAMPOS_DO_TOMADOR if k not in ("documento",)}
     opcionais = ("complemento", "email") if preservar_opcionais else ()
 
+    def mantem_o_existente(k: str) -> bool:
+        return so_completar or (k == "nome" and preservar_nome)
+
     def atribuicao(k: str) -> str:
-        if k == "nome" and preservar_nome:      # o nome que o cadastro já tem FICA; só se completa o vazio
-            return "nome = COALESCE(NULLIF(nfse_tomadores.nome, ''), excluded.nome)"
+        if mantem_o_existente(k):               # o que o cadastro já tem FICA; só se completa o vazio
+            return f"{k} = COALESCE(NULLIF(nfse_tomadores.{k}, ''), excluded.{k})"
         if k in opcionais:                      # em branco não apaga
             return f"{k} = COALESCE(NULLIF(excluded.{k}, ''), nfse_tomadores.{k})"
         return f"{k} = excluded.{k}"
+    existente = bd.um("SELECT * FROM nfse_tomadores WHERE documento = %s", (doc,))
+    if existente:
+        def final(k: str) -> str:
+            antigo, novo = str(existente.get(k) or ""), str(endereco[k] or "")
+            if mantem_o_existente(k):
+                return antigo or novo
+            if k in opcionais:
+                return novo or antigo
+            return novo
+        if all(final(k) == str(existente.get(k) or "") for k in endereco):
+            return endereco                      # nada mudaria: não se grava (autor e data ficam)
     bd.escrever(
         f"""INSERT INTO nfse_tomadores (documento, {', '.join(endereco)},
                    atualizado_por, atualizado_em)
@@ -1435,14 +1488,42 @@ def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, ag
     return endereco
 
 
+def corrigir_nome_do_cadastro(con, documento: Any, nome: Any, motivo: Any, *, por: str, agora: str) -> dict:
+    """A correção PRÓPRIA do nome errado do cadastro de um CPF/CNPJ: com motivo, e quem chama audita. ESCREVE.
+
+    É a única via que TROCA o nome de um cadastro que já tem nome (a ficha não o apaga, a confirmação «é a
+    mesma pessoa» não o muda). Não aceita nome em branco nem motivo curto (o mínimo de sempre).
+    """
+    doc, novo, motivo = DPS.digitos(documento), str(nome or "").strip(), str(motivo or "").strip()
+    if not doc or cpf_cnpj.documento_valido(doc) is not True:
+        raise NfseError("Informe o CPF/CNPJ válido do cadastro a corrigir.")
+    if not novo:
+        raise NfseError("Informe o nome correto: o nome do cadastro não se apaga.")
+    if len(motivo) < 10:
+        raise NfseError("Escreva o motivo da correção do nome do cadastro (pelo menos 10 caracteres).")
+    bd = banco(con)
+    antigo = (bd.um("SELECT nome FROM nfse_tomadores WHERE documento = %s", (doc,)) or {}).get("nome", "")
+    if not bd.um("SELECT 1 AS um FROM nfse_tomadores WHERE documento = %s", (doc,)):
+        raise NfseError("Este CPF/CNPJ não tem cadastro: grave o tomador, que o cria com o nome.")
+    bd.escrever("UPDATE nfse_tomadores SET nome = %s, atualizado_por = %s, atualizado_em = %s WHERE documento = %s",
+                (novo, por, agora, doc))
+    return {"documento": doc, "tinha_nome": bool(antigo), "motivo": motivo}
+
+
 def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
                    por: str, agora: str, escolha: str | None = None,
                    preservar_cadastro: bool = False,
                    preservar_nome: bool = False,
                    confirmada: bool = False, origem: Any = None,
                    atualizar_cadastro: bool = True, origem_confere: bool = False,
-                   homonimos: Iterable[str] = ()) -> DPS.Tomador:
+                   homonimos: Iterable[str] = (), fixar_nome: bool = False,
+                   corrigir_nome: bool = False, motivo: str = "",
+                   eventos: list | None = None) -> DPS.Tomador:
     """Completa o tomador do recibo. ESCREVE. O teor do recibo não muda.
+
+    O NOME DO CADASTRO: nome em branco na ficha NÃO o apaga (mantém o que o recibo/cadastro já tinham); o
+    cadastro sem nome só ganha nome com `fixar_nome` (ação explícita); o nome errado só se troca com
+    `corrigir_nome` e `motivo` (`corrigir_nome_do_cadastro`). `eventos` recebe o que a rota deve auditar.
 
     NUNCA GRAVA CONFLITO (`conflito_do_tomador`): o par (documento, nome) é de uma pessoa só, e o
     cadastro de um CPF/CNPJ não é sobrescrito com o de outro (`herdados_de_outro_cadastro`, com a
@@ -1457,10 +1538,17 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
     if not r:
         raise NfseError("Recibo não encontrado.")
     doc, campos = _conferir_campos_do_tomador(valores, r["pagador_documento"])
-    nome = campos["nome"]
-    linha = bd.um("SELECT escolha FROM nfse_tomador_do_recibo WHERE recibo_id = %s", (int(recibo_id),)) or {}
+    linha = bd.um("SELECT escolha, nome FROM nfse_tomador_do_recibo WHERE recibo_id = %s", (int(recibo_id),)) or {}
     pessoas = pessoas_do_recibo(con, recibo_id)
     propria = escolha or linha.get("escolha")
+    if not campos["nome"]:               # nome em branco não apaga nada: vale o que já se sabia
+        campos = {**campos, "nome": (linha.get("nome") or cadastro_do_tomador(con, doc).get("nome")
+                                     or (pessoas.get(propria) or {}).get("nome") or r["pagador"] or "")}
+    nome = campos["nome"]
+    if corrigir_nome:                    # a correção PRÓPRIA do nome do cadastro (motivo + auditoria)
+        feito = corrigir_nome_do_cadastro(con, doc, nome, motivo, por=por, agora=agora)
+        if eventos is not None:
+            eventos.append({"acao": "NFSE_CADASTRO_NOME_CORRIGIDO", "documento": doc, "motivo": feito["motivo"]})
     # SÓ A ORIGEM DA TELA (o CPF/CNPJ de que o navegador tirou o preenchimento), com a saída
     # «o endereço é o mesmo» (`origem_confere`): o cônjuge que mora na mesma casa não fica sem saída.
     herdou = [DPS.digitos(origem)] if (DPS.digitos(origem) and DPS.digitos(origem) != doc
@@ -1475,9 +1563,12 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
         nome = nome_do_dono_do_documento(con, doc, pessoas) or nome
         campos = {**campos, "nome": nome}
     conflito = conflito_do_tomador(con, doc, nome, pessoas=pessoas, escolha=propria, confirmada=confirmada,
-                                   homonimos=homonimos)
+                                   homonimos=homonimos, fixar_nome=fixar_nome)
     if conflito:
         raise NfseError(conflito)
+    if fixar_nome and not cadastro_do_tomador(con, doc).get("nome", "") and cadastro_do_tomador(con, doc):
+        if eventos is not None:
+            eventos.append({"acao": "NFSE_CADASTRO_NOME_FIXADO", "documento": doc})
     if (escolha or linha or DPS.digitos(r["pagador_documento"]) != doc
             or (nome and nome != (r["pagador"] or "")) or confirmada or homonimos):
         bd.escrever(
@@ -1496,7 +1587,7 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
         # confirmar «é a mesma pessoa» NÃO troca o nome do cadastro
         endereco = _gravar_no_cadastro(bd, doc, campos, por=por, agora=agora,
                                        preservar_opcionais=preservar_cadastro,
-                                       preservar_nome=preservar_nome or confirmada)
+                                       preservar_nome=True, so_completar=confirmada)
     else:
         endereco = {k: campos[k] for k in CAMPOS_DO_TOMADOR if k != "documento"}
     marcar_condicao_do_recibo(con, recibo_id)

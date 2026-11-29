@@ -149,7 +149,7 @@ def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
     # A INVARIANTE (documento e nome de uma pessoa só): o nome não pode ser outro que o do cadastro do
     # CPF/CNPJ sem o escrevente confirmar «é a mesma pessoa, escrita de outro jeito» (o cadastro não muda).
     conflito = NFSE.conflito_do_tomador(con, valores.get("documento"), valores.get("nome"), pessoas={},
-                                        confirmada=mesma_pessoa)
+                                        confirmada=mesma_pessoa, fixar_nome=True)   # a abertura define o nome em branco
     if conflito:
         raise ProtocoloError("O protocolo não foi salvo: " + conflito)
     faltas = NFSE.faltas_do_tomador_do_protocolo(con, valores)

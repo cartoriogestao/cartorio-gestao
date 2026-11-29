@@ -1382,6 +1382,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         audit("RECIBO_EMITIDO", "RECIBO", recibo_id,
               {"numero": numero, "ano": ano, "valor": l["valor"]})
+        for ev in resolucao.get("eventos") or []:
+            audit(ev["acao"], "RECIBO", recibo_id,
+                  {"documento": NFSE.mascarar_documento(ev["documento"]),
+                   **({"motivo": ev["motivo"]} if ev.get("motivo") else {})})
         for tipo, houve in (("mesma_pessoa", resolucao.get("confirmou")),
                             ("pessoas_diferentes", resolucao.get("confirmou_homonimos"))):
             if houve:
@@ -1586,6 +1590,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
               {"numero": numero, "ano": ano, "protocolo": p["numero"],
                "itens": len(itens), "valor": reais(total),
                "terceiros": reais(total_terceiros)})
+        for ev in resolucao.get("eventos") or []:
+            audit(ev["acao"], "RECIBO", recibo_id,
+                  {"documento": NFSE.mascarar_documento(ev["documento"]),
+                   **({"motivo": ev["motivo"]} if ev.get("motivo") else {})})
         for tipo, houve in (("mesma_pessoa", resolucao.get("confirmou")),
                             ("pessoas_diferentes", resolucao.get("confirmou_homonimos"))):
             if houve:

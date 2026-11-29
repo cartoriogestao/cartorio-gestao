@@ -124,17 +124,25 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 abort(403)
             try:
                 with db.transaction() as con:
+                    eventos: list = []
                     tomador = NFSE.gravar_tomador(
                         con, recibo_id, request.form, por=usuario_nome(), agora=db.now(),
                         confirmada=request.form.get("mesma_pessoa") == "1",
                         origem=request.form.get("origem"),
                         origem_confere=request.form.get("origem_confere") == "1",
+                        fixar_nome=request.form.get("fixar_nome") == "1",
+                        corrigir_nome=request.form.get("corrigir_nome") == "1",
+                        motivo=request.form.get("motivo") or "", eventos=eventos,
                         homonimos=(NFSE.chaves_de_homonimo(
                             con, recibo_id, request.form.get("documento"), request.form.get("nome"))
                             if request.form.get("pessoas_diferentes") == "1" else ()))
             except NFSE.NfseError as erro:
                 flash(str(erro), "danger")
                 return redirect(url_for("nfse_recibo", recibo_id=recibo_id))
+            for ev in eventos:
+                audit(ev["acao"], "cx_recibos", recibo_id,
+                      {"documento": NFSE.mascarar_documento(ev["documento"]),
+                       **({"motivo": ev["motivo"]} if ev.get("motivo") else {})})
             for tipo, campo in (("mesma_pessoa", "mesma_pessoa"), ("pessoas_diferentes", "pessoas_diferentes")):
                 if request.form.get(campo) == "1":
                     audit("NFSE_TOMADOR_CONFIRMACAO", "cx_recibos", recibo_id,

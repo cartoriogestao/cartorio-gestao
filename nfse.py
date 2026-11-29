@@ -950,27 +950,40 @@ def mesma_pessoa(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
 def pessoas_do_recibo(con, recibo_id: int) -> dict:
     """Quem pagou e quem é o interessado do protocolo do recibo. Só LÊ.
 
-    O documento do pagador é o do PRÓPRIO lançamento (o recibo pode ter herdado o do
-    interessado, e esse não é do pagador). `interessado` é None sem protocolo ou sem nada nele.
+    QUEM É O «PAGADOR»: o do recibo, que é o do primeiro item (ou o depositante, no depósito
+    prévio, ou o interessado quando o lançamento não diz). O documento dele é o do PRÓPRIO
+    lançamento daquele pagador — o recibo pode ter herdado o do interessado, e esse não é do
+    pagador; sem lançamento (depósito prévio), o do recibo só vale se não for o do interessado.
+    `varios_pagadores` avisa que o recibo reúne pagamentos de pessoas diferentes (vale o primeiro);
+    `deposito` que parte dele foi paga por depósito prévio. `interessado` é None sem protocolo.
     """
     bd = banco(con)
     r = recibo(con, recibo_id) or {}
-    lancamentos = bd.ler("SELECT pagador_documento FROM cx_lancamentos WHERE recibo_id = %s ORDER BY id",
-                         (int(recibo_id),))
-    proprio = next((str(l["pagador_documento"]).strip() for l in lancamentos
-                    if str(l["pagador_documento"] or "").strip()), "")
-    if not lancamentos:
-        proprio = str(r.get("pagador_documento") or "").strip()
-    nome = (r.get("pagador") or "").strip()
-    pagador = {"nome": "" if nome.casefold() == "não informado" else nome, "documento": proprio}
     interessado = None
     p = bd.um("SELECT interessado, interessado_documento FROM cx_protocolos WHERE id = %s",
               (r["protocolo_id"],)) if r.get("protocolo_id") else None
     if p and ((p["interessado"] or "").strip() or (p["interessado_documento"] or "").strip()):
         interessado = {"nome": (p["interessado"] or "").strip(),
                        "documento": (p["interessado_documento"] or "").strip()}
+    lancamentos = bd.ler("SELECT pagador, pagador_documento FROM cx_lancamentos WHERE recibo_id = %s "
+                         "ORDER BY id", (int(recibo_id),))
+    nome = (r.get("pagador") or "").strip()
+    nome = "" if nome.casefold() == "não informado" else nome
+    if lancamentos:
+        proprio = next((str(l["pagador_documento"]).strip() for l in lancamentos
+                        if str(l["pagador_documento"] or "").strip()
+                        and _nome_normal(l["pagador"]) == _nome_normal(nome)), "")
+    else:
+        proprio = str(r.get("pagador_documento") or "").strip()
+        if interessado and DPS.digitos(proprio) == DPS.digitos(interessado["documento"]):
+            proprio = ""                                      # herdado do interessado: não é dele
+    pagador = {"nome": nome, "documento": proprio}
     diferente = bool(interessado) and not mesma_pessoa(pagador, interessado)
-    return {"pagador": pagador, "interessado": interessado, "diferente": diferente}
+    nomes = {_nome_normal(l["pagador"]) for l in lancamentos if (l["pagador"] or "").strip()}
+    deposito = bd.valor("SELECT count(*) FROM cx_protocolo_atos WHERE recibo_id = %s "
+                        "AND lancamento_id IS NULL", (int(recibo_id),)) > 0
+    return {"pagador": pagador, "interessado": interessado, "diferente": diferente,
+            "varios_pagadores": len(nomes) > 1, "deposito": bool(deposito)}
 
 
 def _valores_da_pessoa(pessoa: Mapping[str, Any], form: Mapping[str, Any]) -> dict[str, str]:
@@ -1011,10 +1024,16 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
         pessoa["documento"] = pessoas["interessado"]["documento"]      # a mesma pessoa, com o documento que um dos dois tem
     valores = _valores_da_pessoa(pessoa, form)
     faltas = faltas_do_tomador_do_protocolo(con, valores, cfg)
-    if not faltas:
+    # O RECIBO COMUM SÓ CONFERE: sem escolha e sem nada digitado não há o que gravar, e regravar o
+    # cadastro a cada recibo apagaria complemento e e-mail e trocaria o nome pelo do caixa.
+    digitou = any(str(form.get(f"tomador_{k}") or "").strip() for k in CAMPOS_DO_TOMADOR) \
+        or bool(str(form.get("pagador_documento_informado") or "").strip())
+    if not faltas and (digitou or pessoas["diferente"]):
         try:
             gravar_tomador(con, recibo_id, completar_do_cadastro(con, valores), por=por,
-                           agora=agora, escolha=quem if pessoas["diferente"] else None)
+                           agora=agora, escolha=quem if pessoas["diferente"] else None,
+                           preservar_cadastro=True,
+                           preservar_nome=not str(form.get("tomador_nome") or "").strip())
         except NfseError as erro:
             faltas = [str(erro)]
     if faltas:
@@ -1125,15 +1144,18 @@ def _conferir_campos_do_tomador(valores: Mapping[str, Any],
 
 
 def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, agora: str,
-                        preservar_opcionais: bool = False) -> dict[str, str]:
+                        preservar_opcionais: bool = False,
+                        preservar_nome: bool = False) -> dict[str, str]:
     """O upsert de `nfse_tomadores`, a única tabela do cadastro do tomador.
 
     `preservar_opcionais`: complemento e e-mail em branco NÃO apagam o que o
     cadastro já guarda (o protocolo do balcão só tem o e-mail do contato, e
-    deixá-lo vazio não é pedir para esquecer o da nota).
+    deixá-lo vazio não é pedir para esquecer o da nota). `preservar_nome`: o nome que o
+    cadastro já tem não é trocado pelo que o caixa escreveu (o mesmo CPF, escrito de outro jeito).
     """
     endereco = {k: campos[k] for k in CAMPOS_DO_TOMADOR if k not in ("documento",)}
-    opcionais = ("complemento", "email") if preservar_opcionais else ()
+    opcionais = (("complemento", "email") if preservar_opcionais else ()) \
+        + (("nome",) if preservar_nome else ())
     bd.escrever(
         f"""INSERT INTO nfse_tomadores (documento, {', '.join(endereco)},
                    atualizado_por, atualizado_em)
@@ -1149,8 +1171,14 @@ def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, ag
 
 
 def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
-                   por: str, agora: str, escolha: str | None = None) -> DPS.Tomador:
-    """Completa o tomador do recibo. ESCREVE. O teor do recibo não muda."""
+                   por: str, agora: str, escolha: str | None = None,
+                   preservar_cadastro: bool = False,
+                   preservar_nome: bool = False) -> DPS.Tomador:
+    """Completa o tomador do recibo. ESCREVE. O teor do recibo não muda.
+
+    A tela Caixa → NFS-e chama sem `preservar_cadastro`: o que se grava ali vale inteiro, e apagar
+    o complemento ou o e-mail de propósito é possível. O recibo, não: ele só acrescenta.
+    """
     bd = banco(con)
     r = bd.um("SELECT id, pagador, pagador_documento FROM cx_recibos WHERE id = %s",
               (int(recibo_id),))
@@ -1172,7 +1200,9 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
                    atualizado_por = excluded.atualizado_por,
                    atualizado_em = excluded.atualizado_em""",
             (int(recibo_id), doc, nome, escolha, por, agora))
-    endereco = _gravar_no_cadastro(bd, doc, campos, por=por, agora=agora)
+    endereco = _gravar_no_cadastro(bd, doc, campos, por=por, agora=agora,
+                                   preservar_opcionais=preservar_cadastro,
+                                   preservar_nome=preservar_nome)
     marcar_condicao_do_recibo(con, recibo_id)
     _remarcar_do_documento(con, doc)
     return DPS.Tomador(documento=doc, nome=nome or r["pagador"] or "",

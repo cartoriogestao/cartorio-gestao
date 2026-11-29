@@ -39,6 +39,8 @@
   <h2>Tomador</h2>
   <p>{{ t.nome or 'sem nome' }} · {{ mascarar(t.documento) or 'sem CPF/CNPJ' }}
     {% if t.tem_endereco %}· {{ t.logradouro }}, {{ t.numero }} — {{ t.bairro }} · CEP {{ t.cep }}{% endif %}</p>
+  {% if pessoas.diferente and pessoas.varios_pagadores %}<p class="small muted">Este recibo reúne pagamentos de mais de uma pessoa: o «pagador» é o do primeiro item.</p>{% endif %}
+  {% if pessoas.diferente and pessoas.deposito %}<p class="small muted">Parte deste recibo foi paga por depósito prévio: o «pagador» é o depositante.</p>{% endif %}
   {% if pessoas.diferente %}
   <p class="small"><strong>O pagador é outra pessoa que o interessado do protocolo.</strong>
     O tomador da nota é uma pessoa só{% if escolha %} — escolhido: o {{ 'interessado' if escolha == 'interessado' else 'pagador' }}{% else %} (sem escolha, vale o pagador do recibo){% endif %}.</p>

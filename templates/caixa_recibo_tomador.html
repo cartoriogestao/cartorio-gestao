@@ -20,6 +20,8 @@
 <form method="post" action="{{ acao }}" id="tomador-form" style="max-width:640px">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for k, v in digitado.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  {% if resolucao.pessoas.varios_pagadores %}<p class="small muted" style="margin:0 0 8px">Este recibo reúne pagamentos de mais de uma pessoa: o «pagador» é o do primeiro item. Para outra pessoa, escolha o interessado ou digite os dados dela.</p>{% endif %}
+  {% if resolucao.pessoas.deposito %}<p class="small muted" style="margin:0 0 8px">Parte deste recibo foi paga por depósito prévio: o «pagador» é o depositante.</p>{% endif %}
   {% if diferente %}
   <fieldset style="border:1px solid var(--border,#d9dde3);border-radius:6px;margin:0 0 10px;padding:8px 12px">
     <legend>Tomador da nota</legend>

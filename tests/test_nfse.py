@@ -2172,3 +2172,144 @@ def test_sem_pessoas_diferentes_a_fila_nao_oferece_escolha(casa):
     rid = _recibo(casa["db"], numero=191)
     pagina = casa["c"].get(f"/caixa/nfse/recibo/{rid}").get_data(as_text=True)
     assert "O pagador é outra pessoa" not in pagina
+
+
+# ------------- consertos do tomador do recibo: o recibo comum só CONFERE, e o que escreve preserva o cadastro
+
+def _cadastro_completo(db, documento=TOMADOR, nome="NOME DO CADASTRO"):
+    with db.transaction() as con:
+        banco(con).escrever(
+            """INSERT INTO nfse_tomadores (documento, nome, cep, municipio, logradouro, numero, bairro,
+                   complemento, email) VALUES (%s, %s, '65000000', %s, 'RUA FICTICIA', '10', 'CENTRO',
+                   'APTO 1', 'cadastro@exemplo.invalid')""", (documento, nome, MUNICIPIO))
+
+
+def _cadastro(db, documento=TOMADOR) -> dict:
+    with db.connect() as con:
+        return dict(banco(con).um("SELECT * FROM nfse_tomadores WHERE documento = %s", (documento,)))
+
+
+def test_recibo_comum_nao_apaga_complemento_email_nem_troca_o_nome_do_cadastro(casa):
+    db = casa["db"]
+    _cadastro_completo(db)
+    antes = _cadastro(db)
+    # pagador = interessado (mesmo CPF, nome escrito de outro jeito no caixa), nada digitado, sem escolha
+    pid = _protocolo_e_lancamento(db, interessado="Nome do Cadastro", interessado_doc=TOMADOR,
+                                  pagador="NOME  DO CADASTRO (caixa)", pagador_doc=TOMADOR)
+    assert _emitir_protocolo(casa, pid).status_code == 302
+    depois = _cadastro(db)
+    assert depois == antes                                   # nem uma coluna mudou (nem atualizado_em)
+
+
+def test_dois_recibos_do_mesmo_cpf_com_nomes_diferentes_nao_trocam_o_nome_do_cadastro(casa):
+    db = casa["db"]
+    _cadastro_completo(db)
+    for n, nome in enumerate(("Fulana de Tal", "FULANA TAL"), start=1):
+        pid = _protocolo_e_lancamento(db, interessado=nome, interessado_doc=TOMADOR, pagador=nome,
+                                      pagador_doc=TOMADOR, numero=f"2026.11.94{n}")
+        assert _emitir_protocolo(casa, pid).status_code == 302
+    assert _cadastro(db)["nome"] == "NOME DO CADASTRO"
+
+
+def test_a_escolha_e_o_que_se_digita_no_recibo_preservam_complemento_e_email_em_branco(casa):
+    db = casa["db"]
+    _cadastro_completo(db)
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_documento=TOMADOR,
+                          tomador_nome="NOME DO CADASTRO", tomador_cep="65000000",
+                          tomador_municipio=MUNICIPIO, tomador_logradouro="RUA NOVA", tomador_numero="10",
+                          tomador_bairro="CENTRO")             # complemento e e-mail não vêm
+    assert r.status_code == 302
+    c = _cadastro(db)
+    assert c["logradouro"] == "RUA NOVA"                     # o que se digitou vale
+    assert c["complemento"] == "APTO 1" and c["email"] == "cadastro@exemplo.invalid"
+
+
+def test_a_escolha_na_fila_nao_mexe_no_cadastro(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db)
+    antes = _cadastro(db)
+    rid = _recibo_de_protocolo_diferente(db)
+    c.post(f"/caixa/nfse/recibo/{rid}/tomador", data={"csrf_token": _token(c), "escolha": "interessado"})
+    assert _cadastro(db) == antes
+
+
+def test_a_tela_caixa_nfse_continua_podendo_apagar_complemento_e_email_de_proposito(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db)
+    rid = _recibo(db, numero=195)
+    c.post(f"/caixa/nfse/recibo/{rid}", data={
+        "csrf_token": _token(c), "documento": TOMADOR, "nome": "NOME DO CADASTRO", "cep": "65000-000",
+        "municipio": MUNICIPIO, "logradouro": "RUA FICTICIA", "numero": "10", "bairro": "CENTRO",
+        "complemento": "", "email": ""})
+    cad = _cadastro(db)
+    assert cad["complemento"] == "" and cad["email"] == ""
+
+
+def test_deposito_previo_o_pagador_e_o_depositante_e_o_documento_herdado_nao_e_dele(casa):
+    db, c = casa["db"], casa["c"]
+    # recibo pago só por depósito prévio: nenhum lançamento próprio; o recibo herdou o CPF do interessado
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="X", pagador_doc=None, numero="2026.11.950")
+    rid = _recibo(db, numero=196, documento=TOMADOR, pagador="DEPOSITANTE FICTICIO")
+    with db.transaction() as con:
+        banco(con).escrever("DELETE FROM cx_lancamentos WHERE protocolo_id = %s", (pid,))
+        banco(con).escrever("UPDATE cx_recibos SET protocolo_id = %s WHERE id = %s", (pid, rid))
+        banco(con).escrever(
+            "UPDATE cx_protocolo_atos SET recibo_id = %s, lancamento_id = NULL WHERE protocolo_id = %s",
+            (rid, pid))
+    with db.connect() as con:
+        pessoas = NFSE.pessoas_do_recibo(con, rid)
+    assert pessoas["deposito"] and pessoas["diferente"]
+    assert pessoas["pagador"] == {"nome": "DEPOSITANTE FICTICIO", "documento": ""}   # o CPF herdado não é dele
+    pagina = c.get(f"/caixa/nfse/recibo/{rid}").get_data(as_text=True)
+    assert "foi paga por depósito prévio: o «pagador» é o depositante" in pagina
+
+
+def test_protocolo_com_lancamentos_de_pagadores_diferentes_vale_o_primeiro_e_a_tela_diz(casa):
+    db = casa["db"]
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PRIMEIRO PAGADOR", pagador_doc=OUTRO_TOMADOR, numero="2026.11.951")
+    with db.transaction() as con:                            # um segundo item, pago por OUTRA pessoa
+        bd = banco(con)
+        lid = int(bd.escrever(
+            """INSERT INTO cx_lancamentos (data, natureza, sentido, forma_pagamento, valor, pagador,
+                   pagador_documento, emolumentos, ferc, fadep, femp, ferrfis, protocolo_id, numero, ano, criado_em)
+               VALUES (%s, 'RECEBIMENTO', 'ENTRADA', 'PIX', '134,43', 'SEGUNDO PAGADOR', %s, '120,03', '3,60',
+                       '4,80', '4,80', '1,20', %s, 903, 2026, %s) RETURNING id""",
+            (date.today().isoformat(), "00000000434", pid, date.today().isoformat() + "T11:00:00"))[0]["id"])
+        bd.escrever(
+            """INSERT INTO cx_protocolo_atos (protocolo_id, descricao, codigo_ato, quantidade, valor_total,
+                   emolumentos, ferc, fadep, femp, ferrfis, quitado, quitado_em, lancamento_id)
+               VALUES (%s, 'Outro', '16.3', 1, '134,43', '120,03', '3,60', '4,80', '4,80', '1,20', 1, %s, %s)""",
+            (pid, date.today().isoformat() + "T11:00:00", lid))
+    r = _emitir_protocolo(casa, pid)
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "reúne pagamentos de mais de uma pessoa" in pagina
+    assert "PRIMEIRO PAGADOR" in pagina and "SEGUNDO PAGADOR" not in pagina.split("<form")[1]
+    r = _emitir_protocolo(casa, pid, tomador_escolha="pagador", **{
+        **_DADOS_DA_NOTA, "tomador_documento": OUTRO_TOMADOR, "tomador_nome": "PRIMEIRO PAGADOR"})
+    assert r.status_code == 302
+    with db.connect() as con:
+        pessoas = NFSE.pessoas_do_recibo(con, _recibos(db)[0]["id"])
+    assert pessoas["varios_pagadores"]
+    assert pessoas["pagador"] == {"nome": "PRIMEIRO PAGADOR", "documento": OUTRO_TOMADOR}   # nome e documento do mesmo
+
+
+def test_o_alter_da_coluna_escolha_em_banco_ja_existente(casa):
+    db = casa["db"]
+    rid = _recibo(db, numero=197)
+    with db.transaction() as con:
+        bd = banco(con)
+        bd.escrever("ALTER TABLE nfse_tomador_do_recibo DROP COLUMN escolha")   # tabela de antes da coluna
+        bd.escrever("INSERT INTO nfse_tomador_do_recibo (recibo_id, documento, nome, atualizado_por, "
+                    "atualizado_em) VALUES (%s, %s, 'LINHA ANTIGA', 'x', 'y')", (rid, TOMADOR))
+        assert not bd.tem_coluna("nfse_tomador_do_recibo", "escolha")
+        NFSE.init_nfse_schema(con)
+        NFSE.init_nfse_schema(con)                                               # idempotente
+        assert bd.tem_coluna("nfse_tomador_do_recibo", "escolha")
+        linha = bd.um("SELECT * FROM nfse_tomador_do_recibo WHERE recibo_id = %s", (rid,))
+    assert linha["nome"] == "LINHA ANTIGA" and linha["escolha"] is None          # a linha antiga segue valendo
+    with db.connect() as con:
+        assert NFSE.avaliar_recibo(con, rid, _cfg(db))["tomador"].nome == "LINHA ANTIGA"

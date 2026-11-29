@@ -19,6 +19,8 @@
 </div>
 <form method="post" action="{{ acao }}" id="tomador-form" style="max-width:640px">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {# o CPF/CNPJ de que o navegador tirou o preenchimento automático (o servidor confere se foi trocado depois) #}
+  <input type="hidden" name="tomador_origem" value="{{ resolucao.origem or '' }}">
   {% for k, v in digitado.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
   {% if resolucao.pessoas.varios_pagadores %}<p class="small muted" style="margin:0 0 8px">Este recibo reúne pagamentos de mais de uma pessoa: o «pagador» é o do primeiro item. Para outra pessoa, escolha o interessado ou digite os dados dela.</p>{% endif %}
   {% if resolucao.pessoas.deposito %}<p class="small muted" style="margin:0 0 8px">Parte deste recibo foi paga por depósito prévio: o «pagador» é o depositante.</p>{% endif %}
@@ -36,8 +38,9 @@
   {% endif %}
   {% set p = pessoas.get(inicial) or {} %}
   <div class="grid2">
-    <label>CPF/CNPJ * <input name="tomador_documento" value="{{ p.documento or '' }}" inputmode="numeric" autocomplete="off" maxlength="18" required></label>
-    <label>Nome * <input name="tomador_nome" value="{{ p.nome or '' }}" required></label>
+    {% set fi = firmes.get(inicial) or {} %}
+    <label>CPF/CNPJ * <input name="tomador_documento" value="{{ p.documento or '' }}" inputmode="numeric" autocomplete="off" maxlength="18" required{% if fi.documento %} readonly title="O CPF/CNPJ desta pessoa não muda aqui"{% endif %}></label>
+    <label>Nome * <input name="tomador_nome" value="{{ p.nome or '' }}" required{% if fi.nome %} readonly title="O nome desta pessoa não muda aqui"{% endif %}></label>
     {% if nfse_form.municipios %}<label style="grid-column:1/-1">Município por nome (e UF) <input id="busca-mun" list="lista-mun" autocomplete="off" placeholder="ex.: São Luís MA — escolha na lista"><datalist id="lista-mun"></datalist></label>{% endif %}
     <label>CEP{{ ' *' if exige }} <input name="tomador_cep" value="{{ p.cep or '' }}" inputmode="numeric" {{ 'required' if exige }}></label>
     <label>Município (código IBGE){{ ' *' if exige }} <input name="tomador_municipio" value="{{ p.municipio or '' }}" inputmode="numeric" {{ 'required' if exige }}></label>
@@ -53,25 +56,37 @@
 <script>
 (function () {
   var f = document.getElementById('tomador-form'), el = function (n) { return f.elements[n]; };
-  var pessoas = {{ pessoas|tojson }}, CAMPOS = ['documento','nome','cep','municipio','logradouro','numero','bairro','complemento','email'];
+  var pessoas = {{ pessoas|tojson }}, firmes = {{ firmes|tojson }}, origem = el('tomador_origem');
+  var veioDoCadastro = {{ (resolucao.veio or {})|tojson }};
+  var CAMPOS = ['documento','nome','cep','municipio','logradouro','numero','bairro','complemento','email'];
   function foco() {
     var ordem = ['documento','nome'].concat({{ 'true' if exige else 'false' }} ? ['cep','municipio','logradouro','numero','bairro'] : []);
     for (var i = 0; i < ordem.length; i++) { var c = el('tomador_' + ordem[i]); if (c && !c.value.trim()) { c.focus(); return; } }
     el('tomador_documento').focus();
   }
   function carregar(quem) {
-    var p = pessoas[quem] || {};
+    var p = pessoas[quem] || {}, fi = firmes[quem] || {};
     CAMPOS.forEach(function (k) { el('tomador_' + k).value = p[k] || ''; });
+    el('tomador_documento').readOnly = !!fi.documento; el('tomador_nome').readOnly = !!fi.nome;
+    veioDoCadastro = {}; origem.value = '';
     var b = document.getElementById('busca-mun'); if (b) b.value = '';
     foco();
   }
   [].forEach.call(f.querySelectorAll('input[name=tomador_escolha]'), function (r) { r.addEventListener('change', function () { carregar(r.value); }); });
   foco();
-  // o cadastro pelo CPF/CNPJ digitado: só o que está em branco
+  // o cadastro pelo CPF/CNPJ digitado: só o que está em branco; ao trocar o documento, o que veio do cadastro
+  // anterior e não foi editado sai da tela (o mesmo tratamento do protocolo)
+  function limpar() {
+    Object.keys(veioDoCadastro).forEach(function (k) { var i = el('tomador_' + k); if (i && i.value === veioDoCadastro[k]) i.value = ''; });
+    veioDoCadastro = {}; origem.value = '';
+    var cm = el('tomador_municipio'), bm = document.getElementById('busca-mun'); if (bm && !cm.value) bm.value = '';
+  }
   el('tomador_documento').addEventListener('change', function () {
-    var d = el('tomador_documento').value.replace(/\D/g, ''); if (d.length !== 11 && d.length !== 14) return;
+    var d = el('tomador_documento').value.replace(/\D/g, ''); limpar(); if (d.length !== 11 && d.length !== 14) return;
     fetch('{{ url_for("caixa_tomador_nfse") }}?documento=' + d, {credentials: 'same-origin'}).then(function (r) { return r.ok ? r.json() : {}; }).then(function (c) {
-      CAMPOS.forEach(function (k) { var i = el('tomador_' + k); if (k !== 'documento' && i && !i.value && c[k]) i.value = c[k]; });
+      if (el('tomador_documento').value.replace(/\D/g, '') !== d) return;
+      CAMPOS.forEach(function (k) { var i = el('tomador_' + k); if (k !== 'documento' && i && !i.value && c[k]) { i.value = c[k]; veioDoCadastro[k] = c[k]; } });
+      if (Object.keys(veioDoCadastro).length) origem.value = d;
     }).catch(function () {});
   });
   {% if nfse_form.municipios %}

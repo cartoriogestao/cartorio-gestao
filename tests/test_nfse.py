@@ -2313,3 +2313,85 @@ def test_o_alter_da_coluna_escolha_em_banco_ja_existente(casa):
     assert linha["nome"] == "LINHA ANTIGA" and linha["escolha"] is None          # a linha antiga segue valendo
     with db.connect() as con:
         assert NFSE.avaliar_recibo(con, rid, _cfg(db))["tomador"].nome == "LINHA ANTIGA"
+
+
+# ------------- a tela do tomador do recibo: o CPF trocado não herda, a pessoa escolhida não vira outra
+
+def test_recibo_com_cpf_trocado_de_a_para_b_nao_grava_o_endereco_de_a_no_cadastro_de_b(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db)                                   # cadastro de A (TOMADOR)
+    lid = _lancamento_do_balcao(db, **PARCELAS)              # pagador sem CPF
+    dados = {"csrf_token": _token(c), "tomador_documento": OUTRO_TOMADOR, "tomador_origem": TOMADOR,
+             "tomador_nome": "PAGADORA FICTICIA DE TESTE", "tomador_cep": "65000-000",
+             "tomador_municipio": MUNICIPIO, "tomador_logradouro": "RUA FICTICIA",
+             "tomador_numero": "10", "tomador_bairro": "CENTRO", "tomador_complemento": "APTO 1"}
+    r = c.post(f"/caixa/recibo/{lid}", data=dados)
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "dados do cadastro do outro CPF/CNPJ" in pagina
+    assert 'name="tomador_origem" value=""' in pagina        # a tela volta com a origem limpa
+    assert _recibos(db) == []
+    with db.connect() as con:
+        assert banco(con).um("SELECT 1 FROM nfse_tomadores WHERE documento = %s", (OUTRO_TOMADOR,)) is None
+    # quem confere e salva de novo (sem origem) é aceito
+    dados.pop("tomador_origem")
+    assert c.post(f"/caixa/recibo/{lid}", data=dados).status_code == 302
+
+
+def test_a_tela_devolve_a_origem_e_o_que_veio_do_cadastro_quando_a_recusa_e_de_outro_assunto(casa):
+    db, c = casa["db"], casa["c"]
+    _cadastro_completo(db)
+    with db.transaction() as con:                            # o cadastro não sabe o bairro
+        banco(con).escrever("UPDATE nfse_tomadores SET bairro = '' WHERE documento = %s", (TOMADOR,))
+    lid = _lancamento_do_balcao(db, **PARCELAS)
+    r = c.post(f"/caixa/recibo/{lid}", data={
+        "csrf_token": _token(c), "tomador_documento": TOMADOR, "tomador_origem": TOMADOR,
+        "tomador_nome": "PAGADORA FICTICIA DE TESTE", "tomador_cep": "65000000",
+        "tomador_municipio": MUNICIPIO, "tomador_logradouro": "RUA FICTICIA", "tomador_numero": "10",
+        "tomador_bairro": ""})                               # falta o bairro
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Falta o endereço do tomador" in pagina
+    assert f'name="tomador_origem" value="{TOMADOR}"' in pagina
+    assert '"logradouro": "RUA FICTICIA"' in pagina
+
+
+def test_a_pessoa_escolhida_nao_vira_outra_documento_e_nome_validos_nao_mudam(casa):
+    db = casa["db"]
+    _endereco(db)
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc=OUTRO_TOMADOR)
+    # digitou o CPF e o nome de um terceiro: valem os da pessoa escolhida
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_documento="00000000434",
+                          tomador_nome="TERCEIRO FICTICIO")
+    assert r.status_code == 302
+    linha = _linha_do_tomador(db)
+    assert (linha["escolha"], linha["documento"], linha["nome"]) == ("interessado", TOMADOR, "INTERESSADO FICTICIO")
+    with db.connect() as con:
+        assert banco(con).um("SELECT 1 FROM nfse_tomadores WHERE documento = '00000000434'") is None
+    with db.connect() as con:
+        det = banco(con).valor("SELECT details FROM audit_logs WHERE action = 'NFSE_TOMADOR_ESCOLHIDO'")
+    assert "interessado" in det and "00000000434" not in det
+
+
+def test_documento_invalido_da_pessoa_escolhida_pode_ser_corrigido_na_tela(casa):
+    db = casa["db"]
+    pid = _protocolo_e_lancamento(db, interessado="INTERESSADO FICTICIO", interessado_doc=TOMADOR,
+                                  pagador="PAGADORA FICTICIA", pagador_doc="00000000271")
+    r = _emitir_protocolo(casa, pid, tomador_escolha="pagador", **{
+        **_DADOS_DA_NOTA, "tomador_documento": OUTRO_TOMADOR, "tomador_nome": "OUTRO NOME DIGITADO"})
+    assert r.status_code == 302
+    assert _linha_do_tomador(db)["documento"] == OUTRO_TOMADOR
+    assert _linha_do_tomador(db)["nome"] == "PAGADORA FICTICIA"      # o nome que ela já tinha não muda
+
+
+def test_o_nome_do_cadastro_so_troca_se_a_pessoa_o_editou(casa):
+    db = casa["db"]
+    _cadastro_completo(db, nome="NOME DO CADASTRO")
+    for n, (nome, esperado) in enumerate((("NOME DO CADASTRO", "NOME DO CADASTRO"),
+                                          ("NOME EDITADO PELA PESSOA", "NOME EDITADO PELA PESSOA")), start=1):
+        pid = _protocolo_e_lancamento(db, interessado="", interessado_doc=TOMADOR, pagador="PAGADORA FICTICIA",
+                                      pagador_doc=OUTRO_TOMADOR, numero=f"2026.11.96{n}")
+        r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_documento=TOMADOR,
+                              tomador_nome=nome, tomador_cep="65000000", tomador_municipio=MUNICIPIO,
+                              tomador_logradouro="RUA FICTICIA", tomador_numero="10", tomador_bairro="CENTRO")
+        assert r.status_code == 302
+        assert _cadastro(db)["nome"] == esperado

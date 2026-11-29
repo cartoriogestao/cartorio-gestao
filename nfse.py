@@ -1017,28 +1017,56 @@ def resolver_tomador_do_recibo(con, recibo_id: int, *, form: Mapping[str, Any], 
     escolha = str(form.get("tomador_escolha") or "")
     if pessoas["diferente"] and escolha not in ("interessado", "pagador"):
         return {"ok": False, "pergunta": True, "faltas": [], "pessoas": pessoas, "escolha": "",
-                "valores": {}}
+                "valores": {}, "origem": "", "veio": {}}
     quem = escolha if pessoas["diferente"] else "pagador"
     pessoa = dict(pessoas["interessado"] if quem == "interessado" else pessoas["pagador"])
     if not pessoas["diferente"] and pessoas["interessado"] and not pessoa["documento"]:
         pessoa["documento"] = pessoas["interessado"]["documento"]      # a mesma pessoa, com o documento que um dos dois tem
-    valores = _valores_da_pessoa(pessoa, form)
-    faltas = faltas_do_tomador_do_protocolo(con, valores, cfg)
-    # O RECIBO COMUM SÓ CONFERE: sem escolha e sem nada digitado não há o que gravar, e regravar o
-    # cadastro a cada recibo apagaria complemento e e-mail e trocaria o nome pelo do caixa.
+    # A PESSOA ESCOLHIDA NÃO VIRA OUTRA NESTA TELA: o CPF/CNPJ válido e o nome que ela já tem não
+    # mudam (o que se digitou de terceiro é ignorado); só se completa o que falta ou se corrige o
+    # documento inválido. O endereço, esse sim, se completa e se corrige.
+    doc_da_pessoa = str(pessoa.get("documento") or "").strip()
+    documento_firme = cpf_cnpj.documento_valido(DPS.digitos(doc_da_pessoa)) is True
+    nome_firme = bool(str(pessoa.get("nome") or "").strip())
+    digitado = _valores_da_pessoa(pessoa, form)
+    valores = dict(digitado)
+    if documento_firme:
+        valores["documento"] = doc_da_pessoa
+    if nome_firme:
+        valores["nome"] = str(pessoa["nome"]).strip()
+    # O CPF/CNPJ trocado depois do preenchimento automático não leva o cadastro do outro (defeito B):
+    # o navegador limpa o que veio dele; aqui é a rede do servidor, e a tela volta com a origem limpa.
+    origem = DPS.digitos(form.get("tomador_origem"))
+    herdados = herdados_de_outro_cadastro(con, valores, origem, com_nome=not nome_firme) if origem else []
+    faltas = []
+    if herdados:
+        faltas = ["O CPF/CNPJ foi trocado depois do preenchimento automático, e ainda estão na tela dados "
+                  f"do cadastro do outro CPF/CNPJ ({', '.join(herdados)}). Confira e corrija; se forem "
+                  "mesmo estes, é só salvar de novo."]
+    else:
+        faltas = faltas_do_tomador_do_protocolo(con, valores, cfg)
+    # recibo em que nada foi digitado e sem escolha só CONFERE: regravar o cadastro a cada recibo
+    # apagaria complemento e e-mail e trocaria o nome pelo do caixa.
     digitou = any(str(form.get(f"tomador_{k}") or "").strip() for k in CAMPOS_DO_TOMADOR) \
         or bool(str(form.get("pagador_documento_informado") or "").strip())
     if not faltas and (digitou or pessoas["diferente"]):
+        # o nome do cadastro só muda se a pessoa de fato o editou (≠ do que a tela preencheu)
+        preenchido = str(pessoa.get("nome") or "").strip() \
+            or cadastro_do_tomador(con, valores["documento"]).get("nome", "")
+        editou_o_nome = (not nome_firme) and bool(digitado["nome"]) and digitado["nome"] != preenchido
         try:
             gravar_tomador(con, recibo_id, completar_do_cadastro(con, valores), por=por,
                            agora=agora, escolha=quem if pessoas["diferente"] else None,
-                           preservar_cadastro=True,
-                           preservar_nome=not str(form.get("tomador_nome") or "").strip())
+                           preservar_cadastro=True, preservar_nome=not editou_o_nome)
         except NfseError as erro:
             faltas = [str(erro)]
     if faltas:
+        origem_devolvida = "" if herdados else origem
+        veio = preenchido_pelo_cadastro(con, valores, origem_devolvida, com_nome=not nome_firme) \
+            if origem_devolvida else {}
         return {"ok": False, "pergunta": False, "faltas": faltas, "pessoas": pessoas, "escolha": quem,
-                "valores": valores}
+                "valores": valores, "origem": origem_devolvida, "veio": veio,
+                "documento_firme": documento_firme}
     return {"ok": True, "escolha": quem if pessoas["diferente"] else None, "documento": valores["documento"]}
 
 

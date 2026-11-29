@@ -1185,6 +1185,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         renderizado aqui e sem sessão; o recebimento segue no caixa. Os dados já vêm
         preenchidos pelo cadastro `nfse_tomadores`.
         """
+        firmes = {}
         with db.connect() as con:
             nfse_form = _nfse_do_formulario(con)
             pessoas = {}
@@ -1195,9 +1196,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 valores = (resolucao["valores"] if resolucao.get("escolha") == quem
                            else NFSE._valores_da_pessoa(pessoa, {}))
                 pessoas[quem] = NFSE.completar_do_cadastro(con, valores)
+                # o documento válido e o nome que a pessoa já tem não mudam nesta tela
+                firmes[quem] = {
+                    "documento": cpf_cnpj.documento_valido(DPS.digitos(pessoa.get("documento"))) is True,
+                    "nome": bool(str(pessoa.get("nome") or "").strip())}
         return render_template(
             "caixa_recibo_tomador.html", resolucao=resolucao, pagador=pagador, valor=valor,
-            pessoas=pessoas, nfse_form=nfse_form,
+            pessoas=pessoas, nfse_form=nfse_form, firmes=firmes,
             digitado={k: v for k, v in request.form.items()
                       if k != "csrf_token" and not k.startswith("tomador_")
                       and k != "pagador_documento_informado"},

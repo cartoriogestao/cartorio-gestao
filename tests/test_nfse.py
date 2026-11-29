@@ -1364,3 +1364,190 @@ def test_o_aviso_nao_importa_o_provedor_nem_chama_escrita_da_nfse():
     assert not nomes & {"emitir", "enviar", "cancelar", "preparar", "emitir_lote",
                         "ler_certificado", "provedor_da_casa", "conferir_no_emissor",
                         "transporte_https"}
+
+
+# ------------------------- 29/11/2026: os dados da nota são obrigatórios ao salvar o protocolo
+#
+# O balcão não abre o protocolo sem CPF/CNPJ válido, nome e endereço do tomador (as regras
+# de `pendencias_do_tomador`), o cadastro `nfse_tomadores` preenche e é gravado, e ficam
+# de fora o «só cálculo», a dispensa com motivo e a NFS-e desligada. Nenhum teste abre rede.
+
+ENDERECO_DO_FORM = {"tomador_cep": "65000-000", "tomador_municipio": MUNICIPIO,
+                    "tomador_logradouro": "RUA FICTICIA", "tomador_numero": "10",
+                    "tomador_bairro": "CENTRO"}
+
+
+def _abrir_protocolo(casa, **campos):
+    """O POST de «Abrir protocolo» do balcão. Devolve a resposta e a quantidade de protocolos."""
+    c = casa["c"]
+    dados = {"csrf_token": _token(c), "acao": "novo", "atribuicao": "NOTAS",
+             "interessado": "CLIENTE FICTICIO DE TESTE", "telefone": "(99) 99999-9999",
+             **campos}
+    resposta = c.post("/caixa/protocolos", data=dados, follow_redirects=False)
+    with casa["db"].connect() as con:
+        n = banco(con).valor("SELECT count(*) FROM cx_protocolos")
+    return resposta, int(n)
+
+
+def _mensagem_de_recusa(casa) -> str:
+    return casa["c"].get("/caixa/protocolos").get_data(as_text=True)
+
+
+def test_protocolo_com_todos_os_dados_da_nota_abre_e_grava_o_cadastro(casa):
+    resposta, n = _abrir_protocolo(casa, interessado_documento=TOMADOR, **ENDERECO_DO_FORM)
+    assert resposta.status_code == 302 and n == 1
+    with casa["db"].connect() as con:
+        c = banco(con).um("SELECT * FROM nfse_tomadores WHERE documento = %s", (TOMADOR,))
+        p = banco(con).um("SELECT interessado_documento FROM cx_protocolos")
+    assert p["interessado_documento"] == TOMADOR            # o protocolo guarda como sempre
+    assert (c["cep"], c["municipio"], c["logradouro"], c["numero"], c["bairro"]) == (
+        "65000000", MUNICIPIO, "RUA FICTICIA", "10", "CENTRO")
+    assert c["nome"] == "CLIENTE FICTICIO DE TESTE"
+
+
+@pytest.mark.parametrize("campo, rotulo", [
+    ("interessado_documento", "CPF/CNPJ"), ("tomador_cep", "CEP"),
+    ("tomador_municipio", "município"), ("tomador_logradouro", "logradouro"),
+    ("tomador_numero", "número"), ("tomador_bairro", "bairro")])
+def test_falta_de_qualquer_campo_da_nota_recusa_o_protocolo_no_servidor(casa, campo, rotulo):
+    dados = {"interessado_documento": TOMADOR, **ENDERECO_DO_FORM}
+    dados[campo] = ""
+    resposta, n = _abrir_protocolo(casa, **dados)
+    assert resposta.status_code == 302 and n == 0           # nada foi gravado
+    pagina = _mensagem_de_recusa(casa)
+    assert "O protocolo não foi salvo" in pagina and "Preencha:" in pagina
+    assert rotulo in pagina.split("Preencha:")[1][:200]
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT count(*) FROM nfse_tomadores") == 0
+
+
+def test_cpf_que_nao_fecha_o_digito_recusa_o_protocolo(casa):
+    resposta, n = _abrir_protocolo(casa, interessado_documento="00000000271",
+                                   **ENDERECO_DO_FORM)
+    assert n == 0
+    assert "não confere (dígito verificador)" in _mensagem_de_recusa(casa)
+
+
+def test_cep_ou_municipio_de_tamanho_errado_recusa_o_protocolo(casa):
+    _, n = _abrir_protocolo(casa, interessado_documento=TOMADOR,
+                            **{**ENDERECO_DO_FORM, "tomador_cep": "650"})
+    assert n == 0
+    assert "8 dígitos" in _mensagem_de_recusa(casa)
+
+
+def test_o_cadastro_preenche_o_endereco_e_o_balcao_nao_digita_de_novo(casa):
+    db = casa["db"]
+    _endereco(db)                                            # o que `nfse_tomadores` já guarda
+    resposta, n = _abrir_protocolo(casa, interessado_documento=TOMADOR)   # sem endereço no form
+    assert resposta.status_code == 302 and n == 1
+    # e o formulário se preenche pelo CPF/CNPJ (o que o JavaScript chama)
+    c = casa["c"]
+    dados = c.get(f"/caixa/protocolos/tomador-nfse?documento={TOMADOR}").get_json()
+    assert dados["logradouro"] == "RUA FICTICIA" and dados["municipio"] == MUNICIPIO
+    # dado pessoal não sai para documento que não fecha o dígito, nem sem cadastro
+    assert c.get("/caixa/protocolos/tomador-nfse?documento=00000000271").get_json() == {}
+    assert c.get(f"/caixa/protocolos/tomador-nfse?documento={OUTRO_TOMADOR}").get_json() == {}
+
+
+def test_o_que_o_balcao_digita_atualiza_o_cadastro_e_o_recibo_nasce_sem_marca(casa):
+    db = casa["db"]
+    _endereco(db)
+    _abrir_protocolo(casa, interessado_documento=TOMADOR,
+                     **{**ENDERECO_DO_FORM, "tomador_logradouro": "RUA NOVA", "email": "a@b.com"})
+    with db.connect() as con:
+        c = banco(con).um("SELECT * FROM nfse_tomadores WHERE documento = %s", (TOMADOR,))
+    assert c["logradouro"] == "RUA NOVA" and c["email"] == "a@b.com"
+    r = _emitir_recibo_do_balcao(casa, _lancamento_do_balcao(db, documento=TOMADOR, **PARCELAS))
+    assert not r["nfse_sem_condicao"]                        # o balcão já deixou a nota possível
+
+
+def test_so_exame_e_calculo_nao_exige_os_dados_da_nota(casa):
+    resposta, n = _abrir_protocolo(casa, tipo="ORCAMENTO")   # sem CPF nem endereço
+    assert resposta.status_code == 302 and n == 1
+
+
+def test_atendimento_sem_emolumento_abre_com_motivo_e_so_com_motivo(casa):
+    _, n = _abrir_protocolo(casa, nfse_dispensa="1", nfse_dispensa_motivo="curto")
+    assert n == 0
+    assert "escreva por que o atendimento não tem emolumento" in _mensagem_de_recusa(casa)
+    resposta, n = _abrir_protocolo(
+        casa, nfse_dispensa="1", nfse_dispensa_motivo="Registro de nascimento: ato gratuito.")
+    assert resposta.status_code == 302 and n == 1
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT count(*) FROM nfse_tomadores") == 0
+        a = banco(con).um("SELECT details FROM audit_logs WHERE action = 'PROTOCOLO_ABERTO'")
+    assert "nfse_dispensada" in str(a["details"])
+
+
+def test_com_a_nfse_desligada_o_protocolo_abre_como_sempre(casa):
+    with casa["db"].transaction() as con:
+        NFSE.gravar_configuracao(con, {**CONFIG_LIGADA, "nfse_ligada": "0"})
+    resposta, n = _abrir_protocolo(casa)                     # fluxo antigo: sem CPF, sem endereço
+    assert resposta.status_code == 302 and n == 1
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT count(*) FROM nfse_tomadores") == 0
+    pagina = casa["c"].get("/caixa/protocolos").get_data(as_text=True)
+    assert "tomador_cep" not in pagina                       # nem aparece o bloco
+
+
+def test_a_tela_mostra_os_campos_da_nota_como_obrigatorios_quando_a_nfse_esta_ligada(casa):
+    pagina = casa["c"].get("/caixa/protocolos").get_data(as_text=True)
+    for campo in ("tomador_cep", "tomador_municipio", "tomador_logradouro", "tomador_numero",
+                  "tomador_bairro", "tomador_complemento"):
+        assert f'name="{campo}"' in pagina
+    assert pagina.count("data-nfse-obrig") >= 5
+
+
+def test_sem_exigir_endereco_so_documento_e_nome_sao_exigidos(casa):
+    with casa["db"].transaction() as con:
+        NFSE.gravar_configuracao(con, {**CONFIG_LIGADA, "nfse_exige_endereco": "0"})
+    assert _abrir_protocolo(casa, interessado_documento=TOMADOR)[1] == 1   # sem endereço: abre
+    assert _abrir_protocolo(casa)[1] == 1                    # sem CPF/CNPJ: recusado
+
+
+def test_editar_ficha_antiga_sem_mexer_nos_dados_da_nota_nao_trava(casa):
+    db = casa["db"]
+    with db.transaction() as con:                            # protocolo de antes da regra
+        pid = int(banco(con).escrever(
+            """INSERT INTO cx_protocolos (numero, data_abertura, atribuicao, interessado,
+                   situacao, criado_em) VALUES ('2026.10.900', '2026-10-19', 'NOTAS',
+                   'ANTIGO FICTICIO', 'ABERTO', '2026-10-19T10:00:00') RETURNING id""")[0]["id"])
+    c = casa["c"]
+    r = c.post(f"/caixa/protocolos/{pid}", data={
+        "csrf_token": _token(c), "acao": "contato", "telefone": "(99) 98888-7777"})
+    assert r.status_code == 302
+    with db.connect() as con:
+        assert banco(con).valor("SELECT telefone FROM cx_protocolos WHERE id = %s", (pid,)) \
+            == "(99) 98888-7777"
+        assert banco(con).valor("SELECT count(*) FROM nfse_tomadores") == 0
+    # mas o que se digita não entra pela metade: CPF novo sem endereço é recusado
+    r = c.post(f"/caixa/protocolos/{pid}", data={
+        "csrf_token": _token(c), "acao": "contato", "interessado_documento": TOMADOR})
+    assert r.status_code == 302
+    with db.connect() as con:
+        assert banco(con).valor(
+            "SELECT interessado_documento FROM cx_protocolos WHERE id = %s", (pid,)) is None
+    # e completo, entra e atualiza o cadastro
+    c.post(f"/caixa/protocolos/{pid}", data={
+        "csrf_token": _token(c), "acao": "contato", "interessado_documento": TOMADOR,
+        **ENDERECO_DO_FORM})
+    with db.connect() as con:
+        assert banco(con).valor(
+            "SELECT interessado_documento FROM cx_protocolos WHERE id = %s", (pid,)) == TOMADOR
+        assert banco(con).um("SELECT bairro FROM nfse_tomadores")["bairro"] == "CENTRO"
+
+
+def test_a_gravacao_do_cadastro_no_protocolo_nao_apaga_o_email_de_quem_ja_tinha(casa):
+    db = casa["db"]
+    with db.transaction() as con:
+        NFSE.gravar_tomador_do_protocolo(
+            con, {"documento": TOMADOR, "nome": "FULANA", "email": "a@b.com",
+                  **{k[8:]: v for k, v in ENDERECO_DO_FORM.items()}},
+            por="teste", agora="2026-11-29T10:00:00")
+    with db.transaction() as con:
+        NFSE.gravar_tomador_do_protocolo(
+            con, {"documento": TOMADOR, "nome": "FULANA"}, por="teste",
+            agora="2026-11-29T11:00:00")
+    with db.connect() as con:
+        c = banco(con).um("SELECT * FROM nfse_tomadores WHERE documento = %s", (TOMADOR,))
+    assert c["email"] == "a@b.com" and c["logradouro"] == "RUA FICTICIA"

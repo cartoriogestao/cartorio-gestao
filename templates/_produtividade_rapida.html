@@ -9,7 +9,7 @@
   Sem bibliotecas externas. CSRF via campo oculto + header X-CSRF-Token.
 #}
 {% if user and user.role in ['ADMIN','MANAGER','USER'] %}
-<div class="prod-rapida" data-prod-rapida data-usuario="{{ user.id }}"
+<div class="prod-rapida" data-prod-rapida
      data-url-contexto="{{ url_for('produtividade_api_contexto') }}"
      data-url-lancar="{{ url_for('produtividade_api_lancar') }}"
      data-url-iniciar="{{ url_for('produtividade_api_crono_iniciar') }}"

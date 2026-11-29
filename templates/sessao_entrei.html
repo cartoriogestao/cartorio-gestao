@@ -1,0 +1,22 @@
+{# A ABA DA ENTRADA (T028, N6): quem entrou de novo volta para a tela que ficou coberta. #}
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Você entrou - {{ APP_NAME }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}?v={{ VERSION }}">
+</head>
+<body>
+<div class="auth-wrap"><div class="auth-card">
+  <h1>Você entrou</h1>
+  <p>Volte à aba onde estava trabalhando: ela se abre sozinha, com o que foi digitado.</p>
+  <p class="muted">Esta aba pode ser fechada.</p>
+  <p><a href="{{ url_for('dashboard') }}">Ir para o início</a></p>
+</div></div>
+<script>
+  try { new BroadcastChannel("cg-sessao").postMessage("entrei"); } catch (e) { /* a outra aba confere ao voltar */ }
+  window.setTimeout(function () { window.close(); }, 600);
+</script>
+</body>
+</html>

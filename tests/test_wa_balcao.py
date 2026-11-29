@@ -779,11 +779,12 @@ def test_as_perguntas_automaticas_sao_rotas_de_verdade(s):
     assert '"whatsapp_novas", "whatsapp_lista_parcial"' in app_py
 
 
-def test_novas_com_a_sessao_vencida_por_inatividade_vai_ao_login(s):
+def test_novas_com_a_sessao_vencida_por_inatividade_e_recusada(s):
+    """Recusa em JSON, sem limpar a sessão (T028, N6): o recado fica para a tela da pessoa."""
     cid = _entrar(s, meta_id="wamid.sessao-vencida")
     _inatividade(s, 24 * 60)
     r = s["c"].get(f"/whatsapp/{cid}/novas?depois=0")
-    assert r.status_code in (302, 303) and "login" in r.headers["Location"]
+    assert r.status_code == 401 and r.get_json()["sessao"] == "vencida"
     assert s["c"].get(f"/whatsapp/{cid}").status_code in (302, 303)
 
 
@@ -797,7 +798,7 @@ def test_uma_sequencia_de_novas_nao_adia_a_expiracao(s):
     # a mesma sessão, passado o prazo, é recusada: as perguntas não a seguraram
     _inatividade(s, 24 * 60)
     r = s["c"].get(f"/whatsapp/{cid}/novas?depois=0")
-    assert r.status_code in (302, 303) and "login" in r.headers["Location"]
+    assert r.status_code == 401 and r.get_json()["sessao"] == "vencida"
 
 
 def test_abrir_a_conversa_renova_a_sessao(s):

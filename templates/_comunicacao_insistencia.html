@@ -12,8 +12,9 @@
     direita — verificação de 29/11/2026). No layout antigo ele acompanha a rolagem; o
     que ficar embaixo aparece rolando para cima. «Recolher por 5 min» desce a faixa.
     QUANDO FALTA ALTURA (letra grande, janela baixa, várias barras), primeiro o texto
-    encolhe; se a área de trabalho ficaria com menos de 300 px, o cartão vira uma linha
-    (`cm-curto`) com o título, «Estou fazendo», «Recolher» e «Ler».
+    encolhe; se a área de trabalho ficaria com menos de 240 px, o cartão vira uma barra
+    de cor cheia (`cm-curto`) com «Aviso da gerência», quem mandou, o título, «Estou
+    fazendo», «Recolher» e «Ler»; e numa linha só (`cm-minimo`) abaixo de 130 px.
   E INSISTE SEM AGREDIR (o «harmonicamente»): sem som, sem piscar; uma borda que
   «respira» devagar a cada 45 s, parada para quem pediu menos movimento
   (`prefers-reduced-motion`, em `comunicacao.css`).
@@ -55,7 +56,7 @@
       {% if ins.cartoes > 1 %}<span class="cm-mais">1 de {{ ins.cartoes }}</span>{% endif %}
     </header>
     <h2 class="cm-cartao-t" id="cm-cartao-t">{{ a.titulo }}</h2>
-    <p class="cm-cartao-de">De <strong>{{ a.criado_por_nome }}</strong> · enviado às {{ cm_hora(a.criado_em) }}{% if a.criado_em[:10] != (cm.agora or '')[:10] %} de {{ a.criado_em[8:10] }}/{{ a.criado_em[5:7] }}{% endif %} · para {{ a.destino_rotulo }}</p>
+    <p class="cm-cartao-de">De <strong>{{ a.criado_por_nome }}</strong><span class="cm-so-inteiro"> · enviado às {{ cm_hora(a.criado_em) }}{% if a.criado_em[:10] != (cm.agora or '')[:10] %} de {{ a.criado_em[8:10] }}/{{ a.criado_em[5:7] }}{% endif %} · para {{ a.destino_rotulo }}</span></p>
     {% if a.texto %}<div class="cm-cartao-texto">{{ a.texto|cm_texto }}</div>{% endif %}
     <div class="cm-cartao-acoes">
       <form method="post" action="{{ url_for('comunicacao_aviso_fazendo', aviso_id=a.id) }}" data-cm-acao>

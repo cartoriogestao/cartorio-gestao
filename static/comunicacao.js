@@ -97,7 +97,7 @@
       botao.setAttribute("aria-expanded", "true");
       document.documentElement.classList.add("cm-gaveta-aberta");
       if (url) { quadro.src = url; }
-      else if (!quadro.getAttribute("src")) { quadro.src = quadro.getAttribute("data-src"); }
+      else if (!quadro.getAttribute("src")) { quadro.src = quadro.getAttribute("data-cm-endereco"); }
       try { quadro.focus(); } catch (e) { /* nada */ }
     }
 
@@ -499,7 +499,7 @@
 
     /* ---- o compositor */
     if (!form) { return; }
-    var chave = "cm-rascunho-" + form.getAttribute("data-rascunho");
+    var chave = "cm-rascunho-" + form.getAttribute("data-cm-rascunho");
     var enviar = form.querySelector("[data-cm-enviar]");
     var erro = form.querySelector("[data-cm-erro]");
     var arquivo = form.querySelector("[data-cm-arquivo]");

@@ -152,7 +152,7 @@
     <p class="notice small">Esta pessoa não está mais ativa no sistema. A conversa fica guardada, mas não recebe mensagens.</p>
     {% else %}
     <form class="cm-compor" method="post" enctype="multipart/form-data" data-cm-compor
-          data-rascunho="{{ 'c' ~ conversa.id if conversa else 'p' ~ para.id }}"
+          data-cm-rascunho="{{ 'c' ~ conversa.id if conversa else 'p' ~ para.id }}"
           action="{{ url_for('comunicacao_enviar', conversa_id=conversa.id) if conversa else url_for('comunicacao_enviar_para', pessoa_id=para.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="token" value="" data-cm-token>

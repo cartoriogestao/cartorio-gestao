@@ -437,7 +437,7 @@ def test_a_tela_mostra_o_botao_e_a_gaveta_nos_dois_layouts(casa):
     novo = _tela(_entrar(casa, "ester", "novo"))
     apoio = novo[novo.index('class="cg-apoio"'):]
     assert "data-cm-abrir" in apoio[:apoio.index("</aside>")]
-    assert 'data-src="/comunicacao/painel"' in novo
+    assert 'data-cm-endereco="/comunicacao/painel"' in novo
     antigo = _tela(_entrar(casa, "ana", "antigo"))
     assert "data-cm-atalho-caixa" in antigo and 'data-layout="novo"' not in antigo
 

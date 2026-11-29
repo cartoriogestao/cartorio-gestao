@@ -58,11 +58,11 @@ def _texto_html(texto: str, host: str) -> Markup:
     return Markup(seguro.replace("\n", "<br>"))
 
 
-def _hora(texto: str | None) -> str:
+def _cm_hora(texto: str | None) -> str:
     return str(texto or "")[11:16]
 
 
-def _dia(texto: str | None, hoje: str) -> str:
+def _cm_dia(texto: str | None, hoje: str) -> str:
     d = str(texto or "")[:10]
     if not d:
         return ""
@@ -95,7 +95,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         return (request.values.get("embutido") == "1"
                 or request.endpoint == "comunicacao_painel")
 
-    def _voltar(padrao: str):
+    def _cm_voltar(padrao: str):
         """Volta para a tela de onde veio — só caminho interno, pela régua da casa."""
         return redirect(destino_interno((request.values.get("next") or "").strip(), padrao))
 
@@ -120,13 +120,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         return _texto_html(texto, request.host if request else "")
 
     app.jinja_env.globals.update(
-        cm_hora=_hora, cm_tamanho=CM.tamanho_legivel, cm_primeiro_nome=CM.primeiro_nome,
+        cm_hora=_cm_hora, cm_tamanho=CM.tamanho_legivel, cm_primeiro_nome=CM.primeiro_nome,
         CM_URGENCIA=CA.NOME_DA_URGENCIA, CM_SITUACAO=CA.ROTULO_DA_SITUACAO,
         CM_GRAU=CA.NOME_DO_GRAU)
 
     # ------------------------------------------------ o que toda tela recebe
 
-    def _estado(uid: int) -> dict:
+    def _cm_estado(uid: int) -> dict:
         with db.connect() as con:
             ins = CA.insistencia(con, uid, agora=agora())
             nao_lidas = CM.total_nao_lidas(con, uid)
@@ -145,14 +145,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not uid or endpoint in _SEM_INSISTENCIA:
             return vazio
         try:
-            return {"cm": _estado(uid)}
+            return {"cm": _cm_estado(uid)}
         except (sqlite3.Error, ValueError):
             # A comunicação nunca derruba a tela de trabalho.
             return vazio
 
     # ------------------------------------------------ a conversa, nas duas molduras
 
-    def _montar_app(uid: int, conversa_id: int | None, para: int | None, aba: str) -> dict:
+    def _dados_da_comunicacao(uid: int, conversa_id: int | None, para: int | None, aba: str) -> dict:
         hoje = agora()
         papel = usuario_papel()
         with db.connect() as con:
@@ -189,36 +189,35 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                         and int(m["autor_id"]) != uid), None),
                     tem_anteriores=len(msgs) >= CM.MENSAGENS_POR_PAGINA,
                     pode_gerir=CM.pode_gerir_grupo(c, uid, papel))
-        dados["dia"] = lambda t: _dia(t, hoje)
+        dados["dia"] = lambda t: _cm_dia(t, hoje)
         dados["pode_mudar"] = lambda m: CM.pode_mudar(m, uid, hoje)
         dados["url_app"] = _url_app
         return dados
 
-    def _numero(nome: str) -> int | None:
+    def _cm_numero(nome: str) -> int | None:
         v = request.args.get(nome, "")
         return int(v) if v.isdigit() else None
 
-    def _pagina_do_app(template: str):
+    def _cm_contexto_da_pagina() -> dict:
         uid = usuario_id()
         aba = request.args.get("aba") or ("avisos" if request.args.get("aviso") else "conversas")
-        dados = _montar_app(uid, _numero("c"), _numero("para"), aba)
-        return render_template(template, **dados)
+        return _dados_da_comunicacao(uid, _cm_numero("c"), _cm_numero("para"), aba)
 
     @app.route("/comunicacao")
     @login_required
     def comunicacao_inicio():
-        return _pagina_do_app("comunicacao.html")
+        return render_template("comunicacao.html", **_cm_contexto_da_pagina())
 
     @app.route("/comunicacao/painel")
     @login_required
     def comunicacao_painel():
-        return _pagina_do_app("comunicacao_painel.html")
+        return render_template("comunicacao_painel.html", **_cm_contexto_da_pagina())
 
     def _html_mensagens(con, conversa: dict, msgs: list[dict], uid: int) -> str:
         hoje = agora()
         return _pedaco(
             "_comunicacao_mensagens.html", mensagens=msgs, conversa=conversa, eu=uid,
-            dia=lambda t: _dia(t, hoje), pode_mudar=lambda m: CM.pode_mudar(m, uid, hoje),
+            dia=lambda t: _cm_dia(t, hoje), pode_mudar=lambda m: CM.pode_mudar(m, uid, hoje),
             primeira_nova=None, url_app=_url_app, embutido=_embutido())
 
     def _html_recibo(con, conversa: dict, uid: int) -> str:
@@ -229,7 +228,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     def comunicacao_novas(conversa_id: int):
         """O que chegou depois da última que a tela tem (o script pergunta a cada 4 s)."""
         uid = usuario_id()
-        depois = _numero("depois") or 0
+        depois = _cm_numero("depois") or 0
         desde = request.args.get("desde") or agora()
         momento = agora()
         with db.connect() as con:
@@ -250,7 +249,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     @login_required
     def comunicacao_anteriores(conversa_id: int):
         uid = usuario_id()
-        antes = _numero("antes") or 0
+        antes = _cm_numero("antes") or 0
         with db.connect() as con:
             try:
                 c = CM.conversa_da_pessoa(con, conversa_id, uid)
@@ -375,7 +374,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             achados = CM.buscar(con, uid, termo)
         return render_template("comunicacao_buscar.html", termo=termo, achados=achados,
                                embutido=_embutido(), url_app=_url_app,
-                               dia=lambda t: _dia(t, agora()))
+                               dia=lambda t: _cm_dia(t, agora()))
 
     # ------------------------------------------------ grupos
 
@@ -457,7 +456,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     def comunicacao_estado():
         """O que o script de toda tela pergunta a cada 30 s. Só lê."""
         uid = usuario_id()
-        estado = _estado(uid)
+        estado = _cm_estado(uid)
         ins = estado["insistencia"]
         ultima = estado["ultima"]
         html = _pedaco("_comunicacao_insistencia.html", cm=estado)
@@ -494,7 +493,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             flash(str(erro), "error")
         if _quer_json():
             return jsonify(ok=True)
-        return _voltar(url_for("comunicacao_inicio", aba="avisos"))
+        return _cm_voltar(url_for("comunicacao_inicio", aba="avisos"))
 
     @app.route("/comunicacao/avisos/<int:aviso_id>/fazendo", methods=["POST"])
     @login_required

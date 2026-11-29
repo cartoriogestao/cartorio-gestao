@@ -891,7 +891,32 @@ def _rotina_da_serventia(casa) -> None:
     casa.pagina("rotina_cadastro", _consulta={"ver": "inativas"})
 
 
-PARTES = PARTES + (_atendimento_e_treinamento, _rotina_da_serventia)
+def _comunicacao(casa) -> None:
+    """A comunicação (T028): um grupo com mensagem e anexo, e um aviso da gerência encerrado.
+
+    O AVISO FICA ENCERRADO: aberto, insistiria por cima de toda tela da varredura."""
+    import comunicacao as CM
+    casa.preparar_sessao("ADMIN", "antigo")
+    colega = _um(casa, "SELECT id FROM users WHERE username = %s", ("ensaio_admin_antigo",))["id"]
+    _postar(casa, "/comunicacao/grupos/novo", r"^/comunicacao", nome="Balcão de ensaio", membros=[str(colega)])
+    grupo = _um(casa, "SELECT id FROM cm_conversas WHERE tipo = %s AND nome = %s",
+                (CM.GRUPO, "Balcão de ensaio"))["id"]
+    _postar(casa, f"/comunicacao/c/{grupo}/enviar", r"^/comunicacao", texto="Segue o modelo do recibo.",
+            anexo=(io.BytesIO(PDF_MINIMO), "recibo.pdf"))
+    anexo = _um(casa, "SELECT anexo_id FROM cm_mensagens WHERE conversa_id = %s AND anexo_id IS NOT NULL",
+                (grupo,))["anexo_id"]
+    _postar(casa, "/comunicacao/avisos/novo", r"^/comunicacao/avisos/", titulo="Conferir a gaveta de ensaio",
+            texto="Conte o troco antes de sair.", urgencia="NORMAL", destino_tipo="PESSOA", pessoa_id=str(colega))
+    aviso = _um(casa, "SELECT id FROM cm_avisos WHERE titulo = %s", ("Conferir a gaveta de ensaio",))["id"]
+    _postar(casa, f"/comunicacao/avisos/{aviso}/encerrar", rf"^/comunicacao/avisos/{aviso}$")
+    casa.pagina("comunicacao_grupo", conversa_id=grupo)
+    casa.pagina("comunicacao_novas", conversa_id=grupo)
+    casa.pagina("comunicacao_anteriores", conversa_id=grupo)
+    casa.pagina("comunicacao_anexo", anexo_id=anexo)
+    casa.pagina("comunicacao_aviso_detalhe", aviso_id=aviso)
+
+
+PARTES = PARTES + (_atendimento_e_treinamento, _rotina_da_serventia, _comunicacao)
 
 
 def semear(casa) -> None:

@@ -69,7 +69,8 @@ TIPOS_DE_ANEXO: dict[str, str] = {
     ".gif": "image/gif",
     ".webp": "image/webp",
     ".txt": "text/plain",
-    ".csv": "text/csv",
+    # O anexo desce como veio, sempre como arquivo: não é planilha montada aqui.
+    ".csv": "application/octet-stream",
     ".doc": "application/msword",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".odt": "application/vnd.oasis.opendocument.text",

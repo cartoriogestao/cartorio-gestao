@@ -1359,3 +1359,15 @@ html[data-escala]:not([data-layout=novo]) body{zoom:var(--cg-escala,1)}
 .selo-sinal-aviso{margin-top:10px;padding:10px 12px;border:1px solid #fecdca;border-radius:8px;background:#fff}
 .selo-sinal-aviso p{margin:0 0 8px}
 .selo-sinal-aviso .selo-sinal-escolha{display:flex;gap:8px;flex-wrap:wrap}
+
+/* A SESSÃO ENCERRADA (T028, N6): a tela fica coberta, sem dar para ler, até a mesma pessoa entrar. */
+dialog.sessao-coberta{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;
+  padding:16px;border:0;background:#eef1f5;color:#16202b;z-index:2147483647}
+dialog.sessao-coberta[open]{display:flex;align-items:center;justify-content:center}
+dialog.sessao-coberta::backdrop{background:#eef1f5}
+.sessao-caixa{max-width:520px;background:#fff;border:1px solid #cfd6de;border-top:4px solid #b00020;border-radius:10px;
+  padding:20px 24px}
+.sessao-caixa h2{margin:0 0 8px}
+.sessao-acoes{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+html.sessao-conferindo,html.sessao-conferindo *{cursor:progress}
+@media print{html.sessao-encerrada body>*{display:none!important}}

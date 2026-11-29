@@ -216,6 +216,11 @@ tela:
 - pastas de arquivos e de backups (vazio = padrão);
 - **tempo de inatividade da sessão**, em minutos (720 = 12 horas) — sessão
   longa é comodidade com preço;
+  - Conta como atividade digitar, clicar, rolar, colar e o ditado; a tela aberta sem
+    ninguém mexendo vence no prazo.
+  - Quando vence, a tela é coberta e **o que foi digitado continua nela**. Clique em
+    **Entrar de novo, em outra aba**, entre com o mesmo usuário e volte: a tela se abre e
+    dá para salvar. Outra pessoa não a vê.
 - **política de senhas**;
 - **botão de imprimir**: PDF ou `.odt` (o outro formato fica ao lado);
 - **Módulo de Protesto — quem pode abrir**: só o administrador (padrão), todos
@@ -1915,6 +1920,8 @@ tela, maior, fica em **Trabalho → Comunicação**.
     1. **Sinal:** o botão da coluna fica âmbar, com o número.
     2. **Faixa:** uma linha no alto da tela, sem botão de fechar.
     3. **Cartão:** o aviso inteiro no alto à direita, sem cobrir a tela de trabalho.
+       Se faltar altura (letra grande, janela baixa, várias barras), ele vira uma barra
+       azul com quem mandou, o título e os botões; o texto abre em **Ler**.
   - Os tempos dependem da urgência escolhida:
     - **Normal:** faixa aos 15 minutos e cartão aos 60;
     - **Urgente:** faixa na hora e cartão aos 10 minutos;

@@ -59,6 +59,7 @@ SEM_PORTA_DE_PROPOSITO: dict[str, str] = {
     "revisao_previa_notas_ultima": _MOTIVO_JS,
     "revisao_previa_ri_ultima": _MOTIVO_JS,
     "comunicacao_estado": _MOTIVO_JS,
+    "sessao_entrei": "onde termina a entrada aberta pela tela coberta (`sessao.js`)",
     "revisao_previa_rcpn_ultima": _MOTIVO_JS,   # #371: a tela do rascunho a chama ao abrir
     # Entrada no sistema: o próprio sistema redireciona para elas.
     "login_dois_fatores": "a entrada redireciona para ela",

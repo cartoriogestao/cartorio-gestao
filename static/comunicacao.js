@@ -264,9 +264,10 @@
         .then(function () { ocupado = false; });
     }
 
-    /* A área de trabalho tem de sobrar: com menos de 300 px (da tela, já com a letra grande), o
-       cartão vira uma linha. Decide medindo o cartão inteiro, e não por tamanho de janela. */
-    var MINIMO_DE_TRABALHO = 300;
+    /* A área de trabalho tem de sobrar: com menos de 240 px (da tela, já com a letra grande), o
+       cartão vira uma barra de duas linhas; e com menos de 130, uma linha só. Decide medindo o cartão inteiro, e não por tamanho de janela. */
+    var MINIMO_DE_TRABALHO = 240;
+    var MINIMO_COM_A_BARRA = 130;
     function rolaSozinha(rolagem) {
       return !!rolagem && /auto|scroll/.test(window.getComputedStyle(rolagem).overflowY);
     }
@@ -274,10 +275,14 @@
       var c = document.querySelector("[data-cm-insistencia] .cm-cartao");
       if (!c) { return; }
       var rolagem = document.querySelector(".cg-area > .cg-rolagem");
-      c.classList.remove("cm-curto");
-      var sobra = rolaSozinha(rolagem) ? rolagem.getBoundingClientRect().height
-        : window.innerHeight - c.getBoundingClientRect().height;
-      if (sobra < MINIMO_DE_TRABALHO - 1) { c.classList.add("cm-curto"); }
+      function sobra() {
+        return rolaSozinha(rolagem) ? rolagem.getBoundingClientRect().height
+          : window.innerHeight - c.getBoundingClientRect().height;
+      }
+      c.classList.remove("cm-curto", "cm-minimo");
+      if (sobra() >= MINIMO_DE_TRABALHO - 1) { return; }
+      c.classList.add("cm-curto");
+      if (sobra() < MINIMO_COM_A_BARRA) { c.classList.add("cm-minimo"); }
     }
 
     /* O cartão ocupa espaço próprio: quando ele chega, sai ou muda de tamanho com a pessoa no

@@ -9,6 +9,8 @@
   <title>{% block title %}Comunicação{% endblock %} - {{ APP_NAME }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}?v={{ VERSION }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='comunicacao.css') }}?v={{ VERSION }}">
+  {% if user %}<meta name="cg-sessao" content="{{ user.id }}" data-restam="{{ segundos_da_sessao() }}">{% endif %}
+  <script defer src="{{ url_for('static', filename='sessao.js') }}?v={{ VERSION }}"></script>
   <script defer src="{{ url_for('static', filename='comunicacao.js') }}?v={{ VERSION }}"></script>
   <base target="_self">
 </head>

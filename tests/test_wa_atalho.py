@@ -134,7 +134,7 @@ def test_a_rota_nao_renova_a_sessao(s):
     with s["c"].session_transaction() as sessao:
         sessao["last_activity"] = (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds")
     r = s["c"].get("/whatsapp/nao-respondidas")
-    assert r.status_code in (302, 303) and "login" in r.headers["Location"]
+    assert r.status_code == 401 and r.get_json()["sessao"] == "vencida"
 
 
 # ------------------------------------------------------------- o atalho na tela

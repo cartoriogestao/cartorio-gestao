@@ -2,6 +2,7 @@
 {% block title %}Entrar{% endblock %}
 {% block auth_content %}
 <h1>{{ APP_NAME }}</h1><p class="muted">{{ unit_name }}</p>
+{% if frase_do_fim_da_sessao() %}<div class="flash warning" role="status">{{ frase_do_fim_da_sessao() }}</div>{% endif %}
 <form method="post" class="stack" autocomplete="on">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Usuário<input name="username" autocomplete="username" autofocus required value="{{ usuario_lembrado|default('') }}"></label>

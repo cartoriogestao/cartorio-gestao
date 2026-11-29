@@ -495,6 +495,20 @@ def _eprotocolo(casa) -> None:
     casa.pagina("onr_eprotocolo_ficha", pedido_id=int(pid))
 
 
+def _eintimacao(casa) -> None:
+    """Um pedido da e-Intimação já lido do ONR (a rede não é tocada: entra o que ela devolveria)."""
+    import onr_intimacoes as IN
+    amb, agora = IN.ambiente(casa.db.get_setting), f"{casa.hoje}T09:00:00"
+    with casa.transacao() as con:
+        IN.init_schema(con)
+        IN.guardar_status(con, amb, [{"IDStatus": 1, "NomeStatus": "Aguardando o cartório"}], agora)
+        IN.guardar_pedido(con, amb, {"IDPedido": 990001, "Protocolo": "IN-ENSAIO-990001",
+                                     "Solicitante": "BANCO DE EXEMPLO", "IDStatus": 1,
+                                     "DataPedido": agora, "DataStatus": agora}, agora)
+    pedido = _linha(casa, "SELECT id FROM onr_in_pedidos WHERE id_pedido = %s", (990001,))["id"]
+    casa.pagina("onr_intimacao_ficha", pedido_id=int(pedido))
+
+
 # ------------------------------------------------------------------ a fila, os lotes, o mapa e a intimação
 
 def _fila_das_fichas(casa) -> None:
@@ -705,7 +719,8 @@ def _livro3(casa) -> None:
 # ------------------------------------------------------------------ a semente
 
 PASSOS = (_acervo, _numeracao, _estruturadas, _prenotacoes, _atos, _pendencias_da_ficha, _certidao, _digitalizacoes,
-          _paginas_da_matricula, _ctp_e_doi, _conferencia, _qualificacao_ia, _retificacao, _onr, _eprotocolo, _usucapiao,
+          _paginas_da_matricula, _ctp_e_doi, _conferencia, _qualificacao_ia, _retificacao, _onr, _eprotocolo,
+          _eintimacao, _usucapiao,
           _livro3, _mapa, _intimacao_fiduciaria, _fila_das_fichas, _lotes_do_indicador_real)
 
 

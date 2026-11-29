@@ -219,7 +219,8 @@ def test_gerar_redireciona_com_baixar_e_a_lista_pede_o_arquivo_salvo(pronto, s, 
     caminho = f"/protesto/cenprot-xml/{xml_id}/baixar"
     assert f'<iframe hidden src="{caminho}"' in tela
     sem = s["c"].get("/protesto/cenprot-xml").get_data(as_text=True)
-    assert "<iframe" not in sem
+    # Só o do download: a gaveta da Comunicação também é um quadro.
+    assert "<iframe hidden" not in sem
     baixa = s["c"].get(caminho)
     assert baixa.status_code == 200
     assert baixa.data.startswith("﻿".encode("utf-8"))

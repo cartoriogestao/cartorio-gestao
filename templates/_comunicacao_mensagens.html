@@ -30,7 +30,7 @@
     {% if m.anexo_id %}
     {% set _url = url_for('comunicacao_anexo', anexo_id=m.anexo_id) %}
     {% if (m.anexo_tipo or '').startswith('image/') %}
-    <a class="cm-imagem" href="{{ _url }}" target="_blank" rel="noopener"><img src="{{ _url }}" alt="{{ m.anexo_nome }}" loading="lazy"></a>
+    <a class="cm-imagem" href="{{ _url }}" target="_blank" rel="noopener"><img src="{{ url_for('comunicacao_anexo', anexo_id=m.anexo_id, auto=1) }}" alt="{{ m.anexo_nome }}" loading="lazy"></a>
     {% else %}
     <a class="cm-arquivo" href="{{ _url }}" download><span aria-hidden="true">📄</span> {{ m.anexo_nome }} <span class="muted small">{{ cm_tamanho(m.anexo_tamanho) }}</span></a>
     {% endif %}

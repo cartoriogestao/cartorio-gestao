@@ -264,17 +264,84 @@
         .then(function () { ocupado = false; });
     }
 
-    /* O cartão ocupa espaço próprio: quando ele chega ou sai com a pessoa no meio da tela, a
-       área de trabalho (layout novo) rola o mesmo tanto, e o que está sob o mouse não foge. */
+    /* A área de trabalho tem de sobrar: com menos de 300 px (da tela, já com a letra grande), o
+       cartão vira uma linha. Decide medindo o cartão inteiro, e não por tamanho de janela. */
+    var MINIMO_DE_TRABALHO = 300;
+    function rolaSozinha(rolagem) {
+      return !!rolagem && /auto|scroll/.test(window.getComputedStyle(rolagem).overflowY);
+    }
+    function caberNaTela() {
+      var c = document.querySelector("[data-cm-insistencia] .cm-cartao");
+      if (!c) { return; }
+      var rolagem = document.querySelector(".cg-area > .cg-rolagem");
+      c.classList.remove("cm-curto");
+      var sobra = rolaSozinha(rolagem) ? rolagem.getBoundingClientRect().height
+        : window.innerHeight - c.getBoundingClientRect().height;
+      if (sobra < MINIMO_DE_TRABALHO - 1) { c.classList.add("cm-curto"); }
+    }
+
+    /* O cartão ocupa espaço próprio: quando ele chega, sai ou muda de tamanho com a pessoa no
+       meio da tela, a área de trabalho (layout novo) rola o mesmo tanto, e o que está sob o
+       mouse não foge. O campo em que se digita fica à vista, mesmo o que estava no alto. */
     function semPular(mudar) {
-      var rolagem = document.querySelector(".cg-rolagem");
+      var rolagem = document.querySelector(".cg-area > .cg-rolagem");
       var marco = rolagem && rolagem.querySelector(".content");
       var antes = marco ? marco.getBoundingClientRect().top : 0;
+      var campoEstava = faltaDoCampo(rolagem) === 0;
       mudar();
+      caberNaTela();
       if (marco) { rolagem.scrollTop += marco.getBoundingClientRect().top - antes; }
+      if (campoEstava) { campoAVista(rolagem); }
+    }
+
+    /* Quanto falta rolar para o campo em que se digita ficar à vista (0: já está; null: não há). */
+    function faltaDoCampo(rolagem) {
+      var f = document.activeElement;
+      var cartao = document.querySelector("[data-cm-insistencia] .cm-cartao");
+      if (!f || !f.matches || !f.matches("input,textarea,select,[contenteditable]")
+          || (cartao && cartao.contains(f))) { return null; }
+      var r = f.getBoundingClientRect();
+      var alto = 0;
+      var baixo = window.innerHeight;
+      if (rolaSozinha(rolagem)) {
+        if (!rolagem.contains(f)) { return null; }
+        alto = rolagem.getBoundingClientRect().top;
+        baixo = rolagem.getBoundingClientRect().bottom;
+      } else if (cartao && cartao.getBoundingClientRect().top <= 10) {
+        alto = Math.max(0, cartao.getBoundingClientRect().bottom);   // ele acompanha a rolagem
+      }
+      if (r.top < alto) { return r.top - alto - 8; }
+      if (r.bottom > baixo) { return Math.min(r.bottom - baixo + 8, r.top - alto - 8); }
+      return 0;
+    }
+
+    function campoAVista(rolagem) {
+      var falta = faltaDoCampo(rolagem);
+      if (!falta) { return; }
+      if (rolaSozinha(rolagem)) { rolagem.scrollTop += falta; } else { window.scrollBy(0, falta); }
+    }
+
+    /* Letra, janela, gaveta ou barra que muda de tamanho: decide de novo, sem deslocar a tela. */
+    function vigiarAltura() {
+      var pedido = false;
+      function pedir() {
+        if (pedido) { return; }
+        pedido = true;
+        window.setTimeout(function () { pedido = false; semPular(function () {}); }, 40);
+      }
+      window.addEventListener("resize", pedir);
+      var area = document.querySelector(".cg-area");
+      if (!area || !window.ResizeObserver) { return; }
+      var olho = new window.ResizeObserver(pedir);
+      olho.observe(area);
+      Array.prototype.forEach.call(area.children, function (el) {
+        if (!el.matches(".cg-rolagem,[data-cm-insistencia]")) { olho.observe(el); }
+      });
     }
 
     if (!caixa && !document.querySelector("[data-cm-insistencia]")) { return; }
+    caberNaTela();
+    vigiarAltura();
     contarVisto();
     window.setInterval(function () { if (!document.hidden) { atualizar(); } }, 30000);
     document.addEventListener("visibilitychange", function () { if (!document.hidden) { atualizar(); } });

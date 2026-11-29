@@ -11,6 +11,9 @@
     a tela começa abaixo dele (flutuando, cobria a busca, os filtros e as abas da
     direita — verificação de 29/11/2026). No layout antigo ele acompanha a rolagem; o
     que ficar embaixo aparece rolando para cima. «Recolher por 5 min» desce a faixa.
+    QUANDO FALTA ALTURA (letra grande, janela baixa, várias barras), primeiro o texto
+    encolhe; se a área de trabalho ficaria com menos de 300 px, o cartão vira uma linha
+    (`cm-curto`) com o título, «Estou fazendo», «Recolher» e «Ler».
   E INSISTE SEM AGREDIR (o «harmonicamente»): sem som, sem piscar; uma borda que
   «respira» devagar a cada 45 s, parada para quem pediu menos movimento
   (`prefers-reduced-motion`, em `comunicacao.css`).
@@ -65,6 +68,8 @@
         <input type="hidden" name="next" value="{{ _volta }}">
         <button class="button" type="submit" title="O aviso vira faixa por 5 minutos e volta sozinho">Recolher por 5 min</button>
       </form>
+      {# só aparece no cartão recolhido a uma linha, quando falta altura: o texto abre na gaveta #}
+      <a class="button cm-ler" href="{{ url_for('comunicacao_inicio', aba='avisos', aviso=a.id) }}" data-cm-ver-aviso="{{ a.id }}">Ler</a>
       <a class="small" href="{{ url_for('comunicacao_inicio', para=a.criado_por) }}" data-cm-ver-aviso="{{ a.id }}">Perguntar a {{ cm_primeiro_nome(a.criado_por_nome) }}</a>
     </div>
   </section>

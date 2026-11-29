@@ -13,7 +13,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from flask import Response, abort, flash, redirect, render_template, request, url_for
+from flask import Response, abort, flash, jsonify, redirect, render_template, request, url_for
 
 import emolumentos as EMOL
 import fraude as FR
@@ -22,7 +22,9 @@ import caixa_exigencia as CXEX
 import caixa_abas as CXABAS
 import caixa_protocolo as CXP
 import impressao_web as IMPW
+import cpf_cnpj
 import nfse as NFSE
+import nfse_dps as DPS
 # O PORTAL DO CLIENTE (26/10/2026): o código de acompanhamento no recibo e na
 # recepção, e o envio do retrato dos protocolos para a VPS.
 import acompanhamento_cliente as ACOMP
@@ -1542,6 +1544,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
     # -------------------------------------------------------- protocolos
 
+    def _nfse_do_formulario(con, documento=None) -> dict:
+        """O que os formulários do protocolo precisam saber da NFS-e. Só LÊ.
+
+        `ligada` e `exige_endereco` decidem se os campos do tomador aparecem e
+        se são obrigatórios; `cadastro` é o que `nfse_tomadores` já guarda para
+        o CPF/CNPJ (a ficha abre com ele preenchido).
+        """
+        cfg = NFSE.configuracao(con)
+        return {"ligada": NFSE.ligada(cfg),
+                "exige_endereco": str(cfg.get("nfse_exige_endereco") or "1") == "1",
+                "cadastro": NFSE.cadastro_do_tomador(con, documento)}
+
+    @app.route("/caixa/protocolos/tomador-nfse")
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def caixa_tomador_nfse():
+        """O cadastro do tomador pelo CPF/CNPJ, para o formulário se preencher. Só LÊ.
+
+        Devolve {} sem cadastro, ou com o CPF/CNPJ que não fecha o dígito: dado
+        pessoal não sai para quem não digitou um documento válido.
+        """
+        documento = DPS.digitos(request.args.get("documento"))
+        if cpf_cnpj.documento_valido(documento) is not True:
+            return jsonify({})
+        with db.connect() as con:
+            return jsonify(NFSE.cadastro_do_tomador(con, documento))
+
     @app.route("/caixa/protocolos", methods=["GET", "POST"])
     @roles_required("ADMIN", "MANAGER", "USER", "AUDITOR")
     # O AUDITOR ve a tela; o que ela GRAVA (POST) exige papel que pratica ato.
@@ -1565,6 +1593,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # lista do selo, que só aceita FIRMAS, NOTAS ou vazio.
             try:
                 atribuicao = CXP.atribuicao_escolhida(request.form.get("atribuicao"))
+            except CXP.ProtocoloError as e:
+                flash(str(e), "danger")
+                return redirect(url_for("caixa_protocolos"))
+            # OS DADOS DA NFS-e SÃO OBRIGATÓRIOS (decisão do titular, 29/11/2026):
+            # o protocolo não abre sem CPF/CNPJ válido e nome do tomador e sem o
+            # endereço completo — a regra é a da emissão (`nfse.pendencias_do_tomador`).
+            # Fica de fora o «só exame e cálculo», a NFS-e desligada e o
+            # atendimento sem emolumento a tributar, declarado com motivo.
+            valores_da_nota = CXP.valores_do_tomador(request.form)
+            try:
+                with db.connect() as con_nota:
+                    da_nota = CXP.exigir_dados_da_nota(
+                        con_nota, valores_da_nota, tipo=request.form.get("tipo"),
+                        dispensa_motivo=(request.form.get("nfse_dispensa_motivo")
+                                         if request.form.get("nfse_dispensa") else None))
             except CXP.ProtocoloError as e:
                 flash(str(e), "danger")
                 return redirect(url_for("caixa_protocolos"))
@@ -1615,6 +1658,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                          # põe no convite quem atendeu — e quem atendeu é este.
                          db.now(), usuario_id()))
                     pid = int(novo[0]["id"])
+                    # O tomador vai para o cadastro da NFS-e (`nfse_tomadores`), na
+                    # mesma transação: protocolo sem cadastro não fica pela metade.
+                    if da_nota["exigido"]:
+                        NFSE.gravar_tomador_do_protocolo(
+                            con, valores_da_nota, por=usuario_nome(), agora=db.now())
                     # Ponte com a prenotacao do RI: so quando o balcao escolheu.
                     # Sem escolha, a coluna fica vazia — lavrar nao adivinha.
                     ri_pid = (request.form.get("ri_protocolo_id") or "").strip()
@@ -1628,12 +1676,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                 f"Não achei a prenotação {ri_pid[:20]}. Confira o "
                                 f"número no Livro 1 antes de vincular.")
                         ligacao = CXP.vincular_ri(con, pid, ri_numero)
-            except CXP.ProtocoloError as e:
+            except (CXP.ProtocoloError, NFSE.NfseError) as e:
                 flash(str(e), "danger")
                 return redirect(url_for("caixa_protocolos"))
             audit("PROTOCOLO_ABERTO", "PROTOCOLO", pid,
                   {"numero": numero, "interessado": interessado,
-                   "ri_protocolo_id": (ligacao or {}).get("ri_protocolo_id")})
+                   "ri_protocolo_id": (ligacao or {}).get("ri_protocolo_id"),
+                   **({"nfse_dispensada": da_nota["dispensa"]} if da_nota["dispensa"] else {})})
             if ligacao:
                 flash(f"Protocolo {numero} aberto e vinculado à prenotação "
                       f"{ligacao['prenotacao_numero']}/"
@@ -1679,7 +1728,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         with db.connect() as con_ri:
             prenotacoes_ri = CXP.prenotacoes_abertas(con_ri)
             calculos_quitados = len(CXP.calculos_quitados(con_ri))
+            nfse_form = _nfse_do_formulario(con_ri)
         return render_template("caixa_protocolos.html", rows=rows, resumo=resumo,
+                               nfse_form=nfse_form,
                                calculos_quitados=calculos_quitados,
                                por_atrib=por_atrib, situacao=situacao,
                                atribuicao=atribuicao, busca=busca, total=total,
@@ -1731,7 +1782,39 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if request.method == "POST" and request.form.get("acao") == "contato":
             # Telefone e e-mail mudam com frequencia e nao sao ato: podem ser
             # corrigidos direto, com registro na auditoria.
+            #
+            # OS DADOS DA NFS-e NA EDIÇÃO: como no contato, a regra vale para ABRIR; a
+            # ficha antiga não trava por um dado que ninguém tem à mão. Mas o que
+            # entra aqui não entra pela metade: se o CPF/CNPJ mudou ou o endereço do
+            # tomador foi digitado, vale a regra inteira (e o cadastro é atualizado).
+            antigo = q1("""SELECT interessado, interessado_documento, tipo FROM cx_protocolos
+                            WHERE id=%s""", (protocolo_id,))
+            if not antigo:
+                abort(404)
+            valores_da_nota = {**CXP.valores_do_tomador(request.form),
+                               "nome": (antigo["interessado"] or "").strip()}
+            mexeu_na_nota = (
+                DPS.digitos(valores_da_nota["documento"])
+                != DPS.digitos(antigo["interessado_documento"])
+                or any(valores_da_nota[k] for k in ("cep", "municipio", "logradouro",
+                                                    "numero", "bairro", "complemento")))
+            da_nota = {"exigido": False, "dispensa": ""}
+            if mexeu_na_nota:
+                try:
+                    with db.connect() as con_nota:
+                        da_nota = CXP.exigir_dados_da_nota(
+                            con_nota, valores_da_nota, tipo=antigo["tipo"])
+                except CXP.ProtocoloError as e:
+                    flash(str(e), "danger")
+                    return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
             with db.transaction() as con:
+                if da_nota["exigido"]:
+                    try:
+                        NFSE.gravar_tomador_do_protocolo(
+                            con, valores_da_nota, por=usuario_nome(), agora=db.now())
+                    except NFSE.NfseError as e:
+                        flash(str(e), "danger")
+                        return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
                 banco(con).escrever(
                     """UPDATE cx_protocolos SET telefone=%s, email=%s,
                        interessado_documento=%s, previsao_entrega=%s,
@@ -2004,7 +2087,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         with db.connect() as con:
             terceiros_do_protocolo = RMR.do_protocolo(con, protocolo_id)
-        return render_template("caixa_protocolo.html", p=p, atos=atos,
+            nfse_form = _nfse_do_formulario(con, p["interessado_documento"])
+        return render_template("caixa_protocolo.html", p=p, atos=atos, nfse_form=nfse_form,
                                terceiros_do_protocolo=terceiros_do_protocolo,
                                terceiros_sem_recibo=[t for t in terceiros_do_protocolo
                                                      if t["lancamento_vivo"]

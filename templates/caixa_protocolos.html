@@ -61,10 +61,11 @@
           <small>Sai só o cálculo de emolumentos. Não é entrada do título: não gera prenotação nem reserva valor.</small></span></label>
     </fieldset>
     <label>Interessado <input name="interessado" required></label>
-    <label>CPF/CNPJ <input name="interessado_documento"></label>
+    <label>CPF/CNPJ{% if nfse_form and nfse_form.ligada %} *{% endif %} <input name="interessado_documento"></label>
     <label>Telefone * <input name="telefone" placeholder="(99) 99999-9999"></label>
     <label>E-mail * <input name="email" type="email" placeholder="cliente@exemplo.com"></label>
     <p class="small muted" style="margin:0;grid-column:1/-1">* Telefone <strong>ou</strong> e-mail — pelo menos um é obrigatório.</p>
+    {% set pedir_dispensa = true %}{% include "_nfse_tomador.html" %}
     <label>Atribuição
       <select name="atribuicao" required>
         <option value="">escolha a atribuição</option>

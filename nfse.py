@@ -933,16 +933,11 @@ def fila(con, cfg: Mapping[str, str], *, data: str | None = None,
     return grupos
 
 
-def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
-                   por: str, agora: str) -> DPS.Tomador:
-    """Completa o tomador do recibo. ESCREVE. O teor do recibo não muda."""
-    bd = banco(con)
-    r = bd.um("SELECT id, pagador, pagador_documento FROM cx_recibos WHERE id = %s",
-              (int(recibo_id),))
-    if not r:
-        raise NfseError("Recibo não encontrado.")
+def _conferir_campos_do_tomador(valores: Mapping[str, Any],
+                                documento_padrao: Any = "") -> tuple[str, dict[str, str]]:
+    """Lê e confere os campos do tomador. Só calcula; recusa com `NfseError`."""
     campos = {k: _curto(valores.get(k), 255) for k in CAMPOS_DO_TOMADOR}
-    doc = DPS.digitos(campos["documento"] or r["pagador_documento"])
+    doc = DPS.digitos(campos["documento"] or documento_padrao)
     if not doc or cpf_cnpj.documento_valido(doc) is not True:
         raise NfseError("Informe um CPF ou CNPJ válido do tomador.")
     campos["cep"] = DPS.digitos(campos["cep"])
@@ -951,6 +946,42 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
         raise NfseError("O CEP tem 8 dígitos.")
     if campos["municipio"] and len(campos["municipio"]) != 7:
         raise NfseError("O município é o código IBGE, de 7 dígitos.")
+    return doc, campos
+
+
+def _gravar_no_cadastro(bd, doc: str, campos: Mapping[str, str], *, por: str, agora: str,
+                        preservar_opcionais: bool = False) -> dict[str, str]:
+    """O upsert de `nfse_tomadores`, a única tabela do cadastro do tomador.
+
+    `preservar_opcionais`: complemento e e-mail em branco NÃO apagam o que o
+    cadastro já guarda (o protocolo do balcão só tem o e-mail do contato, e
+    deixá-lo vazio não é pedir para esquecer o da nota).
+    """
+    endereco = {k: campos[k] for k in CAMPOS_DO_TOMADOR if k not in ("documento",)}
+    opcionais = ("complemento", "email") if preservar_opcionais else ()
+    bd.escrever(
+        f"""INSERT INTO nfse_tomadores (documento, {', '.join(endereco)},
+                   atualizado_por, atualizado_em)
+            VALUES (%s, {', '.join(['%s'] * len(endereco))}, %s, %s)
+            ON CONFLICT (documento) DO UPDATE SET
+                {', '.join(
+                    f"{k} = COALESCE(NULLIF(excluded.{k}, ''), nfse_tomadores.{k})"
+                    if k in opcionais else f"{k} = excluded.{k}" for k in endereco)},
+                atualizado_por = excluded.atualizado_por,
+                atualizado_em = excluded.atualizado_em""",
+        (doc, *endereco.values(), por, agora))
+    return endereco
+
+
+def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
+                   por: str, agora: str) -> DPS.Tomador:
+    """Completa o tomador do recibo. ESCREVE. O teor do recibo não muda."""
+    bd = banco(con)
+    r = bd.um("SELECT id, pagador, pagador_documento FROM cx_recibos WHERE id = %s",
+              (int(recibo_id),))
+    if not r:
+        raise NfseError("Recibo não encontrado.")
+    doc, campos = _conferir_campos_do_tomador(valores, r["pagador_documento"])
     nome = campos["nome"]
     if DPS.digitos(r["pagador_documento"]) != doc or (nome and nome != (r["pagador"] or "")):
         bd.escrever(
@@ -961,20 +992,95 @@ def gravar_tomador(con, recibo_id: int, valores: Mapping[str, Any], *,
                    nome = excluded.nome, atualizado_por = excluded.atualizado_por,
                    atualizado_em = excluded.atualizado_em""",
             (int(recibo_id), doc, nome, por, agora))
-    endereco = {k: campos[k] for k in CAMPOS_DO_TOMADOR if k not in ("documento",)}
-    bd.escrever(
-        f"""INSERT INTO nfse_tomadores (documento, {', '.join(endereco)},
-                   atualizado_por, atualizado_em)
-            VALUES (%s, {', '.join(['%s'] * len(endereco))}, %s, %s)
-            ON CONFLICT (documento) DO UPDATE SET
-                {', '.join(f'{k} = excluded.{k}' for k in endereco)},
-                atualizado_por = excluded.atualizado_por,
-                atualizado_em = excluded.atualizado_em""",
-        (doc, *endereco.values(), por, agora))
+    endereco = _gravar_no_cadastro(bd, doc, campos, por=por, agora=agora)
     marcar_condicao_do_recibo(con, recibo_id)
     _remarcar_do_documento(con, doc)
     return DPS.Tomador(documento=doc, nome=nome or r["pagador"] or "",
                        **{k: v for k, v in endereco.items() if k != "nome"})
+
+
+# ------------------------------------------- o tomador no atendimento (protocolo)
+#
+# O balcão informa o tomador UMA VEZ, ao salvar o protocolo (o interessado é o
+# pagador do recibo que sai dele), e não depois, na fila da NFS-e. As regras
+# são as de `pendencias_do_tomador` — as mesmas da emissão —, e o cadastro é o
+# `nfse_tomadores` de sempre, por CPF/CNPJ.
+
+ROTULOS_DO_TOMADOR = {"documento": "CPF/CNPJ", "nome": "nome", "cep": "CEP",
+                      "municipio": "município (código IBGE)", "logradouro": "logradouro",
+                      "numero": "número", "bairro": "bairro", "complemento": "complemento",
+                      "email": "e-mail"}
+CAMPOS_DO_ENDERECO = ("cep", "municipio", "logradouro", "numero", "bairro")
+
+
+def cadastro_do_tomador(con, documento: Any) -> dict[str, str]:
+    """O que o cadastro guarda para este CPF/CNPJ, ou {}. Só LÊ."""
+    doc = DPS.digitos(documento)
+    if not doc:
+        return {}
+    c = banco(con).um("SELECT * FROM nfse_tomadores WHERE documento = %s", (doc,))
+    return {k: (c.get(k) or "") for k in CAMPOS_DO_TOMADOR} if c else {}
+
+
+def completar_do_cadastro(con, valores: Mapping[str, Any]) -> dict[str, str]:
+    """Os campos do tomador, com o que falta preenchido pelo cadastro. Só LÊ.
+
+    O que a pessoa digitou manda; o cadastro só entra onde o campo veio em
+    branco — e só no nome e no endereço: complemento e e-mail são opcionais, e
+    em branco querem dizer em branco.
+    """
+    saida = {k: str(valores.get(k) or "").strip() for k in CAMPOS_DO_TOMADOR}
+    cadastro = cadastro_do_tomador(con, saida["documento"])
+    for k in ("nome",) + CAMPOS_DO_ENDERECO:
+        saida[k] = saida[k] or cadastro.get(k, "")
+    return saida
+
+
+def faltas_do_tomador_do_protocolo(con, valores: Mapping[str, Any],
+                                   cfg: Mapping[str, str] | None = None) -> list[str]:
+    """O que impede o protocolo de ser salvo por causa da nota, ou [] se está em ordem. Só LÊ.
+
+    Com a emissão desligada devolve [] — não há nota a exigir. As frases são as de
+    `pendencias_do_tomador` (CPF/CNPJ com dígito, nome, endereço), e a última
+    diz, campo a campo, o que preencher.
+    """
+    cfg = cfg if cfg is not None else configuracao(con)
+    if not ligada(cfg):
+        return []
+    v = completar_do_cadastro(con, valores)
+    doc = DPS.digitos(v["documento"])
+    tomador = DPS.Tomador(documento=doc, nome=v["nome"],
+                          **{k: v[k] for k in CAMPOS_DO_TOMADOR
+                             if k not in ("documento", "nome")})
+    frases = pendencias_do_tomador(tomador, cfg)
+    if not frases:
+        return []
+    faltam = []
+    if not doc or cpf_cnpj.documento_valido(doc) is not True:
+        faltam.append("documento")
+    if not v["nome"]:
+        faltam.append("nome")
+    if str(cfg.get("nfse_exige_endereco") or "1") == "1":
+        faltam += [k for k in CAMPOS_DO_ENDERECO
+                   if not (DPS.digitos(v[k]) if k in ("cep", "municipio") else v[k])]
+    if faltam:
+        frases.append("Preencha: " + ", ".join(ROTULOS_DO_TOMADOR[k] for k in faltam) + ".")
+    return frases
+
+
+def gravar_tomador_do_protocolo(con, valores: Mapping[str, Any], *,
+                                por: str, agora: str) -> DPS.Tomador:
+    """Grava o tomador do protocolo no cadastro `nfse_tomadores`. ESCREVE.
+
+    Chamada depois de `faltas_do_tomador_do_protocolo` dar []. Nenhum recibo é
+    tocado, exceto a MARCA «sem condição» dos que já a tinham e são deste
+    CPF/CNPJ (`_remarcar_do_documento`): o teor e o hash não mudam.
+    """
+    doc, campos = _conferir_campos_do_tomador(completar_do_cadastro(con, valores))
+    endereco = _gravar_no_cadastro(banco(con), doc, campos, por=por, agora=agora,
+                                   preservar_opcionais=True)
+    _remarcar_do_documento(con, doc)
+    return DPS.Tomador(documento=doc, **endereco)
 
 
 # ------------------------------------------------------------ a emissão

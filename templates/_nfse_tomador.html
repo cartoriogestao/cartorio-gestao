@@ -1,0 +1,65 @@
+{# Os dados que a NFS-e exige do tomador, no formulário do protocolo (29/11/2026).
+   O CPF/CNPJ, o nome (interessado) e o e-mail são os campos de sempre do formulário;
+   aqui entram o endereço e, na abertura, a dispensa de quem não tem emolumento a tributar.
+   Recebe: nfse_form (ligada, exige_endereco, cadastro), pedir_dispensa. Sem NFS-e ligada, não aparece. #}
+{% if nfse_form and nfse_form.ligada %}
+{% set cad = nfse_form.cadastro or {} %}
+{% set obrig = 'data-nfse-obrig' if (nfse_form.exige_endereco and pedir_dispensa) else '' %}
+<fieldset class="span2 cx-nfse" style="border:1px solid var(--border,#d9dde3);border-radius:6px;padding:8px 12px;margin:0">
+  <legend>Dados da nota fiscal (NFS-e)</legend>
+  {% if not pedir_dispensa %}<p class="small muted" style="margin:0 0 8px">Ao mudar o CPF/CNPJ ou digitar o endereço, valem as mesmas regras da abertura (todos os campos da nota); a ficha antiga sem mexer nesses dados salva como está.</p>{% endif %}
+  <p class="small muted" style="margin:0 0 8px">{% if pedir_dispensa %}Obrigatórios para salvar:{% else %}Exigidos pela nota:{% endif %} CPF/CNPJ válido, nome do interessado{% if nfse_form.exige_endereco %}, CEP, município (código IBGE de 7 dígitos), logradouro, número e bairro{% endif %}. Complemento e e-mail são opcionais. Se o CPF/CNPJ já estiver no cadastro, o endereço vem preenchido.</p>
+  <div class="grid2">
+    <label>CEP * <input name="tomador_cep" value="{{ cad.cep or '' }}" size="10" inputmode="numeric" {{ obrig }}></label>
+    <label>Município (código IBGE) * <input name="tomador_municipio" value="{{ cad.municipio or '' }}" size="9" inputmode="numeric" {{ obrig }}></label>
+    <label>Logradouro * <input name="tomador_logradouro" value="{{ cad.logradouro or '' }}" {{ obrig }}></label>
+    <label>Número * <input name="tomador_numero" value="{{ cad.numero or '' }}" size="8" {{ obrig }}></label>
+    <label>Bairro * <input name="tomador_bairro" value="{{ cad.bairro or '' }}" {{ obrig }}></label>
+    <label>Complemento <input name="tomador_complemento" value="{{ cad.complemento or '' }}"></label>
+  </div>
+  {% if pedir_dispensa %}
+  <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px">
+    <input type="checkbox" name="nfse_dispensa" value="1" id="nfse-dispensa" style="width:16px;height:16px;min-height:0;margin-top:2px">
+    <span>Atendimento <strong>sem emolumento a tributar</strong> (ato gratuito ou só fundos): abrir sem os dados da nota.
+      <small class="muted" style="display:block">Exige o motivo. Se o recibo sair com emolumento e sem os dados, ele fica marcado «sem condição de gerar nota».</small></span>
+  </label>
+  <label id="nfse-dispensa-motivo" style="display:none">Motivo da dispensa <input name="nfse_dispensa_motivo" maxlength="200"></label>
+  {% endif %}
+</fieldset>
+<script>
+(function () {
+  var campo = document.currentScript.closest('form');
+  if (!campo) return;
+  var f = campo, el = function (n) { return f.elements[n]; };
+  var obrig = f.querySelectorAll('[data-nfse-obrig]');
+  var doc = el('interessado_documento'), nome = el('interessado');
+  var marcados = [doc, nome].filter(Boolean);
+  function dispensado() {
+    var orc = f.querySelector('input[name=tipo][value=ORCAMENTO]');
+    var d = document.getElementById('nfse-dispensa');
+    return (orc && orc.checked) || (d && d.checked);
+  }
+  function sincronizar() {
+    var livre = dispensado();
+    var m = document.getElementById('nfse-dispensa-motivo');
+    if (m) { var d = document.getElementById('nfse-dispensa'); m.style.display = d && d.checked ? '' : 'none';
+             m.querySelector('input').required = !!(d && d.checked); }
+    obrig.forEach(function (i) { i.required = !livre; });
+    {% if pedir_dispensa %}marcados.forEach(function (i) { i.required = !livre || i === nome; });{% endif %}
+  }
+  f.addEventListener('change', sincronizar); sincronizar();
+  // O cadastro pelo CPF/CNPJ: só preenche o que está em branco.
+  if (doc) doc.addEventListener('change', function () {
+    var d = (doc.value || '').replace(/\D/g, '');
+    if (d.length !== 11 && d.length !== 14) return;
+    fetch('{{ url_for("caixa_tomador_nfse") }}?documento=' + d, {credentials: 'same-origin'})
+      .then(function (r) { return r.ok ? r.json() : {}; }).then(function (c) {
+        ['cep', 'municipio', 'logradouro', 'numero', 'bairro', 'complemento'].forEach(function (k) {
+          var i = el('tomador_' + k); if (i && !i.value && c[k]) i.value = c[k]; });
+        if (nome && !nome.value && c.nome) nome.value = c.nome;
+        var em = el('email'); if (em && !em.value && c.email) em.value = c.email;
+      }).catch(function () {});
+  });
+})();
+</script>
+{% endif %}

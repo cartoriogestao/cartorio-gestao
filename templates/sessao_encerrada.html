@@ -6,6 +6,7 @@
 <section class="panel sessao-fim">
   <h2>{{ 'A página estava desatualizada' if situacao == 'token' else 'Sua sessão foi encerrada' }}</h2>
   <p><strong>{{ motivo }}</strong> Nada foi gravado.</p>
+  <p class="small">Se este aviso abriu em outra aba, feche-a: o formulário continua na aba anterior, preenchido.</p>
   <ol>
     {% if situacao == 'vencida' %}<li><a href="{{ url_for('login', next='/sessao/entrei') }}" target="_blank">Entre de novo, em outra aba</a>, com o mesmo usuário.</li>
     <li>Volte a esta aba e use o <strong>Voltar</strong> do navegador.</li>

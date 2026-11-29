@@ -222,7 +222,8 @@
     if (deCima) { return deCima.conferir(); }
     if (recente()) { return Promise.resolve(ultimoEstado); }
     // a resposta que já vinha a caminho pode ser de antes: pergunta de novo depois dela
-    return (emVoo || Promise.resolve()).then(function () {
+    return (emVoo || Promise.resolve()).then(function (e) {
+      if (e === null) { return null; }       // já se esperou o limite: o servidor decide
       if (recente()) { return ultimoEstado; }
       return perguntar();
     });
@@ -232,6 +233,14 @@
     try { return new URL(url, window.location.href).origin === window.location.origin; } catch (e) { return false; }
   }
   var LIBERADO = "cgSessaoConferida";
+
+  /* QUEM ABRE OUTRA JANELA VAI DIRETO: o formulário continua nesta aba, com tudo o que tem, e a
+     recusa (se houver) abre na outra. Esperar a consulta faria o bloqueador de pop-up calar o envio
+     num servidor lento: o clique só vale por uns 5 segundos (visto no Chrome). */
+  function abreOutraJanela(form, botao) {
+    var alvo = (botao && botao.getAttribute("formtarget")) || form.getAttribute("target") || "";
+    return !!alvo && !/^_(self|top|parent)$/i.test(alvo);
+  }
 
   function reenviar(form, botao) {
     form[LIBERADO] = true;
@@ -252,13 +261,16 @@
     // pelo atributo: um campo chamado «method» tomaria o lugar de `form.method`
     var metodo = (botao && botao.getAttribute("formmethod")) || form.getAttribute("method") || "get";
     var alvo = (botao && botao.hasAttribute("formaction") && botao.formAction) || form.getAttribute("action") || window.location.href;
-    if (form[LIBERADO] || String(metodo).toLowerCase() !== "post" || !dentroDaCasa(alvo)) { return; }
+    if (form[LIBERADO] || String(metodo).toLowerCase() !== "post" || !dentroDaCasa(alvo)
+        || abreOutraJanela(form, botao)) { return; }
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (form.cgSessaoConferindo) { return; }
     form.cgSessaoConferindo = true;
+    document.documentElement.classList.add("sessao-conferindo");
     conferir().then(function (e) {
       form.cgSessaoConferindo = false;
+      document.documentElement.classList.remove("sessao-conferindo");
       if (e && !minha(e)) { return; }       // coberta: a página fica como estava
       reenviar(form, botao);                // sem resposta (rede): o servidor decide
     });
@@ -267,11 +279,17 @@
   var submitCru = HTMLFormElement.prototype.submit;
   HTMLFormElement.prototype.submit = function () {
     var form = this;
-    if (String(form.getAttribute("method") || "get").toLowerCase() !== "post" || !dentroDaCasa(form.getAttribute("action") || window.location.href)) {
+    if (String(form.getAttribute("method") || "get").toLowerCase() !== "post" || !dentroDaCasa(form.getAttribute("action") || window.location.href)
+        || abreOutraJanela(form, null)) {
       submitCru.call(form);
       return;
     }
-    conferir().then(function (e) { if (!e || minha(e)) { submitCru.call(form); } });
+    if (form.cgSessaoConferindo) { return; }
+    form.cgSessaoConferindo = true;
+    conferir().then(function (e) {
+      form.cgSessaoConferindo = false;
+      if (!e || minha(e)) { submitCru.call(form); }
+    });
   };
 
   function comToken(init, token) {

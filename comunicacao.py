@@ -93,7 +93,12 @@ def nomes_de_atribuicao() -> list[str]:
 
 
 class ComunicacaoErro(ValueError):
-    """Recusa de regra, com a frase que a tela mostra."""
+    """Recusa de regra. `mensagem` é a frase da casa que a tela mostra — nunca o
+    texto de um erro do sistema."""
+
+    def __init__(self, mensagem: str):
+        super().__init__(mensagem)
+        self.mensagem = mensagem
 
 
 class SemAcesso(PermissionError):
@@ -691,8 +696,10 @@ def guardar_anexo(con, arquivo, *, raiz: Path, por: int, agora: str) -> int:
     original = Path(str(getattr(arquivo, "filename", "") or "")).name.strip()
     if not original:
         raise ComunicacaoErro("Escolha o arquivo.")
-    extensao = Path(original).suffix.lower()
-    if extensao not in TIPOS_DE_ANEXO:
+    sufixo = Path(original).suffix.lower()
+    # A extensão que vai para o disco é a da NOSSA lista, e não a que veio.
+    extensao = next((e for e in TIPOS_DE_ANEXO if e == sufixo), None)
+    if extensao is None:
         raise ComunicacaoErro("Este tipo de arquivo não vai pela comunicação. Vão PDF, imagem, "
                               "texto, planilha, documento e ZIP.")
     conteudo = arquivo.read(ANEXO_MAXIMO + 1)

@@ -22,7 +22,7 @@
   {# o CPF/CNPJ de que o navegador tirou o preenchimento automático (o servidor confere se foi trocado depois) #}
   <input type="hidden" name="tomador_origem" value="{{ resolucao.origem or '' }}">
   {% for k, v in digitado.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-  {% if resolucao.pessoas.varios_pagadores %}<p class="small muted" style="margin:0 0 8px">Este recibo reúne pagamentos de mais de uma pessoa: o «pagador» é o do primeiro item. Para outra pessoa, escolha o interessado ou digite os dados dela.</p>{% endif %}
+  {% if resolucao.pessoas.varios_pagadores %}<p class="small muted" style="margin:0 0 8px">Este recibo reúne pagamentos de mais de uma pessoa: o «pagador» é o do primeiro item. Escolha abaixo quem é o tomador da nota: o interessado ou o pagador. O CPF/CNPJ e o nome da pessoa escolhida não se editam aqui; só se completa o que falta.</p>{% endif %}
   {% if resolucao.pessoas.deposito %}<p class="small muted" style="margin:0 0 8px">Parte deste recibo foi paga por depósito prévio: o «pagador» é o depositante.</p>{% endif %}
   {% if diferente %}
   <fieldset style="border:1px solid var(--border,#d9dde3);border-radius:6px;margin:0 0 10px;padding:8px 12px">

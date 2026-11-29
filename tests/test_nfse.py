@@ -3042,3 +3042,20 @@ def test_protocolo_nao_grava_nome_de_um_com_o_cpf_de_outro_no_cadastro(casa):
     resposta, n = _abrir_protocolo(casa, interessado="BRUNO TESTE", interessado_documento=TOMADOR,
                                    nfse_mesma_pessoa="1", **ENDERECO_DO_FORM)
     assert n == 1 and _cadastro(db)["nome"] == "ANA TESTE"       # confirmado, e o cadastro não muda o nome
+
+
+def test_d3_mesmo_cpf_com_nomes_diferentes_pergunta_uma_vez_so_com_a_confirmacao_na_mesma_tela(casa):
+    db = casa["db"]
+    _cadastro_completo(db, TOMADOR, nome="ANA TESTE")
+    pid = _protocolo_e_lancamento(db, interessado="ANA TESTE", interessado_doc=TOMADOR,
+                                  pagador="OUTRA PESSOA COM O MESMO CPF", pagador_doc=TOMADOR, numero="2026.11.956")
+    r = _emitir_protocolo(casa, pid)
+    pagina = r.get_data(as_text=True)
+    assert r.status_code == 200 and "mesmo CPF/CNPJ com nomes diferentes" in pagina
+    assert 'name="tomador_mesma_pessoa"' in pagina                 # a confirmação vem na MESMA tela da pergunta
+    r = _emitir_protocolo(casa, pid, tomador_escolha="interessado", tomador_mesma_pessoa="1")
+    assert r.status_code == 302                                    # uma pergunta só, e o recibo sai
+    with db.connect() as con:
+        det = banco(con).valor("SELECT details FROM audit_logs WHERE action = 'NFSE_TOMADOR_CONFIRMACAO'")
+        t = NFSE.avaliar_recibo(con, _recibos(db)[0]["id"], _cfg(db))["tomador"]
+    assert "mesma_pessoa" in det and (t.nome, t.documento) == ("ANA TESTE", TOMADOR)

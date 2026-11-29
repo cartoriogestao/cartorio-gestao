@@ -10,7 +10,8 @@
 {% set exige = nfse_form.exige_endereco %}
 <div class="flash {{ 'warning' if resolucao.pergunta else 'danger' }}" style="margin:0 0 12px">
   {% if resolucao.pergunta %}
-  <strong>O pagador é outra pessoa que o interessado do protocolo.</strong> Escolha quem é o tomador da nota fiscal (NFS-e): a nota sai com os dados de uma pessoa só.
+  {% if resolucao.pessoas.duvida %}<strong>O interessado e o pagador têm o mesmo CPF/CNPJ com nomes diferentes.</strong> Escolha o tomador e, se for a mesma pessoa, escrita de outro jeito, marque a confirmação abaixo: uma pergunta só.
+  {% else %}<strong>O pagador é outra pessoa que o interessado do protocolo.</strong>{% endif %} Escolha quem é o tomador da nota fiscal (NFS-e): a nota sai com os dados de uma pessoa só.
   {% else %}
   <strong>{{ resolucao.faltas|join(' ') }}</strong>
   O recebimento está guardado no caixa; só o recibo espera{% if pagador %} ({{ pagador }}, R$ {{ valor }}){% endif %}.
@@ -52,7 +53,7 @@
   </div>
   {% if resolucao.conflito and resolucao.conflito_tipo == 'homonimo' %}
   <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_pessoas_diferentes" value="1"{% if resolucao.confirmou_homonimos %} checked{% endif %}> São pessoas diferentes com o mesmo nome (vale só para este recibo e estes documentos)</label>
-  {% elif resolucao.conflito %}
+  {% elif resolucao.conflito or resolucao.pessoas.duvida %}
   <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_mesma_pessoa" value="1"{% if resolucao.confirmou %} checked{% endif %}> É a mesma pessoa, escrita de outro jeito (vale só para este recibo; o nome do cadastro não muda)</label>
   {% endif %}
   <p><button class="primary">Emitir o recibo</button> <a class="button" href="javascript:history.back()">Voltar</a></p>

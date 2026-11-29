@@ -5,11 +5,11 @@ renovar. Sem isto aqui, quem deixasse um formulário meio preenchido além do pr
 texto ao salvar («400 Token CSRF inválido»). São três peças:
 
     a CONSULTA AUTOMÁTICA com a sessão vencida responde 401 em JSON, sem limpar nada: o
-    motivo fica para a tela e para a entrada;
+    motivo fica para a tela e para a entrada. Deixa só a marca de que ESTA sessão acabou;
 
     o POST de formulário com a sessão vencida, ou com o token velho, recebe uma página que
-    diz o que houve, como voltar e o que se digitou. Nada é gravado, e O TOKEN VELHO
-    CONTINUA RECUSADO;
+    diz o que houve e como voltar. NADA DO QUE VEIO VOLTA NA RESPOSTA: ali vêm senha, PIN e
+    chave. Nada é gravado, e O TOKEN VELHO CONTINUA RECUSADO;
 
     a tela (`static/sessao.js`) pergunta `/sessao/estado`, cobre o conteúdo quando a sessão
     acaba e, depois de a MESMA pessoa entrar de novo em outra aba, troca o token dos
@@ -20,9 +20,9 @@ só na página aberta.
 """
 from __future__ import annotations
 
-import re
+import hashlib
+import hmac
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
 
 from flask import jsonify, make_response, render_template, request, session
 
@@ -37,10 +37,8 @@ FRASES = {
 }
 CABECALHO = "X-CG-Sessao"
 
-#: O que a página de recusa nunca mostra de volta.
-_SEGREDO = re.compile(r"senha|password|token|csrf|codigo_2|segredo|chave", re.I)
-#: Só se lê de volta o corpo até este tamanho: a sessão vencida não abre a porta do anexo.
-CORPO_QUE_SE_MOSTRA = 2 * 1024 * 1024
+#: A marca de que ESTA sessão acabou: cookie próprio, assinado e preso à entrada.
+COOKIE_DO_FIM = "cg_fim"
 
 
 def frase(motivo: str | None, horas: int = 12) -> str:
@@ -67,23 +65,33 @@ def pedido_por_script() -> bool:
     return "application/json" in aceita and "text/html" not in aceita
 
 
-def _da_propria_casa() -> bool:
-    origem = request.headers.get("Origin") or request.headers.get("Referer") or ""
-    return bool(origem) and urlsplit(origem).netloc == request.host
+def _identidade(sessao) -> str:
+    """O que distingue esta entrada de qualquer outra (o token nasce nela)."""
+    return "|".join(str(sessao.get(k) or "") for k in ("user_id", "inicio", "csrf_token"))
 
 
-def _digitado() -> list[tuple[str, str]]:
-    """O que a pessoa acabou de mandar, para ela copiar. Só se a página era da casa."""
-    if request.method != "POST" or not _da_propria_casa():
-        return []
-    if (request.content_length or 0) > CORPO_QUE_SE_MOSTRA:
-        return []
-    saida = []
-    for campo, valor in request.form.items(multi=True):
-        valor = (valor or "").strip()
-        if valor and not _SEGREDO.search(campo):
-            saida.append((campo, valor))
-    return saida[:300]
+def _assinar(chave, motivo: str, sessao) -> str:
+    chave = chave if isinstance(chave, bytes) else str(chave).encode()
+    return hmac.new(chave, f"fim:{motivo}:{_identidade(sessao)}".encode(), hashlib.sha256).hexdigest()
+
+
+def marca_do_fim(chave, motivo: str, sessao) -> str:
+    """O valor do cookie que diz que esta sessão acabou, e por quê."""
+    return f"{motivo}.{_assinar(chave, motivo, sessao)}"
+
+
+def motivo_marcado(chave, cookie: str | None, sessao) -> str | None:
+    """O motivo já marcado para ESTA sessão, ou None. Só LÊ.
+
+    A CONSULTA AUTOMÁTICA QUE VÊ A SESSÃO VENCIDA DEIXA A MARCA (29/11/2026): sem ela, aumentar
+    o prazo ou reativar o usuário faria a sessão vencida valer de novo, sem senha. Vai num cookie
+    à parte, e não no da sessão, porque a resposta atrasada de uma aba escreveria o cookie velho
+    por cima da entrada nova feita em outra. A marca de uma entrada não vale para outra.
+    """
+    motivo, _, assinatura = (cookie or "").partition(".")
+    if motivo not in FRASES or not assinatura:
+        return None
+    return motivo if hmac.compare_digest(assinatura.encode(), _assinar(chave, motivo, sessao).encode()) else None
 
 
 def recusa(motivo_frase: str, *, status: int, situacao: str, so_json: bool = False):
@@ -97,9 +105,7 @@ def recusa(motivo_frase: str, *, status: int, situacao: str, so_json: bool = Fal
                            erro=motivo_frase + " Nada foi gravado: entre de novo e repita.")
     else:
         resposta = make_response(render_template(
-            "sessao_encerrada.html", motivo=motivo_frase, situacao=situacao,
-            digitado=_digitado(), tem_arquivo=bool(request.method == "POST" and "multipart" in
-                                                   (request.content_type or ""))))
+            "sessao_encerrada.html", motivo=motivo_frase, situacao=situacao))
     resposta.status_code = status
     resposta.headers[CABECALHO] = situacao
     resposta.headers["Cache-Control"] = "no-store"

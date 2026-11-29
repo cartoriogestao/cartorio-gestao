@@ -766,6 +766,10 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         Chaves de `sessao_web.FRASES`. Nenhuma delas se desfaz com um pedido: o prazo já passou,
         a senha já mudou, o cadastro já foi desativado.
         """
+        # A que já se viu vencida não volta a valer, mude o que mudar depois.
+        marcado = SESW.motivo_marcado(secret_key, request.cookies.get(SESW.COOKIE_DO_FIM), session)
+        if marcado:
+            return marcado
         # A SESSÃO DE QUEM FOI DESATIVADO (ou apagado) ACABA AQUI — e não
         # rota a rota: `login_required` só olha o cookie. Ver `current_user`.
         if current_user() is None:
@@ -800,6 +804,11 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         session["fim"] = motivo
         return SESW.frase(motivo, prazo_absoluto_horas())
 
+    # Quanto falta, dito pela própria página: quem a abriu acabou de renovar, e o primeiro
+    # «Salvar» não precisa esperar consulta (`static/sessao.js`, N8).
+    app.jinja_env.globals["segundos_da_sessao"] = lambda: SESW.segundos_que_restam(
+        datetime.now(), session.get("last_activity"), session.get("inicio"),
+        prazo_de_inatividade_minutos(), prazo_absoluto_horas())
     app.jinja_env.globals["frase_do_fim_da_sessao"] = lambda: SESW.frase(
         session.get("fim"), prazo_absoluto_horas())
 
@@ -852,6 +861,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
             if motivo and consulta_automatica():
                 # A CONSULTA QUE A TELA FAZ SOZINHA NÃO ENCERRA NADA (T028, N6): se limpasse a
                 # sessão, o recado se perdia e o «Salvar» seguinte chegava sem saber por quê.
+                # Ela só deixa a marca, para esta sessão não voltar a valer.
+                g.cg_fim_da_sessao = motivo
                 if request.endpoint not in AUTOMATICAS_QUE_SEGUEM:
                     return SESW.recusa(SESW.frase(motivo, prazo_absoluto_horas()),
                                        status=401, situacao="vencida", so_json=True)
@@ -943,6 +954,17 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         o relatório mostra no console o que teria sido barrado.
         `setdefault`: a rota que já escolheu o seu cabeçalho fica com ele.
         """
+        # A MARCA DO FIM (T028): cookie à parte, preso a esta entrada (`sessao_web.motivo_marcado`).
+        # A de uma entrada que já passou sai quando há outra valendo.
+        marcado = g.get("cg_fim_da_sessao")
+        if marcado:
+            resposta.set_cookie(
+                SESW.COOKIE_DO_FIM, SESW.marca_do_fim(secret_key, marcado, session), path="/",
+                max_age=8 * 24 * 3600, httponly=True, samesite="Lax",
+                secure=bool(app.config.get("SESSION_COOKIE_SECURE")))
+        elif request.cookies.get(SESW.COOKIE_DO_FIM) and session.get("user_id") and not SESW.motivo_marcado(
+                secret_key, request.cookies.get(SESW.COOKIE_DO_FIM), session):
+            resposta.delete_cookie(SESW.COOKIE_DO_FIM, path="/")
         h = resposta.headers
         h.setdefault("X-Frame-Options", "SAMEORIGIN")
         h.setdefault("X-Content-Type-Options", "nosniff")

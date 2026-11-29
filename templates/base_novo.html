@@ -32,7 +32,7 @@
     --mod-cor-escura:{{ modulo_cor_escura }}}{% endif %}
   {% if nav %}:root{--cg-cor:{{ nav.cor }};--cg-clara:{{ nav.clara }}}{% endif %}</style>
   {# OS MESMOS SCRIPTS DE TODA TELA do `base.html`: há teste que compara as duas listas. #}
-  {% if user %}<meta name="cg-sessao" content="{{ user.id }}">{% endif %}
+  {% if user %}<meta name="cg-sessao" content="{{ user.id }}" data-restam="{{ segundos_da_sessao() }}">{% endif %}
   {# A SESSÃO (T028): antes dos outros, porque confere o que eles enviam. #}
   <script defer src="{{ url_for('static', filename='sessao.js') }}?v={{ VERSION }}"></script>
   <script defer src="{{ url_for('static', filename='lupa.js') }}"></script>

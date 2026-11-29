@@ -7,8 +7,12 @@
  * 2. QUANDO VENCE: a tela é coberta (o que está nela não se lê) e oferece entrar de novo em
  *    outra aba, pela entrada de sempre, com a senha e as duas etapas. Se volta a MESMA pessoa,
  *    o token dos formulários abertos é trocado e a tela se descobre. Outra pessoa não a vê.
- * 3. ANTES DE ENVIAR (formulário, anexo ou `fetch` que grava), confere a sessão; vencida, não
- *    envia: cobre, e a página fica como estava. O servidor continua recusando token velho.
+ * 3. AO ENVIAR (formulário, anexo ou `fetch` que grava), SEM ESPERAR REDE no uso normal: pela
+ *    última resposta do servidor (a da própria página, ao abrir), ainda há sessão? Se há, vai na
+ *    hora, como sempre foi. Só consulta antes se, por essa conta, ela pode ter vencido, se a aba
+ *    voltou de oculta ou suspensa, se o relógio pulou ou se alguém entrou ou saiu em outra aba; e,
+ *    nesse intervalo, o navegador avisa quem tenta sair da tela. Vencida, não envia: cobre, e a
+ *    página fica como estava. O servidor continua recusando token velho.
  *
  * Nada do que se digita é guardado no navegador, em cookie ou no endereço.
  * SEM SCRIPT, o servidor responde com a página `sessao_encerrada.html`.
@@ -22,7 +26,8 @@
   var ESTADO = "/sessao/estado";
   var INTERVALO = 60000;
   var MINIMO_ENTRE_AVISOS = 30000;
-  var VALE_POR = 1000;
+  var MARGEM = 30000;          // perto do fim, consulta
+  var SALTO = 5000;            // relógios que se afastam mais que isto: a máquina dormiu
   var buscarCru = window.fetch.bind(window);
 
   /* NO QUADRO (a gaveta): quem vigia e cobre é a janela de cima. */
@@ -34,7 +39,39 @@
   var houveGente = false;
   var ultimaPergunta = 0;      // quando a última resposta boa chegou
   var ultimoEstado = null;
+  var estadoData = 0;          // o instante a que o estado se refere, nos dois relógios
+  var estadoPerf = 0;
+  var incerta = true;
+  var ordem = 0;
+  var ordemDaDuvida = 0;
+  var tokenMudou = false;
+
+  /* A PRÓPRIA PÁGINA É A PRIMEIRA RESPOSTA: o servidor acabou de renovar a sessão para desenhá-la.
+     Não vale a que veio da memória do navegador (Voltar, aba restaurada). */
+  (function () {
+    var nav = window.performance && performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+    var restam = parseInt(marca.getAttribute("data-restam"), 10);
+    if (!nav || nav.type === "back_forward" || !nav.transferSize || !(restam > 0)) { return; }
+    var campo = document.querySelector('input[name="csrf_token"]');
+    ultimoEstado = { viva: true, usuario: EU, csrf: campo ? campo.value : "", restam: restam };
+    estadoPerf = nav.requestStart || 0;     // de quando se pediu: nunca a mais
+    estadoData = performance.timeOrigin + estadoPerf;
+    incerta = false;
+  })();
+
+  function duvidar() { incerta = true; ordemDaDuvida = ordem; }
+
+  /* Pela última resposta, ainda há sessão? Não pergunta nada. */
+  function aindaHaSessao() {
+    if (deCima) { return deCima.aindaHaSessao(); }
+    if (coberta || incerta || !minha(ultimoEstado)) { return false; }
+    var peloRelogio = Date.now() - estadoData;
+    var corrido = performance.now() - estadoPerf;
+    if (Math.abs(peloRelogio - corrido) > SALTO) { return false; }
+    return Math.max(peloRelogio, corrido) < ultimoEstado.restam * 1000 - MARGEM;
+  }
   var emVoo = null;
+  var canal = null;
   var relogio = null;
   var coberta = false;
 
@@ -49,6 +86,9 @@
     if (emVoo) { return emVoo; }
     var ativo = houveGente;
     houveGente = false;
+    var vez = ++ordem;
+    var pedidoData = Date.now();
+    var pedidoPerf = performance.now();
     var limite = window.AbortController ? new window.AbortController() : null;
     var fim = limite && window.setTimeout(function () { limite.abort(); }, 8000);
     emVoo = buscarCru(ESTADO + (ativo ? "?ativo=1" : ""), {
@@ -60,6 +100,9 @@
     }).then(function (e) {
       ultimaPergunta = Date.now();
       ultimoEstado = e;
+      estadoData = pedidoData;             // conta de quando se perguntou: nunca a mais
+      estadoPerf = pedidoPerf;
+      if (vez > ordemDaDuvida) { incerta = false; }
       aplicar(e);
       agendar(e.viva ? e.restam : 10);
       return e;
@@ -104,6 +147,8 @@
   }
   function trocarToken(token) {
     if (!token) { return; }
+    var campo = document.querySelector('input[name="csrf_token"]');
+    if (campo && campo.value !== token) { tokenMudou = true; }
     trocarNo(document, token);
     quadros().forEach(function (d) { trocarNo(d, token); });
   }
@@ -215,18 +260,32 @@
   ouvir(document);
 
   /* ------------------------------------------------------------ antes de enviar */
-  function recente() {
-    return !coberta && minha(ultimoEstado) && ultimoEstado.restam > 5 && Date.now() - ultimaPergunta < VALE_POR;
+  function contar(o_que) {
+    // pelo mesmo canal que ouve: a própria aba não se avisa
+    try { (canal || new BroadcastChannel("cg-sessao")).postMessage(o_que); } catch (e) { /* sem canal */ }
   }
   function conferir() {
     if (deCima) { return deCima.conferir(); }
-    if (recente()) { return Promise.resolve(ultimoEstado); }
+    if (aindaHaSessao()) { return Promise.resolve(ultimoEstado); }
     // a resposta que já vinha a caminho pode ser de antes: pergunta de novo depois dela
     return (emVoo || Promise.resolve()).then(function (e) {
       if (e === null) { return null; }       // já se esperou o limite: o servidor decide
-      if (recente()) { return ultimoEstado; }
+      if (aindaHaSessao()) { return ultimoEstado; }
       return perguntar();
     });
+  }
+
+  /* Enquanto se confere, quem tenta sair da tela é avisado: o envio ainda não foi. */
+  var conferindo = 0;
+  function avisarSaida(e) { e.preventDefault(); e.returnValue = ""; }
+  function comecarEspera() {
+    if (conferindo++ === 0) { window.addEventListener("beforeunload", avisarSaida); }
+    document.documentElement.classList.add("sessao-conferindo");
+  }
+  function acabarEspera() {
+    if (--conferindo > 0) { return; }
+    window.removeEventListener("beforeunload", avisarSaida);
+    document.documentElement.classList.remove("sessao-conferindo");
   }
 
   function dentroDaCasa(url) {
@@ -263,16 +322,20 @@
     var alvo = (botao && botao.hasAttribute("formaction") && botao.formAction) || form.getAttribute("action") || window.location.href;
     if (form[LIBERADO] || String(metodo).toLowerCase() !== "post" || !dentroDaCasa(alvo)
         || abreOutraJanela(form, botao)) { return; }
+    if (new URL(alvo, window.location.href).pathname === "/logout") { contar("saiu"); return; }
+    if (aindaHaSessao()) { return; }          // o uso normal: vai na hora
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (form.cgSessaoConferindo) { return; }
     form.cgSessaoConferindo = true;
-    document.documentElement.classList.add("sessao-conferindo");
+    comecarEspera();
     conferir().then(function (e) {
       form.cgSessaoConferindo = false;
-      document.documentElement.classList.remove("sessao-conferindo");
+      acabarEspera();
       if (e && !minha(e)) { return; }       // coberta: a página fica como estava
-      reenviar(form, botao);                // sem resposta (rede): o servidor decide
+      // fora do evento: dentro dele o navegador ignora calado o `requestSubmit`, e a promessa já
+      // resolvida roda ainda dentro (o «Salvar» logo depois de uma consulta se perdia)
+      window.setTimeout(function () { reenviar(form, botao); }, 0);   // sem rede: o servidor decide
     });
   }, true);
 
@@ -280,14 +343,16 @@
   HTMLFormElement.prototype.submit = function () {
     var form = this;
     if (String(form.getAttribute("method") || "get").toLowerCase() !== "post" || !dentroDaCasa(form.getAttribute("action") || window.location.href)
-        || abreOutraJanela(form, null)) {
+        || abreOutraJanela(form, null) || aindaHaSessao()) {
       submitCru.call(form);
       return;
     }
     if (form.cgSessaoConferindo) { return; }
     form.cgSessaoConferindo = true;
+    comecarEspera();
     conferir().then(function (e) {
       form.cgSessaoConferindo = false;
+      acabarEspera();
       if (!e || minha(e)) { submitCru.call(form); }
     });
   };
@@ -321,6 +386,10 @@
     if (metodo === "GET" || metodo === "HEAD" || (init && init.keepalive) || entrada instanceof Request) {
       return buscarCru(entrada, init).then(olhar);
     }
+    if (aindaHaSessao()) {                    // o uso normal: vai na hora, e igual ao que veio
+      var agora = (deCima || api).token();
+      return buscarCru(entrada, agora ? comToken(init || {}, agora) : init).then(olhar);
+    }
     return conferir().then(function (e) {
       if (e && !minha(e)) { return respostaVencida(e); }
       return buscarCru(entrada, comToken(init || {}, e && e.csrf)).then(olhar);
@@ -332,7 +401,10 @@
   }
 
   /* ------------------------------------------------------------ a vez de perguntar */
-  var api = { usuario: EU, atividade: atividade, conferir: conferir, perguntar: perguntar };
+  var api = {
+    usuario: EU, atividade: atividade, conferir: conferir, perguntar: perguntar, aindaHaSessao: aindaHaSessao,
+    token: function () { return tokenMudou && ultimoEstado ? ultimoEstado.csrf : ""; }   // só o que mudou
+  };
   window.CGSessao = api;
   if (deCima) { return; }
 
@@ -343,11 +415,29 @@
       if (d && !d.cgSessaoOuvida) { d.cgSessaoOuvida = true; ouvir(d); }
     } catch (x) { /* quadro de fora */ }
   }, true);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { perguntar(); } });
+  function duvidarEPerguntar() {
+    duvidar();
+    (emVoo || Promise.resolve()).then(function () { perguntar(); });
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { duvidar(); } else { duvidarEPerguntar(); }
+  });
+  document.addEventListener("resume", duvidarEPerguntar);
   window.addEventListener("focus", function () { if (coberta || Date.now() - ultimaPergunta > 15000) { perguntar(); } });
-  window.addEventListener("pageshow", function (e) { if (e.persisted) { perguntar(); } });
+  window.addEventListener("pageshow", function (e) { if (e.persisted) { duvidarEPerguntar(); } });
+
+  /* ALGUÉM ENTROU OU SAIU em outra aba deste navegador: o token e a pessoa podem ter mudado. */
   try {
-    new BroadcastChannel("cg-sessao").onmessage = function () { perguntar(); };
+    canal = new BroadcastChannel("cg-sessao");
+    canal.onmessage = function (m) {
+      duvidarEPerguntar();
+      if (m.data === "saiu") { window.setTimeout(duvidarEPerguntar, 3000); }
+    };
   } catch (e) { /* confere ao voltar à aba */ }
+  try {
+    if (/^\/login(\/|$)/.test(new URL(document.referrer).pathname)
+        && new URL(document.referrer).origin === window.location.origin) { contar("entrei"); }
+  } catch (e) { /* sem origem */ }
+  if (incerta) { perguntar(); }
   agendar();
 })();

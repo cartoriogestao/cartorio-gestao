@@ -97,7 +97,7 @@
    quem mandou, o título e os botões; o texto abre na gaveta, em «Ler». Se mesmo a barra deixar
    menos de 130 px, `cm-minimo` põe tudo numa linha só, nunca mais baixa que a faixa. */
 .cg-area:has(.cm-cartao)>.cg-rolagem{order:2;flex:1 1 calc(240px / var(--cg-escala,1))}
-html .cm-cartao.cm-curto.cm-curto.cm-curto{display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+html .cm-cartao.cm-curto.cm-curto.cm-curto{display:grid;grid-template-columns:auto minmax(8em,1fr) auto;
   column-gap:10px;align-items:center;flex:none;min-height:50px;max-height:none;overflow:visible;width:auto;margin:0;
   padding:4px 12px;border:0;border-left:6px solid var(--cm-ambar-borda);border-radius:0;
   background:var(--cm-barra,var(--cm-cartao));color:#fff}
@@ -114,6 +114,12 @@ html .cm-cartao.cm-curto.cm-curto.cm-curto{display:grid;grid-template-columns:au
 html .cm-cartao.cm-curto.cm-minimo.cm-minimo{display:flex;flex-direction:row;min-height:36px;padding:2px 12px}
 .cm-minimo>.cm-cartao-de{flex:0 1 auto;min-width:5em}
 .cm-minimo>.cm-cartao-t{flex:1 1 0;min-width:8em;display:block;white-space:nowrap;text-overflow:ellipsis}
+@media (max-width:1100px){        /* o nome de quem mandou não pode sumir na tela estreita */
+  html .cm-cartao.cm-curto.cm-curto.cm-curto{column-gap:6px;padding-inline:8px}
+  .cm-curto>.cm-cartao-topo{letter-spacing:0;font-size:10.4px}
+  .cm-curto>.cm-cartao-acoes{gap:4px}
+  .cm-curto .cm-cartao-acoes .button{padding:0 5px;font-size:11.4px}
+}
 .cm-cartao:not(.cm-curto) .cm-ler{display:none}
 /* o campo focado pelo teclado não para embaixo do cartão que acompanha a rolagem */
 html:not([data-layout="novo"]):has(.cm-cartao){scroll-padding-top:38vh}

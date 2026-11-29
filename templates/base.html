@@ -40,7 +40,7 @@
     `defer` porque ela não desenha nada: só escuta o clique. Não vale segurar
     a página por causa dela.
   #}
-  {% if user %}<meta name="cg-sessao" content="{{ user.id }}">{% endif %}
+  {% if user %}<meta name="cg-sessao" content="{{ user.id }}" data-restam="{{ segundos_da_sessao() }}">{% endif %}
   {# A SESSÃO (T028): antes dos outros, porque confere o que eles enviam. #}
   <script defer src="{{ url_for('static', filename='sessao.js') }}?v={{ VERSION }}"></script>
   <script defer src="{{ url_for('static', filename='lupa.js') }}"></script>

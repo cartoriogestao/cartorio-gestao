@@ -668,3 +668,121 @@ def test_o_cronometro_correndo_e_o_whatsapp_chamando_se_destacam(tela):
         tela.wait_for_timeout(600)
         assert tela.evaluate(fundo, ".cg-apoio .wa-atalho") == "rgb(227, 246, 234)"
         assert tela.evaluate(fundo, ".cg-apoio .wa-atalho-alerta") == "rgb(176, 0, 32)"
+
+
+# ------------------------------------------------------------------ a sessão na tela (T028)
+#
+# O que o script da sessão faz com o envio, no navegador de verdade: no uso normal não espera
+# rede nenhuma (N8); na dúvida, confere e envia; vencida, cobre, guarda o que se digitou e só
+# devolve a tela à mesma pessoa. A consulta é trocada no navegador; o resto é o servidor.
+
+GRUPO = "/comunicacao/grupos/novo"
+
+
+@pytest.fixture()
+def da_sessao(casa, navegador, servidor):  # noqa: F811
+    ctx = _contexto(casa, navegador, servidor)
+    pg = ctx.new_page()
+    estado = {"resposta": None, "segurar": False, "pedidos": 0}
+
+    def responder(rota):
+        estado["pedidos"] += 1
+        if estado["segurar"]:
+            return                                             # o servidor não responde
+        if estado["resposta"] is None:
+            rota.continue_()
+        else:
+            rota.fulfill(json=estado["resposta"])
+
+    ctx.route(re.compile(r"/sessao/estado"), responder)
+    _abrir(pg, servidor, GRUPO)
+    pg.locator("input[name=nome]").fill("Grupo de ensaio ção")
+    yield pg, estado
+    ctx.unroute_all(behavior="ignoreErrors")
+    ctx.close()
+
+
+COBERTA = "!!document.querySelector('dialog.sessao-coberta[open]')"
+ENVIAR = "form[data-cm-grupo] button[type=submit], .cm-form button[type=submit], form:has(input[name=nome]) button[type=submit]"
+
+
+#: duas vezes: a primeira pode ser a que já vinha a caminho
+PERGUNTAR = "async () => { await CGSessao.perguntar(); await CGSessao.perguntar(); }"
+
+
+def test_salvar_no_uso_normal_nao_espera_a_consulta(da_sessao):
+    pg, estado = da_sessao
+    estado["segurar"] = True
+    with pg.expect_request(lambda r: r.method == "POST" and r.url.endswith(GRUPO), timeout=2500):
+        pg.locator(ENVIAR).first.click(no_wait_after=True)
+
+
+def test_salvar_logo_depois_de_uma_consulta_envia(da_sessao):
+    """A suíte do #575 caiu aqui: a promessa resolvida dentro do evento de envio fazia o navegador
+    ignorar calado o reenvio, e o «Salvar» não ia a lugar nenhum."""
+    pg, _ = da_sessao
+    for preparo in ("CGSessao.perguntar()", "document.dispatchEvent(new Event('visibilitychange'))"):
+        pg.evaluate(preparo)
+        with pg.expect_request(lambda r: r.method == "POST" and r.url.endswith(GRUPO), timeout=5000):
+            pg.locator(ENVIAR).first.click(no_wait_after=True)
+        pg.wait_for_load_state("load")
+        pg.goto(pg.url.split("/comunicacao")[0] + GRUPO, wait_until="load")
+        pg.locator("input[name=nome]").fill("Outro grupo de ensaio")
+
+
+def test_na_duvida_confere_e_envia_uma_vez_so(da_sessao):
+    pg, estado = da_sessao
+    posts = []
+    pg.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith(GRUPO) else None)
+    pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    antes = estado["pedidos"]
+    botao = pg.locator(ENVIAR).first
+    botao.evaluate("b => { b.click(); b.click(); }")
+    pg.wait_for_timeout(2500)
+    assert len(posts) == 1 and estado["pedidos"] >= max(1, antes)
+
+
+def test_vencida_cobre_guarda_e_so_devolve_a_mesma_pessoa(da_sessao):
+    pg, estado = da_sessao
+    eu = pg.evaluate("parseInt(document.querySelector('meta[name=cg-sessao]').content, 10)")
+    token = pg.locator("form:has(input[name=nome]) input[name=csrf_token]").first.input_value()
+    posts = []
+    pg.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith(GRUPO) else None)
+    estado["resposta"] = {"viva": False, "usuario": None, "motivo": "Sessão encerrada por inatividade."}
+    pg.evaluate(PERGUNTAR)
+    pg.wait_for_function(COBERTA)
+    assert "por inatividade" in pg.locator("[data-sessao-motivo]").inner_text()
+    pg.locator(ENVIAR).first.evaluate("b => b.click()")
+    pg.wait_for_timeout(600)
+    assert not posts
+    # outra pessoa: continua coberta, e o token não muda
+    estado["resposta"] = {"viva": True, "usuario": eu + 1000, "csrf": "da-outra", "restam": 3600}
+    pg.evaluate(PERGUNTAR)
+    pg.wait_for_timeout(300)
+    assert pg.evaluate(COBERTA) and pg.locator("[data-sessao-entrar]").is_hidden()
+    assert pg.locator("form:has(input[name=nome]) input[name=csrf_token]").first.input_value() == token
+    # a mesma pessoa: descobre, com o digitado e o token novo
+    estado["resposta"] = {"viva": True, "usuario": eu, "csrf": "token-novo", "restam": 3600}
+    pg.evaluate(PERGUNTAR)
+    pg.wait_for_function("!document.querySelector('dialog.sessao-coberta[open]')")
+    assert pg.locator("input[name=nome]").input_value() == "Grupo de ensaio ção"
+    assert pg.locator("form:has(input[name=nome]) input[name=csrf_token]").first.input_value() == "token-novo"
+
+
+def test_a_atividade_conta_na_hora_e_o_mouse_sozinho_nao(da_sessao):
+    pg, estado = da_sessao
+    pg.wait_for_timeout(300)
+    vistos = []
+    pg.on("request", lambda r: vistos.append(r.url) if "/sessao/estado" in r.url else None)
+    pg.reload(wait_until="load")
+    pg.wait_for_timeout(300)
+    vistos.clear()
+    pg.mouse.move(300, 300)
+    pg.mouse.move(400, 350)
+    pg.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'a', bubbles: true}))")
+    pg.wait_for_timeout(400)
+    assert not [u for u in vistos if "ativo=1" in u]
+    pg.locator("input[name=nome]").focus()
+    pg.keyboard.insert_text("ditado sem tecla")
+    pg.wait_for_timeout(600)
+    assert [u for u in vistos if "ativo=1" in u]

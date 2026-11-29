@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {# A RECUSA CLARA (T028, N6): o formulário chegou sem sessão ou com o token velho. Nada foi
-   gravado, e o token velho não é aceito: a pessoa entra de novo e envia outra vez. #}
+   gravado, e o token velho não é aceito. NADA DO QUE VEIO NO FORMULÁRIO APARECE AQUI (N7):
+   ali vêm senha, PIN e chave. Quem preserva o texto é a tela (`sessao.js`) e o «Voltar». #}
 {% block title %}Sessão encerrada{% endblock %}
 {% macro corpo() %}
 <section class="panel sessao-fim">
@@ -9,21 +10,22 @@
   <p class="small">Se este aviso abriu em outra aba, feche-a: o formulário continua na aba anterior, preenchido.</p>
   <ol>
     {% if situacao == 'vencida' %}<li><a href="{{ url_for('login', next='/sessao/entrei') }}" target="_blank">Entre de novo, em outra aba</a>, com o mesmo usuário.</li>
-    <li>Volte a esta aba e use o <strong>Voltar</strong> do navegador.</li>
-    {% else %}{% if not user %}<li>Se você entra com usuário e senha, <a href="{{ url_for('login', next='/sessao/entrei') }}" target="_blank">entre de novo, em outra aba</a>.</li>{% endif %}
-    <li>Use o <strong>Voltar</strong> do navegador e recarregue a página.</li>{% endif %}
-    <li>Abra o formulário de novo e preencha{{ ', copiando daqui de baixo' if digitado else '' }}. O que estava na página anterior não é aceito como está.</li>
+    {% elif not user %}<li>Se você entra com usuário e senha, <a href="{{ url_for('login', next='/sessao/entrei') }}" target="_blank">entre de novo, em outra aba</a>.</li>{% endif %}
+    <li>Volte a esta aba e use o <strong>Voltar</strong> do navegador para chegar ao formulário.</li>
+    <li>Confira o que está preenchido e envie de novo. Arquivo anexado se escolhe outra vez.</li>
   </ol>
-  {% if tem_arquivo %}<p>O arquivo anexado não fica guardado: escolha-o de novo.</p>{% endif %}
-  {% if digitado %}
-  <h3>O que você digitou</h3>
-  <dl class="sessao-digitado">
-    {% for campo, valor in digitado %}<dt>{{ campo }}</dt><dd><pre>{{ valor }}</pre></dd>{% endfor %}
-  </dl>
-  {% endif %}
+  <p><button type="button" class="button primary" data-sessao-voltar hidden>Voltar ao formulário</button>
+    <a class="button" href="{{ url_for('dashboard') }}">Ir para o início</a></p>
   {% if situacao == 'token' %}<p class="muted small">Detalhe para o suporte: Token CSRF inválido.</p>{% endif %}
-  <p><a class="button" href="{{ url_for('dashboard') }}">Ir para o início</a></p>
 </section>
+<script>
+  (function () {
+    var b = document.querySelector("[data-sessao-voltar]");
+    if (!b || window.history.length < 2) { return; }
+    b.hidden = false;
+    b.addEventListener("click", function () { window.history.back(); });
+  })();
+</script>
 {% endmacro %}
 {% block heading %}<h1>Sessão encerrada</h1>{% endblock %}
 {% block content %}{{ corpo() }}{% endblock %}

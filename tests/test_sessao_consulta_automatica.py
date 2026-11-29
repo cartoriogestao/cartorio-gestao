@@ -227,36 +227,12 @@ def test_o_post_com_a_sessao_vencida_recebe_pagina_clara_e_nada_grava(casa):
     assert r.status_code == 401 and r.headers["Cache-Control"] == "no-store"
     assert "Sessão encerrada por inatividade." in html and "Nada foi gravado" in html
     assert "Entre de novo, em outra aba" in html and 'href="/login?next=/sessao/entrei"' in html
-    # o que digitou, para copiar; escapado, e sem o segredo
-    assert "Grupo digitado antes" in html and "linha &lt;b&gt;2&lt;/b&gt;" in html
+    # NADA do que veio volta (N7): ali vêm senha, PIN e chave
+    assert "Grupo digitado" not in html and "linha 1" not in html and "linha &lt;b" not in html
     assert "SEGREDO-1" not in html and token not in html
+    assert "Voltar" in html
     with casa["db"].connect() as con:
         assert banco(con).valor("SELECT COUNT(*) FROM cm_conversas") == 0
-
-
-def test_pedido_de_fora_nao_ve_de_volta_o_que_mandou(casa):
-    c = casa["c"]
-    _marcar(c, 24 * 60)
-    for cabecalho in ({}, {"Origin": "http://fora.invalid"}):
-        r = c.post("/comunicacao/grupos/novo", data=DIGITADO, headers=cabecalho)
-        assert "Grupo digitado antes" not in r.get_data(as_text=True)
-
-
-def test_o_anexo_avisa_que_se_escolhe_de_novo_e_o_corpo_grande_nao_volta(casa):
-    c = casa["c"]
-    token = _csrf(c)
-    _marcar(c, 24 * 60)
-    r = c.post("/comunicacao/para/1/enviar", headers=CASA, content_type="multipart/form-data",
-               data={"csrf_token": token, "texto": "com foto", "anexo": (io.BytesIO(PNG), "foto.png")})
-    html = r.get_data(as_text=True)
-    assert r.status_code == 401 and "O arquivo anexado não fica guardado" in html and "com foto" in html
-    import sessao_web as SW
-    _marcar(c, 24 * 60)
-    with c.session_transaction() as s:
-        s["user_id"], s["cred"] = 1, "x"
-    r = c.post("/comunicacao/grupos/novo", headers=CASA,
-               data={"nome": "x" * (SW.CORPO_QUE_SE_MOSTRA + 10)})
-    assert r.status_code in (401, 413) and len(r.get_data()) < 200_000
 
 
 def test_o_token_velho_continua_recusado_e_a_pagina_explica(casa):
@@ -265,7 +241,7 @@ def test_o_token_velho_continua_recusado_e_a_pagina_explica(casa):
     r = c.post("/comunicacao/grupos/novo", data={"csrf_token": "token-velho", **DIGITADO}, headers=CASA)
     html = r.get_data(as_text=True)
     assert r.status_code == 400 and "A página estava desatualizada" in html and "Nada foi gravado" in html
-    assert "Grupo digitado antes" in html
+    assert "Grupo digitado" not in html
     for pedido in ({"csrf_token": ""}, {}):
         assert c.post("/comunicacao/grupos/novo", data=pedido).status_code == 400
     with casa["db"].connect() as con:
@@ -274,6 +250,73 @@ def test_o_token_velho_continua_recusado_e_a_pagina_explica(casa):
     r = c.post("/comunicacao/grupos/novo", data={"csrf_token": "token-velho"},
                headers={"X-Requested-With": "fetch"})
     assert r.status_code == 400 and r.get_json()["sessao"] == "token" and r.headers["X-CG-Sessao"] == "token"
+
+
+def _campos_de_segredo() -> list[str]:
+    """Todo campo de senha, chave, PIN, código ou frase que as telas da casa mandam."""
+    nomes = set()
+    for tela in (RAIZ / "templates").glob("*.html"):
+        html = tela.read_text(encoding="utf-8-sig", errors="replace")
+        for marca in re.findall(r"<(?:input|textarea)\b[^>]*>", html):
+            nome = re.search(r"""name=["']([A-Za-z0-9_\-]+)""", marca)
+            if nome and (re.search(r"""type=["']password""", marca)
+                         or re.search(r"senha|chave|pin$|^pin|secret|token|api_?key|frase|codigo|atual|nova|confirm|"
+                                      r"credencial|passw|segredo|certificado", nome.group(1), re.I)):
+                nomes.add(nome.group(1))
+    return sorted(nomes - {"csrf_token"})
+
+
+SENTINELA = "SENTINELA-9f3a"
+
+
+def test_nenhuma_rota_devolve_na_recusa_o_que_veio(casa, caplog):
+    """N7: a página de recusa mostrava de volta senha, PIN e chave. Varre TODA rota de POST com
+    todos os campos de segredo das telas, nas duas recusas e nas duas formas de resposta."""
+    import logging
+    caplog.set_level(logging.DEBUG)
+    campos = _campos_de_segredo()
+    assert len(campos) > 25 and {"pin", "confirmacao", "client_secret", "frase"} <= set(campos), campos
+    corpo = {c: f"{SENTINELA}-{c}" for c in campos}
+    corpo["csrf_token"] = f"{SENTINELA}-velho"
+    c = casa["c"]
+    rotas = []
+    adaptador = casa["app"].url_map.bind("localhost")
+    for regra in casa["app"].url_map.iter_rules():
+        if "POST" in regra.methods and regra.endpoint not in ("whatsapp_webhook", "ccn_ponte_resultado", "static"):
+            valores = {a: 1 if type(regra._converters.get(a)).__name__ == "IntegerConverter" else "x"
+                       for a in regra.arguments}
+            valores.update(regra.defaults or {})
+            try:
+                rotas.append((regra.endpoint, adaptador.build(regra.endpoint, valores, method="POST")))
+            except Exception:                                      # noqa: BLE001
+                continue
+    assert len(rotas) > 700, len(rotas)
+    json_ = {"X-Requested-With": "fetch", **CASA}
+    vistos = {400: 0, 401: 0}
+    with c.session_transaction() as s:
+        guardada = dict(s)
+    for n, (endpoint, url) in enumerate(rotas):
+        # o token velho em todas; a vencida, na página e no JSON, alternadas
+        vencida = n % 2 == 0
+        with c.session_transaction() as s:
+            s.clear()
+            s.update(guardada)
+            s["last_activity"] = (datetime.now() - timedelta(days=1 if vencida else 0)).isoformat(timespec="seconds")
+        for cabecalhos in ((CASA, json_) if n % 40 == 0 else ((json_,) if n % 4 else (CASA,))):
+            r = c.post(url, data=corpo, headers=cabecalhos)
+            assert SENTINELA not in r.get_data(as_text=True), endpoint
+            assert SENTINELA not in str(r.headers), endpoint
+            vistos[r.status_code] = vistos.get(r.status_code, 0) + 1
+    assert vistos[400] > 250 and vistos[401] > 250, vistos
+    assert SENTINELA not in caplog.text
+    with casa["db"].connect() as con:
+        for tabela in ("audit_logs", "problemas"):
+            if banco(con).valor("SELECT to_regclass(%s)", (tabela,)):
+                assert not banco(con).valor(f"SELECT COUNT(*) FROM {tabela} t WHERE t::text LIKE %s",
+                                            (f"%{SENTINELA}%",)), tabela
+    fonte = (RAIZ / "sessao_web.py").read_text(encoding="utf-8") + (
+        RAIZ / "templates" / "sessao_encerrada.html").read_text(encoding="utf-8")
+    assert "request.form" not in fonte and "request.files" not in fonte and "digitado" not in fonte
 
 
 def test_entrar_de_novo_com_a_mesma_pessoa_da_o_token_novo_que_salva(casa):
@@ -335,6 +378,90 @@ def test_o_teto_a_senha_trocada_e_a_desativacao_encerram_de_vez(casa, motivo, fr
         assert not s.get("user_id")
 
 
+@pytest.mark.parametrize("motivo", ["inatividade", "prazo", "desativado"])
+def test_a_vencida_que_a_consulta_viu_nao_volta_a_valer(casa, motivo):
+    """Aumentar o prazo ou reativar o usuário não ressuscita a sessão sem senha."""
+    from conftest import cg_login
+    c, db = casa["c"], casa["db"]
+    with c.session_transaction() as s:
+        uid, antes = s["user_id"], dict(s)
+    if motivo == "inatividade":
+        _marcar(c, 90)
+    elif motivo == "prazo":
+        with c.session_transaction() as s:
+            s["inicio"] = (datetime.now() - timedelta(hours=13)).isoformat(timespec="seconds")
+    else:
+        with db.transaction() as con:
+            banco(con).escrever("UPDATE users SET active=0 WHERE id=%s", (uid,))
+    assert c.get("/comunicacao/estado.json").status_code == 401
+    # o prazo aumenta, o usuário volta
+    db.set_settings({"session_timeout_minutes": "1440", "session_absolute_hours": "100"})
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE users SET active=1 WHERE id=%s", (uid,))
+    e = c.get("/sessao/estado?ativo=1").get_json()
+    assert e["viva"] is False
+    assert c.get("/comunicacao/estado.json").status_code == 401
+    # a entrada nova vale, e a marca da velha sai
+    cg_login(c, "ester", SENHA)
+    assert _estado(c)["viva"] and c.get("/minha-rotina").status_code == 200
+    assert c.get_cookie("cg_fim") is None
+    assert antes["csrf_token"] != _csrf(c)
+
+
+def test_a_resposta_atrasada_de_uma_aba_nao_derruba_a_entrada_de_outra(casa):
+    """A corrida: a consulta da aba velha sai antes e responde depois da entrada nova. A marca é
+    outro cookie e é da entrada velha: a nova continua valendo."""
+    from conftest import cg_login
+    c = casa["c"]
+    _marcar(c, 90)
+    atrasada = c.get("/comunicacao/estado.json")
+    assert atrasada.status_code == 401
+    # a resposta da consulta automática não escreve o cookie da sessão, só o da marca
+    postos = [v.split("=")[0] for v in atrasada.headers.getlist("Set-Cookie")]
+    assert postos == ["cg_fim"]
+    marca = c.get_cookie("cg_fim").value
+    c.delete_cookie("cg_fim")
+    cg_login(c, "ester", SENHA)
+    c.set_cookie("cg_fim", marca)                  # chegou agora, atrasada
+    assert _estado(c)["viva"] and c.get("/minha-rotina").status_code == 200
+
+
+def test_a_marca_do_fim_e_assinada_e_presa_a_entrada():
+    import sessao_web as SW
+    s = {"user_id": 7, "inicio": "2026-11-29T08:00:00", "csrf_token": "abc"}
+    m = SW.marca_do_fim("chave", "inatividade", s)
+    assert SW.motivo_marcado("chave", m, s) == "inatividade"
+    assert "abc" not in m
+    for ruim in (None, "", "inatividade", "inatividade.x", "senha." + m.split(".")[1], "outro." + m.split(".")[1]):
+        assert SW.motivo_marcado("chave", ruim, s) is None
+    assert SW.motivo_marcado("outra", m, s) is None
+    for outra in ({**s, "csrf_token": "nova"}, {**s, "user_id": 8}, {**s, "inicio": "2026-11-29T09:00:00"}):
+        assert SW.motivo_marcado("chave", m, outra) is None
+
+
+def test_a_pagina_diz_quanto_falta_e_o_envio_normal_nao_espera(casa):
+    """N8: salvar e sair perdia o envio, porque ele esperava a consulta. Contrato do script (o
+    comportamento foi visto no Chrome, com o servidor a 1, 3 e 6 s)."""
+    html = casa["c"].get("/minha-rotina").get_data(as_text=True)
+    restam = int(re.search(r'<meta name="cg-sessao" content="\d+" data-restam="(\d+)">', html).group(1))
+    assert 3590 <= restam <= 3600
+    js = _js()
+    assert "VALE_POR" not in js and "MARGEM = 30000" in js and "SALTO = 5000" in js
+    envio = js[js.index('window.addEventListener("submit"'):js.index("var submitCru")]
+    assert envio.index("if (aindaHaSessao()) { return; }") < envio.index("ev.preventDefault();")
+    assert "|| abreOutraJanela(form, null) || aindaHaSessao()) {" in js
+    corpo = js[js.index("window.fetch = function"):js.index("function olhar(r)")]
+    assert corpo.index("if (aindaHaSessao())") < corpo.index("return conferir()")
+    conta = js[js.index("function aindaHaSessao()"):js.index("var emVoo")]
+    for parte in ("coberta", "incerta", "minha(ultimoEstado)", "Math.abs(peloRelogio - corrido) > SALTO",
+                  "ultimoEstado.restam * 1000 - MARGEM"):
+        assert parte in conta
+    for evento in ('"visibilitychange"', '"resume"', '"pageshow"', "BroadcastChannel"):
+        assert evento in js
+    assert 'nav.type === "back_forward"' in js and "!nav.transferSize" in js
+    assert 'window.addEventListener("beforeunload", avisarSaida)' in js
+
+
 def test_a_volta_da_entrada_avisa_a_outra_aba_e_exige_estar_dentro(casa):
     html = casa["c"].get("/sessao/entrei").get_data(as_text=True)
     assert 'BroadcastChannel("cg-sessao").postMessage("entrei")' in html and "window.close()" in html
@@ -353,7 +480,7 @@ def test_o_auditor_tambem_tem_o_vigia_e_a_gaveta_tambem(casa):
         uid = banco(con).valor("SELECT id FROM users WHERE username='carla'")
     for url in ("/minha-rotina", "/comunicacao/painel"):
         html = c.get(url, follow_redirects=True).get_data(as_text=True)
-        assert f'<meta name="cg-sessao" content="{uid}">' in html and "sessao.js" in html, url
+        assert f'<meta name="cg-sessao" content="{uid}" data-restam="' in html and "sessao.js" in html, url
     marca = _marcar(c, 50)
     assert c.get("/sessao/estado?ativo=1").get_json()["viva"] and _lida(c) > marca
     assert 'name="cg-sessao"' not in casa["app"].test_client().get("/login").get_data(as_text=True)
@@ -374,7 +501,7 @@ def test_o_script_da_sessao_nao_guarda_nada_e_confere_antes_de_enviar():
     assert "window.fetch = function" in js and "showModal" in js
     # o envio que abre outra janela vai direto: esperar a consulta o entregava ao bloqueador
     assert js.count("|| abreOutraJanela(form, botao)) { return; }") == 1
-    assert js.count("|| abreOutraJanela(form, null)) {") == 1
+    assert js.count("|| abreOutraJanela(form, null) || aindaHaSessao()) {") == 1
     assert 'botao.getAttribute("formtarget")' in js and "cgSessaoConferindo" in js
     prod = (RAIZ / "static" / "produtividade_rapida.js").read_text(encoding="utf-8")
     assert "sessionStorage" not in prod

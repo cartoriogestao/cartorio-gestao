@@ -1,63 +1,140 @@
 {# Os dados que a NFS-e exige do tomador, no formulário do protocolo (29/11/2026).
    O CPF/CNPJ, o nome (interessado) e o e-mail são os campos de sempre do formulário;
    aqui entram o endereço e, na abertura, a dispensa de quem não tem emolumento a tributar.
-   Recebe: nfse_form (ligada, exige_endereco, cadastro), pedir_dispensa. Sem NFS-e ligada, não aparece. #}
+   Recebe: nfse_form (ligada, exige_endereco, cadastro), pedir_dispensa e digitado (o
+   formulário recusado pelo servidor, devolvido na própria resposta). Sem NFS-e ligada, não aparece. #}
 {% if nfse_form and nfse_form.ligada %}
 {% set cad = nfse_form.cadastro or {} %}
+{% set d = digitado or {} %}
 {% set obrig = 'data-nfse-obrig' if (nfse_form.exige_endereco and pedir_dispensa) else '' %}
-<fieldset class="span2 cx-nfse" style="border:1px solid var(--border,#d9dde3);border-radius:6px;padding:8px 12px;margin:0">
+{% set ast = ' *' if obrig else '' %}
+<fieldset class="cx-nfse" style="grid-column:1/-1;border:1px solid var(--border,#d9dde3);border-radius:6px;padding:8px 12px;margin:0;min-width:0">
   <legend>Dados da nota fiscal (NFS-e)</legend>
   {% if not pedir_dispensa %}<p class="small muted" style="margin:0 0 8px">Ao mudar o CPF/CNPJ ou digitar o endereço, valem as mesmas regras da abertura (todos os campos da nota); a ficha antiga sem mexer nesses dados salva como está.</p>{% endif %}
   <p class="small muted" style="margin:0 0 8px">{% if pedir_dispensa %}Obrigatórios para salvar:{% else %}Exigidos pela nota:{% endif %} CPF/CNPJ válido, nome do interessado{% if nfse_form.exige_endereco %}, CEP, município (código IBGE de 7 dígitos), logradouro, número e bairro{% endif %}. Complemento e e-mail são opcionais. Se o CPF/CNPJ já estiver no cadastro, o endereço vem preenchido.</p>
+  {# o CPF/CNPJ de que o navegador tirou o preenchimento automático (o servidor confere se foi trocado depois) #}
+  <input type="hidden" name="tomador_origem" value="{{ nfse_form.origem or '' }}">
   <div class="grid2">
-    <label>CEP * <input name="tomador_cep" value="{{ cad.cep or '' }}" size="10" inputmode="numeric" {{ obrig }}></label>
-    <label>Município (código IBGE) * <input name="tomador_municipio" value="{{ cad.municipio or '' }}" size="9" inputmode="numeric" {{ obrig }}></label>
-    <label>Logradouro * <input name="tomador_logradouro" value="{{ cad.logradouro or '' }}" {{ obrig }}></label>
-    <label>Número * <input name="tomador_numero" value="{{ cad.numero or '' }}" size="8" {{ obrig }}></label>
-    <label>Bairro * <input name="tomador_bairro" value="{{ cad.bairro or '' }}" {{ obrig }}></label>
-    <label>Complemento <input name="tomador_complemento" value="{{ cad.complemento or '' }}"></label>
+    {% if nfse_form.municipios %}<label style="grid-column:1/-1">Município por nome (e UF) <input id="nfse-municipio-busca" list="nfse-municipios" autocomplete="off" placeholder="ex.: São Luís MA — escolha na lista, o código IBGE se preenche" aria-describedby="nfse-municipio-dica"><datalist id="nfse-municipios"></datalist><small id="nfse-municipio-dica" class="muted"></small></label>{% endif %}
+    <label>CEP{{ ast }} <input name="tomador_cep" value="{{ d.get('tomador_cep', '') if digitado else (cad.cep or '') }}" size="10" inputmode="numeric" pattern="[0-9]{5}-?[0-9]{3}" title="CEP com 8 dígitos" {{ obrig }}></label>
+    <label>Município (código IBGE){{ ast }} <input name="tomador_municipio" value="{{ d.get('tomador_municipio', '') if digitado else (cad.municipio or '') }}" size="9" inputmode="numeric" pattern="[0-9]{7}" title="Código IBGE com 7 dígitos" {{ obrig }}></label>
+    <label>Logradouro{{ ast }} <input name="tomador_logradouro" value="{{ d.get('tomador_logradouro', '') if digitado else (cad.logradouro or '') }}" {{ obrig }}></label>
+    <label>Número{{ ast }} <input name="tomador_numero" value="{{ d.get('tomador_numero', '') if digitado else (cad.numero or '') }}" size="8" {{ obrig }}></label>
+    <label>Bairro{{ ast }} <input name="tomador_bairro" value="{{ d.get('tomador_bairro', '') if digitado else (cad.bairro or '') }}" {{ obrig }}></label>
+    <label>Complemento <input name="tomador_complemento" value="{{ d.get('tomador_complemento', '') if digitado else (cad.complemento or '') }}"></label>
   </div>
   {% if pedir_dispensa %}
   <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px">
-    <input type="checkbox" name="nfse_dispensa" value="1" id="nfse-dispensa" style="width:16px;height:16px;min-height:0;margin-top:2px">
+    <input type="checkbox" name="nfse_dispensa" value="1" id="nfse-dispensa" style="width:16px;height:16px;min-height:0;margin-top:2px"{% if d.get('nfse_dispensa') %} checked{% endif %}>
     <span>Atendimento <strong>sem emolumento a tributar</strong> (ato gratuito ou só fundos): abrir sem os dados da nota.
-      <small class="muted" style="display:block">Exige o motivo. Se o recibo sair com emolumento e sem os dados, ele fica marcado «sem condição de gerar nota».</small></span>
+      <small class="muted" style="display:block">Exige o motivo. Vale só para abrir: se o recibo vier com emolumento a tributar, o CPF/CNPJ do pagador será exigido na hora do recibo, e o recibo sem ele não sai.</small></span>
   </label>
-  <label id="nfse-dispensa-motivo" style="display:none">Motivo da dispensa <input name="nfse_dispensa_motivo" maxlength="200"></label>
+  <label id="nfse-dispensa-motivo" style="display:none">Motivo da dispensa (mínimo 10 caracteres) <input name="nfse_dispensa_motivo" maxlength="200" minlength="10" value="{{ d.get('nfse_dispensa_motivo', '') }}"></label>
   {% endif %}
 </fieldset>
 <script>
 (function () {
-  var campo = document.currentScript.closest('form');
-  if (!campo) return;
-  var f = campo, el = function (n) { return f.elements[n]; };
+  var f = document.currentScript.closest('form');
+  if (!f) return;
+  var el = function (n) { return f.elements[n]; };
   var obrig = f.querySelectorAll('[data-nfse-obrig]');
-  var doc = el('interessado_documento'), nome = el('interessado');
+  var doc = el('interessado_documento'), nome = el('interessado'), origem = el('tomador_origem');
   var marcados = [doc, nome].filter(Boolean);
+  var CAMPOS = ['cep', 'municipio', 'logradouro', 'numero', 'bairro', 'complemento'];
+  // o que o preenchimento automático pôs na tela, e de que CPF/CNPJ veio: ao trocar o
+  // documento, o que veio do cadastro antigo e não foi tocado sai da tela.
+  var veioDoCadastro = {{ (nfse_form.veio or {})|tojson }};
+  var base = {{ (nfse_form.base or {})|tojson }};      // o que o servidor compara na ficha
+  var ficha = {{ 'false' if pedir_dispensa else 'true' }};
+
+  function digitos(v) { return (v || '').replace(/\D/g, ''); }
+  // o mesmo dígito verificador do servidor (cpf_cnpj.documento_valido)
+  function docValido(d) {
+    if (!/^\d+$/.test(d) || /^(\d)\1+$/.test(d)) return false;
+    function dv(base, pesos) { var s = 0; for (var i = 0; i < pesos.length; i++) s += +base[i] * pesos[i]; var r = s % 11; return r < 2 ? 0 : 11 - r; }
+    if (d.length === 11) return dv(d, [10,9,8,7,6,5,4,3,2]) === +d[9] && dv(d, [11,10,9,8,7,6,5,4,3,2]) === +d[10];
+    if (d.length === 14) return dv(d, [5,4,3,2,9,8,7,6,5,4,3,2]) === +d[12] && dv(d, [6,5,4,3,2,9,8,7,6,5,4,3,2]) === +d[13];
+    return false;
+  }
+  // a ficha foi «mexida» (documento ou endereço diferentes do que o cadastro tinha)?
+  function mexeu() {
+    if (digitos(doc.value) !== (base.documento || '')) return true;
+    return CAMPOS.some(function (k) { var i = el('tomador_' + k); return i && (k === 'cep' || k === 'municipio' ? digitos(i.value) !== digitos(base[k]) : (i.value || '').trim() !== (base[k] || '').trim()); });
+  }
   function dispensado() {
     var orc = f.querySelector('input[name=tipo][value=ORCAMENTO]');
     var d = document.getElementById('nfse-dispensa');
-    return (orc && orc.checked) || (d && d.checked);
+    return !!((orc && orc.checked) || (d && d.checked));
   }
   function sincronizar() {
     var livre = dispensado();
-    var m = document.getElementById('nfse-dispensa-motivo');
-    if (m) { var d = document.getElementById('nfse-dispensa'); m.style.display = d && d.checked ? '' : 'none';
-             m.querySelector('input').required = !!(d && d.checked); }
+    var d = document.getElementById('nfse-dispensa'), m = document.getElementById('nfse-dispensa-motivo');
+    if (m) { m.style.display = d && d.checked ? '' : 'none'; m.querySelector('input').required = !!(d && d.checked); }
     obrig.forEach(function (i) { i.required = !livre; });
     {% if pedir_dispensa %}marcados.forEach(function (i) { i.required = !livre || i === nome; });{% endif %}
+    // O DÍGITO SÓ SE EXIGE ONDE O SERVIDOR EXIGE: na abertura, se não for só-cálculo nem dispensa;
+    // na ficha, só se o CPF/CNPJ ou o endereço mudou em relação ao que o cadastro já tinha.
+    // Documento antigo de outro formato não impede trocar só o telefone.
+    if (doc) {
+      var n = digitos(doc.value), exige = ficha ? mexeu() : !livre;
+      doc.setCustomValidity(exige && n && !docValido(n) ? 'CPF/CNPJ inválido: o dígito verificador não confere.' : '');
+    }
   }
-  f.addEventListener('change', sincronizar); sincronizar();
+  function limparOQueVeioDoCadastro() {
+    Object.keys(veioDoCadastro).forEach(function (k) {
+      var i = k === 'nome' ? nome : k === 'email' ? el('email') : el('tomador_' + k);
+      if (i && i.value === veioDoCadastro[k]) i.value = '';
+    });
+    veioDoCadastro = {};
+    if (origem) origem.value = '';
+    var cm = el('tomador_municipio'), bm = document.getElementById('nfse-municipio-busca');
+    if (bm && cm && !cm.value) { bm.value = ''; var dm = document.getElementById('nfse-municipio-dica'); if (dm) dm.textContent = ''; }   // a caixa de busca não guarda o nome do município que saiu
+  }
+  {% if nfse_form.municipios %}
+  var busca = document.getElementById('nfse-municipio-busca');
+  if (busca) {
+    var lista = document.getElementById('nfse-municipios'), dica = document.getElementById('nfse-municipio-dica'), cod = el('tomador_municipio'), t = null;
+    var url = '{{ url_for("caixa_municipios_nfse") }}';
+    function rotulo(m) { return m.nome + ' — ' + m.uf + ' (' + m.codigo + ')'; }
+    busca.addEventListener('input', function () {
+      var m = /\((\d{7})\)\s*$/.exec(busca.value);
+      if (m) { cod.value = m[1]; dica.textContent = ''; sincronizar(); return; }   // escolheu da lista
+      clearTimeout(t);
+      if (busca.value.trim().length < 2) { lista.innerHTML = ''; return; }
+      t = setTimeout(function () {
+        fetch(url + '?q=' + encodeURIComponent(busca.value), {credentials: 'same-origin'}).then(function (r) { return r.ok ? r.json() : []; }).then(function (ms) {
+          lista.innerHTML = ''; ms.forEach(function (m) { var o = document.createElement('option'); o.value = rotulo(m); lista.appendChild(o); });
+          dica.textContent = ms.length ? '' : 'Nenhum município com esse nome: confira a grafia ou digite o código IBGE ao lado.';
+        }).catch(function () {});
+      }, 250);
+    });
+    // o código digitado também mostra o nome (e continua valendo como está)
+    function nomeDoCodigo() {
+      var c = digitos(cod.value); if (c.length !== 7) { return; }
+      fetch(url + '?codigo=' + c, {credentials: 'same-origin'}).then(function (r) { return r.ok ? r.json() : []; }).then(function (ms) {
+        if (ms.length && !busca.value) busca.value = rotulo(ms[0]);
+        dica.textContent = ms.length ? '' : 'Código IBGE não encontrado na tabela de municípios; vale como digitado.';
+      }).catch(function () {});
+    }
+    cod.addEventListener('change', function () { busca.value = ''; nomeDoCodigo(); });
+    nomeDoCodigo();
+  }
+  {% endif %}
+  f.addEventListener('change', sincronizar); f.addEventListener('input', sincronizar); sincronizar();
   // O cadastro pelo CPF/CNPJ: só preenche o que está em branco.
   if (doc) doc.addEventListener('change', function () {
-    var d = (doc.value || '').replace(/\D/g, '');
+    var d = digitos(doc.value);
+    limparOQueVeioDoCadastro();
     if (d.length !== 11 && d.length !== 14) return;
     fetch('{{ url_for("caixa_tomador_nfse") }}?documento=' + d, {credentials: 'same-origin'})
       .then(function (r) { return r.ok ? r.json() : {}; }).then(function (c) {
-        ['cep', 'municipio', 'logradouro', 'numero', 'bairro', 'complemento'].forEach(function (k) {
-          var i = el('tomador_' + k); if (i && !i.value && c[k]) i.value = c[k]; });
-        if (nome && !nome.value && c.nome) nome.value = c.nome;
-        var em = el('email'); if (em && !em.value && c.email) em.value = c.email;
+        if (digitos(doc.value) !== d) return;     // o documento mudou de novo enquanto esperava
+        function colocar(k, i) { if (i && !i.value && c[k]) { i.value = c[k]; veioDoCadastro[k] = c[k]; } }
+        CAMPOS.forEach(function (k) { colocar(k, el('tomador_' + k)); });
+        colocar('nome', nome); colocar('email', el('email'));
+        if (origem && Object.keys(veioDoCadastro).length) origem.value = d;
+        var cm = el('tomador_municipio'); if (cm && cm.value) cm.dispatchEvent(new Event('change', {bubbles: true}));
+        sincronizar();
       }).catch(function () {});
   });
 })();

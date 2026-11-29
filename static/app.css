@@ -1373,4 +1373,5 @@ dialog.sessao-coberta::backdrop{background:#eef1f5}
 .sessao-digitado dd{margin:0}
 .sessao-digitado pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0;padding:6px 8px;background:#f5f6f8;
   border-radius:6px;font:inherit}
+html.sessao-conferindo,html.sessao-conferindo *{cursor:progress}
 @media print{html.sessao-encerrada body>*{display:none!important}}

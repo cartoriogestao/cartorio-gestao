@@ -372,6 +372,10 @@ def test_o_script_da_sessao_nao_guarda_nada_e_confere_antes_de_enviar():
     assert "if (minha(e)) { trocarToken(e.csrf); descobrir(); return; }" in js
     assert 'window.addEventListener("submit"' in js and "HTMLFormElement.prototype.submit = " in js
     assert "window.fetch = function" in js and "showModal" in js
+    # o envio que abre outra janela vai direto: esperar a consulta o entregava ao bloqueador
+    assert js.count("|| abreOutraJanela(form, botao)) { return; }") == 1
+    assert js.count("|| abreOutraJanela(form, null)) {") == 1
+    assert 'botao.getAttribute("formtarget")' in js and "cgSessaoConferindo" in js
     prod = (RAIZ / "static" / "produtividade_rapida.js").read_text(encoding="utf-8")
     assert "sessionStorage" not in prod
 

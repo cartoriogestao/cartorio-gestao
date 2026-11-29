@@ -60,6 +60,9 @@
     guardado pelo CPF/CNPJ para o próximo recibo da mesma pessoa.</p>
   <form method="post" action="{{ url_for('nfse_recibo', recibo_id=r.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="origem" value="{{ t.documento }}">
+    {% if item.conflito %}<p class="small"><strong>Conflito:</strong> {{ item.conflito }}</p>
+    <label class="small"><input type="checkbox" name="mesma_pessoa" value="1"> É a mesma pessoa, escrita de outro jeito (vale só para este recibo; o nome do cadastro não muda)</label>{% endif %}
     <label>CPF ou CNPJ <input name="documento" value="{{ t.documento }}" size="20" required></label>
     <label>Nome <input name="nome" value="{{ t.nome }}" size="40"></label>
     <label>CEP <input name="cep" value="{{ t.cep }}" size="10"></label>

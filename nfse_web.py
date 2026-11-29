@@ -104,7 +104,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         audit("NFSE_LOTE", "nfse_notas", None, {"data": data, **contagem})
         flash(f"Lote de {data}: {contagem['emitidas']} emitida(s), "
               f"{contagem['recusadas']} recusada(s), {contagem['na_fila']} na fila, "
-              f"{contagem['pendentes']} com pendência.",
+              f"{contagem['pendentes']} com pendência"
+              + (f", {contagem['em_conflito']} pulada(s) por conflito no tomador (nome de uma pessoa com o "
+                 "CPF/CNPJ de outra: escolha o tomador na ficha do recibo)" if contagem.get("em_conflito") else "")
+              + ".",
               "success" if not (contagem["recusadas"] or contagem["na_fila"]) else "warning")
         return redirect(url_for("nfse_fila", data=data))
 
@@ -121,8 +124,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 abort(403)
             try:
                 with db.transaction() as con:
-                    tomador = NFSE.gravar_tomador(con, recibo_id, request.form,
-                                                  por=usuario_nome(), agora=db.now())
+                    tomador = NFSE.gravar_tomador(
+                        con, recibo_id, request.form, por=usuario_nome(), agora=db.now(),
+                        confirmada=request.form.get("mesma_pessoa") == "1",
+                        origem=request.form.get("origem"))
             except NFSE.NfseError as erro:
                 flash(str(erro), "danger")
                 return redirect(url_for("nfse_recibo", recibo_id=recibo_id))

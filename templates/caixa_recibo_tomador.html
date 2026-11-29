@@ -50,6 +50,9 @@
     <label>Complemento <input name="tomador_complemento" value="{{ p.complemento or '' }}"></label>
     <label>E-mail <input name="tomador_email" value="{{ p.email or '' }}"></label>
   </div>
+  {% if resolucao.conflito %}
+  <label class="small" style="display:block;margin:0 0 8px"><input type="checkbox" name="tomador_mesma_pessoa" value="1"{% if resolucao.confirmou %} checked{% endif %}> É a mesma pessoa, escrita de outro jeito (vale só para este recibo; o nome do cadastro não muda)</label>
+  {% endif %}
   <p><button class="primary">Emitir o recibo</button> <a class="button" href="javascript:history.back()">Voltar</a></p>
 </form>
 <p class="small muted">Os dados ficam no cadastro pelo CPF/CNPJ (o próximo recibo da mesma pessoa já vem preenchido). O recibo continua mostrando quem pagou.</p>

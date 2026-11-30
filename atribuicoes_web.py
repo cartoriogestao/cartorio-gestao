@@ -6449,6 +6449,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             "testamento": assento["testamento"] or "",
             "ibge_local": ("" if assento.get("ibge_local_nascimento") is None
                            else str(assento.get("ibge_local_nascimento"))),
+            # O TIPO DA MORTE (natureza do óbito, IBGE): a carga da CRC recusa o
+            # óbito sem ele, e a ficha não tinha onde informá-lo depois de lavrado.
+            "ibge_natureza": ("" if assento.get("ibge_natureza_obito") is None
+                              else str(assento.get("ibge_natureza_obito"))),
             "regime_bens": assento.get("regime_bens") or "",
             # O QUE A LEI PEDE (13/10/2026) e o LIVRO E — sem isto a tela de
             # corrigir abriria vazia e, ao salvar, apagaria o que foi lavrado.
@@ -6562,6 +6566,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 campos_termo=campos_termo,
                 locais=(IBGE.LOCAL_DO_NASCIMENTO
                         if especie == "NASCIMENTO" else {}),
+                naturezas=(IBGE.NATUREZA_DO_OBITO
+                           if especie in ("OBITO", "NATIMORTO") else {}),
                 regimes=HC.REGIMES,
                 titulos_livro_e=RC.TITULOS_DO_LIVRO_E.get(especie, ()),
                 nomes_do_titulo=RC.NOME_DO_TITULO,
@@ -6580,6 +6586,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         local_novo = _campo("ibge_local") if especie == "NASCIMENTO" else ""
         mudou_local = bool(local_novo) and str(local_novo) != str(
             assento.get("ibge_local_nascimento") or "")
+        # O TIPO DA MORTE (natureza do óbito) entra pelo mesmo caminho do local:
+        # `anotar_para_o_ibge` confere o código contra o catálogo, e vazio não
+        # apaga o que já está gravado.
+        natureza_nova = (_campo("ibge_natureza")
+                         if especie in ("OBITO", "NATIMORTO") else "")
+        mudou_natureza = bool(natureza_nova) and str(natureza_nova) != str(
+            assento.get("ibge_natureza_obito") or "")
         # AS MARCAS DO ÓBITO (relato #131) gravam pela MESMA função da tela
         # «óbitos por perguntar» — vazio não apaga resposta já dada.
         marcas_novas = ({c: request.form.get(c, "") for c in MARCA.CHAVES
@@ -6619,7 +6632,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               except RC.RcError as erro:
                 # Só o local ou as marcas mudaram: «Nada foi alterado» é dos
                 # outros campos.
-                if not ((mudou_local or mudou_marcas)
+                if not ((mudou_local or mudou_marcas or mudou_natureza)
                         and str(erro).startswith("Nada foi alterado")):
                     raise
                 if not _campo("motivo").strip():
@@ -6631,6 +6644,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 RC.anotar_para_o_ibge(con, assento_id, especie=especie,
                                       local_nascimento=local_novo)
                 r["campos"] = [*r["campos"], "local do nascimento"]
+              if mudou_natureza:
+                RC.anotar_para_o_ibge(con, assento_id, especie=especie,
+                                      natureza_obito=natureza_nova)
+                r["campos"] = [*r["campos"], "tipo da morte"]
               if marcas_novas:
                 rm = MARCA.responder(con, assento_id, marcas_novas)
                 r["campos"] = [*r["campos"],

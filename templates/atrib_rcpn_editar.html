@@ -172,6 +172,16 @@
           <option value="NAO" {% if form.get(m.chave) == 'NAO' %}selected{% endif %}>não</option>
         </select></label>
       {% endfor %}
+      {% if assento.especie in ('OBITO', 'NATIMORTO') and naturezas %}
+      <label>Tipo da morte <small>(a CRC recusa o óbito sem isto; vazio não apaga o que já está)</small>
+        <select name="ibge_natureza">
+          <option value="">— não informado —</option>
+          {% for codigo, texto in naturezas.items() %}
+          <option value="{{ codigo }}"
+                  {% if form.get('ibge_natureza','')|string == codigo|string %}selected{% endif %}>{{ texto }}</option>
+          {% endfor %}
+        </select></label>
+      {% endif %}
       {% if assento.especie == 'NASCIMENTO' and locais %}
       <label>Onde nasceu <small>(o SIRC recusa o registro sem isto)</small>
         <select name="ibge_local">

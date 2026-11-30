@@ -314,16 +314,11 @@ def test_a_chamada_automatica_nao_renova_a_sessao_e_a_tela_comum_renova(casa):
 
 
 @pytest.mark.parametrize("qual", range(4))
-def test_a_sessao_vencida_e_recusada_tambem_na_chamada_automatica(casa, qual):
-    """Recusa em JSON e não limpa nada (N6): quem encerra, com o motivo, é a tela da pessoa."""
+def test_a_sessao_vencida_e_encerrada_tambem_na_chamada_automatica(casa, qual):
     c, chamadas = _automaticas(casa)
-    marca = (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds")
-    _atividade(c, marca)
+    _atividade(c, (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds"))
     r = chamadas[qual]()
-    assert r.status_code == 401 and r.get_json()["sessao"] == "vencida"
-    assert r.headers["X-CG-Sessao"] == "vencida" and _atividade(c) == marca
-    r = c.get("/minha-rotina")
-    assert r.status_code == 302 and "/login" in r.headers["Location"]
+    assert r.status_code in (302, 303) and "login" in r.headers["Location"]
     with c.session_transaction() as s:
         assert not s.get("user_id")
 

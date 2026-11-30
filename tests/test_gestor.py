@@ -26,6 +26,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 from bd_nativo import banco                                      # noqa: E402
+import gestor_caixa                                              # noqa: E402
 import gestor_conferencia as GC                                  # noqa: E402
 import gestor_envios as GE                                       # noqa: E402
 import gestor_rotina as GR                                       # noqa: E402
@@ -410,12 +411,47 @@ def _caixa(con, *, data="2026-09-20", fechado=True, conferido=None, dif="0,00", 
          "FECHADO" if fechado else "ABERTO", conferido, dif, just)).lastrowid)
 
 
-def test_caixa_fechado_que_fecha_vai_para_o_visto_do_oficial(con):
+def test_caixa_fechado_que_fecha_nao_gera_aviso(con):
+    """Só o problema avisa (ordem do oficial, 30/11/2026)."""
     _caixa(con)
     _caixa(con, data="2026-09-21", conferido=1)
-    conf = _regras(GC.conferir(con, HOJE), "CAIXA_PRONTO_PARA_VISTO")
-    assert len(conf) == 1 and conf[0]["setor"] == "GESTAO"
-    assert _regras(GC.conferir(con, HOJE), "CAIXA_COM_PONTOS") == []
+    achados = GC.conferir(con, HOJE)
+    assert _regras(achados, "CAIXA_PRONTO_PARA_VISTO") == []
+    assert _regras(achados, "CAIXA_COM_PONTOS") == []
+
+
+def test_o_despacho_so_fala_do_caixa_com_problema(con):
+    _caixa(con)
+    GR.gravar_achados(con, GC.conferir(con, HOJE), HOJE)
+    assert "2. CAIXAS" not in GR.despacho_do_oficial(con, HOJE, {}, None)
+    _caixa(con, data="2026-09-21", dif="-5,00")
+    GR.gravar_achados(con, GC.conferir(con, HOJE), HOJE)
+    texto = GR.despacho_do_oficial(con, HOJE, {}, None)
+    assert "2. CAIXAS" in texto and "Caixa de 21/09" in texto
+    assert "Caixa de 20/09" not in texto
+    assert len(gestor_caixa.com_problema(con)) == 1
+
+
+def test_o_caixa_com_problema_vira_tarefa_e_o_que_fecha_nao(con):
+    _caixa(con)
+    GR.rodar(con, HOJE)
+    sql = "SELECT count(*) FROM tasks WHERE title LIKE '%Caixas fechados com ponto%'"
+    assert con.execute(sql).fetchone()[0] == 0
+    _caixa(con, data="2026-09-21", dif="-5,00")
+    GR.rodar(con, HOJE)
+    assert con.execute(sql).fetchone()[0] == 1
+
+
+def test_a_verificacao_que_nao_mede_avisa_e_segura_o_problema(con, monkeypatch):
+    _caixa(con, dif="-5,00")
+    GR.gravar_achados(con, GC.conferir(con, HOJE), HOJE)
+
+    def quebra(*_a):
+        raise RuntimeError("ensaio")
+    monkeypatch.setattr(gestor_caixa, "parecer", quebra)
+    GR.gravar_achados(con, GC.conferir(con, HOJE), HOJE)
+    assert len(gestor_caixa.com_problema(con)) == 1
+    assert "não conseguiu medir" in GR.despacho_do_oficial(con, HOJE, {}, None)
 
 
 def test_o_agente_refaz_a_conta_e_aponta_o_troco_guardado(con):

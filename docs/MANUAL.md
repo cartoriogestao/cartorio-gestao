@@ -905,6 +905,15 @@ renegociação. **Decidir e enviar são dois botões**, e a tela não lavra ato 
 cancelamento continua na ficha do título. **Chave do CENPROT** mostra, recolhida
 junto da contagem, a lista dos títulos que esperam a chave.
 
+**P do acervo** (botão em **Arquivo XML da CENPROT**, só do administrador): o
+protesto que veio do sistema antigo e que a Central só tem como apontado. O
+oficial confere cada um na Consulta de Títulos do portal e cola o protocolo e a
+chave que a Central mostra, até 20 por arquivo. A tela diz o que falta a cada um
+(instrumento assinado, apresentante, livro e folha) e só gera o arquivo com todos
+prontos, a conferência de até 7 dias e a afirmação expressa, que vai para a
+auditoria. O título que a Central não tem não entra. O arquivo sobe pelo portal,
+com o comprovante, como o diário.
+
 **Na CRA:** **Pedidos da CRA** é o que veio de lá e ainda espera a casa. **CRA —
 falar pela API** mostra o estado da ligação e o que dá para trazer. Em **Retorno
 à CRA**, cada arquivo gerado abre os atos que levou, e o que foi desfeito depois

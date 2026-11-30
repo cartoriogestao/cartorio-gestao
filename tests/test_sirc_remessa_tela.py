@@ -520,28 +520,80 @@ def test_cancelamento_sem_credencial_avisa_onde_informar(
     assert "SIRC" in _liso(r.get_data(as_text=True))
 
 
-def test_o_envio_pela_api_fica_anotado_e_sai_da_lista(casa, monkeypatch):
-    """06/10/2026: o botão «Enviar» falava com a Central e não anotava nada —
-    o registro voltava amanhã como devido, podia ser mandado de novo, e o
-    gestor o cobrava como atrasado para sempre. Agora o envio grava em
-    `ge_envios` (canal API, a resposta do SIRC como protocolo) e o registro
-    sai da lista."""
-    _assento_pronto(casa, nome="ENVIADO PELA API", numero=7)
+def _matricula_do(casa, nome):
+    return _con(casa).execute("SELECT matricula FROM rc_assentos WHERE nome = ?",
+                              (nome,)).fetchone()[0]
+
+
+def _relatorio(*itens):
+    return ('<?xml version="1.0" encoding="UTF-8"?><relatorioProcessamento>'
+            + "".join("<resultadoInclusaoRegistroCivil>"
+                      f"<matricula>{m}</matricula><mensagem>{msg}</mensagem>"
+                      "<operacao>INSERCAO</operacao>"
+                      f"<operacaoSucesso>{ok}</operacaoSucesso>"
+                      "</resultadoInclusaoRegistroCivil>" for m, ok, msg in itens)
+            + "</relatorioProcessamento>")
+
+
+def _enviar_com(casa, monkeypatch, resposta):
     import sirc_cliente as SC
     monkeypatch.setattr(
         SC, "enviar",
-        lambda especie, conteudo, *, cns, prazo=120, pasta=None: "PROTOCOLO 123")
+        lambda especie, conteudo, *, cns, prazo=120, pasta=None: resposta)
     html = casa["cliente"].get("/rcpn/sirc").get_data(as_text=True)
-    assert "ENVIADO PELA API" in _liso(html)
-    casa["cliente"].post("/rcpn/sirc/arquivo/1/enviar",
-                         data={"csrf_token": _token(html)},
-                         follow_redirects=True)
-    linhas = _con(casa).execute(
-        "SELECT referencia, protocolo, canal FROM ge_envios "
-        "WHERE central = 'SIRC'").fetchall()
-    assert any(l["protocolo"] == "PROTOCOLO 123" and l["canal"] == "API"
-               for l in linhas)
+    r = casa["cliente"].post("/rcpn/sirc/arquivo/1/enviar",
+                             data={"csrf_token": _token(html)},
+                             follow_redirects=True)
+    con = _con(casa)
+    existe = con.execute("SELECT COUNT(*) FROM sqlite_master "
+                         "WHERE name = 'ge_envios'").fetchone()[0]
+    linhas = con.execute("SELECT * FROM ge_envios WHERE central = 'SIRC'").fetchall() \
+        if existe else []
+    return _liso(r.get_data(as_text=True)), linhas
+
+
+def test_o_envio_aceito_fica_anotado_e_sai_da_lista(casa, monkeypatch):
+    """O registro que o SIRC disse que aceitou ganha baixa (canal API) e sai da
+    lista; antes de 06/10/2026 o envio nem era anotado."""
+    _assento_pronto(casa, nome="ENVIADO PELA API", numero=7)
+    matricula = _matricula_do(casa, "ENVIADO PELA API")
+    texto, linhas = _enviar_com(casa, monkeypatch,
+                                _relatorio((matricula, "true", "")))
+    assert len(linhas) == 1 and linhas[0]["canal"] == "API"
+    assert matricula in linhas[0]["protocolo"]
     assert "ENVIADO PELA API" not in _abrir(casa)
+    assert "aceitou 1" in texto
+
+
+def test_o_recusado_por_registro_nao_tem_baixa(casa, monkeypatch):
+    """30/11/2026: a recusa de um registro vem com HTTP 200 e SEM falha SOAP, e
+    o lote inteiro era gravado como enviado. O recusado saía da fila calado."""
+    _assento_pronto(casa, nome="RECUSADO NO RELATORIO", numero=9)
+    matricula = _matricula_do(casa, "RECUSADO NO RELATORIO")
+    texto, linhas = _enviar_com(
+        casa, monkeypatch, _relatorio((matricula, "false", "Motivo do SIRC")))
+    assert linhas == []
+    assert "RECUSADO NO RELATORIO" in _abrir(casa)
+    assert "Motivo do SIRC" in texto and "recusou 1" in texto
+
+
+def test_o_lote_misto_so_baixa_o_aceito(casa, monkeypatch):
+    _assento_pronto(casa, nome="ACEITO DO LOTE", numero=10)
+    _assento_pronto(casa, nome="RECUSADO DO LOTE", numero=11)
+    _, linhas = _enviar_com(casa, monkeypatch, _relatorio(
+        (_matricula_do(casa, "ACEITO DO LOTE"), "true", ""),
+        (_matricula_do(casa, "RECUSADO DO LOTE"), "false", "Motivo")))
+    assert len(linhas) == 1
+    pagina = _abrir(casa)
+    assert "ACEITO DO LOTE" not in pagina and "RECUSADO DO LOTE" in pagina
+
+
+def test_resposta_que_nao_se_le_nao_tem_baixa_e_manda_conferir(casa, monkeypatch):
+    _assento_pronto(casa, nome="RESPOSTA ESTRANHA", numero=12)
+    texto, linhas = _enviar_com(casa, monkeypatch, "PROTOCOLO 123")
+    assert linhas == []
+    assert "RESPOSTA ESTRANHA" in _abrir(casa)
+    assert "SIRC-Web" in texto and "PROTOCOLO 123" in texto
 
 
 def test_envio_recusado_nao_anota_nada(casa, monkeypatch):

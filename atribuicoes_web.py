@@ -6424,6 +6424,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return ""
         return f"{maior + 1}/{ano}"
 
+    # A NATUREZA, O TIPO DO LOCAL E A DO NA CORREÇÃO — 30/11/2026. Só a
+    # lavratura os tinha, e a CRC retém o óbito sem a natureza mandando
+    # «Informe na ficha». (campo da tela, coluna, rótulo)
+    _IBGE_DO_OBITO = (
+        ("natureza_obito", "ibge_natureza_obito", "natureza do óbito"),
+        ("local_obito", "ibge_local_obito", "tipo do local do óbito"),
+        ("numero_do", "numero_do", "número da DO"),
+    )
+
     def _rcpn_form_da_ficha(assento, pessoas, folha=None) -> dict:
         """Monta o dict do formulario de edicao a partir do assento e das pessoas."""
         form = {
@@ -6450,6 +6459,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             "testamento": assento["testamento"] or "",
             "ibge_local": ("" if assento.get("ibge_local_nascimento") is None
                            else str(assento.get("ibge_local_nascimento"))),
+            # A natureza, o tipo do local e a DO do óbito (30/11/2026).
+            **{campo: ("" if assento.get(coluna) is None
+                       else str(assento.get(coluna)))
+               for campo, coluna, _ in _IBGE_DO_OBITO},
             "regime_bens": assento.get("regime_bens") or "",
             # O QUE A LEI PEDE (13/10/2026) e o LIVRO E — sem isto a tela de
             # corrigir abriria vazia e, ao salvar, apagaria o que foi lavrado.
@@ -6563,6 +6576,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 campos_termo=campos_termo,
                 locais=(IBGE.LOCAL_DO_NASCIMENTO
                         if especie == "NASCIMENTO" else {}),
+                naturezas=IBGE.NATUREZA_DO_OBITO,
+                locais_obito=IBGE.LOCAL_DO_OBITO,
                 regimes=HC.REGIMES,
                 titulos_livro_e=RC.TITULOS_DO_LIVRO_E.get(especie, ()),
                 nomes_do_titulo=RC.NOME_DO_TITULO,
@@ -6581,6 +6596,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         local_novo = _campo("ibge_local") if especie == "NASCIMENTO" else ""
         mudou_local = bool(local_novo) and str(local_novo) != str(
             assento.get("ibge_local_nascimento") or "")
+        # A NATUREZA, O TIPO DO LOCAL E A DO (30/11/2026): pelo mesmo caminho,
+        # e só o que mudou; em branco não apaga o gravado.
+        ibge_do_obito = {}
+        for campo, coluna, rotulo in (
+                _IBGE_DO_OBITO if especie in ("OBITO", "NATIMORTO") else ()):
+            valor = _campo(campo).strip()
+            antes = assento.get(coluna)
+            if valor and valor != str("" if antes is None else antes):
+                ibge_do_obito[campo] = (valor, coluna, rotulo, antes)
         # AS MARCAS DO ÓBITO (relato #131) gravam pela MESMA função da tela
         # «óbitos por perguntar» — vazio não apaga resposta já dada.
         marcas_novas = ({c: request.form.get(c, "") for c in MARCA.CHAVES
@@ -6620,7 +6644,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               except RC.RcError as erro:
                 # Só o local ou as marcas mudaram: «Nada foi alterado» é dos
                 # outros campos.
-                if not ((mudou_local or mudou_marcas)
+                if not ((mudou_local or mudou_marcas or ibge_do_obito)
                         and str(erro).startswith("Nada foi alterado")):
                     raise
                 if not _campo("motivo").strip():
@@ -6632,6 +6656,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 RC.anotar_para_o_ibge(con, assento_id, especie=especie,
                                       local_nascimento=local_novo)
                 r["campos"] = [*r["campos"], "local do nascimento"]
+              if ibge_do_obito:
+                RC.anotar_para_o_ibge(
+                    con, assento_id, especie=especie,
+                    **{c: v[0] for c, v in ibge_do_obito.items()})
+                r["campos"] = [*r["campos"],
+                               *(v[2] for v in ibge_do_obito.values())]
               if marcas_novas:
                 rm = MARCA.responder(con, assento_id, marcas_novas)
                 r["campos"] = [*r["campos"],
@@ -6647,6 +6677,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             "campos": r["campos"],
             "usuario": r["usuario"],
         }
+        if ibge_do_obito:
+            detalhe_audit["de_para"] = {
+                coluna: {"de": antes, "para": valor}
+                for valor, coluna, _, antes in ibge_do_obito.values()}
         # Retirada de pessoa: guardar o nome antigo na auditoria (pedido
         # 24/11/2026 — pai lançado por engano no óbito).
         mudancas = r.get("mudancas") or {}

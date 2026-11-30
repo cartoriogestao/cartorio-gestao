@@ -559,15 +559,15 @@ def test_as_duas_filiacoes_sempre_saem():
     assert xml.count("<filiacoesNascimento>") == 2
 
 
-def test_dnv_com_mais_de_onze_caracteres_vira_inexistente():
-    """`dnv` é `string11` no XSD — 11 caracteres, no máximo. Achado
-    conferindo o primeiro lote real: o valor guardado às vezes vem com
-    hífens (`30-94275444-3`, 13 caracteres) e estourava o limite."""
+def test_dnv_com_hifen_vai_so_com_os_digitos():
+    """`dnv` é `string11` no XSD, e a ficha a guarda com hífens (13
+    caracteres). Até 30/11/2026 ela saía como «inexistente»; o que passa de 11
+    DÍGITOS continua sem sair (`tests/test_sirc_campos_20261130.py`)."""
     registro = _registro_pronto(1)
-    registro["dnv"] = "30-94275444-3"
+    registro["dnv"] = "30-12345678-9"
     xml = SIRC.montar(None, [registro], cns="000000")["lotes"][0]["xml"]
-    assert "<dnvInexistente>true</dnvInexistente>" in xml
-    assert "<dnv>" not in xml
+    assert "<dnv>30123456789</dnv>" in xml
+    assert "dnvInexistente" not in xml
 
 
 def test_dnv_curta_o_bastante_vai_no_arquivo():

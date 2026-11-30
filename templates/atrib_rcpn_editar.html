@@ -172,6 +172,27 @@
           <option value="NAO" {% if form.get(m.chave) == 'NAO' %}selected{% endif %}>não</option>
         </select></label>
       {% endfor %}
+      {% if assento.especie in ('OBITO', 'NATIMORTO') %}
+      {# Só a lavratura os tinha (30/11/2026). Em branco não apaga. #}
+      <label>Natureza do óbito <small>{% if assento.especie == 'OBITO' %}(a CRC recusa o óbito sem isto){% else %}(IBGE){% endif %}</small>
+        <select name="natureza_obito">
+          <option value="">— não informada —</option>
+          {% for codigo, texto in naturezas.items() %}
+          <option value="{{ codigo }}"
+                  {% if form.get('natureza_obito','')|string == codigo|string %}selected{% endif %}>{{ texto }}</option>
+          {% endfor %}
+        </select></label>
+      <label>Tipo do local do óbito <small>(IBGE)</small>
+        <select name="local_obito">
+          <option value="">— não informado —</option>
+          {% for codigo, texto in locais_obito.items() %}
+          <option value="{{ codigo }}"
+                  {% if form.get('local_obito','')|string == codigo|string %}selected{% endif %}>{{ texto }}</option>
+          {% endfor %}
+        </select></label>
+      <label>DO <small>número da Declaração de Óbito</small>
+        <input name="numero_do" value="{{ form.get('numero_do','') }}"></label>
+      {% endif %}
       {% if assento.especie == 'NASCIMENTO' and locais %}
       <label>Onde nasceu <small>(o SIRC recusa o registro sem isto)</small>
         <select name="ibge_local">

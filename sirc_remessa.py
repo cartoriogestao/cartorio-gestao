@@ -1077,6 +1077,18 @@ def _cpf_da_pessoa(pessoa: dict) -> str:
     return n if len(n) == 11 and _cpf_valido(n) else ""
 
 
+def _cpf_declarado(pessoa: dict) -> str:
+    """O CPF, só quando a ficha diz que o documento é CPF. Só calcula.
+
+    **A CNH TEM 11 DÍGITOS, E SAÍA COMO CPF — 30/11/2026**, no cônjuge, no
+    falecido e no declarante: ninguém olhava `documento_tipo`. Número sem o
+    tipo declarado também não sai.
+    """
+    if _texto(pessoa.get("documento_tipo")).upper() != "CPF":
+        return ""
+    return _cpf_da_pessoa(pessoa)
+
+
 def o_que_falta(con, registro: dict) -> list[str]:
     """O que impede este registro de ir ao SIRC. Só calcula.
 
@@ -1860,12 +1872,11 @@ def _conjuge(con, assento_id: Any,
         pessoa = dict(achados[0]) if achados else {}
     nome = pessoa.get("nome", "")
     sexo_bruto = _texto(pessoa.get("sexo")).upper()
-    cpf = "".join(c for c in _texto(pessoa.get("documento_numero"))
-                  if c.isdigit())
+    cpf = _cpf_declarado(pessoa)
     documento = (
         f"<documentosConjuge><dono>CONJUGE{indice}</dono>"
         f"{_tag('numero', cpf)}<tipo>CPF</tipo></documentosConjuge>"
-        if len(cpf) == 11 else "")
+        if cpf else "")
     # **A ORDEM É A DO `xs:sequence` DE `conjugeAbstrato`, e não a ordem
     # "natural" de escrever (nome, sexo, documento)** — achado só ao validar
     # contra o XSD de verdade: `documentosConjuge`/`cpfConjugeIgnorado` e
@@ -1990,13 +2001,13 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
     return "".join(partes)
 
 
-def _documento_obito(dono: str, numero_bruto: Any, tag: str) -> str:
+def _documento_obito(dono: str, pessoa: dict, tag: str) -> str:
     """Um `<documentosDeclarante>`/`<documentosFalecido>` com CPF, ou nada —
     a mesma forma de `documento` já usada em `_conjuge` (casamento): só sai
-    quando há 11 dígitos, porque um documento parcial afirmaria um CPF que
-    ninguém conferiu."""
-    numero = "".join(c for c in _texto(numero_bruto) if c.isdigit())
-    if len(numero) != 11:
+    o CPF declarado e válido (`_cpf_declarado`), porque outro número
+    afirmaria um CPF que ninguém conferiu."""
+    numero = _cpf_declarado(pessoa)
+    if not numero:
         return ""
     return (f"<{tag}><dono>{dono}</dono>"
             f"{_tag('numero', numero)}<tipo>CPF</tipo></{tag}>")
@@ -2070,10 +2081,9 @@ def _registro_obito(con, r: dict) -> str:
     hora = hora_bruta if HORA_VALIDA.fullmatch(hora_bruta) else ""
 
     doc_declarante = _documento_obito(
-        "DECLARANTE", declarante.get("documento_numero"),
-        "documentosDeclarante")
+        "DECLARANTE", declarante, "documentosDeclarante")
     doc_falecido = _documento_obito(
-        "FALECIDO", falecido.get("documento_numero"), "documentosFalecido")
+        "FALECIDO", falecido, "documentosFalecido")
 
     partes = [
         # --- base (`registroCivil`) — MESMA ORDEM do nascimento/casamento ---

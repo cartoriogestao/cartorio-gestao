@@ -61,3 +61,43 @@ def test_a_dnv_que_nao_e_numero_nao_se_inventa(dnv):
     xml = _xml_da_dnv(dnv)
     assert "<dnv>" not in xml
     assert "<dnvInexistente>true</dnvInexistente>" in xml
+
+
+# ------------------------------------------------ o CPF
+
+
+def _documento(con, aid, papel, tipo, numero):
+    con.execute("UPDATE rc_pessoas SET documento_tipo=?, documento_numero=? "
+                "WHERE assento_id=? AND papel=?", (tipo, numero, aid, papel))
+    con.commit()
+
+
+@pytest.mark.parametrize("tipo, numero, sai", [
+    ("CPF", CPF_BOM, True),
+    ("CPF", "-".join((CPF_BOM[:9], CPF_BOM[9:])), True),
+    ("cpf", CPF_BOM, True),
+    ("CNH", CPF_BOM, False),              # 11 dígitos, e não é CPF
+    ("RG", CPF_BOM, False),
+    (None, CPF_BOM, False),               # ninguém declarou o tipo
+    ("CPF", ONZE_QUE_NAO_E_CPF, False),   # dígito não confere
+    ("CPF", "5299822472", False),
+])
+def test_so_o_cpf_declarado_e_valido_sai_como_cpf(casa, tipo, numero, sai):
+    con = _con(casa)
+    cid = _assento_casamento(con, numero=1)
+    oid = _assento_obito(con, numero=2)
+    for aid, papel in ((cid, "NUBENTE1"), (oid, "FALECIDO"),
+                       (oid, "DECLARANTE")):
+        _documento(con, aid, papel, tipo, numero)
+
+    conjuge = SIRC._conjuge(con, cid, 1)
+    obito = SIRC._registro_obito(con, _registro_obito(con, oid))
+    for xml, bloco, marcador in (
+            (conjuge, "documentosConjuge", "cpfConjugeIgnorado"),
+            (obito, "documentosFalecido", "cpfFalecidoIgnorado")):
+        assert (f"<{bloco}>" in xml) is sai
+        assert f"<{marcador}>{'false' if sai else 'true'}</{marcador}>" in xml
+    assert ("<documentosDeclarante>" in obito) is sai
+    if sai:
+        assert conjuge.count(f"<numero>{CPF_BOM}</numero>") == 1
+        assert obito.count(f"<numero>{CPF_BOM}</numero>") == 2

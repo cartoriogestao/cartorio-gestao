@@ -87,3 +87,14 @@ API instalada e política bancária/tetos da serventia. Esses ensaios reais aind
 são necessários; os testes fictícios não os substituem. A flag local permanece
 producaoLiberada=false até a validação operacional. Tornar o PR pronto libera
 somente a revisão/CI do código; não habilita o executor local nem sua agenda.
+
+EXECUTOR DO MAC: AGENDA DA SEGUNDA (30/11/2026)
+A consulta nunca envia login. Nos outros modos, o login salvo só é enviado com
+loginSalvo=true na configuração local (padrão: desligado). O comunicado que
+bloqueia o portal para a rotina; com cienciaAutomatica=true o teor é guardado em
+pastaDados antes da ciência. O PDF vale pela aba blob ou pelo download do Chrome.
+FERJ/FERC só são cadastradas com Pix conferido e valor calculado, porque a
+importação não eleva depois um cadastro existente. Multa ou atraso para antes de
+emitir. A agenda só encerra a segunda com FERJ e FERC da data; o que faltar gera
+aviso no Mac. Validado com navegador simulado e PostgreSQL isolado; o portal real
+e o perfil dedicado ainda precisam de uma rodada acompanhada.

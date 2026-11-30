@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { examinarPortal } from './portal_selo_acessibilidade.mjs';
 
@@ -76,6 +77,38 @@ export async function novaPaginaAposClique(contexto, clicar) {
   const [pagina] = await Promise.all([contexto.waitForEvent('page', { timeout: 90000 }), Promise.resolve().then(clicar)]);
   return pagina;
 }
+// O Chrome mostra a guia numa aba blob: ou a baixa sozinho e deixa a aba em aguarde.html
+// (observado em 23/11/2026). As duas saídas valem; uma aba parada não é falha de emissão.
+export async function lerPdfDaPagina(pagina) {
+  const porAba = pagina.waitForURL(u => u.href.startsWith('blob:' + PORTAL + '/'), { timeout: 90000 })
+    .then(() => null);
+  const porDownload = pagina.waitForEvent('download', { timeout: 90000 });
+  const baixado = await Promise.any([porAba, porDownload])
+    .catch(() => { throw Error('PDF_NAO_RECEBIDO'); });
+  let conteudo;
+  if (baixado) {
+    if (!baixado.url().startsWith('blob:' + PORTAL + '/')) throw Error('Origem do PDF não reconhecida.');
+    conteudo = await fs.readFile(await baixado.path());
+  } else conteudo = Buffer.from(await pagina.evaluate(async () => {
+    const b = await (await fetch(location.href)).arrayBuffer();
+    if (b.byteLength > 2 * 1024 * 1024) throw Error('PDF excedeu 2 MB');
+    return Array.from(new Uint8Array(b));
+  }));
+  if (conteudo.length > 2 * 1024 * 1024) throw Error('PDF excedeu 2 MB');
+  if (!conteudo.subarray(0, 4).equals(Buffer.from('%PDF'))) throw Error('A resposta não é PDF.');
+  return conteudo;
+}
+// Antes do cadastro que pode disparar pagamento: só segue o que nasce autorizável.
+// A importação não eleva depois uma despesa já cadastrada.
+export function motivoParaNaoCadastrar(g) {
+  if (!['FERJ', 'FERC'].includes(g.fundo)) return '';
+  if (g.pix_conferido !== true) return 'PIX_NAO_CONFERIDO';
+  if (!Number.isInteger(g.valor_esperado_centavos)) return 'SEM_VALOR_CALCULADO';
+  return '';
+}
+export function diaDaCasa(agora = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora);
+}
 async function api(page, url, csrf, arquivo, conferir) {
   const r = await page.request.post(url, { headers: { Accept: 'application/json', 'X-CSRF-Token': csrf },
     multipart: { documento: { name: path.basename(arquivo), mimeType: 'application/pdf',
@@ -93,6 +126,9 @@ export async function executar(cfg, modo = '--consultar', dependencias = {}) {
   if (['--executar', '--agendado'].includes(modo) && cfg.producaoLiberada !== true)
     return { estado: 'AGUARDANDO_ATUALIZACAO_E_VALIDACAO', concluido: false };
   const examinar = dependencias.examinarPortal || examinarPortal;
+  // Desligado por padrão; a consulta nunca envia login.
+  const podeEnviarLogin = cfg.loginSalvo === true && modo !== '--consultar';
+  const hoje = diaDaCasa(dependencias.agora || new Date());
   const raiz = path.resolve(cfg.pastaDados);
   await fs.mkdir(raiz, { recursive: true, mode: 0o700 });
   const lock = path.join(raiz, 'executor.lock');
@@ -136,7 +172,7 @@ export async function executar(cfg, modo = '--consultar', dependencias = {}) {
       }
       if (!sistema.url().includes('/login') && !sistema.url().includes('/despesas/portal-selo'))
         await sistema.goto(destino, { waitUntil: 'domcontentloaded' });
-      if (!await autenticado(portal, false, undefined, examinar) && await tentarLoginSalvo(portal, loginEnviado, examinar)) {
+      if (podeEnviarLogin && !await autenticado(portal, false, undefined, examinar) && await tentarLoginSalvo(portal, loginEnviado, examinar)) {
         loginEnviado = true;
         const ate = Date.now() + 30000;
         while (Date.now() < ate) {
@@ -158,14 +194,34 @@ export async function executar(cfg, modo = '--consultar', dependencias = {}) {
     if (!await pronto()) return { estado: 'AGUARDANDO_AUTORIZACAO', concluido: false };
     if (modo === '--autenticar') return { estado: 'AUTENTICADO', concluido: false };
     await portal.goto(PORTAL + '/#/gestao-fundos/repasses-pendentes');
-    await portal.getByRole('table').waitFor({ timeout: 60000 });
+    // O comunicado do portal bloqueia a tabela. Sem ordem na configuração, para e avisa.
+    const limite = Date.now() + (dependencias.esperaTabelaMs ?? 60000);
+    let ciencias = 0;
+    for (;;) {
+      const comunicado = portal.getByRole('dialog').filter({ hasText: 'estou ciente do comunicado' });
+      if (await comunicado.count() > 0) {
+        if (cfg.cienciaAutomatica !== true || modo === '--consultar' || ciencias >= 5)
+          return { estado: 'COMUNICADO_PENDENTE', concluido: false };
+        // O teor fica guardado ANTES da ciência: ela pode iniciar prazo de recurso.
+        const texto = await comunicado.first().innerText();
+        await fs.writeFile(path.join(raiz, `comunicado-${hoje}-${Date.now()}.txt`), texto + '\n',
+          { flag: 'wx', mode: 0o600 });
+        await comunicado.first().getByRole('checkbox').check();
+        await comunicado.first().getByRole('button', { name: 'Estou ciente', exact: true }).click();
+        ciencias++;
+        await portal.reload({ waitUntil: 'domcontentloaded' });
+        continue;
+      }
+      if (await portal.getByRole('row').count() > 1 || Date.now() >= limite) break;
+      await dormir(500);
+    }
     const linhas = [], resultados = [];
     for (const row of await portal.getByRole('row').all()) {
       const c = await row.locator('td').allTextContents();
       if (c.length < 10 || !FUNDOS.has(c[0].trim()) || c[1].trim() !== 'Normal') continue;
       const d = c[3].trim().split('/');
       linhas.push({ fundo: c[0].trim(), periodoPortal: c[2].trim(), ...periodo(c[2]), vencimento: `${d[2]}-${d[1]}-${d[0]}`,
-        valor: centavos(c[7]), disponivel: await row.getByRole('button', { name: 'Emitir guia', exact: true }).count() > 0,
+        valor: centavos(c[7]), atraso: /[1-9]/.test(c[4] + c[6]), disponivel: await row.getByRole('button', { name: 'Emitir guia', exact: true }).count() > 0,
         existente: await row.getByRole('button', { name: 'Ver Guias', exact: true }).count() > 0 });
     }
     if (modo === '--consultar') return { estado: 'CONSULTA', linhas, concluido: false };
@@ -173,7 +229,9 @@ export async function executar(cfg, modo = '--consultar', dependencias = {}) {
     const csrf = await sistema.locator('input[name="csrf_token"]').inputValue();
     for (const linha of linhas) {
       if (!linha.disponivel && !linha.existente) {
-        resultados.push({ ...linha, estado: 'AGUARDANDO_LIBERACAO_PORTAL' }); continue;
+        // A semana em curso aparece sempre; só a que já venceu ou vence hoje segura o lote.
+        resultados.push({ ...linha, estado: linha.vencimento > hoje ? 'FUTURA' : 'AGUARDANDO_LIBERACAO_PORTAL' });
+        continue;
       }
       const chave = `${linha.fundo}_${linha.inicio}_${linha.fim}`;
       const journal = path.join(raiz, chave + '.json'), pdf = path.join(raiz, chave + '.pdf');
@@ -183,6 +241,7 @@ export async function executar(cfg, modo = '--consultar', dependencias = {}) {
       if (estado.cadastrado && !confereLinha({ ...estado, valor_centavos: estado.valor }, linha))
         throw Error('DIARIO_DIVERGE_DO_PORTAL');
       if (estado.cadastrado) { resultados.push({ ...linha, id: estado.id, estado: 'JA_CADASTRADA' }); continue; }
+      if (linha.atraso) { resultados.push({ ...linha, estado: 'ATRASO_OU_MULTA_CONFERIR' }); continue; }
       let temPdf = await fs.stat(pdf).then(x => x.isFile()).catch(() => false);
       if (!temPdf && estado.emissaoIniciada && !linha.existente) {
         resultados.push({ ...linha, estado: 'CONSULTAR_GUIA_EXISTENTE' }); continue;
@@ -210,34 +269,43 @@ export async function executar(cfg, modo = '--consultar', dependencias = {}) {
           baixar = row.getByRole('button', { name: 'Emitir guia', exact: true });
         }
         const pagina = await novaPaginaAposClique(contexto, () => baixar.click());
-        await pagina.waitForURL(u => u.href.startsWith('blob:' + PORTAL + '/'), { timeout: 90000 });
-        const bytes = await pagina.evaluate(async () => {
-          const b = await (await fetch(location.href)).arrayBuffer();
-          if (b.byteLength > 2 * 1024 * 1024) throw Error('PDF excedeu 2 MB');
-          return Array.from(new Uint8Array(b));
-        });
-        const conteudo = Buffer.from(bytes);
-        if (!conteudo.subarray(0, 4).equals(Buffer.from('%PDF'))) throw Error('A resposta não é PDF.');
+        const conteudo = await lerPdfDaPagina(pagina);
         await fs.writeFile(pdf, conteudo, { flag: 'wx', mode: 0o600 });
         await pagina.close();
         if (linha.existente) await portal.getByRole('button', { name: 'Fechar', exact: true }).click();
       }
       const lido = await api(sistema, destino, csrf, pdf, true);
       if (!confereLinha(lido, linha)) throw Error('PDF difere da linha do portal; cadastro interrompido.');
-      const feito = await api(sistema, destino, csrf, pdf, false);
+      const motivo = lido.existente ? '' : motivoParaNaoCadastrar(lido);
+      if (motivo) { resultados.push({ ...linha, estado: 'CONFERIR_ANTES_DE_CADASTRAR', motivo }); continue; }
+      // Já cadastrada (à mão ou em rodada interrompida): só anota, sem importar de novo.
+      const feito = lido.existente ? { ...lido.existente, envio_solicitado: false } :
+        await api(sistema, destino, csrf, pdf, false);
       estado = { ...linha, cadastrado: true, id: feito.id, situacao: feito.situacao,
         envio_solicitado: feito.envio_solicitado, atualizado: new Date().toISOString() };
       await gravar(journal, estado);
       resultados.push(estado);
     }
-    const incompletos = resultados.some(r => ['CONSULTAR_GUIA_EXISTENTE', 'AGUARDANDO_LIBERACAO_PORTAL'].includes(r.estado));
-    return { estado: incompletos ? 'CONFERENCIA_NECESSARIA' : 'CONCLUIDO', resultados, concluido: !incompletos };
+    const incompletos = resultados.some(r => ['CONSULTAR_GUIA_EXISTENTE', 'AGUARDANDO_LIBERACAO_PORTAL',
+      'ATRASO_OU_MULTA_CONFERIR', 'CONFERIR_ANTES_DE_CADASTRAR'].includes(r.estado));
+    const feitas = resultados.filter(r => r.cadastrado || r.estado === 'JA_CADASTRADA');
+    // A agenda só encerra a segunda com as duas guias semanais da data; tabela parcial não é sucesso.
+    const faltam = modo === '--agendado' ? ['FERJ', 'FERC'].some(f =>
+      !feitas.some(r => r.fundo === f && r.vencimento >= hoje)) : !feitas.length;
+    if (incompletos) return { estado: 'CONFERENCIA_NECESSARIA', resultados, concluido: false };
+    return { estado: faltam ? 'AGUARDANDO_GUIAS' : 'CONCLUIDO', resultados, concluido: !faltam };
   } finally {
     if (contexto) await contexto.close();
     await dono.close(); await fs.unlink(lock);
   }
 }
 
+// Guia que não saiu precisa aparecer para alguém: texto fixo, sem valor nem dado da guia.
+function avisar(estado) {
+  if (process.platform !== 'darwin' || !/^[A-Z_]+$/.test(estado)) return;
+  execFile('/usr/bin/osascript', ['-e', `display notification "${estado}: confira as guias de hoje." with title "Guias FERJ e FERC"`],
+    () => {});
+}
 async function main() {
   const [arquivo, modo = '--consultar'] = process.argv.slice(2);
   if (!arquivo || !['--consultar', '--executar', '--autenticar', '--agendado'].includes(modo))
@@ -251,8 +319,9 @@ async function main() {
     const marker = path.join(cfg.pastaDados, 'ultima-segunda.json');
     const anterior = await fs.readFile(marker, 'utf8').then(JSON.parse).catch(() => ({}));
     if (anterior.chave === janela.chave && anterior.concluido) return;
-    const r = await executar(cfg, modo);
+    const r = await executar(cfg, modo).catch(e => { avisar('ERRO_EXECUTOR'); throw e; });
     await gravar(marker, { ...r, chave: janela.chave });
+    if (!r.concluido) avisar(r.estado);
     console.log(JSON.stringify(r));
   } else console.log(JSON.stringify(await executar(cfg, modo)));
 }

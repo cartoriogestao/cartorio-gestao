@@ -520,7 +520,9 @@ def test_estou_fazendo_nao_tira_o_aviso_da_tela(casa):
     assert "FAZENDO" in _eventos(casa, aid, "ester")
     with casa["db"].connect() as con:
         assert banco(con).valor("SELECT COUNT(*) FROM audit_logs WHERE action='COMUNICACAO_AVISO_FAZENDO' "
-                                "AND entity_id=%s", (str(aid),)) == 1
+                                "AND entity_id=%s AND user_id=%s", (str(aid), casa["ids"]["ester"])) == 1
+    # o outro escrevente continua sendo cobrado
+    assert _tem_cartao(_tela(_entrar(casa, "ana")))
     # repetir não grava outra vez nem renova o prazo
     _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
     assert _eventos(casa, aid, "ester").count("FAZENDO") == 1
@@ -700,7 +702,7 @@ def test_a_gestao_ve_quem_esta_adiando(casa):
 
 
 @pytest.mark.parametrize("texto", [
-    "aaaaaaaaaa", "..........", "\u200b" * 12, "feito", "feitooooooooo", "ok ok ok ok", "1234567890", "a b c d e f",
+    "aaaaaaaaaa", "..........", "\u200b" * 12, "feito", "feitooooooooo", "ok ok ok ok", "1234567890", "a b c d e f", "fiz tudo",
     "x" + "\u200b" * 20 + "y", "          "])
 def test_o_feito_que_nao_diz_nada_e_recusado(texto):
     with pytest.raises(CM.ComunicacaoErro):
@@ -840,6 +842,57 @@ def test_quem_recebeu_nao_encerra_sem_fazer_nem_com_quem_mandou_fora(casa):
     _usuario(casa, "tiago", active=0)
     _post(mario, f"/comunicacao/avisos/{aid}/encerrar")
     assert encerrado()
+
+
+def test_nao_se_devolve_em_aviso_encerrado(casa):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester")
+    gina = _entrar(casa, "gina")
+    _post(gina, f"/comunicacao/avisos/{aid}/encerrar")
+    _post(gina, f"/comunicacao/avisos/{aid}/devolver/{casa['ids']['ester']}", motivo="Falta conferir")
+    d = _destino(casa, aid, "ester")
+    assert d["situacao"] == CA.FEITO and d["devolucoes"] == 0
+
+
+@pytest.mark.parametrize("rota", ["devolver", "conferir"])
+def test_a_propria_rota_barra_quem_nao_manda_aviso(casa, monkeypatch, rota):
+    aid = _aviso(casa)
+    chamadas = []
+    monkeypatch.setattr(CA, rota, lambda *a, **k: chamadas.append(1))
+    url = f"/comunicacao/avisos/{aid}/{rota}" + (f"/{casa['ids']['ana']}" if rota == "devolver" else "")
+    for login in ("ester", "carla"):
+        assert _post(_entrar(casa, login), url, motivo="Falta conferir").status_code == 403
+    assert not chamadas
+
+
+def test_o_feito_de_antes_da_mudanca_nao_prende_quem_encerra(casa):
+    """E6: o feito da 3.7.23 não tem texto; não há o que conferir."""
+    aid = _aviso(casa)
+    _por(casa, aid, "mario", situacao="FEITO", feito_em=_ha(5000))
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+
+def test_o_motivo_da_devolucao_fica_no_cartao_depois_de_estou_fazendo(casa):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester")
+    _post(_entrar(casa, "gina"), f"/comunicacao/avisos/{aid}/devolver/{casa['ids']['ester']}", motivo="Falta o selo 17")
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    _por(casa, aid, "ester", volta_em=_ha(1))
+    cartao = _cartao(_tela(c))
+    assert "Já fez?" in cartao and "Falta o selo 17" in cartao
+
+
+def test_o_script_nao_recarrega_a_gaveta_com_texto_comecado_e_o_tempo_anda(casa):
+    """Contrato do script (visto na tela)."""
+    js = (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
+    assert "&& !escrevendoNoQuadro())" in js and "else { andarOTempo(j.html); }" in js
+    aid = _aviso(casa)
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    assert f'data-cm-ha="f{aid}"' in c.get("/comunicacao/estado.json").get_json()["html"]
 
 
 def test_encerrar_diz_quem_ainda_nao_fez(casa):

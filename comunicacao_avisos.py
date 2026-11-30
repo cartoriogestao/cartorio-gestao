@@ -564,11 +564,12 @@ def encerrar(con, aviso_id: int, *, por: int, papel: str | None, agora: str,
     if a["encerrado_em"]:
         return
     # quem recebeu não encerra para não fazer, nem o seu feito sem outra pessoa conferir
-    meu = bd.um("SELECT situacao, conferido_em FROM cm_aviso_destinos WHERE aviso_id=%s AND user_id=%s",
+    meu = bd.um("SELECT situacao, conferido_em, feito_texto FROM cm_aviso_destinos WHERE aviso_id=%s AND user_id=%s",
                 (int(aviso_id), int(por)))
     if meu and meu["situacao"] != FEITO:
         raise CM.ComunicacaoErro("Você também recebeu este aviso: faça a sua parte antes de encerrar.")
-    if meu and a["tipo"] == TAREFA and not meu["conferido_em"] and outro_que_confere(con, a["criado_por"], por):
+    # (o feito de antes de 30/11/2026 não tem texto: não há o que conferir)
+    if meu and meu["feito_texto"] and not meu["conferido_em"] and outro_que_confere(con, a["criado_por"], por):
         raise CM.ComunicacaoErro("O que você fez ainda não foi conferido por outra pessoa.")
     falta = o_que_falta(con, aviso_id)
     bd.escrever("""UPDATE cm_avisos SET encerrado_em=%s, encerrado_por=%s, encerrado_por_nome=%s

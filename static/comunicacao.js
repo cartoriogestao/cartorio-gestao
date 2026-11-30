@@ -146,6 +146,14 @@
       else if (e.data.cm === "fechar") { fechar(); }
     });
 
+    /* Há texto que a pessoa começou na gaveta («o que foi feito»)? Recarregar o perderia. */
+    function escrevendoNoQuadro() {
+      try {
+        return Array.prototype.some.call(quadro.contentDocument.querySelectorAll("textarea"),
+          function (c) { return c.value.trim() && c.value !== c.defaultValue; });
+      } catch (err) { return false; }
+    }
+
     /* A insistência: os botões vão por trás, e a tela não recarrega. */
     document.addEventListener("submit", function (e) {
       var f = e.target;
@@ -157,7 +165,7 @@
         if (!j.ok && j.erro) { window.alert(j.erro); }
         versao = null;
         atualizar();
-        if (quadro && quadro.getAttribute("src")) {
+        if (quadro && quadro.getAttribute("src") && !escrevendoNoQuadro()) {
           try { quadro.contentWindow.location.reload(); } catch (err) { /* nada */ }
         }
       }).catch(function () { if (b) { b.disabled = false; } });
@@ -208,6 +216,16 @@
         var t = chegou[0].querySelector("h2, strong");
         anuncio.textContent = "Aviso da gerência: " + (t ? t.textContent : "") + ".";
       }
+    }
+
+    /* «Fazendo há…» anda sem redesenhar: o botão em foco fica onde está. */
+    function andarOTempo(html) {
+      var molde = document.createElement("div");
+      molde.innerHTML = html;
+      document.querySelectorAll("[data-cm-insistencia] [data-cm-ha]").forEach(function (el) {
+        var novo = molde.querySelector('[data-cm-ha="' + el.getAttribute("data-cm-ha") + '"]');
+        if (novo) { el.textContent = novo.textContent; }
+      });
     }
 
     function mostrarContagem(j) {
@@ -263,6 +281,7 @@
       buscar("/comunicacao/estado.json").then(function (j) {
         mostrarContagem(j);
         if (j.versao !== versao) { semPular(function () { redesenhar(j.html); }); versao = j.versao; }
+        else { andarOTempo(j.html); }
         contarVisto();
         avisoDeMensagem(j.ultima);
       }).catch(function () { /* sem rede: tenta na próxima */ })

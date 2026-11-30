@@ -1949,7 +1949,8 @@ tela, maior, fica em **Trabalho → Comunicação**.
   - até que grau a tela chegou;
   - quantas vezes recolheu.
 - **Encerrar** tira o aviso da tela de todos e guarda o histórico. Quem mandou encerra o
-  seu aviso; o administrador encerra qualquer um.
+  seu aviso; o administrador encerra o dos outros, menos o que ele também recebeu e ainda
+  não fez, ou que ninguém mais conferiu.
 - Na **Auditoria** ficam COMUNICACAO_AVISO_ENVIADO, COMUNICACAO_AVISO_FAZENDO,
   COMUNICACAO_AVISO_FEITO, COMUNICACAO_AVISO_AINDA_FAZENDO, COMUNICACAO_AVISO_CONFERIDO,
   COMUNICACAO_AVISO_DEVOLVIDO, COMUNICACAO_AVISO_ENCERRADO e as mudanças de grupo

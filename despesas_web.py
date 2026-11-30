@@ -303,7 +303,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         import despesas_fic as FIC
         mes = ""
         try:
-            mes = FIC.LD.competencia(request.values.get("mes") or DV._mes_anterior(_agora().date()))
+            mes = FIC.LD.competencia(request.values.get("mes")
+                                     or FIC.competencia_anterior(_agora().date()))
             if request.method == "GET":
                 with db.connect() as con:
                     quadro = FIC.situacao(con, mes)

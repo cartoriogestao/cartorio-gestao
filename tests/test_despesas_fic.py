@@ -465,3 +465,12 @@ def test_mes_ilegivel_e_acao_desconhecida_sao_recusados(casa):
 
 def test_csrf_continua_obrigatorio(casa):
     assert casa["c"].post(BASE, data={"documento": (io.BytesIO(b"%PDF"), "b.pdf")}).status_code == 400
+
+
+def test_o_processo_nasce_desligado_e_sem_poder_de_agir(casa):
+    import automacao as AU
+    with casa["db"].transaction() as con:
+        AU.semear(con)
+        p = AU.por_codigo(con, "DESPESAS_FIC")
+    assert p["alvo"] == "despesas_automacao:fic"
+    assert not p["ativo"] and not p["pode_agir"]

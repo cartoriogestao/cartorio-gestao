@@ -469,7 +469,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             versao=f"{ins['grau']}:{ins['ids']}:{(ins['cartao'] or {}).get('id')}:"
                    f"{(ins['faixa'] or {}).get('id')}:{ins['cartoes']}:{ins['faixas']}:"
                    f"{(ins['cartao'] or {}).get('situacao')}:{(ins['cartao'] or {}).get('devolvido_em')}:"
-                   f"{estado['conferir']['n']}:{estado['conferir']['faixa']}:"
+                   f"{estado['conferir']['n']}:{estado['conferir']['faixa']}:{estado['conferir']['aviso_id']}:"
                    f"{(ins['faixa'] or {}).get('situacao')}:{(ins['faixa'] or {}).get('sobe_em')}",
             ultima=None if not ultima else {
                 "id": ultima["id"], "autor": ultima["autor"],

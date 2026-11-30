@@ -594,12 +594,50 @@
         var b = f.querySelector("button");
         if (b) { b.disabled = true; }
         postar(f.action, new FormData(f)).then(function (j) {
-          if (!j.ok && j.erro) { window.alert(j.erro); }
+          if (!j.ok) {                          // recusado, ou a sessão caiu: a tela fica como está
+            window.alert(j.erro || "Não foi possível. Tente de novo.");
+            if (b) { b.disabled = false; }
+            return;
+          }
+          esquecerFeito(f.querySelector('textarea[name="feito_texto"]'));
           avisarMoldura({ cm: "atualizar" });
           window.location.reload();
         }).catch(function () { if (b) { b.disabled = false; } });
       }
     });
+
+    /* O QUE FOI FEITO, COMEÇADO E NÃO ENVIADO: trocar de aba, abrir outro aviso ou a gaveta recarregar
+       não o perde. Fica na memória da tela de trabalho (a moldura), e não guardado no navegador; na
+       tela cheia, sem moldura, o navegador pergunta antes de sair. */
+    function memoria() {
+      try {
+        if (!EMBUTIDO || window.parent === window) { return null; }
+        return (window.parent.cmFeitos = window.parent.cmFeitos || {});
+      } catch (e) { return null; }
+    }
+    function avisoDe(campoFeito) {
+      var d = campoFeito && campoFeito.closest("[data-cm-aviso-detalhe]");
+      return d ? d.getAttribute("data-cm-aviso-detalhe") : "";
+    }
+    function esquecerFeito(campoFeito) {
+      var m = memoria();
+      if (campoFeito && m) { delete m[avisoDe(campoFeito)]; }
+      if (campoFeito) { campoFeito.value = campoFeito.defaultValue; }
+    }
+    var feitos = app.querySelectorAll('textarea[name="feito_texto"]');
+    feitos.forEach(function (c) {
+      var m = memoria();
+      if (m && m[avisoDe(c)] && !c.value) { c.value = m[avisoDe(c)]; }
+      c.addEventListener("input", function () { if (m) { m[avisoDe(c)] = c.value; } });
+    });
+    if (feitos.length && !memoria()) {
+      window.addEventListener("beforeunload", function (e) {
+        if (Array.prototype.some.call(feitos, function (c) { return c.value.trim() && c.value !== c.defaultValue; })) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      });
+    }
 
     /* avisos abertos na gaveta contam como vistos */
     app.querySelectorAll("[data-cm-aviso-detalhe]").forEach(function (d) {

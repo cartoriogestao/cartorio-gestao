@@ -581,11 +581,10 @@ def encerrar(con, aviso_id: int, *, por: int, papel: str | None, agora: str,
 
 
 def outro_que_confere(con, criado_por: int, por: int) -> bool:
-    """Há na casa outra pessoa que possa conferir este aviso? Só LÊ."""
-    return bool(banco(con).valor(
-        """SELECT 1 FROM users WHERE active = 1 AND id <> %s
-              AND (role = ANY(%s) OR (id = %s AND role = ANY(%s))) LIMIT 1""",
-        (int(por), list(PAPEIS_DE_ADMIN), int(criado_por), list(PAPEIS_QUE_MANDAM))))
+    """Há na casa outra PESSOA (robô não confere) que possa conferir este aviso? Só LÊ."""
+    return any(p["papel"] in PAPEIS_DE_ADMIN
+               or (int(p["id"]) == int(criado_por) and p["papel"] in PAPEIS_QUE_MANDAM)
+               for p in CM.pessoas(con, exceto=por))
 
 
 def o_que_falta(con, aviso_id: int) -> dict:

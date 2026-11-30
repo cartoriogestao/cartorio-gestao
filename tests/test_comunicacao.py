@@ -844,6 +844,60 @@ def test_quem_recebeu_nao_encerra_sem_fazer_nem_com_quem_mandou_fora(casa):
     assert encerrado()
 
 
+def _encerrado(casa, aid: int):
+    with casa["db"].connect() as con:
+        return banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+
+def test_robo_nao_conta_como_quem_confere(casa):
+    """F1: com o robô administrador na conta, o aviso do único administrador ficava preso."""
+    aid = _aviso(casa)
+    _usuario(casa, "gina", active=0)
+    _usuario(casa, "tiago", eh_robo=1, role="ADMIN")
+    _feito(casa, aid, "mario")
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    assert _encerrado(casa, aid)
+
+
+def test_com_quem_mandou_na_casa_o_unico_administrador_espera_a_conferencia(casa):
+    aid = _aviso(casa)
+    _usuario(casa, "tiago", active=0)
+    _feito(casa, aid, "mario")
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    assert not _encerrado(casa, aid)            # a gina, que mandou, pode conferir
+    _usuario(casa, "gina", role="USER")
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    assert _encerrado(casa, aid)                # perdeu o papel: não há mais quem confira
+
+
+def test_a_cobranca_que_sobe_nao_vai_a_outro_gerente(casa):
+    casa["db"].create_user("gilda", "GILDA DE TESTE", SENHA, "MANAGER")
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester", 60 * 24 * 3)
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "mario"))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "gilda"))
+    _usuario(casa, "gina", active=0)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "gilda"))
+
+
+def test_o_aviso_do_ti_nao_sobe_antes_da_hora(casa):
+    aid = _aviso(casa, de="tiago")
+    _feito(casa, aid, "ester", 61)
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "tiago"))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+
+
+def test_a_versao_do_estado_muda_com_o_aviso_a_conferir(casa):
+    um, dois = _aviso(casa), _aviso(casa, titulo="Segundo aviso")
+    _feito(casa, um, "ester", 120)
+    gina = _entrar(casa, "gina")
+    v1 = gina.get("/comunicacao/estado.json").get_json()["versao"]
+    _feito(casa, dois, "ester", 90)
+    _post(gina, f"/comunicacao/avisos/{um}/conferir", pessoa=str(casa["ids"]["ester"]))
+    j = gina.get("/comunicacao/estado.json").get_json()
+    assert j["conferir"] == 1 and j["versao"] != v1 and "Segundo aviso" in j["html"]
+
+
 def test_nao_se_devolve_em_aviso_encerrado(casa):
     aid = _aviso(casa)
     _feito(casa, aid, "ester")
@@ -889,6 +943,11 @@ def test_o_script_nao_recarrega_a_gaveta_com_texto_comecado_e_o_tempo_anda(casa)
     """Contrato do script (visto na tela)."""
     js = (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
     assert "&& !escrevendoNoQuadro())" in js and "else { andarOTempo(j.html); }" in js
+    # a frase começada fica na memória da moldura, e a recusa não recarrega a gaveta (F4)
+    acao = js[js.index('if (f.matches("[data-cm-acao]")) {'):]
+    assert acao.index("if (!j.ok) {") < acao.index("window.location.reload();")
+    trecho = js[js.index("function memoria()"):js.index("avisos abertos na gaveta contam")]
+    assert "window.parent.cmFeitos" in trecho and "Storage" not in trecho
     aid = _aviso(casa)
     c = _entrar(casa, "ester")
     _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)

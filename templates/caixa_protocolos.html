@@ -46,7 +46,6 @@
   .cx-tipo small{display:block;margin-top:2px;color:var(--muted,#5b6875)}
   form:has(.cx-tipo input[value=ORCAMENTO]:checked) .cx-so-servico{display:none}
 </style>
-{% set d = digitado or {} %}
 <section class="panel" id="novo">
   <div class="panel-head"><span>Abrir protocolo</span></div>
   <form method="post" class="grid2" style="padding:14px"
@@ -54,45 +53,44 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <fieldset class="cx-tipo">
       <legend>O que o cliente veio fazer</legend>
-      <label><input type="radio" name="tipo" value="SERVICO"{% if d.get('tipo') != 'ORCAMENTO' %} checked{% endif %}>
+      <label><input type="radio" name="tipo" value="SERVICO" checked>
         <span><strong>Serviço</strong>: quer o ato.
           <small>Vale como entrada do serviço: emite recepção, orçamento e recibo, e o cliente acompanha o andamento.</small></span></label>
-      <label><input type="radio" name="tipo" value="ORCAMENTO"{% if d.get('tipo') == 'ORCAMENTO' %} checked{% endif %}>
+      <label><input type="radio" name="tipo" value="ORCAMENTO">
         <span><strong>Só exame e cálculo</strong>: só quer saber o valor.
           <small>Sai só o cálculo de emolumentos. Não é entrada do título: não gera prenotação nem reserva valor.</small></span></label>
     </fieldset>
-    <label>Interessado <input name="interessado" value="{{ d.get('interessado', '') }}" required></label>
-    <label>CPF/CNPJ{% if nfse_form and nfse_form.ligada %} *{% endif %} <input name="interessado_documento" value="{{ d.get('interessado_documento', '') }}"></label>
-    <label>Telefone * <input name="telefone" value="{{ d.get('telefone', '') }}" placeholder="(99) 99999-9999"></label>
-    <label>E-mail * <input name="email" type="email" value="{{ d.get('email', '') }}" placeholder="cliente@exemplo.com"></label>
+    <label>Interessado <input name="interessado" required></label>
+    <label>CPF/CNPJ <input name="interessado_documento"></label>
+    <label>Telefone * <input name="telefone" placeholder="(99) 99999-9999"></label>
+    <label>E-mail * <input name="email" type="email" placeholder="cliente@exemplo.com"></label>
     <p class="small muted" style="margin:0;grid-column:1/-1">* Telefone <strong>ou</strong> e-mail — pelo menos um é obrigatório.</p>
-    {% set pedir_dispensa = true %}{% include "_nfse_tomador.html" %}
     <label>Atribuição
       <select name="atribuicao" required>
         <option value="">escolha a atribuição</option>
         {% for a in atribuicoes_do_balcao %}
-          <option value="{{ a }}"{% if d.get('atribuicao') == a %} selected{% endif %}>{{ a }}</option>{% endfor %}
+          <option value="{{ a }}">{{ a }}</option>{% endfor %}
       </select>
       <span class="small muted">Obrigatória. Reconhecimento de firma: Firmas ou Notas.</span></label>
-    <label class="cx-so-servico">Previsão de entrega <input type="date" name="previsao_entrega" value="{{ d.get('previsao_entrega', '') }}"></label>
+    <label class="cx-so-servico">Previsão de entrega <input type="date" name="previsao_entrega"></label>
     <label>Documento apresentado
       <select name="documento_tipo">
         <option value="">— não informado —</option>
-        {% for t in TIPOS_DOCUMENTO %}<option value="{{ t }}"{% if d.get('documento_tipo') == t %} selected{% endif %}>{{ t }}</option>{% endfor %}
+        {% for t in TIPOS_DOCUMENTO %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
       </select></label>
-    <label>Nº do documento <input name="documento_numero" value="{{ d.get('documento_numero', '') }}"></label>
+    <label>Nº do documento <input name="documento_numero"></label>
     <label class="span2">Descrição do documento
-      <input name="documento_descricao" value="{{ d.get('documento_descricao', '') }}"
+      <input name="documento_descricao"
              placeholder="ex.: escritura de compra e venda, 4 laudas, lavrada no 1º Tabelionato de Imperatriz"></label>
-    <label class="span2">Assunto <input name="assunto" value="{{ d.get('assunto', '') }}"></label>
-    <label class="span2">Observação <input name="observacao" value="{{ d.get('observacao', '') }}"></label>
+    <label class="span2">Assunto <input name="assunto"></label>
+    <label class="span2">Observação <input name="observacao"></label>
     {# Prenotacao do RI: so faz sentido quando a atribuicao e RI. O balcao
        escolhe; o sistema nao junta por nome. #}
     <label class="span2 cx-so-servico" id="bloco-prenotacao-ri">Prenotação do RI (Livro 1)
       <select name="ri_protocolo_id">
         <option value="">— sem vínculo (escolher depois) —</option>
         {% for pr in prenotacoes_ri or [] %}
-          <option value="{{ pr.id }}"{% if d.get('ri_protocolo_id') == pr.id|string %} selected{% endif %}>nº {{ pr.numero }}/{{ pr.livro or '1A' }}
+          <option value="{{ pr.id }}">nº {{ pr.numero }}/{{ pr.livro or '1A' }}
             {% if pr.apresentante %} — {{ pr.apresentante[:40] }}{% endif %}
             {% if pr.matricula_numero %} — mat. {{ pr.matricula_numero }}{% endif %}
           </option>

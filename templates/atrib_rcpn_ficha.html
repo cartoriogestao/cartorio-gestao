@@ -83,6 +83,13 @@
 
 <section class="panel cg-lado-largo" data-fase="assento">
   <div class="panel-head"><span>O assento</span><small>{{ assento.situacao }}</small></div>
+  {% if assento.situacao == 'CANCELADO' and dados and dados.get('cancelado_correcao') %}
+  {# O termo cancelado no livro, marcado pela fila de correções de ofício. #}
+  <p class="notice">Este termo está cancelado no livro.
+    {% if dados.get('mantido_assento_id') %}Ficou no lugar o
+    <a href="{{ url_for('rcpn_assento', assento_id=dados.mantido_assento_id) }}">assento {{ dados.mantido_assento_id }}</a>.{% endif %}
+    {% if dados.get('cancelado_motivo') %}<br><small>{{ dados.cancelado_motivo }}</small>{% endif %}</p>
+  {% endif %}
   <table class="table">
     <tr><th>Espécie</th><td>{{ assento.especie }}</td>
         <th>Livro</th><td>{{ assento.livro_volume or assento.serie }}

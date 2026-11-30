@@ -1077,6 +1077,18 @@ def _cpf_da_pessoa(pessoa: dict) -> str:
     return n if len(n) == 11 and _cpf_valido(n) else ""
 
 
+def _cpf_declarado(pessoa: dict) -> str:
+    """O CPF, só quando a ficha diz que o documento é CPF. Só calcula.
+
+    **A CNH TEM 11 DÍGITOS, E SAÍA COMO CPF — 30/11/2026**, no cônjuge, no
+    falecido e no declarante: ninguém olhava `documento_tipo`. Número sem o
+    tipo declarado também não sai.
+    """
+    if _texto(pessoa.get("documento_tipo")).upper() != "CPF":
+        return ""
+    return _cpf_da_pessoa(pessoa)
+
+
 def o_que_falta(con, registro: dict) -> list[str]:
     """O que impede este registro de ir ao SIRC. Só calcula.
 
@@ -1175,6 +1187,50 @@ def o_que_falta(con, registro: dict) -> list[str]:
         if not _texto(principal.get("nome")):
             faltas.append(f"o nome do {rotulo}")
 
+    return faltas
+
+
+def _e_do_papel_antigo(con, registro: dict) -> bool:
+    """Se o assento é a carga do papel antigo (`pendentes_de_carga_do_acervo`)."""
+    origem = _texto(_coluna_do_assento(con, registro, "origem")).upper()
+    return origem in ORIGENS_DA_CARGA_DO_ACERVO or e_papel_transcrito({
+        c: _coluna_do_assento(con, registro, c)
+        for c in ("origem", "origem_chave", "dados_json")})
+
+
+def faltas_so_da_remessa(con, registro: dict) -> list[str]:
+    """O que retém o óbito NA REMESSA, sem recusar a lavratura. Só lê.
+
+    **O CAMPO EM BRANCO SAÍA «IGNORADO» — 30/11/2026.** O manual admite
+    ignorar a natureza e o estado civil «quando a informação não existir»
+    (seção 6.2), e o XSD tem o marcador dos dois; branco na ficha é pergunta
+    que ninguém respondeu. A CRC já retinha (`crc_carga.faltas_so_da_carga`,
+    RC006), e o § 4º do art. 225 pune a informação inexata.
+
+    FICA FORA DE `o_que_falta` pela mesma razão da CRC: aquela lista também
+    recusa a LAVRATURA, e o óbito do bebê e o da pessoa não identificada se
+    lavram sem os dois. E NÃO ALCANÇA O PAPEL ANTIGO: ali o livro não traz a
+    natureza, a informação não existe, e o marcador é a resposta certa.
+    """
+    if (con is None or _texto(registro.get("tipo")).upper() != "OBITO"
+            or _e_do_papel_antigo(con, registro)):
+        return []
+    faltas: list[str] = []
+    if not _texto(_coluna_do_assento(con, registro, "ibge_natureza_obito")):
+        faltas.append(
+            "a natureza do óbito (natural, violenta ou ignorada) — o campo "
+            "está em branco, e sairia como «ignorado» sem ninguém ter dito. "
+            "Informe em «Editar informações» na ficha; «ignorado» também é "
+            "resposta")
+    assento_id = registro.get("assento_id")
+    falecido = ([] if assento_id is None else
+                RCA.pessoas_do_assento(con, assento_id, ("FALECIDO",)))
+    if not _texto(falecido[0]["estado_civil"] if falecido else ""):
+        faltas.append(
+            "o estado civil do falecido — o campo está em branco, e sairia "
+            "como «ignorado» sem ninguém ter dito. Informe em «Editar "
+            "informações» na ficha: solteiro, para a criança; «ignorado», se "
+            "ninguém sabe")
     return faltas
 
 
@@ -1391,7 +1447,7 @@ def montar(con, registros: list[dict], *,
     """
     prontos, retidos = [], []
     for r in registros:
-        faltas = o_que_falta(con, r)
+        faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
         if faltas:
             # O `assento_id` VAI JUNTO — relato #13: «opcao facilitada de
             # corrigir». Motivo sem caminho e diagnostico sem tratamento:
@@ -1643,6 +1699,25 @@ def _endereco_da_filiacao(con,
     return {}
 
 
+_SEPARADOR_DA_DNV = re.compile(r"[\s./-]")
+
+
+def _dnv_sirc(v: Any) -> str:
+    """A DNV como o SIRC a recebe: sem os separadores. Só calcula.
+
+    **O HÍFEN FAZIA A DNV «INEXISTENTE» — 30/11/2026.** A ficha grava
+    «30-12345678-9» (13 caracteres), o limite é 11, e o arquivo declarava ao
+    INSS que a declaração não existe. Tiram-se só espaço, ponto, barra e hífen:
+    o texto que ainda tiver letra ou colchete (a anotação do livro) não vira
+    número montado, e mais de 11 dígitos não se corta.
+    """
+    bruto = _texto(v)
+    digitos = _SEPARADOR_DA_DNV.sub("", bruto)
+    if digitos.isdigit():
+        return digitos if len(digitos) <= 11 else ""
+    return bruto if len(bruto) <= 11 else ""
+
+
 def _registro(con, r: dict) -> str:
     """Um registro do movimento. Só monta o que `montar()` já filtrou como
     pronto — `o_que_falta` retém o que ainda não tem envelope próprio.
@@ -1666,9 +1741,9 @@ def _registro(con, r: dict) -> str:
     # (`30-94275444-3`, 13 caracteres) e estourava o limite. É a mesma
     # regra que a CRC já aplica à DNV, só que lá ela exige exatamente 11
     # DÍGITOS; aqui o XSD só limita o TAMANHO do texto — não são a mesma
-    # conta, e por isso não se reaproveita a função da CRC direto.
-    dnv_bruto = _texto(r.get("dnv"))
-    dnv = dnv_bruto if len(dnv_bruto) <= 11 else ""
+    # conta, e por isso não se reaproveita a função da CRC direto. Os hífens
+    # saem antes de medir (`_dnv_sirc`).
+    dnv = _dnv_sirc(r.get("dnv"))
     # **`horaNascimento` TEM PADRÃO PRÓPRIO NO XSD** —
     # `([0-1][0-9]|2[0-3]):[0-5][0-9]`, ou seja, só existem 00:00 a 23:59.
     # Achado na carga do acervo em 14/09/2026: o `hora_fato` digitado do
@@ -1841,12 +1916,11 @@ def _conjuge(con, assento_id: Any,
         pessoa = dict(achados[0]) if achados else {}
     nome = pessoa.get("nome", "")
     sexo_bruto = _texto(pessoa.get("sexo")).upper()
-    cpf = "".join(c for c in _texto(pessoa.get("documento_numero"))
-                  if c.isdigit())
+    cpf = _cpf_declarado(pessoa)
     documento = (
         f"<documentosConjuge><dono>CONJUGE{indice}</dono>"
         f"{_tag('numero', cpf)}<tipo>CPF</tipo></documentosConjuge>"
-        if len(cpf) == 11 else "")
+        if cpf else "")
     # **A ORDEM É A DO `xs:sequence` DE `conjugeAbstrato`, e não a ordem
     # "natural" de escrever (nome, sexo, documento)** — achado só ao validar
     # contra o XSD de verdade: `documentosConjuge`/`cpfConjugeIgnorado` e
@@ -1961,6 +2035,11 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
     partes = []
     for papel in ("PAI", "MAE"):
         pessoa = pessoas.get(papel, {})
+        # **«IGNORADO» NÃO É NOME — 30/11/2026.** A ausência declarada saía
+        # `<nome>IGNORADO</nome>`; a CRC já não a manda (RC006). Sem o nome
+        # não vai o sexo: filiação só com sexo é incoerente (manual, 5.1).
+        if pessoa and RCA.e_declarado_ausente(pessoa["nome"]):
+            pessoa = {}
         nome = pessoa["nome"] if pessoa else ""
         sexo_bruto = _texto(pessoa["sexo"]).upper() if pessoa else ""
         partes.append(
@@ -1971,13 +2050,13 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
     return "".join(partes)
 
 
-def _documento_obito(dono: str, numero_bruto: Any, tag: str) -> str:
+def _documento_obito(dono: str, pessoa: dict, tag: str) -> str:
     """Um `<documentosDeclarante>`/`<documentosFalecido>` com CPF, ou nada —
     a mesma forma de `documento` já usada em `_conjuge` (casamento): só sai
-    quando há 11 dígitos, porque um documento parcial afirmaria um CPF que
-    ninguém conferiu."""
-    numero = "".join(c for c in _texto(numero_bruto) if c.isdigit())
-    if len(numero) != 11:
+    o CPF declarado e válido (`_cpf_declarado`), porque outro número
+    afirmaria um CPF que ninguém conferiu."""
+    numero = _cpf_declarado(pessoa)
+    if not numero:
         return ""
     return (f"<{tag}><dono>{dono}</dono>"
             f"{_tag('numero', numero)}<tipo>CPF</tipo></{tag}>")
@@ -2051,10 +2130,9 @@ def _registro_obito(con, r: dict) -> str:
     hora = hora_bruta if HORA_VALIDA.fullmatch(hora_bruta) else ""
 
     doc_declarante = _documento_obito(
-        "DECLARANTE", declarante.get("documento_numero"),
-        "documentosDeclarante")
+        "DECLARANTE", declarante, "documentosDeclarante")
     doc_falecido = _documento_obito(
-        "FALECIDO", falecido.get("documento_numero"), "documentosFalecido")
+        "FALECIDO", falecido, "documentosFalecido")
 
     partes = [
         # --- base (`registroCivil`) — MESMA ORDEM do nascimento/casamento ---

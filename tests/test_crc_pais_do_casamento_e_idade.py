@@ -101,3 +101,25 @@ def test_ausencia_declarada_nao_vira_nome_nem_puxa_o_recuo(casa, palavra):
     assert _valor(doc, "SEXOPAICONJUGE1") is None
     assert _valor(doc, "NOMEMAECONJUGE2") == ""
     assert _valor(doc, "SEXOMAECONJUGE2") is None
+
+
+@pytest.mark.parametrize("nascimento, obito, esperado", [
+    ("1950-03-10", "2026-03-09", ("75", "A")),   # adultos: nada muda
+    ("1950-03-10", "2026-03-10", ("76", "A")),
+    ("2025-03-10", "2026-03-10", ("1", "A")),
+    ("2025-03-11", "2026-03-10", ("11", "M")),
+    ("2026-08-18", "2026-11-09", ("2", "M")),
+    ("2026-08-10", "2026-11-10", ("3", "M")),
+    ("2026-10-10", "2026-11-09", ("30", "D")),
+    ("2026-10-10", "2026-11-10", ("1", "M")),
+    ("2026-11-08", "2026-11-09", ("1", "D")),
+    ("2026-11-09", "2026-11-09", ("0", "D")),
+    ("2026-01-31", "2026-02-28", ("28", "D")),
+    ("2026-01-31", "2026-03-01", ("1", "M")),
+    ("2025-12-20", "2026-01-05", ("16", "D")),
+    ("2026-11-10", "2026-11-09", ("", "")),      # nasceu depois de morrer
+    ("", "2026-11-09", ("", "")),
+    ("2026-11", "2026-11-09", ("", "")),
+])
+def test_a_idade_da_crianca_em_meses_ou_dias(nascimento, obito, esperado):
+    assert CRC._idade_do_falecido(nascimento, obito) == esperado

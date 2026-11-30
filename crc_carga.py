@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from datetime import date
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -1698,7 +1699,12 @@ def registro_de_casamento(con: sqlite3.Connection, assento: dict,
 
 
 def _idade_do_falecido(nascimento: Any, obito: Any) -> tuple[str, str]:
-    """A idade do falecido em anos, e a letra `A` do XSD. Só calcula.
+    """A idade do falecido e a letra do XSD (`A`, `M` ou `D`). Só calcula.
+
+    **MENOS DE UM ANO VAI EM MESES, E MENOS DE UM MÊS EM DIAS — 30/11/2026.**
+    A criança de meses subia «0 A», que é a idade de ninguém. De um ano em
+    diante nada muda. O mês se completa no mesmo dia do mês, como o ano no
+    aniversário.
 
     **NÃO É `ano do óbito − ano do nascimento` SEM DESCONTO** — esse é
     exatamente o defeito medido no E-Ofício (`REMESSA_IBGE_CONFERIDA.md`): ele
@@ -1716,6 +1722,16 @@ def _idade_do_falecido(nascimento: Any, obito: Any) -> tuple[str, str]:
     anos = int(o[:4]) - int(n[:4]) - (o[5:10] < n[5:10])
     if anos < 0:
         return "", ""
+    if anos == 0:
+        try:
+            nasceu, morreu = date.fromisoformat(n), date.fromisoformat(o)
+        except ValueError:
+            return "", ""
+        meses = ((morreu.year - nasceu.year) * 12 + morreu.month
+                 - nasceu.month - (morreu.day < nasceu.day))
+        if meses:
+            return str(meses), "M"
+        return str((morreu - nasceu).days), "D"
     return str(min(anos, 999)), "A"
 
 

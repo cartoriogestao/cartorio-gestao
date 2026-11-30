@@ -177,7 +177,11 @@
     }
 
     function contarVisto() {
-      var novos = idsNaTela().filter(function (k) { return !vistosEnviados[k]; });
+      var naTela = idsNaTela();
+      Object.keys(vistosEnviados).forEach(function (k) {        // saiu da tela: se voltar, conta de novo
+        if (naTela.indexOf(k) < 0) { delete vistosEnviados[k]; }
+      });
+      var novos = naTela.filter(function (k) { return !vistosEnviados[k]; });
       if (!novos.length) { return; }
       novos.forEach(function (k) { vistosEnviados[k] = true; });
       postar("/comunicacao/avisos/visto", { ids: novos.map(function (k) { return k.split(":")[0]; }) })

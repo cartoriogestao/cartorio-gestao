@@ -12,7 +12,7 @@
     {% set _nl = conversas|sum(attribute='nao_lidas') %}
     <a class="cm-aba{% if aba != 'avisos' %} atual{% endif %}" href="{{ url_app() }}"{% if aba != 'avisos' %} aria-current="page"{% endif %}>
       Conversas{% if _nl %} <span class="cm-conta">{{ _nl }}</span>{% endif %}</a>
-    {% set _esp = avisos.ESPERANDO|length %}
+    {% set _esp = avisos.ESPERANDO|length + avisos.FAZENDO|length %}
     <a class="cm-aba{% if aba == 'avisos' %} atual{% endif %}" href="{{ url_app(aba='avisos') }}"{% if aba == 'avisos' %} aria-current="page"{% endif %}>
       Avisos{% if _esp %} <span class="cm-conta cm-conta-aviso">{{ _esp }}</span>{% endif %}</a>
   </nav>
@@ -23,11 +23,11 @@
     {% if pode_avisar or pode_acompanhar %}
     <p class="cm-gestao">
       {% if pode_avisar %}<a class="button primary cm-b" href="{{ url_for('comunicacao_aviso_novo') }}" target="_top">Novo aviso</a>{% endif %}
-      {% if pode_acompanhar %}<a class="button cm-b" href="{{ url_for('comunicacao_avisos') }}" target="_top">Acompanhar os avisos</a>{% endif %}
+      {% if pode_acompanhar %}<a class="button cm-b" href="{{ url_for('comunicacao_avisos') }}" target="_top">Acompanhar os avisos{% if a_conferir %} <span class="cm-conta cm-conta-aviso">{{ a_conferir }} a conferir</span>{% endif %}</a>{% endif %}
     </p>
     {% endif %}
     {% set _aviso_aberto = request.args.get('aviso', '') %}
-    {% for titulo, chave in [('Esperando você', 'ESPERANDO'), ('Fazendo', 'FAZENDO'), ('Feitos nos últimos 7 dias', 'FEITO')] %}
+    {% for titulo, chave in [('Esperando você', 'ESPERANDO'), ('Fazendo — ainda na sua tela', 'FAZENDO'), ('Feitos nos últimos 7 dias', 'FEITO')] %}
     {% set lista = avisos[chave] %}
     {% if lista or chave == 'ESPERANDO' %}
     <h3 class="cm-sub">{{ titulo }} ({{ lista|length }})</h3>
@@ -39,12 +39,14 @@
           <summary>
             <strong>{{ a.titulo }}</strong>
             <span class="small muted">{{ a.criado_por_nome }} · {{ a.criado_em[8:10] }}/{{ a.criado_em[5:7] }} {{ cm_hora(a.criado_em) }}
-              {% if chave == 'ESPERANDO' %}· {{ CM_GRAU[a.grau] }}{% elif chave == 'FAZENDO' %}· desde {{ cm_hora(a.fazendo_em) }}{% else %}· feito {{ cm_hora(a.feito_em) }}{% endif %}</span>
+              {% if chave == 'ESPERANDO' %}· {{ CM_GRAU[a.grau] }}{% elif chave == 'FAZENDO' %}· fazendo há {{ a.ha }}{% else %}· {{ 'ciente' if a.tipo == 'CIENCIA' else 'feito' }} {{ cm_hora(a.feito_em) }}{% if a.feito_texto %} · {{ 'conferido por ' ~ a.conferido_por_nome if a.conferido_em else 'esperando conferência' }}{% endif %}{% endif %}</span>
           </summary>
+          {% if a.devolvido_em and chave != 'FEITO' %}<p class="cm-voltou-p"><strong>{{ a.devolvido_por_nome }} devolveu:</strong> {{ a.devolvido_motivo }}</p>{% endif %}
           {% if a.texto %}<div class="cm-aviso-texto">{{ a.texto|cm_texto }}</div>{% endif %}
+          {% if a.feito_texto and chave == 'FEITO' %}<p class="small">O que você fez: {{ a.feito_texto }}</p>{% endif %}
           <p class="small muted">Para {{ a.destino_rotulo }} · urgência {{ CM_URGENCIA[a.urgencia]|lower }}</p>
           <div class="cm-aviso-acoes">
-            {% if chave == 'ESPERANDO' %}
+            {% if chave == 'ESPERANDO' and a.tipo != 'CIENCIA' %}
             <form method="post" action="{{ url_for('comunicacao_aviso_fazendo', aviso_id=a.id) }}" data-cm-acao>
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="next" value="{{ url_app(aba='avisos') }}">
@@ -55,7 +57,14 @@
             <form method="post" action="{{ url_for('comunicacao_aviso_feito', aviso_id=a.id) }}" data-cm-acao>
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="next" value="{{ url_app(aba='avisos') }}">
-              <button class="button cm-b" type="submit">Feito</button>
+              {% if a.tipo == 'CIENCIA' %}
+              <button class="button primary cm-b" type="submit">Ciente</button>
+              {% else %}
+              <label class="cm-feito"><span class="small">O que foi feito <span class="muted">(quem mandou vai conferir)</span></span>
+                <textarea name="feito_texto" rows="2" minlength="10" maxlength="500" required
+                          placeholder="Ex.: conferi os 40 selos; faltou o 17, já avisei"></textarea></label>
+              <button class="button primary cm-b" type="submit">Feito</button>
+              {% endif %}
             </form>
             {% endif %}
             {% if a.criado_por != eu %}<a class="small" href="{{ url_app(para=a.criado_por) }}">Perguntar a {{ cm_primeiro_nome(a.criado_por_nome) }}</a>{% endif %}

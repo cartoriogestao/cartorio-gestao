@@ -1911,7 +1911,7 @@ tela, maior, fica em **Trabalho → Comunicação**.
     discreto no canto da tela, sem som.
 - **Avisos da gerência (administrador, gerente e TI mandam).** O aviso vai para toda a
   equipe, para um grupo ou para uma pessoa.
-  - Ele **insiste até a pessoa marcar «Estou fazendo»**, em três graus:
+  - Ele **insiste até a pessoa dizer o que foi feito**, em três graus:
     1. **Sinal:** o botão da coluna fica âmbar, com o número.
     2. **Faixa:** uma linha no alto da tela, sem botão de fechar.
     3. **Cartão:** o aviso inteiro no alto à direita, sem cobrir a tela de trabalho.
@@ -1927,17 +1927,27 @@ tela, maior, fica em **Trabalho → Comunicação**.
     sozinho, e cada recolhida fica registrada.
   - Não há som nem pisca-pisca. A borda do cartão «respira» devagar a cada 45 segundos,
     e fica parada para quem pediu menos movimento no sistema operacional.
-  - **Feito** é opcional e fica no acompanhamento. **Perguntar a …** abre a conversa com
-    quem mandou.
+  - **«Estou fazendo» não tira o aviso da tela.** Ele fica na faixa («Fazendo há…») e o cartão
+    volta perguntando «Já fez?»: em 60 minutos no normal, 30 no urgente e 15 no imediato.
+    **Ainda estou fazendo** dá outro prazo, a metade do anterior, até 10 minutos. Vale de um
+    dia para o outro.
+  - **Já fiz…** abre o aviso e pede **o que foi feito**; só então ele sai da tela.
+  - Quem mandou (ou o administrador) **confere** ou **devolve** com o que falta. O devolvido
+    volta na hora ao cartão da pessoa, com o motivo.
+  - Se não há o que fazer, envie como **Só ciência**: encerra com **Ciente**.
+  - Com mais de um aviso, o mais urgente aparece primeiro.
+  - **Perguntar a …** abre a conversa com quem mandou.
 - **Acompanhar** (em **Avisos da gerência**: administrador, gerente e TI; o auditor só
   confere) mostra, por pessoa:
-  - quando viu e quando marcou «estou fazendo» e «feito»;
+  - quando viu, quando marcou «estou fazendo» e «feito», e o que disse que fez;
+  - há quanto tempo está fazendo, quantas vezes disse «ainda» e quantas vezes foi devolvido;
   - até que grau a tela chegou;
   - quantas vezes recolheu.
 - **Encerrar** tira o aviso da tela de todos e guarda o histórico. Quem mandou encerra o
   seu aviso; o administrador encerra qualquer um.
 - Na **Auditoria** ficam COMUNICACAO_AVISO_ENVIADO, COMUNICACAO_AVISO_FAZENDO,
-  COMUNICACAO_AVISO_FEITO, COMUNICACAO_AVISO_ENCERRADO e as mudanças de grupo
+  COMUNICACAO_AVISO_FEITO, COMUNICACAO_AVISO_AINDA_FAZENDO, COMUNICACAO_AVISO_CONFERIDO,
+  COMUNICACAO_AVISO_DEVOLVIDO, COMUNICACAO_AVISO_ENCERRADO e as mudanças de grupo
   (COMUNICACAO_GRUPO_…).
 - A trilha de cada aviso guarda quem criou, quem viu, cada subida de grau, cada recolhida
   e quem marcou «estou fazendo». Ela só recebe linhas, nunca as apaga.

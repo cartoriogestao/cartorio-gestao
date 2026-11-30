@@ -16,7 +16,14 @@ OS GRAUS (plano aprovado pelo titular em 28/11/2026)
     O grau sai do TEMPO DESDE O ENVIO e da urgência que quem mandou escolheu
     (`URGENCIAS`): a ideia é a do GoAlert (target/goalert, `escalation.Step`,
     passos com atraso em minutos, e o reconhecimento — «ack» — para a escala).
-    Aqui o reconhecimento é «estou fazendo»; o «feito» vem depois e é opcional.
+    O RECONHECIMENTO NÃO ENCERRA (o titular, 30/11/2026, depois do primeiro dia de uso: «é possível
+    a escrevente dizer que está fazendo e simplesmente esquecer … temos que garantir que o aviso
+    nao seja esquecido enquanto a tarefa nao estiver feita»). «Estou fazendo» tira o cartão, mas o
+    aviso FICA NA FAIXA, e o cartão VOLTA (`VOLTA`: 60, 30 ou 15 min, pela urgência), perguntando
+    se já fez. «Ainda estou fazendo» dá outro prazo, cada vez menor (metade, até 10 min). Só o
+    «FEITO» tira da tela, e ele pede o que foi feito; quem mandou confere, ou DEVOLVE — e o
+    devolvido volta direto ao cartão, com o motivo.
+    O aviso que não tem o que fazer (`CIENCIA`) se encerra com «Ciente».
 
     «Recolher por 5 min» desce o cartão à faixa por cinco minutos — para terminar
     o ato que está na mão — e ele volta sozinho. Cada recolhida fica gravada.
@@ -32,9 +39,9 @@ QUEM MANDA, QUEM RECEBE
     no grupo depois não recebe o aviso que já tinha saído.
 
 A TRILHA
-    `cm_aviso_eventos` só recebe linhas: CRIADA, VISTA, SUBIU_GRAU, RECOLHIDA,
-    FAZENDO, FEITO, ENCERRADA. O envio, o «estou fazendo», o «feito» e o
-    encerramento também vão para o `audit_logs`, na mesma transação.
+    `cm_aviso_eventos` só recebe linhas (`EVENTOS`). O envio, o «estou fazendo», o
+    «ainda», o «feito», a conferência, a devolução e o encerramento também vão para
+    o `audit_logs`, na mesma transação.
 """
 from __future__ import annotations
 
@@ -59,12 +66,27 @@ ROTULO_DA_URGENCIA = {
 }
 NOME_DA_URGENCIA = {NORMAL: "Normal", URGENTE: "Urgente", IMEDIATA: "Imediata"}
 
+#: Quem disse «estou fazendo»: minutos até o cartão voltar, e o piso dos prazos seguintes.
+VOLTA: dict[str, int] = {NORMAL: 60, URGENTE: 30, IMEDIATA: 15}
+VOLTA_MINIMA = 10
+ORDEM_DA_URGENCIA = {IMEDIATA: 0, URGENTE: 1, NORMAL: 2}
+
+#: O que se espera de quem recebe.
+TAREFA, CIENCIA = "TAREFA", "CIENCIA"
+ROTULO_DO_TIPO = {
+    TAREFA: "Uma tarefa — insiste até a pessoa dizer o que foi feito",
+    CIENCIA: "Só ciência — encerra quando a pessoa marca «Ciente»",
+}
+FEITO_MINIMO, FEITO_MAXIMO, MOTIVO_MAXIMO = 10, 500, 300
+
 SINAL, FAIXA, CARTAO = 1, 2, 3
 NOME_DO_GRAU = {0: "—", SINAL: "Sinal", FAIXA: "Faixa", CARTAO: "Cartão"}
 MINUTOS_RECOLHIDO = 5
 
 ESPERANDO, FAZENDO, FEITO = "ESPERANDO", "FAZENDO", "FEITO"
 ROTULO_DA_SITUACAO = {ESPERANDO: "Esperando", FAZENDO: "Fazendo", FEITO: "Feito"}
+
+NA_TELA = (ESPERANDO, FAZENDO)
 
 TODOS, DESTINO_GRUPO, DESTINO_PESSOA = "TODOS", "GRUPO", "PESSOA"
 
@@ -115,13 +137,39 @@ ESQUEMA = (
         por_nome TEXT NOT NULL DEFAULT ''
     )""",
     "CREATE INDEX IF NOT EXISTS idx_cm_aviso_eventos_aviso ON cm_aviso_eventos(aviso_id, id)",
+    # 30/11/2026: o aviso que não se esquece
+    "ALTER TABLE cm_avisos ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'TAREFA'",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS volta_em TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS voltou_em TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS aindas INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS feito_texto TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS conferido_em TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS conferido_por_nome TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS devolvido_em TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS devolvido_por_nome TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS devolvido_motivo TEXT",
+    "ALTER TABLE cm_aviso_destinos ADD COLUMN IF NOT EXISTS devolucoes INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE cm_aviso_eventos ADD COLUMN IF NOT EXISTS detalhe TEXT",
 )
+EVENTOS = ("CRIADA", "VISTA", "SUBIU_GRAU", "RECOLHIDA", "FAZENDO", "VOLTOU", "AINDA_FAZENDO", "FEITO",
+           "CIENTE", "CONFERIDA", "DEVOLVIDA", "ENCERRADA")
+NOME_DO_EVENTO = {
+    "CRIADA": "enviou", "VISTA": "viu", "SUBIU_GRAU": "o aviso subiu de grau", "RECOLHIDA": "recolheu por 5 min",
+    "FAZENDO": "disse «estou fazendo»", "VOLTOU": "o cartão voltou, sem o «feito»",
+    "AINDA_FAZENDO": "disse «ainda estou fazendo»", "FEITO": "marcou feito", "CIENTE": "marcou ciente",
+    "CONFERIDA": "conferiu", "DEVOLVIDA": "devolveu", "ENCERRADA": "encerrou"}
 
 
 def init_avisos_schema(con) -> None:
     bd = banco(con)
     for comando in ESQUEMA:
         bd.escrever(comando)
+    # A lista de eventos cresceu: a régua velha da coluna sai e a nova entra, uma vez só.
+    if not bd.valor("SELECT 1 FROM pg_constraint WHERE conname='cm_aviso_eventos_evento_v2' "
+                    "AND conrelid='cm_aviso_eventos'::regclass"):
+        bd.escrever("ALTER TABLE cm_aviso_eventos DROP CONSTRAINT IF EXISTS cm_aviso_eventos_evento_check")
+        bd.escrever("ALTER TABLE cm_aviso_eventos ADD CONSTRAINT cm_aviso_eventos_evento_v2 CHECK (evento IN ("
+                    + ", ".join(f"'{e}'" for e in EVENTOS) + "))")
 
 
 # ------------------------------------------------------------------ a regra
@@ -147,6 +195,49 @@ def grau(urgencia: str, enviado_em: str | datetime, agora: str | datetime,
     return g
 
 
+def prazo_da_volta(urgencia: str, aindas: int = 0) -> int:
+    """Minutos até o cartão voltar: cada «ainda estou fazendo» vale metade do anterior. Só calcula."""
+    return max(VOLTA_MINIMA, VOLTA.get(urgencia, VOLTA[NORMAL]) // (2 ** min(int(aindas or 0), 10)))
+
+
+def volta_em(d: dict, urgencia: str) -> str | None:
+    """Quando o cartão de quem disse «estou fazendo» volta. O de antes de 30/11/2026, pelo clique."""
+    if d.get("volta_em"):
+        return d["volta_em"]
+    if not d.get("fazendo_em"):
+        return None
+    return CM._iso(CM._dt(d["fazendo_em"]) + timedelta(minutes=prazo_da_volta(urgencia)))
+
+
+def grau_da_pessoa(d: dict, agora: str | datetime) -> int:
+    """O grau na tela desta pessoa: quem espera, pelo envio; quem disse «estou fazendo» nunca sai da
+    tela — faixa até o prazo, cartão depois; o devolvido é cartão na hora. Só calcula."""
+    if d["situacao"] == ESPERANDO:
+        g = CARTAO if d.get("devolvido_em") else grau(d["urgencia"], d["criado_em"], agora)
+    elif d["situacao"] == FAZENDO:
+        fim = volta_em(d, d["urgencia"])
+        g = CARTAO if fim and CM._dt(agora) >= CM._dt(fim) else FAIXA
+    else:
+        return 0
+    recolhido = d.get("recolhido_ate")
+    if g == CARTAO and recolhido and CM._dt(agora) < CM._dt(recolhido):
+        g = FAIXA
+    return g
+
+
+def ha_quanto(desde: str | None, agora: str) -> str:
+    """«40 min», «2 h 10», «3 dias» — para a tela dizer há quanto tempo. Só calcula."""
+    if not desde:
+        return ""
+    minutos = max(0, int((CM._dt(agora) - CM._dt(desde)).total_seconds() // 60))
+    if minutos < 60:
+        return f"{minutos} min"
+    if minutos < 24 * 60:
+        return f"{minutos // 60} h {minutos % 60:02d}"
+    dias = minutos // (24 * 60)
+    return f"{dias} dia" + ("s" if dias > 1 else "")
+
+
 def proximo_grau_em(urgencia: str, enviado_em: str, agora: str) -> str | None:
     """Quando o aviso sobe de grau (para a tela dizer «vira cartão às 10:12»)."""
     faixa, cartao = URGENCIAS.get(urgencia, URGENCIAS[NORMAL])
@@ -163,11 +254,11 @@ def _nome(bd, user_id: int) -> str:
 
 
 def _evento(bd, aviso_id: int, user_id: int | None, evento: str, agora: str,
-            grau_: int | None = None) -> None:
+            grau_: int | None = None, detalhe: str | None = None) -> None:
     bd.escrever(
-        """INSERT INTO cm_aviso_eventos (aviso_id, user_id, evento, grau, em, por_nome)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (int(aviso_id), user_id, evento, grau_, agora, _nome(bd, user_id) if user_id else ""))
+        """INSERT INTO cm_aviso_eventos (aviso_id, user_id, evento, grau, em, por_nome, detalhe)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+        (int(aviso_id), user_id, evento, grau_, agora, _nome(bd, user_id) if user_id else "", detalhe))
 
 
 def destinatarios(con, destino_tipo: str, destino_ref: Any, *, de: int) -> tuple[list[int], str]:
@@ -221,7 +312,7 @@ def destino_do_formulario(destino_tipo: str, grupo_id: Any, pessoa_id: Any) -> A
 
 def criar(con, *, titulo: str, texto: str, urgencia: str, destino_tipo: str,
           destino_ref: Any, por: int, papel: str | None, agora: str,
-          ip: str | None = None) -> int:
+          tipo: str = TAREFA, ip: str | None = None) -> int:
     """Envia o aviso. Recusa quem não é ADMIN/MANAGER/TI. ESCREVE."""
     if papel not in CRIAM:
         raise PermissionError("Só administrador, gerente e TI mandam aviso.")
@@ -232,21 +323,23 @@ def criar(con, *, titulo: str, texto: str, urgencia: str, destino_tipo: str,
     texto = CM._texto_limpo(texto, TEXTO_MAXIMO)
     if urgencia not in URGENCIAS:
         raise CM.ComunicacaoErro("Escolha a urgência.")
+    if tipo not in ROTULO_DO_TIPO:
+        raise CM.ComunicacaoErro("Escolha se é uma tarefa ou só ciência.")
     ids, rotulo = destinatarios(con, destino_tipo, destino_ref, de=por)
     if not ids:
         raise CM.ComunicacaoErro("Não há ninguém ativo para receber este aviso.")
     aid = int(bd.escrever(
         """INSERT INTO cm_avisos (titulo, texto, urgencia, destino_tipo, destino_ref,
-                                  destino_rotulo, criado_por, criado_por_nome, criado_em)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                  destino_rotulo, criado_por, criado_por_nome, criado_em, tipo)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (titulo, texto, urgencia, destino_tipo,
          int(destino_ref) if str(destino_ref or "").strip().isdigit() else None,
-         rotulo, int(por), _nome(bd, por), agora))[0]["id"])
+         rotulo, int(por), _nome(bd, por), agora, tipo))[0]["id"])
     for uid in ids:
         bd.escrever("INSERT INTO cm_aviso_destinos (aviso_id, user_id) VALUES (%s, %s)", (aid, uid))
     _evento(bd, aid, int(por), "CRIADA", agora)
     CM.auditar(bd, user_id=int(por), acao="COMUNICACAO_AVISO_ENVIADO", entidade="cm_avisos",
-               entidade_id=aid, detalhes={"titulo": titulo, "urgencia": urgencia,
+               entidade_id=aid, detalhes={"titulo": titulo, "urgencia": urgencia, "tipo": tipo,
                                           "destino": rotulo, "destinatarios": ids},
                agora=agora, ip=ip)
     return aid
@@ -255,7 +348,7 @@ def criar(con, *, titulo: str, texto: str, urgencia: str, destino_tipo: str,
 def _destino(bd, aviso_id: int, user_id: int, *, travar: bool = False) -> dict:
     """A linha desta pessoa no aviso. `travar` a segura até o fim da transação: dois
     cliques juntos em «Estou fazendo» esperam um pelo outro e o segundo já vê o feito."""
-    sql = """SELECT d.*, a.urgencia, a.criado_em, a.encerrado_em, a.titulo
+    sql = """SELECT d.*, a.urgencia, a.criado_em, a.encerrado_em, a.titulo, a.tipo, a.criado_por
                FROM cm_aviso_destinos d JOIN cm_avisos a ON a.id = d.aviso_id
               WHERE d.aviso_id = %s AND d.user_id = %s"""
     if travar:
@@ -281,9 +374,17 @@ def registrar_visto(con, user_id: int, avisos_ids: list[Any], *, agora: str) -> 
             d = _destino(bd, aid, user_id, travar=True)
         except CM.SemAcesso:
             continue
-        if d["encerrado_em"] or d["situacao"] != ESPERANDO:
+        if d["encerrado_em"] or d["situacao"] not in NA_TELA:
             continue
-        g = grau(d["urgencia"], d["criado_em"], agora, d["recolhido_ate"])
+        g = grau_da_pessoa(d, agora)
+        if d["situacao"] == FAZENDO:
+            # o cartão que voltou: uma linha por volta, e não por consulta
+            if g == CARTAO and not d["voltou_em"]:
+                bd.escrever("UPDATE cm_aviso_destinos SET voltou_em=%s WHERE aviso_id=%s AND user_id=%s",
+                            (agora, aid, int(user_id)))
+                _evento(bd, aid, int(user_id), "VOLTOU", agora, g)
+                gravados += 1
+            continue
         if not d["visto_em"]:
             bd.escrever("UPDATE cm_aviso_destinos SET visto_em=%s WHERE aviso_id=%s AND user_id=%s",
                         (agora, aid, int(user_id)))
@@ -308,11 +409,12 @@ def marcar_vista_aberta(con, aviso_id: int, user_id: int, *, agora: str) -> None
 
 
 def marcar(con, aviso_id: int, user_id: int, situacao: str, *, agora: str,
-           ip: str | None = None) -> bool:
+           texto: str | None = None, ip: str | None = None) -> bool:
     """«Estou fazendo» (FAZENDO) ou «Feito» (FEITO). Devolve se mudou algo. ESCREVE.
 
     Repetir não grava de novo; não se volta atrás; aviso encerrado não muda.
     «Feito» direto, sem passar por «fazendo», vale: grava os dois momentos.
+    A TAREFA SÓ SAI DA TELA COM O QUE FOI FEITO (`texto`); a ciência, com «Ciente».
     """
     if situacao not in (FAZENDO, FEITO):
         raise CM.ComunicacaoErro("Situação desconhecida.")
@@ -323,30 +425,105 @@ def marcar(con, aviso_id: int, user_id: int, situacao: str, *, agora: str,
     ordem = {ESPERANDO: 0, FAZENDO: 1, FEITO: 2}
     if ordem[d["situacao"]] >= ordem[situacao]:
         return False
+    ciencia = d["tipo"] == CIENCIA
+    if ciencia and situacao == FAZENDO:
+        raise CM.ComunicacaoErro("Este aviso é só para ciência: marque «Ciente».")
+    texto = None if ciencia else CM._texto_limpo(texto or "", FEITO_MAXIMO)
+    if situacao == FEITO and not ciencia and len(texto) < FEITO_MINIMO:
+        raise CM.ComunicacaoErro("Diga o que foi feito (pelo menos 10 letras). É o que quem mandou vai conferir.")
     if not d["visto_em"]:
         bd.escrever("UPDATE cm_aviso_destinos SET visto_em=%s WHERE aviso_id=%s AND user_id=%s",
                     (agora, int(aviso_id), int(user_id)))
-    if situacao == FAZENDO or not d["fazendo_em"]:
-        bd.escrever("""UPDATE cm_aviso_destinos SET situacao='FAZENDO', fazendo_em=%s
-                        WHERE aviso_id=%s AND user_id=%s""", (agora, int(aviso_id), int(user_id)))
+    if not ciencia and (situacao == FAZENDO or not d["fazendo_em"]):
+        volta = CM._iso(CM._dt(agora) + timedelta(minutes=prazo_da_volta(d["urgencia"], d["aindas"])))
+        bd.escrever("""UPDATE cm_aviso_destinos SET situacao='FAZENDO', fazendo_em=%s, volta_em=%s,
+                        voltou_em=NULL, recolhido_ate=NULL WHERE aviso_id=%s AND user_id=%s""",
+                    (agora, volta, int(aviso_id), int(user_id)))
         _evento(bd, int(aviso_id), int(user_id), "FAZENDO", agora)
     if situacao == FEITO:
-        bd.escrever("""UPDATE cm_aviso_destinos SET situacao='FEITO', feito_em=%s
-                        WHERE aviso_id=%s AND user_id=%s""", (agora, int(aviso_id), int(user_id)))
-        _evento(bd, int(aviso_id), int(user_id), "FEITO", agora)
+        bd.escrever("""UPDATE cm_aviso_destinos SET situacao='FEITO', feito_em=%s, feito_texto=%s,
+                        conferido_em=NULL, conferido_por_nome=NULL WHERE aviso_id=%s AND user_id=%s""",
+                    (agora, texto, int(aviso_id), int(user_id)))
+        _evento(bd, int(aviso_id), int(user_id), "CIENTE" if ciencia else "FEITO", agora, detalhe=texto)
     CM.auditar(bd, user_id=int(user_id), acao=f"COMUNICACAO_AVISO_{situacao}",
                entidade="cm_avisos", entidade_id=int(aviso_id),
                detalhes={"titulo": d["titulo"]}, agora=agora, ip=ip)
     return True
 
 
+def ainda_fazendo(con, aviso_id: int, user_id: int, *, agora: str, ip: str | None = None) -> str:
+    """«Ainda estou fazendo»: o cartão que voltou desce à faixa por mais um prazo, menor. ESCREVE."""
+    bd = banco(con)
+    d = _destino(bd, aviso_id, user_id, travar=True)
+    if d["encerrado_em"] or d["situacao"] != FAZENDO:
+        raise CM.ComunicacaoErro("Este aviso não está mais com você.")
+    if grau_da_pessoa({**d, "recolhido_ate": None}, agora) != CARTAO:
+        return volta_em(d, d["urgencia"])          # clique repetido: o prazo já foi dado
+    aindas = int(d["aindas"] or 0) + 1
+    volta = CM._iso(CM._dt(agora) + timedelta(minutes=prazo_da_volta(d["urgencia"], aindas)))
+    bd.escrever("""UPDATE cm_aviso_destinos SET aindas=%s, volta_em=%s, voltou_em=NULL, recolhido_ate=NULL
+                    WHERE aviso_id=%s AND user_id=%s""", (aindas, volta, int(aviso_id), int(user_id)))
+    _evento(bd, int(aviso_id), int(user_id), "AINDA_FAZENDO", agora)
+    CM.auditar(bd, user_id=int(user_id), acao="COMUNICACAO_AVISO_AINDA_FAZENDO", entidade="cm_avisos",
+               entidade_id=int(aviso_id), detalhes={"titulo": d["titulo"], "vezes": aindas}, agora=agora, ip=ip)
+    return volta
+
+
+def _de_quem_mandou(d: dict, por: int, papel: str | None) -> None:
+    if papel not in CRIAM or (papel != "ADMIN" and int(d["criado_por"]) != int(por)):
+        raise PermissionError("Só quem mandou o aviso, ou um administrador, confere.")
+
+
+def conferir(con, aviso_id: int, pessoas: list[Any], *, por: int, papel: str | None, agora: str,
+             ip: str | None = None) -> int:
+    """Quem mandou viu o que foi feito e aceita. Devolve quantos. ESCREVE."""
+    bd = banco(con)
+    n = 0
+    for uid in sorted({int(p) for p in pessoas if str(p).strip().isdigit()}):
+        d = _destino(bd, aviso_id, uid, travar=True)
+        _de_quem_mandou(d, por, papel)
+        if d["situacao"] != FEITO or d["conferido_em"]:
+            continue
+        bd.escrever("""UPDATE cm_aviso_destinos SET conferido_em=%s, conferido_por_nome=%s
+                        WHERE aviso_id=%s AND user_id=%s""", (agora, _nome(bd, por), int(aviso_id), uid))
+        _evento(bd, int(aviso_id), int(por), "CONFERIDA", agora, detalhe=_nome(bd, uid))
+        CM.auditar(bd, user_id=int(por), acao="COMUNICACAO_AVISO_CONFERIDO", entidade="cm_avisos",
+                   entidade_id=int(aviso_id), detalhes={"titulo": d["titulo"], "de": uid}, agora=agora, ip=ip)
+        n += 1
+    return n
+
+
+def devolver(con, aviso_id: int, user_id: int, motivo: str, *, por: int, papel: str | None, agora: str,
+             ip: str | None = None) -> None:
+    """Não está feito: volta ao cartão de quem marcou, na hora, com o motivo. ESCREVE."""
+    bd = banco(con)
+    d = _destino(bd, aviso_id, user_id, travar=True)
+    _de_quem_mandou(d, por, papel)
+    if d["encerrado_em"]:
+        raise CM.ComunicacaoErro("Este aviso já foi encerrado.")
+    if d["situacao"] != FEITO or d["tipo"] == CIENCIA:
+        raise CM.ComunicacaoErro("Só se devolve o que foi marcado como feito.")
+    motivo = CM._texto_limpo(motivo or "", MOTIVO_MAXIMO)
+    if len(motivo) < 5:
+        raise CM.ComunicacaoErro("Diga o que falta: é o que a pessoa vai ler no cartão.")
+    bd.escrever("""UPDATE cm_aviso_destinos SET situacao='ESPERANDO', devolvido_em=%s, devolvido_por_nome=%s,
+                    devolvido_motivo=%s, devolucoes=devolucoes+1, fazendo_em=NULL, feito_em=NULL, volta_em=NULL,
+                    conferido_em=NULL, conferido_por_nome=NULL, recolhido_ate=NULL
+                    WHERE aviso_id=%s AND user_id=%s""",
+                (agora, _nome(bd, por), motivo, int(aviso_id), int(user_id)))
+    _evento(bd, int(aviso_id), int(por), "DEVOLVIDA", agora, detalhe=f"{_nome(bd, user_id)}: {motivo}")
+    CM.auditar(bd, user_id=int(por), acao="COMUNICACAO_AVISO_DEVOLVIDO", entidade="cm_avisos",
+               entidade_id=int(aviso_id), detalhes={"titulo": d["titulo"], "a": int(user_id), "motivo": motivo},
+               agora=agora, ip=ip)
+
+
 def recolher(con, aviso_id: int, user_id: int, *, agora: str) -> str:
     """Desce o cartão à faixa por 5 min. Só o cartão se recolhe. ESCREVE."""
     bd = banco(con)
     d = _destino(bd, aviso_id, user_id, travar=True)
-    if d["encerrado_em"] or d["situacao"] != ESPERANDO:
+    if d["encerrado_em"] or d["situacao"] not in NA_TELA:
         raise CM.ComunicacaoErro("Este aviso não está mais esperando você.")
-    if grau(d["urgencia"], d["criado_em"], agora, d["recolhido_ate"]) != CARTAO:
+    if grau_da_pessoa(d, agora) != CARTAO:
         raise CM.ComunicacaoErro("Só o cartão se recolhe.")
     ate = CM._iso(CM._dt(agora) + timedelta(minutes=MINUTOS_RECOLHIDO))
     bd.escrever("""UPDATE cm_aviso_destinos SET recolhido_ate=%s, recolhidas = recolhidas + 1
@@ -378,9 +555,11 @@ def encerrar(con, aviso_id: int, *, por: int, papel: str | None, agora: str,
 def da_pessoa(con, user_id: int, *, agora: str, dias_feitos: int = 7) -> dict[str, list[dict]]:
     """Os avisos desta pessoa: esperando (com o grau), fazendo e feitos há pouco."""
     linhas = banco(con).ler(
-        """SELECT a.id, a.titulo, a.texto, a.urgencia, a.criado_em, a.criado_por,
+        """SELECT a.id, a.titulo, a.texto, a.urgencia, a.tipo, a.criado_em, a.criado_por,
                   a.criado_por_nome, a.destino_rotulo,
-                  d.situacao, d.visto_em, d.fazendo_em, d.feito_em, d.recolhido_ate, d.grau_max
+                  d.situacao, d.visto_em, d.fazendo_em, d.feito_em, d.recolhido_ate, d.grau_max,
+                  d.volta_em, d.aindas, d.feito_texto, d.conferido_em, d.conferido_por_nome,
+                  d.devolvido_em, d.devolvido_por_nome, d.devolvido_motivo, d.devolucoes
              FROM cm_aviso_destinos d JOIN cm_avisos a ON a.id = d.aviso_id
             WHERE d.user_id = %s AND a.encerrado_em IS NULL
               AND (d.situacao <> 'FEITO' OR d.feito_em >= %s)
@@ -389,31 +568,47 @@ def da_pessoa(con, user_id: int, *, agora: str, dias_feitos: int = 7) -> dict[st
     saida: dict[str, list[dict]] = {ESPERANDO: [], FAZENDO: [], FEITO: []}
     for linha in linhas:
         item = dict(linha)
+        item["grau"] = grau_da_pessoa(item, agora)
+        item["recolhido"] = bool(item["recolhido_ate"] and CM._dt(agora) < CM._dt(item["recolhido_ate"]))
         if item["situacao"] == ESPERANDO:
-            item["grau"] = grau(item["urgencia"], item["criado_em"], agora, item["recolhido_ate"])
-            item["recolhido"] = bool(item["recolhido_ate"] and CM._dt(agora) < CM._dt(item["recolhido_ate"]))
             item["sobe_em"] = proximo_grau_em(item["urgencia"], item["criado_em"], agora)
-        else:
-            item["grau"] = 0
+        elif item["situacao"] == FAZENDO:
+            item["sobe_em"] = volta_em(item, item["urgencia"])
+            item["ha"] = ha_quanto(item["fazendo_em"], agora)
         saida[item["situacao"]].append(item)
     saida[FEITO].reverse()
     return saida
 
 
 def insistencia(con, user_id: int, *, agora: str) -> dict:
-    """O que a tela mostra agora: o cartão (o mais antigo no grau 3) e a faixa."""
-    esperando = da_pessoa(con, user_id, agora=agora)[ESPERANDO]
-    cartoes = [a for a in esperando if a["grau"] == CARTAO]
-    faixas = [a for a in esperando if a["grau"] == FAIXA]
+    """O que a tela mostra agora: o cartão e a faixa — o mais urgente primeiro e, entre iguais, o que
+    ainda ninguém pegou e o mais antigo. Quem disse «estou fazendo» continua contando."""
+    meus = da_pessoa(con, user_id, agora=agora)
+    esperando, fazendo = meus[ESPERANDO], meus[FAZENDO]
+    na_tela = sorted(esperando + fazendo, key=lambda a: (
+        ORDEM_DA_URGENCIA[a["urgencia"]], a["situacao"] == FAZENDO, a["criado_em"], a["id"]))
+    cartoes = [a for a in na_tela if a["grau"] == CARTAO]
+    faixas = [a for a in na_tela if a["grau"] == FAIXA]
     return {
-        "esperando": len(esperando),
-        "grau": max((a["grau"] for a in esperando), default=0),
+        "esperando": len(na_tela),
+        "fazendo": len(fazendo),
+        "grau": max((a["grau"] for a in na_tela), default=0),
         "cartao": cartoes[0] if cartoes else None,
         "cartoes": len(cartoes),
         "faixa": faixas[0] if faixas else None,
         "faixas": len(faixas),
-        "ids": [a["id"] for a in esperando if a["grau"] >= FAIXA],
+        "ids": [a["id"] for a in na_tela if a["grau"] >= FAIXA],
     }
+
+
+def a_conferir(con, por: int, papel: str | None) -> int:
+    """Quantos «feitos» esperam a conferência de quem mandou. Só LÊ."""
+    if papel not in CRIAM:
+        return 0
+    return int(banco(con).valor(
+        """SELECT COUNT(*) FROM cm_aviso_destinos d JOIN cm_avisos a ON a.id = d.aviso_id
+            WHERE a.criado_por = %s AND a.encerrado_em IS NULL AND d.situacao = 'FEITO'
+              AND d.feito_texto IS NOT NULL AND d.conferido_em IS NULL""", (int(por),)) or 0)
 
 
 def lista_da_gestao(con, *, limite: int = 100) -> list[dict]:
@@ -423,6 +618,9 @@ def lista_da_gestao(con, *, limite: int = 100) -> list[dict]:
                   COUNT(*) FILTER (WHERE d.situacao = 'ESPERANDO') AS esperando,
                   COUNT(*) FILTER (WHERE d.situacao = 'FAZENDO') AS fazendo,
                   COUNT(*) FILTER (WHERE d.situacao = 'FEITO') AS feitos,
+                  COUNT(*) FILTER (WHERE d.situacao = 'FEITO' AND d.feito_texto IS NOT NULL
+                                     AND d.conferido_em IS NULL) AS a_conferir,
+                  COUNT(*) FILTER (WHERE d.situacao = 'FAZENDO' AND d.aindas > 0) AS adiados,
                   COUNT(*) FILTER (WHERE d.visto_em IS NOT NULL) AS viram
              FROM cm_avisos a LEFT JOIN cm_aviso_destinos d ON d.aviso_id = a.id
          GROUP BY a.id ORDER BY a.encerrado_em IS NOT NULL, a.id DESC LIMIT %s""", (int(limite),))
@@ -438,7 +636,9 @@ def detalhe(con, aviso_id: int, *, agora: str) -> dict | None:
              FROM cm_aviso_destinos d JOIN users u ON u.id = d.user_id
             WHERE d.aviso_id = %s ORDER BY lower(u.full_name)""", (int(aviso_id),))
     for d in destinos:
-        d["grau_agora"] = (grau(a["urgencia"], a["criado_em"], agora, d["recolhido_ate"])
-                           if d["situacao"] == ESPERANDO and not a["encerrado_em"] else 0)
+        item = {**d, "urgencia": a["urgencia"], "criado_em": a["criado_em"]}
+        d["grau_agora"] = 0 if a["encerrado_em"] else grau_da_pessoa(item, agora)
+        d["ha"] = ha_quanto(d["fazendo_em"], agora) if d["situacao"] == FAZENDO else ""
+        d["volta"] = volta_em(d, a["urgencia"]) if d["situacao"] == FAZENDO else None
     eventos = bd.ler("SELECT * FROM cm_aviso_eventos WHERE aviso_id=%s ORDER BY id", (int(aviso_id),))
     return {"aviso": a, "destinos": destinos, "eventos": eventos}

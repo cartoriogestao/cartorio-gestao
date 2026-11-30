@@ -131,7 +131,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             ins = CA.insistencia(con, uid, agora=agora())
             nao_lidas = CM.total_nao_lidas(con, uid)
             ultima = CM.ultima_nao_lida(con, uid)
-        return {"insistencia": ins, "nao_lidas": nao_lidas, "ultima": ultima,
+            conferir = CA.a_conferir(con, uid, usuario_papel(), agora=agora())
+        return {"insistencia": ins, "nao_lidas": nao_lidas, "ultima": ultima, "conferir": conferir,
                 "pode_avisar": usuario_papel() in CA.CRIAM, "agora": agora()}
 
     @app.context_processor
@@ -165,7 +166,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 "primeira_nova": None, "tem_anteriores": False,
                 "aba": aba, "agora": hoje, "embutido": _embutido(),
                 "pode_avisar": papel in CA.CRIAM, "pode_acompanhar": papel in CA.ACOMPANHAM,
-                "a_conferir": CA.a_conferir(con, uid, papel),
+                "a_conferir": CA.a_conferir(con, uid, papel, agora=hoje)["n"],
                 "nomes_de_atribuicao": CM.nomes_de_atribuicao(),
                 "papel": papel, "eu": uid,
             }
@@ -463,10 +464,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         html = _pedaco("_comunicacao_insistencia.html", cm=estado)
         return jsonify(
             ok=True, nao_lidas=estado["nao_lidas"], esperando=ins["esperando"], grau=ins["grau"],
+            conferir=estado["conferir"]["n"],
             ids=ins["ids"], html=html,
             versao=f"{ins['grau']}:{ins['ids']}:{(ins['cartao'] or {}).get('id')}:"
                    f"{(ins['faixa'] or {}).get('id')}:{ins['cartoes']}:{ins['faixas']}:"
                    f"{(ins['cartao'] or {}).get('situacao')}:{(ins['cartao'] or {}).get('devolvido_em')}:"
+                   f"{estado['conferir']['n']}:{estado['conferir']['faixa']}:"
                    f"{(ins['faixa'] or {}).get('situacao')}:{(ins['faixa'] or {}).get('sobe_em')}",
             ultima=None if not ultima else {
                 "id": ultima["id"], "autor": ultima["autor"],
@@ -544,6 +547,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     def comunicacao_aviso_detalhe(aviso_id: int):
         with db.connect() as con:
             d = CA.detalhe(con, aviso_id, agora=agora())
+            falta = CA.o_que_falta(con, aviso_id)["frase"]
         if not d:
             abort(404)
         papel = usuario_papel()
@@ -551,7 +555,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                          and (papel == "ADMIN" or int(d["aviso"]["criado_por"]) == int(usuario_id())))
         return render_template("comunicacao_aviso_detalhe.html", item=d["aviso"], destinos=d["destinos"],
                                eventos=d["eventos"], pode_encerrar=pode_encerrar,
-                               pode_conferir=pode_encerrar)
+                               pode_conferir=pode_encerrar, eu=int(usuario_id()), falta=falta)
 
     @app.route("/comunicacao/avisos/novo", methods=["GET", "POST"])
     @login_required
@@ -627,6 +631,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             abort(404)
         except PermissionError:
             abort(403)
+        except CM.ComunicacaoErro as erro:
+            flash(erro.mensagem, "error")
+            return redirect(url_for("comunicacao_aviso_detalhe", aviso_id=aviso_id))
         flash("Aviso encerrado. Ele sai da tela de todos; o histórico fica.", "success")
         return redirect(url_for("comunicacao_aviso_detalhe", aviso_id=aviso_id))
 

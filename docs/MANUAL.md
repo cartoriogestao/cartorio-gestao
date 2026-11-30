@@ -1934,6 +1934,10 @@ tela, maior, fica em **Trabalho → Comunicação**.
   - **Já fiz…** abre o aviso e pede **o que foi feito**; só então ele sai da tela.
   - Quem mandou (ou o administrador) **confere** ou **devolve** com o que falta. O devolvido
     volta na hora ao cartão da pessoa, com o motivo.
+  - Quem mandou vê no botão da coluna quantos **feitos esperam conferência**; depois de uma hora
+    isso vira uma faixa na tela dele, até conferir ou devolver. Ninguém confere o próprio feito,
+    e quem recebeu o aviso e não o fez não o encerra.
+  - **Encerrar** mostra quantos ainda não fizeram e quantos feitos ficaram sem conferir.
   - Se não há o que fazer, envie como **Só ciência**: encerra com **Ciente**.
   - Com mais de um aviso, o mais urgente aparece primeiro.
   - **Perguntar a …** abre a conversa com quem mandou.

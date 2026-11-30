@@ -14,15 +14,16 @@
   <p class="notice">Encerrado por {{ item.encerrado_por_nome }} em {{ item.encerrado_em[8:10] }}/{{ item.encerrado_em[5:7] }} {{ cm_hora(item.encerrado_em) }}. Ele não aparece mais na tela de ninguém.</p>
   {% elif pode_encerrar %}
   <form method="post" action="{{ url_for('comunicacao_aviso_encerrar', aviso_id=item.id) }}"
-        onsubmit="return confirm('Encerrar o aviso? Ele sai da tela de todos; o histórico fica.')">
+        onsubmit="return confirm('Encerrar o aviso? {% if falta %}AINDA FALTA: {{ falta }}. {% endif %}Ele sai da tela de todos; o histórico fica.')">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button class="button cm-b" type="submit">Encerrar o aviso</button>
+    {% if falta %}<span class="small cm-atencao">Ainda falta: {{ falta }}.</span>{% endif %}
   </form>
   {% endif %}
 </section>
 <section class="panel">
   <div class="panel-head"><h2>Quem recebeu ({{ destinos|length }})</h2>
-    {% set _pendentes = destinos|selectattr('situacao', 'equalto', 'FEITO')|selectattr('feito_texto')|rejectattr('conferido_em')|list %}
+    {% set _pendentes = destinos|selectattr('situacao', 'equalto', 'FEITO')|selectattr('feito_texto')|rejectattr('conferido_em')|rejectattr('user_id', 'equalto', eu)|list %}
     {% if pode_conferir and _pendentes|length > 1 %}
     <form method="post" action="{{ url_for('comunicacao_aviso_conferir', aviso_id=item.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -46,7 +47,7 @@
       <td class="small">{{ d.feito_texto if d.feito_texto and d.situacao == 'FEITO' else '—' }}
         {% if d.situacao == 'FEITO' and d.feito_texto %}
         {% if d.conferido_em %}<div class="muted">conferido por {{ d.conferido_por_nome }} às {{ quando(d.conferido_em) }}</div>{% endif %}
-        {% if pode_conferir %}
+        {% if pode_conferir and d.user_id != eu %}
         <div class="cm-conferencia">
           {% if not d.conferido_em %}
           <form method="post" action="{{ url_for('comunicacao_aviso_conferir', aviso_id=item.id) }}">

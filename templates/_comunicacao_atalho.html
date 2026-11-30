@@ -13,9 +13,10 @@
 #}
 {% if user and cm %}
 {% set _esperando = cm.insistencia.esperando %}
-{% set _conta = _esperando + cm.nao_lidas %}
+{% set _conferir = cm.conferir.n %}
+{% set _conta = _esperando + _conferir + cm.nao_lidas %}
 <div class="cm-atalho-caixa" data-cm-atalho-caixa>
-  <button type="button" class="cm-atalho{% if _esperando %} cm-com-aviso{% elif cm.nao_lidas %} cm-com-mensagem{% endif %}"
+  <button type="button" class="cm-atalho{% if _esperando or _conferir %} cm-com-aviso{% elif cm.nao_lidas %} cm-com-mensagem{% endif %}"
           data-cm-abrir aria-expanded="false" aria-controls="cm-gaveta"
           title="Comunicação: conversas e avisos (Alt+M)">
     <svg class="cm-atalho-icone" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
@@ -25,7 +26,7 @@
     </svg>
     <span class="cm-atalho-rotulo">Comuni&shy;cação</span>
     <span class="cm-conta" data-cm-conta{% if not _conta %} hidden{% endif %}
-          aria-label="{{ _esperando }} aviso(s) esperando você e {{ cm.nao_lidas }} mensagem(ns) não lida(s)">{{ _conta }}</span>
+          aria-label="{{ _esperando }} aviso(s) esperando você, {{ _conferir }} a conferir e {{ cm.nao_lidas }} mensagem(ns) não lida(s)">{{ _conta }}</span>
   </button>
   <section class="cm-gaveta" id="cm-gaveta" data-cm-gaveta hidden aria-label="Comunicação">
     <header class="cm-gaveta-topo">

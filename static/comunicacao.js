@@ -211,16 +211,17 @@
     }
 
     function mostrarContagem(j) {
-      var n = (j.nao_lidas || 0) + (j.esperando || 0);
+      var n = (j.nao_lidas || 0) + (j.esperando || 0) + (j.conferir || 0);
       if (conta) {
         conta.textContent = String(n);
         conta.hidden = !n;
-        conta.setAttribute("aria-label", (j.esperando || 0) + " aviso(s) esperando você e " +
+        conta.setAttribute("aria-label", (j.esperando || 0) + " aviso(s) esperando você, " + (j.conferir || 0) + " a conferir e " +
           (j.nao_lidas || 0) + " mensagem(ns) não lida(s)");
       }
       if (botao) {
-        botao.classList.toggle("cm-com-aviso", !!j.esperando);
-        botao.classList.toggle("cm-com-mensagem", !j.esperando && !!j.nao_lidas);
+        var ambar = !!(j.esperando || j.conferir);
+        botao.classList.toggle("cm-com-aviso", ambar);
+        botao.classList.toggle("cm-com-mensagem", !ambar && !!j.nao_lidas);
       }
       document.title = (n ? "(" + n + ") " : "") + tituloBase;
     }

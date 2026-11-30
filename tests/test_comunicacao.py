@@ -699,6 +699,98 @@ def test_a_gestao_ve_quem_esta_adiando(casa):
     assert "«ainda estou fazendo» 1×" in html and "cartão às" in html
 
 
+@pytest.mark.parametrize("texto", [
+    "aaaaaaaaaa", "..........", "\u200b" * 12, "feito", "feitooooooooo", "ok ok ok ok", "1234567890", "a b c d e f",
+    "x" + "\u200b" * 20 + "y", "          "])
+def test_o_feito_que_nao_diz_nada_e_recusado(texto):
+    with pytest.raises(CM.ComunicacaoErro):
+        CA.texto_do_feito(texto)
+
+
+@pytest.mark.parametrize("texto", ["Conferi os selos", "já está conferido", "Liguei e remarquei p/ terça",
+                                   "Nota 123 emitida"])
+def test_o_feito_curto_que_diz_algo_passa(texto):
+    assert CA.texto_do_feito(f"  {texto}\u200b ") == texto
+
+
+def test_quem_mandou_e_cobrado_a_conferir(casa):
+    """Verificação de 30/11/2026: o feito que ninguém confere é o mesmo esquecimento, com outro botão."""
+    aid = _aviso(casa)
+    _post(_entrar(casa, "ester"), f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    gina = _entrar(casa, "gina")
+    j = gina.get("/comunicacao/estado.json").get_json()
+    assert j["conferir"] == 1 and j["esperando"] == 0 and "cm-faixa-conferir" not in j["html"]
+    html = _tela(gina)
+    assert re.search(r'class="cm-atalho cm-com-aviso"', html) and re.search(r"data-cm-conta[^>]*>1<", html)
+    # passou de uma hora: vira faixa, sem fechar, até conferir ou devolver
+    _por(casa, aid, "ester", feito_em=_ha(61))
+    j2 = gina.get("/comunicacao/estado.json").get_json()
+    assert j2["versao"] != j["versao"] and "1 feito espera sua conferência" in j2["html"]
+    faixa = _tela(gina).split("cm-faixa-conferir")[1].split("</section>")[0]
+    assert f'href="/comunicacao/avisos/{aid}"' in faixa and "Fechar" not in faixa and "há 1 h 01" in faixa
+    # quem não mandou não é cobrado, nem o administrador, com quem mandou na casa
+    for login in ("ester", "mario", "carla"):
+        assert "cm-faixa-conferir" not in _tela(_entrar(casa, login))
+    # quem mandou saiu da casa: fica com o administrador
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE users SET active=0 WHERE username='gina'")
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "mario"))
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE users SET active=1 WHERE username='gina'")
+    _post(_entrar(casa, "gina"), f"/comunicacao/avisos/{aid}/conferir", pessoa=str(casa["ids"]["ester"]))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "gina"))
+
+
+def test_o_feito_sem_conferir_nao_some_do_painel_de_quem_fez(casa):
+    aid = _aviso(casa)
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    _por(casa, aid, "ester", feito_em=_ha(60 * 24 * 30))
+    assert "esperando conferência" in _tela(c, "/comunicacao/painel?aba=avisos")
+    _por(casa, aid, "ester", conferido_em=_ha(60 * 24 * 29))
+    assert "Conferir os selos do lote de ontem" not in _tela(c, "/comunicacao/painel?aba=avisos")
+
+
+@pytest.mark.parametrize("login", ["mario", "tiago"])
+def test_ninguem_confere_devolve_nem_encerra_o_proprio(casa, login):
+    aid = _aviso(casa)                             # gina manda a todos; o administrador também recebe
+    c = _entrar(casa, login)
+    eu = casa["ids"][login]
+    # sem fazer, não encerra o aviso para se livrar dele
+    _post(c, f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert not banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+    _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    assert f'devolver/{eu}"' not in _tela(c, f"/comunicacao/avisos/{aid}")
+    _post(c, f"/comunicacao/avisos/{aid}/conferir", pessoa=str(eu))
+    _post(c, f"/comunicacao/avisos/{aid}/devolver/{eu}", motivo="Eu mesmo devolvo")
+    _post(c, f"/comunicacao/avisos/{aid}/encerrar")
+    d = _destino(casa, aid, login)
+    assert d["situacao"] == CA.FEITO and not d["conferido_em"]
+    with casa["db"].connect() as con:
+        assert not banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+    # conferido por quem mandou, o administrador volta a poder encerrar
+    _post(_entrar(casa, "gina"), f"/comunicacao/avisos/{aid}/conferir", pessoa=str(eu))
+    _post(c, f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+
+def test_encerrar_diz_quem_ainda_nao_fez(casa):
+    aid = _aviso(casa)
+    _post(_entrar(casa, "ester"), f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    _post(_entrar(casa, "ana"), f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    gina = _entrar(casa, "gina")
+    html = _tela(gina, f"/comunicacao/avisos/{aid}")
+    frase = "3 sem começar, 1 fazendo, 1 feito sem conferir"
+    assert f"AINDA FALTA: {frase}" in html and f"Ainda falta: {frase}" in html
+    _post(gina, f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT detalhe FROM cm_aviso_eventos WHERE aviso_id=%s AND evento='ENCERRADA'",
+                                (aid,)) == frase
+    assert "cm-faixa-conferir" not in _tela(gina)
+
+
 def test_ha_quanto_tempo():
     assert CA.ha_quanto(_t(0), _t(5)) == "5 min"
     assert CA.ha_quanto(_t(0), _t(61)) == "1 h 01"

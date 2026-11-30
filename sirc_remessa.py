@@ -1991,6 +1991,11 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
     partes = []
     for papel in ("PAI", "MAE"):
         pessoa = pessoas.get(papel, {})
+        # **«IGNORADO» NÃO É NOME — 30/11/2026.** A ausência declarada saía
+        # `<nome>IGNORADO</nome>`; a CRC já não a manda (RC006). Sem o nome
+        # não vai o sexo: filiação só com sexo é incoerente (manual, 5.1).
+        if pessoa and RCA.e_declarado_ausente(pessoa["nome"]):
+            pessoa = {}
         nome = pessoa["nome"] if pessoa else ""
         sexo_bruto = _texto(pessoa["sexo"]).upper() if pessoa else ""
         partes.append(

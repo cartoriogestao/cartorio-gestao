@@ -101,3 +101,29 @@ def test_so_o_cpf_declarado_e_valido_sai_como_cpf(casa, tipo, numero, sai):
     if sai:
         assert conjuge.count(f"<numero>{CPF_BOM}</numero>") == 1
         assert obito.count(f"<numero>{CPF_BOM}</numero>") == 2
+
+
+# ------------------------------------------------ a filiação do óbito
+
+
+@pytest.mark.parametrize("palavra", ["IGNORADO", "Ignorado.", "Não Declarado",
+                                     "NÃO DECLARADA", "Não tem"])
+def test_ausencia_declarada_nao_vira_nome_no_obito(casa, palavra):
+    con = _con(casa)
+    aid = _assento_obito(con, numero=3)
+    con.execute("UPDATE rc_pessoas SET nome=? WHERE assento_id=? AND "
+                "papel='PAI'", (palavra, aid))
+    con.commit()
+    xml = SIRC._filiacoes_obito(con, aid)
+    assert palavra not in xml
+    pai, mae = xml.split("</filiacoesObito>")[:2]
+    assert "<nomeIgnorado>true</nomeIgnorado>" in pai
+    assert "<sexoIgnorado>true</sexoIgnorado>" in pai, (
+        "sexo sem nome é filiação incoerente (manual, seção 5.1)")
+    assert "<nome>MAE DO FALECIDO</nome>" in mae
+    assert "<sexo>FEMININO</sexo>" in mae
+
+
+@pytest.mark.parametrize("nome", ["IGNACIO DECLARADO EXEMPLO", "NAO", ""])
+def test_a_regua_da_ausencia_nao_engole_nome_de_gente(nome):
+    assert not RC.e_declarado_ausente(nome)

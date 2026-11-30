@@ -1151,6 +1151,8 @@ def pessoas_do_assento(con: Any, assento_id: int,
 PALAVRAS_DE_AUSENCIA = frozenset({
     "ignorado", "ignorada", "ignorados", "ignoradas",
     "nao tem", "nao tem a informacao", "nao tem informacao",
+    # 30/11/2026: «Não Declarado» no pai subia à CRC e ao SIRC como nome.
+    "nao declarado", "nao declarada", "nao declarados", "nao declaradas",
 })
 
 
@@ -1159,7 +1161,8 @@ def e_declarado_ausente(valor: Any) -> bool:
     t = " ".join(str(valor or "").strip().lower().split())
     t = "".join(c for c in unicodedata.normalize("NFD", t)
                 if unicodedata.category(c) != "Mn")
-    return t in PALAVRAS_DE_AUSENCIA
+    # «IGNORADO.» é a mesma palavra: o ponto veio da frase do livro.
+    return t.rstrip(" .") in PALAVRAS_DE_AUSENCIA
 
 
 def _texto_preenchido(valor: Any, *, aceita_ignorado: bool = True) -> bool:

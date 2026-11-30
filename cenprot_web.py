@@ -426,6 +426,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         flash(f"Arquivo {arquivo['nome']} subiu à CENPROT "
               f"({ambiente.lower()}) com {arquivo['linhas']} título(s).",
               "success")
+        # O QUE A CENTRAL DISSE DO ARQUIVO ACEITO vai à vista. Não se conhece a
+        # forma do `feedback` com itens (no de 30/11/2026 veio vazio), e por
+        # isso ele sai como veio, sem ser interpretado.
+        critica = r.get("feedback") if isinstance(r, dict) else None
+        if critica:
+            flash("A CENPROT aceitou o arquivo com observações: "
+                  f"{str(critica)[:300]}", "warning")
         if arquivo["fora"]:
             flash(PCEN.frase_do_que_ficou_fora(arquivo), "warning")
         return redirect(url_for("protesto_cenprot"))

@@ -127,3 +127,77 @@ def test_ausencia_declarada_nao_vira_nome_no_obito(casa, palavra):
 @pytest.mark.parametrize("nome", ["IGNACIO DECLARADO EXEMPLO", "NAO", ""])
 def test_a_regua_da_ausencia_nao_engole_nome_de_gente(nome):
     assert not RC.e_declarado_ausente(nome)
+
+
+# ------------------------------------------------ o que fica retido
+
+
+def _obito(con, *, natureza=1, civil="CASADO", origem="SISTEMA", numero=4):
+    aid = _assento_obito(con, numero=numero)
+    con.execute("UPDATE rc_assentos SET ibge_natureza_obito=?, origem=? "
+                "WHERE id=?", (natureza, origem, aid))
+    con.execute("UPDATE rc_pessoas SET estado_civil=? WHERE assento_id=? AND "
+                "papel='FALECIDO'", (civil, aid))
+    con.commit()
+    return aid
+
+
+def _faltas(con, aid):
+    """Como `pendentes_de_remessa` traz: SEM a coluna da natureza nem origem."""
+    registro = dict(con.execute(
+        "SELECT id, id assento_id, especie tipo, numero, nome, data_ato, "
+        "data_fato, matricula, hora_fato FROM rc_assentos WHERE id=?",
+        (aid,)).fetchone())
+    r = SIRC.montar(con, [registro], cns="000000")
+    return [f for x in r["retidos"] for f in x["faltas"]]
+
+
+def test_a_natureza_em_branco_retem(casa):
+    con = _con(casa)
+    faltas = _faltas(con, _obito(con, natureza=None))
+    assert len(faltas) == 1 and "natureza" in faltas[0]
+
+
+@pytest.mark.parametrize("civil", [None, "", "  "])
+def test_o_estado_civil_em_branco_retem(casa, civil):
+    con = _con(casa)
+    faltas = _faltas(con, _obito(con, civil=civil))
+    assert len(faltas) == 1 and "estado civil" in faltas[0]
+
+
+def test_ignorado_escrito_e_resposta_e_vai(casa):
+    """O manual admite o campo ignorado «quando a informação não existir»."""
+    con = _con(casa)
+    aid = _obito(con, natureza=9, civil="IGNORADO")
+    assert _faltas(con, aid) == []
+    xml = SIRC._registro_obito(con, _registro_obito(con, aid))
+    assert "<tipoMorteIgnorado>true</tipoMorteIgnorado>" in xml
+    assert "<estadoCivilIgnorado>true</estadoCivilIgnorado>" in xml
+
+
+@pytest.mark.parametrize("origem, chave", [
+    ("IMPORTACAO", None), ("ARQUIVO", "ACERVO_TRANSCRITO:C-1:10")])
+def test_o_livro_de_papel_antigo_nao_e_retido_por_isso(casa, origem, chave):
+    """O papel antigo não traz a natureza: ali a informação não existe, e a
+    carga do acervo continua como era."""
+    con = _con(casa)
+    aid = _obito(con, natureza=None, civil=None, origem=origem)
+    con.execute("UPDATE rc_assentos SET origem_chave=? WHERE id=?",
+                (chave, aid))
+    con.commit()
+    assert _faltas(con, aid) == []
+
+
+def test_a_lavratura_nao_recusa_por_isso_e_a_tela_de_editar_avisa(casa):
+    """O bebê e a pessoa não identificada se lavram sem os dois (RC006)."""
+    con = _con(casa)
+    aid = _obito(con, natureza=None, civil=None)
+
+    def do_sirc(**kw):
+        return [f["falta"] for f in CENT.o_que_falta(con, aid, **kw)
+                if f["central"] == CENT.SIRC]
+    assert not [f for f in do_sirc(para_lavratura=True)
+                if "natureza" in f or "estado civil" in f]
+    avisos = do_sirc()
+    assert any("natureza" in f for f in avisos)
+    assert any("estado civil" in f for f in avisos)

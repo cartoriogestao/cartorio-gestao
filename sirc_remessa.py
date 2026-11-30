@@ -1190,6 +1190,50 @@ def o_que_falta(con, registro: dict) -> list[str]:
     return faltas
 
 
+def _e_do_papel_antigo(con, registro: dict) -> bool:
+    """Se o assento é a carga do papel antigo (`pendentes_de_carga_do_acervo`)."""
+    origem = _texto(_coluna_do_assento(con, registro, "origem")).upper()
+    return origem in ORIGENS_DA_CARGA_DO_ACERVO or e_papel_transcrito({
+        c: _coluna_do_assento(con, registro, c)
+        for c in ("origem", "origem_chave", "dados_json")})
+
+
+def faltas_so_da_remessa(con, registro: dict) -> list[str]:
+    """O que retém o óbito NA REMESSA, sem recusar a lavratura. Só lê.
+
+    **O CAMPO EM BRANCO SAÍA «IGNORADO» — 30/11/2026.** O manual admite
+    ignorar a natureza e o estado civil «quando a informação não existir»
+    (seção 6.2), e o XSD tem o marcador dos dois; branco na ficha é pergunta
+    que ninguém respondeu. A CRC já retinha (`crc_carga.faltas_so_da_carga`,
+    RC006), e o § 4º do art. 225 pune a informação inexata.
+
+    FICA FORA DE `o_que_falta` pela mesma razão da CRC: aquela lista também
+    recusa a LAVRATURA, e o óbito do bebê e o da pessoa não identificada se
+    lavram sem os dois. E NÃO ALCANÇA O PAPEL ANTIGO: ali o livro não traz a
+    natureza, a informação não existe, e o marcador é a resposta certa.
+    """
+    if (con is None or _texto(registro.get("tipo")).upper() != "OBITO"
+            or _e_do_papel_antigo(con, registro)):
+        return []
+    faltas: list[str] = []
+    if not _texto(_coluna_do_assento(con, registro, "ibge_natureza_obito")):
+        faltas.append(
+            "a natureza do óbito (natural, violenta ou ignorada) — o campo "
+            "está em branco, e sairia como «ignorado» sem ninguém ter dito. "
+            "Informe em «Editar informações» na ficha; «ignorado» também é "
+            "resposta")
+    assento_id = registro.get("assento_id")
+    falecido = ([] if assento_id is None else
+                RCA.pessoas_do_assento(con, assento_id, ("FALECIDO",)))
+    if not _texto(falecido[0]["estado_civil"] if falecido else ""):
+        faltas.append(
+            "o estado civil do falecido — o campo está em branco, e sairia "
+            "como «ignorado» sem ninguém ter dito. Informe em «Editar "
+            "informações» na ficha: solteiro, para a criança; «ignorado», se "
+            "ninguém sabe")
+    return faltas
+
+
 def campo(nome: str, valor: Any = "") -> str:
     """Um campo do SIRC — o valor, OU o marcador de ignorado. Nunca os dois.
 
@@ -1403,7 +1447,7 @@ def montar(con, registros: list[dict], *,
     """
     prontos, retidos = [], []
     for r in registros:
-        faltas = o_que_falta(con, r)
+        faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
         if faltas:
             # O `assento_id` VAI JUNTO — relato #13: «opcao facilitada de
             # corrigir». Motivo sem caminho e diagnostico sem tratamento:

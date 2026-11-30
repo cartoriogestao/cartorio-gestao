@@ -1643,6 +1643,25 @@ def _endereco_da_filiacao(con,
     return {}
 
 
+_SEPARADOR_DA_DNV = re.compile(r"[\s./-]")
+
+
+def _dnv_sirc(v: Any) -> str:
+    """A DNV como o SIRC a recebe: sem os separadores. Só calcula.
+
+    **O HÍFEN FAZIA A DNV «INEXISTENTE» — 30/11/2026.** A ficha grava
+    «30-12345678-9» (13 caracteres), o limite é 11, e o arquivo declarava ao
+    INSS que a declaração não existe. Tiram-se só espaço, ponto, barra e hífen:
+    o texto que ainda tiver letra ou colchete (a anotação do livro) não vira
+    número montado, e mais de 11 dígitos não se corta.
+    """
+    bruto = _texto(v)
+    digitos = _SEPARADOR_DA_DNV.sub("", bruto)
+    if digitos.isdigit():
+        return digitos if len(digitos) <= 11 else ""
+    return bruto if len(bruto) <= 11 else ""
+
+
 def _registro(con, r: dict) -> str:
     """Um registro do movimento. Só monta o que `montar()` já filtrou como
     pronto — `o_que_falta` retém o que ainda não tem envelope próprio.
@@ -1666,9 +1685,9 @@ def _registro(con, r: dict) -> str:
     # (`30-94275444-3`, 13 caracteres) e estourava o limite. É a mesma
     # regra que a CRC já aplica à DNV, só que lá ela exige exatamente 11
     # DÍGITOS; aqui o XSD só limita o TAMANHO do texto — não são a mesma
-    # conta, e por isso não se reaproveita a função da CRC direto.
-    dnv_bruto = _texto(r.get("dnv"))
-    dnv = dnv_bruto if len(dnv_bruto) <= 11 else ""
+    # conta, e por isso não se reaproveita a função da CRC direto. Os hífens
+    # saem antes de medir (`_dnv_sirc`).
+    dnv = _dnv_sirc(r.get("dnv"))
     # **`horaNascimento` TEM PADRÃO PRÓPRIO NO XSD** —
     # `([0-1][0-9]|2[0-3]):[0-5][0-9]`, ou seja, só existem 00:00 a 23:59.
     # Achado na carga do acervo em 14/09/2026: o `hora_fato` digitado do

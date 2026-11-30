@@ -287,6 +287,8 @@ def test_a_competencia_escrita_a_mao():
     assert FIC._fala_da_competencia("FIC ONR, referência setembro/2026", "2026-09")
     assert FIC._fala_da_competencia("Cota 09/2026", "2026-09")
     assert not FIC._fala_da_competencia("Cota 10/2026, dia 30/09/2026", "2026-08")
+    assert not FIC._fala_da_competencia("Cota 10/2026, dia 30/09/2026", "2026-09")
+    assert FIC._fala_da_competencia("MARÇO / 2026", "2026-03")
     apelidos = {c: f["apelidos"] for c, f in FIC.FUNDOS.items()}
     for frase, dono in (("FIC ONR, referência", "FIC_SREI"), ("FIC ONRCPN, referência", "FIC_RCPN"),
                         ("Cota do FIC-RCPN (ON-RCPN)", "FIC_RCPN"), ("FIC ONRTDPJ", "FIC_RTDPJ"),

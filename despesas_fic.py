@@ -120,6 +120,8 @@ _LINHA = re.compile(r"(?<!\d)(\d{5}\.?\d{5}\s*\d{5}\.?\d{6}\s*\d{5}\.?\d{6}\s*\d
 _DATA = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
 _MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
           "setembro", "outubro", "novembro", "dezembro")
+_MES_EM_NUMERO = re.compile(r"(?<![\d/])(\d{2})/(\d{4})(?!\d)")
+_MES_POR_EXTENSO = re.compile(r"\b(" + "|".join(_MESES) + r")\s*/\s*(\d{4})(?!\d)", re.I)
 
 
 class FicError(DP.DespesaError):
@@ -358,9 +360,13 @@ def chave(fundo: str, comp: str) -> str:
 
 
 def _fala_da_competencia(descricao: str, comp: str) -> bool:
-    ano, mes = comp.split("-")
-    return bool(re.search(rf"(?<!\d){mes}/{ano}(?!\d)|\b{_MESES[int(mes) - 1]}\s*/\s*{ano}\b",
-                          descricao, re.I))
+    # Padrões FIXOS, e a competência se compara: o mês vem da tela, e não se
+    # monta expressão regular com ele (CodeQL py/regex-injection). «30/09/2026»
+    # é uma data, e não a competência 09/2026.
+    lidas = {f"{ano}-{mes}" for mes, ano in _MES_EM_NUMERO.findall(descricao)}
+    lidas |= {f"{ano}-{_MESES.index(nome.lower()) + 1:02d}"
+              for nome, ano in _MES_POR_EXTENSO.findall(descricao)}
+    return comp in lidas
 
 
 def existente(con, fundo: str, comp: str, *codigos: str) -> dict | None:

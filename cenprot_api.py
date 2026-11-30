@@ -327,8 +327,14 @@ def _bater(ambiente: str, metodo: str, caminho: str, *, corpo: bytes | None = No
 
 
 def _resposta_ou_erro(r: dict, o_que: str) -> Any:
-    """Traduz o código da Central numa resposta ou numa frase de balcão."""
-    if r["status"] == 200:
+    """Traduz o código da Central numa resposta ou numa frase de balcão.
+
+    **201 É SUCESSO**, e até 30/11/2026 caía em recusa: o `/custas/arquivo`
+    responde 201 com «Importação realizada com sucesso» (medido em 30/11/2026;
+    201 também em 26/10, 03/11 e 18/11). O balcão via um erro vermelho, a rota
+    voltava antes de auditar, e o roteiro cobrava o arquivo já entregue (PR009).
+    """
+    if r["status"] in (200, 201):
         return r["json"]
     if r["status"] == 401:
         raise CenprotError(
@@ -846,10 +852,19 @@ def enviar_custas(nome_arquivo: str, arquivo_b64: str,
     # espaços no fim —, enquanto a propriedade, logo abaixo, se chama
     # `base64_arquivo`. Quem copiar o nome da lista manda um campo que a
     # Central não conhece. Vale o nome da PROPRIEDADE, que é o do exemplo.
-    return _escrever(ambiente, "custas_arquivo",
-                     {"nome_arquivo": str(nome_arquivo).strip(),
-                      "base64_arquivo": str(arquivo_b64).strip()},
-                     "enviar o arquivo de custas", pasta=pasta)
+    r = _escrever(ambiente, "custas_arquivo",
+                  {"nome_arquivo": str(nome_arquivo).strip(),
+                   "base64_arquivo": str(arquivo_b64).strip()},
+                  "enviar o arquivo de custas", pasta=pasta)
+    # O CÓDIGO HTTP NÃO BASTA: a resposta traz `status` no corpo, e
+    # `{"status": false}` é recusa, ainda que venha num 201.
+    if isinstance(r, dict) and r.get("status") is False:
+        raise CenprotRecusou(
+            "A CENPROT recebeu o arquivo de custas, mas não o importou: "
+            f"{r.get('mensagem') or 'sem motivo na resposta'}."
+            + (f" Detalhe: {str(r.get('feedback'))[:300]}"
+               if r.get("feedback") else ""))
+    return r
 
 
 # ------------------------------------------- a base nacional de endereços

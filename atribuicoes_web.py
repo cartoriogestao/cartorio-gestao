@@ -9019,21 +9019,51 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return SIRC.cancelamentos_sem_os_ja_enviados(
             con, SIRC.pendentes_de_cancelamento(con))
 
+    def _matriculas_das_referencias(referencias) -> dict[str, str]:
+        """`{referência: matrícula}`. O id das duas formas (`rc_assentos:` e
+        `rc_atos:`) é o do ASSENTO — ver `SIRC.referencia_do_envio`."""
+        ids = {ref: int(ref.split(":")[1]) for ref in referencias}
+        with db.connect() as con:
+            linhas = banco(con).ler(
+                "SELECT id, matricula FROM rc_assentos WHERE id = ANY(%s)",
+                (sorted(set(ids.values())),)) if ids else []
+        por_id = {int(x["id"]): str(x["matricula"] or "") for x in linhas}
+        return {ref: por_id.get(i, "") for ref, i in ids.items()}
+
     def _anotar_envio_ao_sirc(central, referencias, resultado, o_que):
-        """Grava em `ge_envios` o que a Central acabou de receber, com a
-        resposta dela como protocolo. Se não der para anotar, o envio NÃO
-        se desfaz (já está lá) — a tela diz onde anotar à mão."""
-        try:
-            with db.transaction() as con:
-                GENV.registrar(
-                    con, central, protocolo=str(resultado or "")[:200],
-                    registrado_por=usuario_nome() or "sistema",
-                    referencias=referencias, canal="API",
-                    mensagem=f"{o_que}: {resultado}"[:1000], origem="SISTEMA")
-        except (GENV.EnvioError, sqlite3.Error) as erro:
-            flash(f"O SIRC recebeu, mas o envio não ficou anotado aqui ({erro}). "
-                  "Anote em «Envios às Centrais» com o número que o SIRC "
-                  "mostrou, senão ele volta a aparecer como devido.", "warning")
+        """Dá baixa em `ge_envios` SÓ no que o SIRC disse que aceitou, e conta
+        na tela o resto com o motivo dele (30/11/2026 — ver o cabeçalho de
+        `sirc_cliente`). Se não der para anotar, o envio NÃO se desfaz (já
+        está lá) — a tela diz onde anotar à mão."""
+        matriculas = _matriculas_das_referencias(referencias)
+        r = SC.separar_por_relatorio(
+            matriculas, SC.ler_relatorio(resultado), central=central)
+        for ref in r["aceitos"]:
+            try:
+                with db.transaction() as con:
+                    GENV.registrar(
+                        con, central,
+                        protocolo=f"SIRC API, aceito: matrícula {matriculas[ref]}",
+                        registrado_por=usuario_nome() or "sistema",
+                        referencias=[ref], canal="API",
+                        mensagem=f"{o_que}: {resultado}"[:1000],
+                        origem="SISTEMA")
+            except (GENV.EnvioError, sqlite3.Error) as erro:
+                flash(f"O SIRC aceitou {ref}, mas o envio não ficou anotado "
+                      f"aqui ({erro}). Anote em «Envios às Centrais», senão "
+                      "ele volta a aparecer como devido.", "warning")
+        if r["aceitos"]:
+            flash(f"O SIRC aceitou {len(r['aceitos'])} ({o_que}).", "success")
+        if r["recusados"]:
+            motivos = " | ".join(f"{matriculas[ref]}: {motivo or 'sem motivo'}"
+                                 for ref, motivo in r["recusados"][:10])
+            flash(f"O SIRC recusou {len(r['recusados'])} ({o_que}); seguem na "
+                  f"lista. {motivos}", "danger")
+        if r["sem_resposta"]:
+            flash(f"Não deu para saber se o SIRC aceitou "
+                  f"{len(r['sem_resposta'])} ({o_que}). NÃO tiveram baixa: "
+                  "confira a matrícula no SIRC-Web antes de mandar de novo. "
+                  f"Resposta: {str(resultado or '')[:300]}", "warning")
 
     @app.route("/rcpn/sirc/arquivo/<int:lote>", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
@@ -9179,8 +9209,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         except RECUSAS_DO_SIRC as erro:
             flash(str(erro), "danger")
             return redirect(url_for("rcpn_sirc"))
-        flash(f"O SIRC respondeu ao enviar o lote {lote}: {resultado}",
-             "success")
         _anotar_envio_ao_sirc("SIRC", alvo["referencias"], resultado,
                               f"lote {lote} de {alvo['especie'].lower()}")
         return redirect(url_for("rcpn_sirc"))
@@ -9261,8 +9289,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         except RECUSAS_DO_SIRC as erro:
             flash(str(erro), "danger")
             return redirect(url_for("rcpn_sirc"))
-        flash(f"O SIRC respondeu ao enviar o cancelamento {lote}: "
-             f"{resultado}", "success")
         _anotar_envio_ao_sirc("SIRC_CANCELAMENTO",
                               montado["lotes"][lote - 1]["referencias"],
                               resultado, f"cancelamento {lote}")

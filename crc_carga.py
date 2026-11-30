@@ -1602,6 +1602,23 @@ def _novo_nome(pessoa: dict) -> str:
     return nome_pos
 
 
+def _genitor_do_conjuge(pessoas: dict, papel: str, n: int) -> dict:
+    """O pai ou a mãe do cônjuge `n`. Só calcula.
+
+    **A FICHA GRAVA `PAI_NUBENTE1`, E AQUI SE PROCURAVA `PAI1`** — achado em
+    30/11/2026: NOMEPAICONJUGE e NOMEMAECONJUGE subiam vazios. O papel da ficha
+    (`rc_assento.PAPEIS_DA_ESPECIE`) vem primeiro; `PAI{n}` e, no primeiro
+    cônjuge, `PAI` são o jeito do acervo, e só valem quando não há o da ficha:
+    «ignorado» na ficha é resposta, e não autoriza procurar outro nome.
+    """
+    from rc_assento import e_declarado_ausente
+    chaves = (f"{papel}_NUBENTE{n}", f"{papel}{n}") + ((papel,) if n == 1
+                                                       else ())
+    achado = next((pessoas[c] for c in chaves
+                   if _texto((pessoas.get(c) or {}).get("nome"))), {})
+    return {} if e_declarado_ausente(achado.get("nome")) else achado
+
+
 def registro_de_casamento(con: sqlite3.Connection, assento: dict,
                           pessoas: dict, indice: int) -> str:
     """O bloco de inclusão de um casamento. Só calcula.
@@ -1621,10 +1638,8 @@ def registro_de_casamento(con: sqlite3.Connection, assento: dict,
     partes = [_tag("INDICEREGISTRO", indice)]
     for n, papel in ((1, "NUBENTE1"), (2, "NUBENTE2")):
         p = pessoas.get(papel, {})
-        pai = pessoas.get(f"PAI{n}", {}) or (pessoas.get("PAI", {}) if n == 1
-                                             else {})
-        mae = pessoas.get(f"MAE{n}", {}) or (pessoas.get("MAE", {}) if n == 1
-                                             else {})
+        pai = _genitor_do_conjuge(pessoas, "PAI", n)
+        mae = _genitor_do_conjuge(pessoas, "MAE", n)
         # **`NOVONOMECONJUGE{n}` TAMBÉM É OBRIGATÓRIO NA SEQUÊNCIA** — só
         # `SEXOPAICONJUGE`/`SEXOMAECONJUGE` são `minOccurs="0"` de verdade.
         # A primeira versão tratava este como opcional também, e um casal sem

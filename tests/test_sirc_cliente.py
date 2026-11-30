@@ -207,6 +207,101 @@ def test_resposta_sem_resultado_nao_passa_calada():
         SC.ler_resposta("<algo/>", "testar")
 
 
+# ------------------------------------------- o relatório, registro a registro
+
+
+MATRICULA = "00000001552026100024166001956530"
+OUTRA = "00000001552026100024167001956630"
+
+
+def _envelope_do_relatorio(*itens: str) -> str:
+    """A resposta na forma medida em 30/11/2026 (`validarMovimentoNascimento`):
+    o XML do relatório vem escapado dentro de `<resultado>`, **com `&quot;`**."""
+    from xml.sax.saxutils import escape
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>\n<relatorioProcessamento>'
+           + "".join(itens) + "</relatorioProcessamento>")
+    return ('<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope">'
+            '<soap:Body><ns0:enviarMovimentoNascimentoResponse '
+            f'xmlns:ns0="{SC.NAMESPACE}"><ns0:resultado>'
+            + escape(xml, {'"': "&quot;"})
+            + '</ns0:resultado></ns0:enviarMovimentoNascimentoResponse>'
+              '</soap:Body></soap:Envelope>')
+
+
+def _item(matricula: str, sucesso: str, *, operacao: str = "INSERCAO",
+          mensagem: str = "") -> str:
+    return ("<resultadoInclusaoRegistroCivil>"
+            f"<matricula>{matricula}</matricula><mensagem>{mensagem}</mensagem>"
+            f"<operacao>{operacao}</operacao>"
+            f"<operacaoSucesso>{sucesso}</operacaoSucesso>"
+            "</resultadoInclusaoRegistroCivil>")
+
+
+def _relatorio(*itens: str) -> list[dict]:
+    return SC.ler_relatorio(SC.ler_resposta(_envelope_do_relatorio(*itens), "x"))
+
+
+def test_o_relatorio_diz_por_matricula_se_entrou():
+    lido = _relatorio(_item(MATRICULA, "true"),
+                      _item(OUTRA, "false", mensagem="Serventia diferente."))
+    assert [(x["matricula"], x["sucesso"], x["mensagem"]) for x in lido] == [
+        (MATRICULA, True, ""), (OUTRA, False, "Serventia diferente.")]
+
+
+def test_resposta_que_nao_e_relatorio_nao_diz_que_entrou():
+    for texto in ("Recebido com sucesso", "", "<a>", "<outro/>",
+                  "<!DOCTYPE a [<!ENTITY e 'x'>]><relatorioProcessamento/>"):
+        assert SC.ler_relatorio(texto) == []
+
+
+def test_so_o_aceito_tem_baixa():
+    r = SC.separar_por_relatorio(
+        {"rc_assentos:1:2026-08-20": MATRICULA, "rc_assentos:2:2026-08-20": OUTRA},
+        _relatorio(_item(MATRICULA, "true"), _item(OUTRA, "false", mensagem="Não")))
+    assert r["aceitos"] == ["rc_assentos:1:2026-08-20"]
+    assert r["recusados"] == [("rc_assentos:2:2026-08-20", "Não")]
+    assert r["sem_resposta"] == []
+
+
+def test_sem_linha_da_matricula_ou_sucesso_ilegivel_fica_a_conferir():
+    refs = {"rc_assentos:1": MATRICULA, "rc_assentos:2": OUTRA, "rc_assentos:3": ""}
+    r = SC.separar_por_relatorio(refs, _relatorio(_item(MATRICULA, "talvez")))
+    assert r["aceitos"] == [] and r["recusados"] == []
+    assert r["sem_resposta"] == ["rc_assentos:1", "rc_assentos:2", "rc_assentos:3"]
+
+
+def test_a_inclusao_aceita_nao_baixa_a_alteracao_do_mesmo_assento():
+    """A inclusão e a alteração do mesmo assento têm a MESMA matrícula: só a
+    operação as separa."""
+    refs = {"rc_assentos:9:2026-08-20": MATRICULA, "rc_atos:9:2026-08-21": MATRICULA}
+    r = SC.separar_por_relatorio(refs, _relatorio(_item(MATRICULA, "true")))
+    assert r["aceitos"] == ["rc_assentos:9:2026-08-20"]
+    assert r["sem_resposta"] == ["rc_atos:9:2026-08-21"]
+
+
+def test_a_mesma_matricula_com_aceite_e_recusa_nao_baixa():
+    r = SC.separar_por_relatorio(
+        {"rc_assentos:1": MATRICULA},
+        _relatorio(_item(MATRICULA, "true"), _item(MATRICULA, "false", mensagem="Já existe")))
+    assert r["aceitos"] == [] and r["sem_resposta"] == ["rc_assentos:1"]
+
+
+def test_duas_referencias_com_a_mesma_matricula_nao_se_baixam():
+    """Não há como saber qual das duas a Central aceitou."""
+    r = SC.separar_por_relatorio(
+        {"rc_assentos:1": MATRICULA, "rc_assentos:2": MATRICULA},
+        _relatorio(_item(MATRICULA, "true")))
+    assert r["aceitos"] == []
+    assert r["sem_resposta"] == ["rc_assentos:1", "rc_assentos:2"]
+
+
+def test_operacao_desconhecida_nao_baixa():
+    r = SC.separar_por_relatorio(
+        {"rc_assentos:1": MATRICULA},
+        _relatorio(_item(MATRICULA, "true", operacao="VALIDACAO")))
+    assert r["aceitos"] == [] and r["sem_resposta"] == ["rc_assentos:1"]
+
+
 # ------------------------------------------- a espécie decide a operação
 
 

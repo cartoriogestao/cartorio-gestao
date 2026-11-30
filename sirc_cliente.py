@@ -42,11 +42,19 @@ senha viajaria dentro do próprio envelope, legível por qualquer um na rede.
 14/09/2026), e é isso que este módulo usa, sempre.
 
 **O QUE VOLTA É `<resultado>`, EM TODAS AS NOVE** — as respostas são
-`{operacao}Response` com um campo `resultado` só, string. O manual não
-descreve o VOCABULÁRIO desse texto (não há enum nem exemplo de sucesso ou
-recusa no contrato) — por isso este módulo **não interpreta** o conteúdo de
-`resultado`: devolve-o cru, para quem chamar decidir o que fazer com ele.
-Interpretar sem ter medido seria inventar significado.
+`{operacao}Response` com um campo `resultado` só, string. `ler_resposta` o
+devolve cru; quem o lê é `ler_relatorio`.
+
+**E A RECUSA DE UM REGISTRO NÃO É FALHA SOAP — medido em 30/11/2026**, num
+`validarMovimentoNascimento` com o registro fictício do manual: veio HTTP
+200, sem `soap:Fault`, e dentro de `<resultado>` um `relatorioProcessamento`
+com um bloco por registro (`matricula`, `mensagem`, `operacao`,
+`operacaoSucesso`). Até então qualquer resposta sem falha contava como envio
+feito, e o registro recusado saía da fila calado. Só o `operacaoSucesso` igual
+a `true`, na matrícula e na operação daquela referência, é aceite; o que não
+se lê fica «a conferir» (`separar_por_relatorio`). **Medida só a recusa de uma
+inclusão**: a forma do aceite, da alteração e do cancelamento ainda não foi
+vista, e por isso a leitura é estreita de propósito.
 
 **A FALHA SOAP NÃO TEM CAMPO PRÓPRIO** — `SircWebServiceFault` é um
 `xsd:sequence` **vazio**: o motivo da recusa vem só no
@@ -85,6 +93,8 @@ import time
 import urllib.parse
 from typing import Any
 from xml.sax import saxutils
+
+from lxml import etree as LXML
 
 import centrais_cred as CRED
 import centrais_http as HTTP
@@ -219,7 +229,83 @@ def ler_resposta(texto: str, o_que: str) -> str:
         raise SircRecusou(
             f"O SIRC respondeu ao {o_que} sem o «resultado» esperado. "
             f"Resposta: {texto[:300]}")
-    return saxutils.unescape(achado.group(1))
+    # **O `&quot;` VAI JUNTO**: o `unescape` do saxutils só conhece `&lt;`,
+    # `&gt;` e `&amp;`, e a resposta real traz `version=&quot;1.0&quot;`.
+    return saxutils.unescape(achado.group(1),
+                             {"&quot;": '"', "&apos;": "'"})
+
+
+def _so_digitos(v: Any) -> str:
+    return re.sub(r"\D", "", str(v or ""))
+
+
+def ler_relatorio(resultado: Any) -> list[dict]:
+    """O `relatorioProcessamento`, um item por registro:
+    `{matricula, operacao, sucesso, mensagem}`. Só lê.
+
+    `sucesso` é `True`, `False` ou `None` (a Central não disse, ou disse de um
+    jeito que não conhecemos). O que não for esse XML volta LISTA VAZIA — e
+    lista vazia não é aceite de ninguém. DTD é recusada: o texto vem de fora.
+    """
+    analisador = LXML.XMLParser(resolve_entities=False, no_network=True,
+                                load_dtd=False, huge_tree=False)
+    try:
+        raiz = LXML.fromstring(str(resultado or "").strip().encode("utf-8"),
+                               analisador)
+    except (LXML.XMLSyntaxError, ValueError):
+        return []
+    if (raiz.getroottree().docinfo.doctype
+            or LXML.QName(raiz).localname != "relatorioProcessamento"):
+        return []
+    itens = []
+    for bloco in raiz:
+        if not isinstance(bloco.tag, str):
+            continue
+        campos = {LXML.QName(c).localname: (c.text or "").strip()
+                  for c in bloco if isinstance(c.tag, str)}
+        itens.append({
+            "matricula": _so_digitos(campos.get("matricula")),
+            "operacao": campos.get("operacao", "").upper(),
+            "sucesso": {"true": True, "false": False}.get(
+                campos.get("operacaoSucesso", "").lower()),
+            "mensagem": campos.get("mensagem", "")})
+    return itens
+
+
+def _operacao_esperada(referencia: str, central: str) -> str:
+    """O começo da `operacao` que prova aquela referência. A inclusão e a
+    alteração do mesmo assento têm a MESMA matrícula; só isto as separa.
+    Só `INSERCAO` foi medida; as outras duas são suposição, e se o nome for
+    outro o registro fica «a conferir», sem baixa."""
+    if central == "SIRC_CANCELAMENTO":
+        return "CANCEL"
+    return "ALTER" if referencia.startswith("rc_atos:") else "INSERCAO"
+
+
+def separar_por_relatorio(matriculas: dict[str, str], relatorio: list[dict],
+                          *, central: str = "SIRC") -> dict:
+    """Quem a Central aceitou, recusou e de quem não disse nada. Só calcula.
+
+    `matriculas` é `{referencia: matrícula}` do lote mandado. Devolve
+    `aceitos` (só estes ganham baixa), `recusados` [(referência, motivo)] e
+    `sem_resposta` (a conferir no SIRC-Web antes de mandar de novo).
+    """
+    saida: dict = {"aceitos": [], "recusados": [], "sem_resposta": []}
+    chaves = {ref: (_so_digitos(m), _operacao_esperada(ref, central))
+              for ref, m in matriculas.items()}
+    for ref, (matricula, operacao) in chaves.items():
+        itens = [x for x in relatorio if matricula and x["matricula"] == matricula
+                 and x["operacao"].startswith(operacao)]
+        sucessos = {x["sucesso"] for x in itens}
+        repetida = list(chaves.values()).count((matricula, operacao)) > 1
+        if repetida or sucessos not in ({True}, {False}):
+            saida["sem_resposta"].append(ref)
+        elif sucessos == {True}:
+            saida["aceitos"].append(ref)
+        else:
+            saida["recusados"].append(
+                (ref, "; ".join(dict.fromkeys(x["mensagem"] for x in itens))))
+    return saida
 
 
 def _contexto_tls() -> ssl.SSLContext:

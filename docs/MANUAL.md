@@ -1988,6 +1988,8 @@ Checklist do dia e cada **fase** dos **Projetos**.
   envia é a pessoa**, e o que se decide fica com ela.
 - **Correções de ofício**: a escrevente ou um agente propõe, e a correção só se executa
   depois de aprovada. As abas são Propostas, Executadas, Recusadas e Falhas.
+  No Registro Civil, «Termo cancelado no livro» marca CANCELADO o termo do acervo que o
+  livro traz cancelado e entrou como ativo, sem ato nem selo; o tipo inverso o devolve.
 - **Painel no celular**: só do titular. Os números do dia, da semana e do mês, sem nome,
   sem CPF e sem teor.
 - **Verificação em duas etapas**: cada pessoa ativa na própria conta. A tela do gestor

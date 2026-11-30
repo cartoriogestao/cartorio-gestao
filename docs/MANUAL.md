@@ -905,6 +905,15 @@ renegociação. **Decidir e enviar são dois botões**, e a tela não lavra ato 
 cancelamento continua na ficha do título. **Chave do CENPROT** mostra, recolhida
 junto da contagem, a lista dos títulos que esperam a chave.
 
+**P do acervo** (botão em **Arquivo XML da CENPROT**, só do administrador): o
+protesto que veio do sistema antigo e que a Central só tem como apontado. O
+oficial confere cada um na Consulta de Títulos do portal e cola o protocolo e a
+chave que a Central mostra, até 20 por arquivo. A tela diz o que falta a cada um
+(instrumento assinado, apresentante, livro e folha) e só gera o arquivo com todos
+prontos, a conferência de até 7 dias e a afirmação expressa, que vai para a
+auditoria. O título que a Central não tem não entra. O arquivo sobe pelo portal,
+com o comprovante, como o diário.
+
 **Na CRA:** **Pedidos da CRA** é o que veio de lá e ainda espera a casa. **CRA —
 falar pela API** mostra o estado da ligação e o que dá para trazer. Em **Retorno
 à CRA**, cada arquivo gerado abre os atos que levou, e o que foi desfeito depois
@@ -1979,6 +1988,8 @@ Checklist do dia e cada **fase** dos **Projetos**.
   envia é a pessoa**, e o que se decide fica com ela.
 - **Correções de ofício**: a escrevente ou um agente propõe, e a correção só se executa
   depois de aprovada. As abas são Propostas, Executadas, Recusadas e Falhas.
+  No Registro Civil, «Termo cancelado no livro» marca CANCELADO o termo do acervo que o
+  livro traz cancelado e entrou como ativo, sem ato nem selo; o tipo inverso o devolve.
 - **Painel no celular**: só do titular. Os números do dia, da semana e do mês, sem nome,
   sem CPF e sem teor.
 - **Verificação em duas etapas**: cada pessoa ativa na própria conta. A tela do gestor

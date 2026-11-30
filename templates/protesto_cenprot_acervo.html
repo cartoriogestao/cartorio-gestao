@@ -1,0 +1,74 @@
+{% extends 'base.html' %}
+{% block heading %}<h1>P do acervo</h1>{% endblock %}
+{% block content %}
+<div class="actions">
+  <a class="button" href="{{ url_for('protesto_cenprot_xml') }}">&larr; Arquivo XML da CENPROT</a>
+  <a class="button" href="{{ url_for('protesto_instrumentos') }}">Instrumentos de protesto</a>
+</div>
+
+<div class="notice">
+  Para o protesto que veio do sistema antigo e que a <strong>Central só tem como
+  apontado</strong>. Confira cada título na Consulta de Títulos do portal e cole
+  aqui o protocolo e a chave <strong>que a Central mostra</strong>, um por linha,
+  até {{ limite }} por arquivo. O título que a Central não tem não entra aqui. Se
+  uma linha não passa, nenhum arquivo é gerado. Nada é enviado: o arquivo sobe
+  pelo portal, com o comprovante.
+</div>
+
+<section class="panel">
+  <div class="panel-head"><span>Títulos conferidos na Central</span></div>
+  <form method="post" class="stack" style="padding:14px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Uma linha por título: protocolo;chave
+      <textarea name="linhas" rows="8" required>{{ linhas }}</textarea></label>
+    <label>Conferido na Central em <small>(vale por {{ dias }} dias)</small>
+      <input type="date" name="conferido_em" value="{{ conferido_em }}"></label>
+    <div><button type="submit" name="acao" value="conferir">Conferir sem gerar</button></div>
+    {% if lista and lista.entram and not lista.fora %}
+    <label class="check"><input type="checkbox" name="afirmo" value="1"> Afirmo — conferi cada um na Central, e lá só há o apontamento</label>
+    <label>Afirmação expressa <small>(pelo menos {{ minimo_de_letras }} letras)</small>
+      <textarea name="afirmacao" rows="2" placeholder="{{ modelo_da_afirmacao }}…">{{ afirmacao }}</textarea></label>
+    <div><button type="submit" name="acao" value="gerar">Gerar o arquivo P ({{ lista.entram | length }})</button></div>
+    {% endif %}
+  </form>
+</section>
+
+{% if lista %}
+<section class="panel">
+  <div class="panel-head">
+    <span>Conferência</span>
+    <small>{{ lista.entram | length }} pronto(s) · {{ lista.fora | length }} com falta</small>
+  </div>
+  <table class="table">
+    <thead><tr><th>Protocolo</th><th>Chave</th><th>Situação</th></tr></thead>
+    <tbody>
+      {% for r in lista.entram %}
+      <tr>
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=r.titulo_id) }}">{{ r.protocolo }}</a></td>
+        <td>{{ r.chave }}</td>
+        <td><span class="badge ok">pronto</span></td>
+      </tr>
+      {% endfor %}
+      {% for r in lista.fora %}
+      <tr>
+        <td>{% if r.titulo_id %}<a href="{{ url_for('protesto_titulo', titulo_id=r.titulo_id) }}">{{ r.protocolo }}</a>{% else %}{{ r.protocolo }}{% endif %}</td>
+        <td>{{ r.chave }}</td>
+        <td><span class="badge warning">fora</span> {{ r.motivo }}
+          {% if r.apresentante_do_titulo %}
+          {% set atual = r.apresentante_atual or {} %}
+          <form method="post" action="{{ url_for('protesto_cenprot_xml_apresentante_do_titulo', titulo_id=r.titulo_id) }}" style="margin-top:6px">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label>Nome <input name="nome" size="26" value="{{ atual.nome or '' }}" required></label>
+            <label>CNPJ ou CPF <input name="documento" size="16" value="{{ atual.documento or '' }}" required></label>
+            <label>Tipo <input name="tipo_apresentante" size="2" value="{{ atual.tipo_apresentante or '' }}" required></label>
+            <button type="submit">Gravar o apresentante deste título</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

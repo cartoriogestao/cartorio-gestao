@@ -9321,8 +9321,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         except (TypeError, ValueError):
             lista = [n["exigencias"]]
 
+        # A EXIGÊNCIA É TEXTO, E NÃO MARCAÇÃO: «<», «>» e «&» saem como foram digitados
+        # (30/11/2026; a prévia da qualificação assistida já escapava).
+        from html import escape
         exig_html = "".join(
-            f"<p><b>{i}.</b> {e}</p>" for i, e in enumerate(lista, 1)) or (
+            f"<p><b>{i}.</b> {escape(str(e))}</p>" for i, e in enumerate(lista, 1)) or (
             # Nota cadastrada pelo ARQUIVO (25/10/2026): as exigências estão no papel
             # assinado, anexado ao protocolo — dizer isso, e não imprimir lista vazia.
             "<p>As exigências constam da nota devolutiva assinada, anexada ao "
@@ -9330,7 +9333,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         contexto = {
             "nota": dict(n) | {"prazo_ate": fmt_date(n["prazo_ate"])},
             "protocolo": dict(p) | {"data_prenotacao": fmt_date(p["data_prenotacao"])},
-            "exigencias_odf": html_para_odf(exig_html),
+            # HTML, APESAR DO NOME, que fica porque o modelo da casa o usa: o documento
+            # inteiro vira ODF uma vez só, abaixo. Convertida aqui também, a lista perdia
+            # a marcação na segunda passada e as exigências saíam num parágrafo só.
+            "exigencias_odf": exig_html,
             "serventia": dados_serventia(db.get_settings) | {
                 "nome": s.get("unit_name") or dados_serventia(db.get_settings)["unit_name"],
                 "cns": s.get("ri_cns", ""),

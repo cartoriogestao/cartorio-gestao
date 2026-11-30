@@ -776,6 +776,72 @@ def test_ninguem_confere_devolve_nem_encerra_o_proprio(casa, login):
         assert banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
 
 
+def _feito(casa, aviso_id: int, login: str, minutos: float = 0) -> None:
+    _post(_entrar(casa, login), f"/comunicacao/avisos/{aviso_id}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    if minutos:
+        _por(casa, aviso_id, login, feito_em=_ha(minutos))
+
+
+def _usuario(casa, login: str, **campos) -> None:
+    with casa["db"].transaction() as con:
+        for campo, valor in campos.items():
+            banco(con).escrever(f"UPDATE users SET {campo}=%s WHERE username=%s", (valor, login))
+
+
+@pytest.mark.parametrize("mudou", [{"role": "USER"}, {"role": "AUDITOR"}, {"active": 0}])
+def test_quem_mandou_perdeu_o_papel_ou_saiu_e_a_cobranca_sobe(casa, mudou):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester", 61)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+    _usuario(casa, "gina", **mudou)
+    for login in ("mario", "tiago"):
+        html = _tela(_entrar(casa, login))
+        assert "cm-faixa-conferir" in html and "mandado por GINA DE TESTE" in html
+    _post(_entrar(casa, "tiago"), f"/comunicacao/avisos/{aid}/conferir", pessoa=str(casa["ids"]["ester"]))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+
+
+def test_um_dia_sem_conferir_sobe_aos_administradores(casa):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester", 60 * 24 - 5)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+    _por(casa, aid, "ester", feito_em=_ha(60 * 24 + 1))
+    j = _entrar(casa, "mario").get("/comunicacao/estado.json").get_json()
+    assert j["conferir"] == 1 and "cm-faixa-conferir" in j["html"]
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "gina"))          # e continua com quem mandou
+    for login in ("ester", "ana", "carla"):
+        assert "cm-faixa-conferir" not in _tela(_entrar(casa, login))
+
+
+def test_o_feito_do_administrador_e_cobrado_de_outro(casa):
+    """Quem mandou saiu: o feito de um administrador é com o outro, e nunca com ele mesmo."""
+    aid = _aviso(casa)
+    _feito(casa, aid, "mario", 61)
+    _usuario(casa, "gina", active=0)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "tiago"))
+
+
+def test_quem_recebeu_nao_encerra_sem_fazer_nem_com_quem_mandou_fora(casa):
+    aid = _aviso(casa)
+    _usuario(casa, "gina", active=0)
+    mario = _entrar(casa, "mario")
+
+    def encerrado():
+        with casa["db"].connect() as con:
+            return banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+    _post(mario, f"/comunicacao/avisos/{aid}/encerrar")
+    assert not encerrado()
+    _feito(casa, aid, "mario")
+    _post(mario, f"/comunicacao/avisos/{aid}/encerrar")
+    assert not encerrado()                      # o TI pode conferir: não encerra antes
+    # sozinho na casa para conferir, e com a parte dele feita: pode encerrar
+    _usuario(casa, "tiago", active=0)
+    _post(mario, f"/comunicacao/avisos/{aid}/encerrar")
+    assert encerrado()
+
+
 def test_encerrar_diz_quem_ainda_nao_fez(casa):
     aid = _aviso(casa)
     _post(_entrar(casa, "ester"), f"/comunicacao/avisos/{aid}/fazendo", fetch=True)

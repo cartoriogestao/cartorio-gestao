@@ -63,7 +63,7 @@
   <section class="cm-faixa cm-faixa-conferir" role="region" aria-labelledby="cm-conferir-t">
     <svg class="cm-faixa-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
     <span class="cm-faixa-txt"><strong id="cm-conferir-t">{{ cm.conferir.n }} {{ 'feito espera' if cm.conferir.n == 1 else 'feitos esperam' }} sua conferência</strong>
-      <span class="cm-faixa-de">— {{ cm.conferir.titulo }} · há {{ cm.conferir.ha }}</span></span>
+      <span class="cm-faixa-de">— {{ cm.conferir.titulo }}{% if cm.conferir.de %} · mandado por {{ cm.conferir.de }}{% endif %} · há {{ cm.conferir.ha }}</span></span>
     <a class="button primary cm-b" href="{{ url_for('comunicacao_aviso_detalhe', aviso_id=cm.conferir.aviso_id) }}">Conferir</a>
   </section>
   {% endif %}

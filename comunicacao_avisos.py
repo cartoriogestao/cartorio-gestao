@@ -563,13 +563,13 @@ def encerrar(con, aviso_id: int, *, por: int, papel: str | None, agora: str,
         raise PermissionError("Só quem mandou o aviso, ou um administrador, o encerra.")
     if a["encerrado_em"]:
         return
-    # quem recebeu não encerra para não fazer: é com quem mandou (se ele ainda está na casa)
+    # quem recebeu não encerra para não fazer, nem o seu feito sem outra pessoa conferir
     meu = bd.um("SELECT situacao, conferido_em FROM cm_aviso_destinos WHERE aviso_id=%s AND user_id=%s",
                 (int(aviso_id), int(por)))
-    quem = CM.pessoa(con, int(a["criado_por"]))
-    if meu and int(a["criado_por"]) != int(por) and quem and int(quem.get("active") or 0) and (
-            meu["situacao"] != FEITO or (a["tipo"] == TAREFA and not meu["conferido_em"])):
-        raise CM.ComunicacaoErro(f"Você também recebeu este aviso. Quem encerra é {quem['nome']}, que mandou.")
+    if meu and meu["situacao"] != FEITO:
+        raise CM.ComunicacaoErro("Você também recebeu este aviso: faça a sua parte antes de encerrar.")
+    if meu and a["tipo"] == TAREFA and not meu["conferido_em"] and outro_que_confere(con, a["criado_por"], por):
+        raise CM.ComunicacaoErro("O que você fez ainda não foi conferido por outra pessoa.")
     falta = o_que_falta(con, aviso_id)
     bd.escrever("""UPDATE cm_avisos SET encerrado_em=%s, encerrado_por=%s, encerrado_por_nome=%s
                     WHERE id=%s""", (agora, int(por), _nome(bd, por), int(aviso_id)))
@@ -577,6 +577,14 @@ def encerrar(con, aviso_id: int, *, por: int, papel: str | None, agora: str,
     CM.auditar(bd, user_id=int(por), acao="COMUNICACAO_AVISO_ENCERRADO", entidade="cm_avisos",
                entidade_id=int(aviso_id), detalhes={"titulo": a["titulo"], "faltava": falta["frase"]},
                agora=agora, ip=ip)
+
+
+def outro_que_confere(con, criado_por: int, por: int) -> bool:
+    """Há na casa outra pessoa que possa conferir este aviso? Só LÊ."""
+    return bool(banco(con).valor(
+        """SELECT 1 FROM users WHERE active = 1 AND id <> %s
+              AND (role = ANY(%s) OR (id = %s AND role = ANY(%s))) LIMIT 1""",
+        (int(por), list(PAPEIS_DE_ADMIN), int(criado_por), list(PAPEIS_QUE_MANDAM))))
 
 
 def o_que_falta(con, aviso_id: int) -> dict:
@@ -648,27 +656,39 @@ def insistencia(con, user_id: int, *, agora: str) -> dict:
 
 #: Minutos até o «feito» que ninguém conferiu virar faixa na tela de quem mandou.
 CONFERIR_EM = 60
+#: Horas até a conferência que quem mandou não fez subir a todo administrador.
+CONFERIR_SOBE_EM = 24
+#: Os papéis gravados no cadastro que mandam aviso, e os que conferem o de qualquer um (o TI é ADMIN).
+PAPEIS_QUE_MANDAM, PAPEIS_DE_ADMIN = ("ADMIN", "MANAGER", "TI"), ("ADMIN", "TI")
 
 
 def a_conferir(con, por: int, papel: str | None, *, agora: str) -> dict:
     """Os «feitos» que esperam a conferência de quem mandou: quantos, o aviso do mais antigo e se já
-    passou da hora. O de quem saiu da casa fica com o administrador. Só LÊ."""
-    nada = {"n": 0, "aviso_id": None, "titulo": "", "faixa": False, "ha": ""}
+    passou da hora. Só LÊ.
+
+    SOBE AO ADMINISTRADOR o que quem mandou não pode ou não veio conferir: saiu da casa, perdeu o
+    papel, ou deixou passar um dia (verificação de 30/11/2026: a tela de quem fez já está limpa, e
+    a conferência esquecida é a tarefa esquecida). Quem fez nunca é quem confere."""
+    nada = {"n": 0, "aviso_id": None, "titulo": "", "faixa": False, "ha": "", "de": ""}
     if papel not in CRIAM:
         return nada
     linhas = banco(con).ler(
-        """SELECT a.id, a.titulo, d.feito_em FROM cm_aviso_destinos d
+        """SELECT a.id, a.titulo, a.criado_por, a.criado_por_nome, d.feito_em FROM cm_aviso_destinos d
              JOIN cm_avisos a ON a.id = d.aviso_id JOIN users u ON u.id = a.criado_por
             WHERE a.encerrado_em IS NULL AND d.situacao = 'FEITO' AND d.feito_texto IS NOT NULL
               AND d.conferido_em IS NULL AND d.user_id <> %s
-              AND (a.criado_por = %s OR (%s = 'ADMIN' AND u.active = 0))
-         ORDER BY d.feito_em, a.id""", (int(por), int(por), papel))
+              AND (a.criado_por = %s OR (%s = 'ADMIN' AND (
+                    u.active = 0 OR u.role <> ALL(%s) OR d.feito_em <= %s)))
+         ORDER BY d.feito_em, a.id""",
+        (int(por), int(por), papel, list(PAPEIS_QUE_MANDAM),
+         CM._iso(CM._dt(agora) - timedelta(hours=CONFERIR_SOBE_EM))))
     if not linhas:
         return nada
     velho = linhas[0]
     return {"n": len(linhas), "aviso_id": velho["id"], "titulo": velho["titulo"],
             "faixa": CM._dt(agora) >= CM._dt(velho["feito_em"]) + timedelta(minutes=CONFERIR_EM),
-            "ha": ha_quanto(velho["feito_em"], agora)}
+            "ha": ha_quanto(velho["feito_em"], agora),
+            "de": "" if int(velho["criado_por"]) == int(por) else velho["criado_por_nome"]}
 
 
 def lista_da_gestao(con, *, limite: int = 100) -> list[dict]:

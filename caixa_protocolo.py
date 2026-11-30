@@ -41,7 +41,6 @@ from __future__ import annotations
 import re
 from datetime import date
 
-import nfse as NFSE
 from bd_nativo import Banco, banco
 
 ENTREGUE = "ENTREGUE"
@@ -71,10 +70,6 @@ class ProtocoloError(ValueError):
     """Erro de regra, com mensagem pronta para o balcao."""
 
 
-class HerdadoError(ProtocoloError):
-    """Ficou na tela dado do cadastro de outro CPF/CNPJ (o documento foi trocado depois)."""
-
-
 def atribuicao_escolhida(valor) -> str:
     """A atribuição que a pessoa escolheu ao abrir o protocolo. Só calcula.
 
@@ -87,70 +82,6 @@ def atribuicao_escolhida(valor) -> str:
     raise ProtocoloError(
         "Escolha a atribuição do protocolo (RI, Notas, Protesto, RCPN, RTD, "
         "RCPJ, Firmas ou Outros). Sem essa escolha o protocolo não abre.")
-
-
-def valores_do_tomador(form) -> dict[str, str]:
-    """Os campos da nota, como o formulário do protocolo os manda. Só calcula.
-
-    O interessado é o tomador (nome e CPF/CNPJ) e o e-mail é o do contato; o
-    endereço vem nos campos `tomador_*`.
-    """
-    def campo(nome):
-        return str(form.get(nome) or "").strip()
-    return {"documento": campo("interessado_documento"), "nome": campo("interessado"),
-            "email": campo("email"),
-            **{k: campo(f"tomador_{k}") for k in ("cep", "municipio", "logradouro",
-                                                  "numero", "bairro", "complemento")}}
-
-
-def exigir_dados_da_nota(con, valores, *, tipo: str = "SERVICO",
-                         dispensa_motivo: str | None = None,
-                         origem: str | None = None, com_nome_herdado: bool = True) -> dict:
-    """O balcão não salva o protocolo sem os dados que a NFS-e pede. Só LÊ; recusa com `ProtocoloError`.
-
-    DECISÃO DO TITULAR (29/11/2026): CPF/CNPJ válido e nome do tomador, e o
-    endereço (CEP, município IBGE, logradouro, número e bairro), são obrigatórios
-    ao salvar. As regras são as de `nfse.pendencias_do_tomador`, as mesmas da
-    emissão — aqui só se pergunta mais cedo.
-
-    O QUE NÃO SE EXIGE, e o motivo:
-      - NFS-e desligada (`nfse_ligada = 0`): não há nota.
-      - «Só exame e cálculo» (ORCAMENTO): não emite recibo.
-      - Atendimento SEM EMOLUMENTO A TRIBUTAR (gratuito, ou só fundos): quando
-        se abre o protocolo ainda não há item, e a base só existe depois. O
-        balcão declara a dispensa com motivo escrito (`dispensa_motivo`, o mínimo
-        de sempre), que fica na auditoria. A dispensa vale para ABRIR, não para o
-        recibo: se este vier com emolumento a tributar e sem CPF/CNPJ válido do
-        pagador, o recibo é recusado (`nfse.documento_que_falta_no_recibo`), e o
-        escrevente informa o documento na própria tela da recusa; nome e endereço
-        faltando seguem na marca «sem condição de gerar nota».
-
-    Devolve `{"exigido": bool, "dispensa": motivo ou ""}`.
-    """
-    if str(tipo or "").upper() == "ORCAMENTO":
-        return {"exigido": False, "dispensa": ""}
-    if not NFSE.ligada(NFSE.configuracao(con)):
-        return {"exigido": False, "dispensa": ""}
-    if dispensa_motivo is not None:
-        motivo = str(dispensa_motivo).strip()
-        if len(motivo) < MINIMO_DO_MOTIVO:
-            raise ProtocoloError(
-                "Para abrir sem os dados da NFS-e, escreva por que o atendimento não tem "
-                "emolumento a tributar (ato gratuito, só fundos). Sem essa frase, "
-                "preencha o CPF/CNPJ e o endereço do tomador.")
-        return {"exigido": False, "dispensa": motivo}
-    herdados = NFSE.herdados_de_outro_cadastro(con, valores, origem, com_nome=com_nome_herdado)
-    if herdados:
-        raise HerdadoError(
-            "O CPF/CNPJ foi trocado depois do preenchimento automático, e ainda estão na tela "
-            f"dados do cadastro do outro CPF/CNPJ ({', '.join(herdados)}). Confira e corrija; "
-            "se forem mesmo estes, é só salvar de novo.")
-    faltas = NFSE.faltas_do_tomador_do_protocolo(con, valores)
-    if faltas:
-        raise ProtocoloError(
-            "O protocolo não foi salvo: faltam dados que a nota fiscal (NFS-e) exige. "
-            + " ".join(faltas))
-    return {"exigido": True, "dispensa": ""}
 
 
 def proximo_numero(con, data_abertura: str) -> str:

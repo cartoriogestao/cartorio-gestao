@@ -376,21 +376,28 @@ def test_grau_3_o_cartao_completo_no_canto_superior_direito(casa, layout):
             assert not re.search(r"(?:^|;)(?:bottom|left|right|inset|transform|float):|margin[^:;]*:[^;]*-\d", corpo), seletor
 
 
-def test_quando_falta_altura_o_cartao_vira_uma_linha_com_os_botoes(casa):
+def test_quando_falta_altura_o_cartao_vira_barra_com_os_botoes(casa):
     """N1 (reverificação de 29/11/2026): letra 150% e janela baixa deixavam 0 a 39 px para
     trabalhar. O contrato é o do estilo e do script; a medição é na tela."""
     css = (RAIZ / "static" / "comunicacao.css").read_text(encoding="utf-8")
     js = (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
-    # a área de trabalho pede 300 px da tela (a letra grande não os aumenta) e o cartão cede antes
-    assert "flex:1 1 calc(300px / var(--cg-escala,1))" in css and "flex:0 999 auto" in css
-    assert "MINIMO_DE_TRABALHO = 300" in js and 'classList.add("cm-curto")' in js
-    linha = re.search(r"html \.cm-cartao\.cm-curto[^{]*\{([^}]*)\}", css).group(1)
-    assert "min-height:0" in linha and "flex:none" in linha and "row nowrap" in linha
-    assert "position:" not in linha and "display:none" not in linha
+    # a área de trabalho pede 240 px da tela (a letra grande não os aumenta) e o cartão cede antes
+    assert "flex:1 1 calc(240px / var(--cg-escala,1))" in css and "flex:0 999 auto" in css
+    assert "MINIMO_DE_TRABALHO = 240" in js and 'classList.add("cm-curto")' in js
+    assert "MINIMO_COM_A_BARRA = 130" in js and 'classList.add("cm-minimo")' in js
+    # N3: nunca mais baixa que a faixa do grau 2, e de cor cheia
+    faixa = int(re.search(r"\.cm-faixa\{[^}]*min-height:(\d+)px", css).group(1))
+    for seletor in (r"html \.cm-cartao\.cm-curto\.cm-curto\.cm-curto", r"html \.cm-cartao\.cm-curto\.cm-minimo\.cm-minimo"):
+        barra = re.search(seletor + r"\{([^}]*)\}", css).group(1)
+        assert int(re.search(r"min-height:(\d+)px", barra).group(1)) > faixa
+        assert "position:" not in barra and "display:none" not in barra
+    assert "background:var(--cm-barra,var(--cm-cartao));color:#fff" in css
+    assert ".cm-cartao.cm-imediata{--cm-barra:var(--cm-imediata)}" in css
     # decide ao abrir, ao mudar o aviso e ao mudar o tamanho de qualquer coisa do alto
     corpo = js[js.index("function ligarMoldura"):js.index("O AVISO NOVO */")]
     assert corpo.count("caberNaTela();") >= 2 and "ResizeObserver" in corpo and '"resize"' in corpo
-    # na linha ficam «Estou fazendo», «Recolher» e «Ler»; some só o que se lê na gaveta
+    # na barra ficam «Aviso da gerência», quem mandou, o título, «Estou fazendo», «Recolher» e
+    # «Ler»; some só o que se lê na gaveta
     _envelhecer(casa, _aviso(casa), 70)
     html = _tela(_entrar(casa, "ester", "novo"))
     cartao = html[html.index('class="cm-cartao'):].split("</section>")[0]
@@ -398,6 +405,9 @@ def test_quando_falta_altura_o_cartao_vira_uma_linha_com_os_botoes(casa):
     some = "".join(s for s, c in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
                    if "cm-curto" in s and "display:none" in c and ":not(.cm-curto)" not in s)
     assert "form" not in some and "button" not in some and ".cm-cartao-acoes>a:not(.cm-ler)" in some
+    for fica in ("cm-cartao-topo", "cm-cartao-de", "cm-cartao-t{", "cm-cartao-t,"):
+        assert fica not in some
+    assert re.search(r'class="cm-cartao-de">De <strong>GINA DE TESTE</strong><span class="cm-so-inteiro">', cartao)
 
 
 def test_o_campo_em_uso_continua_a_vista_quando_o_cartao_chega():

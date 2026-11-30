@@ -10,7 +10,7 @@
   setInterval(function () {
     var ativo = document.activeElement;
     if (ativo && ativo.form) return;
-    fetch(location.pathname + "?andamento=1", {credentials: "same-origin"}).then(function (r) {
+    fetch(location.pathname, {credentials: "same-origin"}).then(function (r) {
       return r.text();
     }).then(function (html) {
       var achado = html.match(/id="cg-situacao-maquina"[^>]*data-situacao="([^"]+)"/);

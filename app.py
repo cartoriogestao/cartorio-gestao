@@ -719,32 +719,10 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     # a mesma regra.
     # A Comunicação (T028): `estado.json` a cada 30 s em toda tela, as mensagens novas a cada
     # 4 s e os dois recados que o script manda sozinho («mostrei» e «li até aqui»).
-    # A Produtividade (29/11/2026) pergunta o cronômetro a cada minuto em toda tela: enquanto
-    # renovava, nenhuma tela aberta expirava. O fechamento do cronômetro esquecido também sai
-    # sozinho. E as telas que esperam a IA ou o painel de senhas perguntam sem ninguém mexer.
     ENDPOINTS_QUE_NAO_RENOVAM_A_SESSAO = frozenset({
         "whatsapp_novas", "whatsapp_lista_parcial", "whatsapp_nao_respondidas",
         "superusuario_andamento", "comunicacao_estado", "comunicacao_novas",
-        "comunicacao_avisos_visto", "comunicacao_lida",
-        "produtividade_api_crono_status", "produtividade_api_crono_encerrar_esquecidos",
-        "ri_onus_sugestao", "ri_transcricao_andamento", "revisao_previa_andamento",
-        "senhas_tv_estado"})
-    # O mesmo endereço, com e sem a pessoa: o parâmetro diz que foi a tela que pediu. A foto da
-    # conversa que se carrega sozinha não renova; a que a pessoa abre, sim.
-    CARGAS_AUTOMATICAS = frozenset({
-        ("comunicacao_anexo", "auto"), ("minuta_ia_pedido", "andamento"),
-        ("ri_qualificacao_ia_ver", "andamento"), ("cobranca_ficha", "andamento")})
-
-    def renova_a_sessao() -> bool:
-        """Este pedido é atividade de gente? (o que a tela pede sozinha não é)"""
-        # QUEM DIGITA UM ATO LONGO SEM TROCAR DE TELA ESTÁ TRABALHANDO: a consulta do minuto leva
-        # `ativo=1` quando houve tecla ou clique desde a anterior. Sem isto, tirar a renovação da
-        # consulta faria o texto digitado por mais que o prazo se perder no «Salvar».
-        if request.endpoint == "produtividade_api_crono_status":
-            return request.args.get("ativo") == "1"
-        if any(request.endpoint == e and request.args.get(p) for e, p in CARGAS_AUTOMATICAS):
-            return False
-        return request.endpoint not in ENDPOINTS_QUE_NAO_RENOVAM_A_SESSAO
+        "comunicacao_avisos_visto", "comunicacao_lida"})
 
     @app.before_request
     def before_request():
@@ -829,7 +807,7 @@ def _montar_app(test_config: dict | None = None) -> Flask:
                         return redirect(url_for("login"))
                 except Exception:
                     pass
-            if renova_a_sessao():
+            if request.endpoint not in ENDPOINTS_QUE_NAO_RENOVAM_A_SESSAO:
                 session["last_activity"] = now.isoformat(timespec="seconds")
             # O ROBÔ NÃO ENTRA NO QUE É DE GENTE (revisão de segurança de
             # 22/10/2026, A6). Até aqui a única guarda do robô era a do selo

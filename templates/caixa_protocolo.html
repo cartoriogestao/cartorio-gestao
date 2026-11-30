@@ -624,25 +624,22 @@
 </section>
 {% endif %}
 
-{% set d = digitado or {} %}
 <section class="panel cg-lado-largo" data-fase="dados">
   <div class="panel-head"><span>Corrigir contato</span></div>
-  {# #dados: se o servidor recusar, a tela volta já na aba do formulário, com o que foi digitado #}
-  <form method="post" action="{{ url_for('caixa_protocolo', protocolo_id=p.id) }}#dados" class="grid2" style="padding:14px">
+  <form method="post" class="grid2" style="padding:14px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Telefone <input name="telefone" value="{{ d.get('telefone', p.telefone or '') }}"></label>
-    <label>E-mail <input name="email" type="email" value="{{ d.get('email', p.email or '') }}"></label>
-    <label>CPF/CNPJ <input name="interessado_documento" value="{{ d.get('interessado_documento', p.interessado_documento or '') }}"></label>
-    {% set pedir_dispensa = false %}{% include "_nfse_tomador.html" %}
-    <label>Previsão de entrega <input type="date" name="previsao_entrega" value="{{ d.get('previsao_entrega', p.previsao_entrega or '') }}"></label>
+    <label>Telefone <input name="telefone" value="{{ p.telefone or '' }}"></label>
+    <label>E-mail <input name="email" type="email" value="{{ p.email or '' }}"></label>
+    <label>CPF/CNPJ <input name="interessado_documento" value="{{ p.interessado_documento or '' }}"></label>
+    <label>Previsão de entrega <input type="date" name="previsao_entrega" value="{{ p.previsao_entrega or '' }}"></label>
     <label>Documento apresentado
       <select name="documento_tipo">
         <option value="">— não informado —</option>
-        {% for t in TIPOS_DOCUMENTO %}<option value="{{ t }}"{% if d.get('documento_tipo', p.documento_tipo) == t %} selected{% endif %}>{{ t }}</option>{% endfor %}
+        {% for t in TIPOS_DOCUMENTO %}<option value="{{ t }}"{% if p.documento_tipo == t %} selected{% endif %}>{{ t }}</option>{% endfor %}
       </select></label>
-    <label>Nº do documento <input name="documento_numero" value="{{ d.get('documento_numero', p.documento_numero or '') }}"></label>
+    <label>Nº do documento <input name="documento_numero" value="{{ p.documento_numero or '' }}"></label>
     <label class="span2">Descrição do documento
-      <input name="documento_descricao" value="{{ d.get('documento_descricao', p.documento_descricao or '') }}"></label>
+      <input name="documento_descricao" value="{{ p.documento_descricao or '' }}"></label>
     <div class="span2"><button name="acao" value="contato">Guardar</button>
       <span class="small muted">Contato e documento não são ato: corrigem-se direto, com registro na auditoria.
         No que sai do cartório, CPF e telefone saem mascarados (LGPD).</span></div>

@@ -279,10 +279,13 @@ def test_resposta_vazia_e_pergunta_sem_chave_sao_recusadas(con):
 
 # --------------------------------------------------------- obrigações
 
-def test_o_fic_de_setembro_vence_no_fim_de_outubro_como_na_circular():
+def test_o_fic_vence_no_ultimo_dia_util_do_mes_seguinte():
+    """CNN, art. 218, § 2º: «até o último dia útil de cada mês». 31/10/2026 é sábado."""
     fic = next(o for o in OO.OBRIGACOES if o["codigo"] == "FIC_COTAS")
     prazo, ref = OO.proximo_vencimento(fic, date(2026, 10, 9))
-    assert prazo == date(2026, 10, 31) and ref == "referência 09/2026"
+    assert prazo == date(2026, 10, 30) and ref == "referência 09/2026"
+    prazo, ref = OO.proximo_vencimento(fic, date(2026, 11, 24))
+    assert prazo == date(2026, 11, 30) and ref == "referência 10/2026"
 
 
 def test_o_coaf_e_anual_e_so_entra_na_agenda_quando_perto():

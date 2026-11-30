@@ -120,6 +120,12 @@ CATEGORIAS: dict[str, tuple[str, str]] = {
     "FUNDO_FADEP": ("Guia do FADEP", REPASSE),
     "FUNDO_FEMP": ("Guia do FEMP", REPASSE),
     "FUNDO_FERRFIS": ("Guia do FERRFIS", REPASSE),
+    # AS COTAS DO FIC (24/11/2026, `despesas_fic`): a cota de participação sai dos
+    # emolumentos do oficial (CNN, art. 218, § 2º) — não é cobrada do usuário,
+    # como o FERJ e o FERC —, e por isso é despesa da serventia, e não repasse.
+    "FIC_SREI": ("Cota do FIC/SREI (ONR)", DESPESA),
+    "FIC_RCPN": ("Cota do FIC-RCPN (ON-RCPN)", DESPESA),
+    "FIC_RTDPJ": ("Cota do FIC-RTDPJ (ON-RTDPJ)", DESPESA),
     # O DARF DO TITULAR (31/10/2026): imposto pessoal dele, e por isso fora do Livro
     # Diário da serventia. É por esta categoria que `despesas_previsao` sabe que saiu.
     "CARNE_LEAO": ("DARF do carnê-leão do titular", REPASSE),

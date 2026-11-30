@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block title %}Cotas do FIC{% endblock %}
+{% block heading %}<h1>Cotas do FIC — {{ mes[5:] }}/{{ mes[:4] }}</h1>{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('despesas_lista') }}">Voltar às despesas</a></p>
+<p>A cota de cada fundo se recolhe até o último dia útil do mês seguinte (CNN, art. 218, § 2º). Declarar e gerar a cobrança
+é no site de cada operador, com o login do oficial. O valor que vale é o que o site calcular.</p>
+<form method="get" class="panel">
+  <label>Mês de referência<input type="month" name="mes" value="{{ mes }}" required></label>
+  <button type="submit">Ver o mês</button>
+</form>
+{% for x in quadro %}
+<section class="panel">
+  <h2>{{ x.sigla }} ({{ x.operador }})</h2>
+  {% if x.despesa %}<p><a href="{{ url_for('despesas_ficha', despesa_id=x.despesa.id) }}">Despesa {{ x.despesa.id }}</a> — {{ x.despesa.situacao }}</p>
+  {% elif x.zerado %}<p>Declarada com zero.</p>
+  {% elif x.cota is not none %}<p>Cota esperada: <strong>R$ {{ reais(x.cota) }}</strong></p>{% endif %}
+  {% if x.campos %}<table><caption>O que declarar — {{ x.portal }}</caption><tbody>
+  {% for nome, valor in x.campos.items() %}<tr><th scope="row">{{ nome }}</th><td>{{ 'a informar' if valor is none else 'R$ ' ~ reais(valor) }}</td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+  {% if x.memoria %}<ul>{% for m in x.memoria %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+  {% for p in x.pendencias %}<p><strong>Falta:</strong> {{ p }}</p>{% endfor %}
+  <p>{{ x.fonte }}</p>
+  {% if x.codigo == 'FIC_RCPN' %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="acao" value="ressarcimento"><input type="hidden" name="mes" value="{{ mes }}">
+    <label>Ressarcimento do FERC recebido no mês (R$)<input type="text" name="ressarcimento" inputmode="decimal" required value="{{ '' if x.ressarcimento is none else reais(x.ressarcimento) }}"></label>
+    <button type="submit">Guardar o ressarcimento</button>
+  </form>{% endif %}
+  {% if x.cota == 0 and not x.zerado and not x.despesa %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="acao" value="zerado"><input type="hidden" name="mes" value="{{ mes }}"><input type="hidden" name="fundo" value="{{ x.codigo }}">
+    <button type="submit">Já declarei zero no site do {{ x.operador }}</button>
+  </form>{% endif %}
+</section>
+{% endfor %}
+<form method="post" enctype="multipart/form-data" class="panel">
+  <h2>Faturamento da especialidade</h2>
+  <p>Portal do Selo → Relatórios → Faturamento serventias: mês completo e UMA especialidade (Registro Civil, Registro de Imóveis ou RTD/PJ).</p>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="acao" value="faturamento"><input type="hidden" name="mes" value="{{ mes }}">
+  <label>Planilha original (XLSX, até 2 MB)<input type="file" name="relatorio" accept=".xlsx" required></label>
+  <button type="submit">Importar o faturamento</button>
+</form>
+<form method="post" enctype="multipart/form-data" class="panel">
+  <h2>Boleto do operador</h2>
+  <p>O sistema confere o documento e usa o Pix do boleto quando é o do operador. A cota nasce <strong>aguardando a autorização do oficial</strong>
+  e não se repete, mesmo que a primeira tenha sido cadastrada à mão.</p>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="acao" value="boleto"><input type="hidden" name="mes" value="{{ mes }}">
+  <label>Boleto original (PDF, até 2 MB)<input type="file" name="documento" accept=".pdf" required></label>
+  <button type="submit">Conferir e cadastrar o boleto</button>
+</form>
+{% endblock %}

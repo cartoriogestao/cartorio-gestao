@@ -1915,6 +1915,8 @@ tela, maior, fica em **Trabalho → Comunicação**.
     1. **Sinal:** o botão da coluna fica âmbar, com o número.
     2. **Faixa:** uma linha no alto da tela, sem botão de fechar.
     3. **Cartão:** o aviso inteiro no alto à direita, sem cobrir a tela de trabalho.
+       Se faltar altura (letra grande, janela baixa, várias barras), ele vira uma barra
+       azul com quem mandou, o título e os botões; o texto abre em **Ler**.
   - Os tempos dependem da urgência escolhida:
     - **Normal:** faixa aos 15 minutos e cartão aos 60;
     - **Urgente:** faixa na hora e cartão aos 10 minutos;

@@ -43,11 +43,13 @@ TELAS = (BASE + "/relatorio", BASE + "/pendencias", BASE + "/imprimir",
 
 def _linha(n: int, **dados) -> dict:
     """Uma linha como a do `LDP.livro`, sem banco."""
-    return {"id": n, "numero": f"DP2026.05.9{n}", "data": "2026-09-01",
-            "depositante": "DEPOSITANTE FICTÍCIO", "protocolo": f"2026.05.9{n}",
-            "valor": 10000, "saldo": 10000, "conversoes": [], "devolucoes": [],
-            "orcamento": "", "orcamento_linhas": [], "encerrado": False,
-            "diferenca": 0, "faltas": []} | dados
+    x = {"id": n, "numero": f"DP2026.05.9{n}", "data": "2026-09-01",
+         "depositante": "DEPOSITANTE FICTÍCIO", "protocolo": f"2026.05.9{n}",
+         "valor": 10000, "saldo": 10000, "conversoes": [], "devolucoes": [],
+         "orcamento": "", "orcamento_linhas": [], "encerrado": False,
+         "diferenca": 0, "faltas": []} | dados
+    return {"vinculo": x["protocolo"],
+            "referencias": [x["protocolo"]] if x["protocolo"] else []} | x
 
 
 def _conv(valor: int, data: str = "2026-09-10", protocolo: str = "2026.05.91",
@@ -85,7 +87,8 @@ def test_o_intervalo_vale_sobre_o_mes_e_o_mes_sobre_o_ano():
 @pytest.mark.parametrize("args", [
     {"ano": "²026"}, {"ano": "0000"}, {"mes": "2026-13"}, {"mes": "setembro"},
     {"mes": "0000-01"}, {"de": "2026-02-30"}, {"ate": "01/02/2026"},
-    {"de": "2026-02-02", "ate": "2026-02-01"}, {"situacao": "PERDIDO"}])
+    {"de": "2026-02-02", "ate": "2026-02-01"}, {"situacao": "PERDIDO"},
+    {"protocolo": "9" * 61}])
 def test_filtro_que_nao_se_entende_e_recusado(args):
     with pytest.raises(LDR.FiltroError):
         LDR.filtro(args)
@@ -111,14 +114,13 @@ def test_a_situacao_filtra_sem_excluir_uma_a_outra():
 
 def test_o_protocolo_e_o_numero_inteiro():
     livro = _livro(_linha(1, protocolo="2026.05.1"), _linha(2, protocolo="2026.05.12"),
-                   _linha(3, protocolo="prenotação do RI nº 12"),
                    _linha(4, protocolo="", conversoes=[_conv(1, protocolo="2026.05.1")]))
 
     def ids(numero):
         return [x["id"] for x in
                 LDR.recortar(livro, LDR.filtro({"protocolo": numero}))["linhas"]]
 
-    assert ids("2026.05.1") == [1, 4] and ids("2026.05.12") == [2] and ids("12") == [3]
+    assert ids("2026.05.1") == [1, 4] and ids("2026.05.12") == [2] and ids("12") == []
 
 
 # ------------------------------------------------------- os totais e o movimento
@@ -408,7 +410,8 @@ def test_o_papel_tem_as_seis_indicacoes_folha_emissao_e_acento(casa):
     for coluna in ("I - protocolo", "II - data", "III - valor", "IV - conversão",
                    "V - devolução", "VI - orçamento"):
         assert coluna in html
-    assert "JOSÉ ÇÂNDIDO" in html and "ato nt_atos nº 9" in re.sub(r"\s+", " ", html)
+    assert "JOSÉ ÇÂNDIDO" in html and "ato não localizado no cadastro" in re.sub(r"\s+", " ", html)
+    assert "nt_atos" not in html
     assert "&lt;b&gt;" in html and "<b>FICT" not in html
     assert "DP2026.10.901" not in html                        # outro mês
     assert "Folha 1 de 1" in html and "09/2026" in html
@@ -525,3 +528,157 @@ def test_a_tela_do_livro_leva_ao_relatorio_e_as_pendencias(casa):
     assert f'{BASE}/relatorio?ano=2026' in html and f'{BASE}/pendencias?ano=2026' in html
     rel = c.get(BASE + "/relatorio?ano=2026").get_data(as_text=True)
     assert f'action="{BASE}/imprimir"' in rel and 'name="ano" value="2026"' in rel
+
+
+# ------------------------------------------- o número, e nunca o id (D1 do #607)
+
+
+@pytest.fixture
+def com_vinculos(cg_casa):
+    """Prenotações e atos cujo NÚMERO não é o id da linha, como na vida: o id da
+    prenotação 5003 é pequeno, e existe outra com o número dela."""
+    with cg_casa["db"].transaction() as con:
+        bd = banco(con)
+
+        def novo(sql, *params):
+            return int(bd.escrever(sql + " RETURNING id", params)[0]["id"])
+
+        def prenotacao(numero):
+            return novo("""INSERT INTO ri_protocolos (numero, livro, data_prenotacao, criado_em)
+                           VALUES (%s, '1A', '2026-09-01', '2026-09-01T09:00:00')""", numero)
+
+        ids = {"p5003": prenotacao(5003), "p5004": prenotacao(5004)}
+        ids["do_id"] = prenotacao(ids["p5003"])      # o número dela é o id da 5003
+        ids["escritura"] = novo(
+            """INSERT INTO nt_atos (tipo, livro, folha, termo, data, criado_em)
+               VALUES ('ESCRITURA', '77', '41', 8, '2026-09-01', '2026-09-01T09:00:00')""")
+        ids["minuta"] = novo("INSERT INTO nt_atos (tipo, data, criado_em) "
+                             "VALUES ('PROCURACAO', '2026-09-01', '2026-09-01T09:00:00')")
+        ids["minuta2"] = novo("INSERT INTO nt_atos (tipo, data, criado_em) "
+                              "VALUES ('PROCURACAO', '2026-09-01', '2026-09-01T09:00:00')")
+        mat = novo("INSERT INTO ri_matriculas (numero, criado_em) VALUES ('88123', '2026-09-01T09:00:00')")
+        ids["registro"] = novo("INSERT INTO ri_atos (matricula_id, tipo, numero, lavrado_em, hash_ato) "
+                               "VALUES (%s, 'R', 4, '2026-09-01T09:00:00', '2026-09-01T09:00:00')", mat)
+        ids["certidao"] = novo(
+            """INSERT INTO ri_certidoes (numero, ano, tipo, data_emissao, emitida_em)
+               VALUES (9012, 2026, 'INTEIRO_TEOR', '2026-09-01', '2026-09-01T09:00:00')""")
+        ids["firma"] = novo("INSERT INTO nt_reconhecimentos (data, selo, criado_em) "
+                            "VALUES ('2026-09-01', 'SELOFICTICIO01', '2026-09-01T09:00:00')")
+
+        def deposito(numero, valor, **colunas):
+            nomes = ", ".join(colunas)
+            return novo(
+                f"""INSERT INTO cx_depositos (numero, data, depositante, valor, saldo,
+                        criado_em, {nomes})
+                    VALUES (%s, '2026-09-05', 'DEPOSITANTE FICTÍCIO', %s, %s, '2026-09-01T09:00:00',
+                            {", ".join(["%s"] * len(colunas))})""",
+                numero, valor, valor, *colunas.values())
+
+        ids["dep"] = deposito("DP2026.09.951", "90,00", ri_protocolo_id=ids["p5003"])
+        deposito("DP2026.09.952", "90,00", ri_protocolo_id=ids["p5003"])
+        deposito("DP2026.09.953", "70,00", ri_protocolo_id=ids["do_id"])
+        deposito("DP2026.09.954", "60,00", nt_ato_id=ids["escritura"])
+        # duas minutas diferentes, com o mesmo texto e o mesmo valor
+        deposito("DP2026.09.955", "50,00", nt_ato_id=ids["minuta"])
+        deposito("DP2026.09.956", "50,00", nt_ato_id=ids["minuta2"])
+        for tabela, chave in (("ri_atos", "registro"), ("ri_certidoes", "certidao"),
+                              ("nt_reconhecimentos", "firma"), ("ri_protocolos", "p5004"),
+                              ("nt_atos", "escritura")):
+            bd.escrever(
+                """INSERT INTO cx_deposito_usos (deposito_id, valor_centavos,
+                       saldo_depois_centavos, tabela, ato_id, criado_em)
+                   VALUES (%s, 100, 0, %s, %s, '2026-09-06T10:00:00')""",
+                (ids["dep"], tabela, ids[chave]))
+    return cg_casa | {"ids": ids}
+
+
+def _depositos_do_csv(c, q: str) -> list[list[str]]:
+    corpo = c.get(BASE + "/relatorio?formato=csv" + q).data.decode("utf-8-sig")
+    return list(csv.reader(io.StringIO(corpo), delimiter=";"))[1:-1]
+
+
+ATOS_ESCRITOS = ("matrícula 88123, R-04", "Certidão do RI nº 9012/2026",
+                 "Notas — reconhecimento de firma, selo SELOFICTICIO01",
+                 "prenotação 5004/1A", "Escritura pública, Livro 77, folha 41, termo 8")
+
+
+def test_o_papel_o_csv_e_a_tela_mostram_o_numero_e_nao_o_id(com_vinculos):
+    c = _entrar(com_vinculos, "oficial", "ADMIN")
+    papel = re.sub(r"\s+", " ", c.get(BASE + "/imprimir").get_data(as_text=True))
+    tela = re.sub(r"\s+", " ", c.get(BASE).get_data(as_text=True))
+    linhas = {x[0]: x for x in _depositos_do_csv(c, "")}
+    assert linhas["DP2026.09.951"][2] == "Título 5003/1A - RI"
+    assert linhas["DP2026.09.953"][2] == f"Título {com_vinculos['ids']['p5003']}/1A - RI"
+    assert linhas["DP2026.09.954"][2] == "Notas: Escritura pública, Livro 77, folha 41, termo 8"
+    assert linhas["DP2026.09.955"][2].endswith("ainda sem livro e folha")
+    for texto in (papel, tela, linhas["DP2026.09.951"][10]):
+        for ato in ATOS_ESCRITOS:
+            assert ato in texto, ato
+    for texto in (papel, tela, str(linhas)):
+        assert "Título 5003/1A" in texto
+        assert "prenotação do RI nº" not in texto and "ato de Notas nº" not in texto
+        for tabela in ("nt_atos", "ri_atos", "ri_certidoes", "nt_reconhecimentos",
+                       "ri_protocolos"):
+            assert tabela not in texto, tabela
+
+
+def test_o_filtro_acha_pelo_numero_da_prenotacao_e_nunca_pelo_id(com_vinculos):
+    c = _entrar(com_vinculos, "oficial", "ADMIN")
+    assert com_vinculos["ids"]["p5003"] != 5003
+
+    def achados(pedido):
+        return [x[0] for x in _depositos_do_csv(c, f"&protocolo={pedido}")]
+
+    assert achados("5003") == achados("5003/1A") == ["DP2026.09.951", "DP2026.09.952"]
+    # o id da 5003 é o NÚMERO de outra prenotação: só o depósito dela aparece
+    assert achados(com_vinculos["ids"]["p5003"]) == ["DP2026.09.953"]
+    assert achados("5004") == [] and achados("ri:%d" % com_vinculos["ids"]["p5003"]) == []
+
+
+def test_as_pendencias_casam_pelo_vinculo_e_escrevem_o_numero(com_vinculos):
+    c = _entrar(com_vinculos, "oficial", "ADMIN")
+    html = c.get(BASE + "/pendencias").get_data(as_text=True)
+    assert "no mesmo protocolo ou título: Título 5003/1A - RI." in html
+    assert f"ri:{com_vinculos['ids']['p5003']}" not in html
+    corpo = c.get(BASE + "/pendencias?formato=csv").data.decode("utf-8-sig")
+    repete = [x for x in csv.reader(io.StringIO(corpo), delimiter=";")
+              if x[0] == LDR.ESPECIES["REPETICAO"]]
+    # as duas minutas têm o mesmo texto e o mesmo valor, e não são o mesmo ato
+    assert [(x[1], x[4]) for x in repete] == [("DP2026.09.951", "Título 5003/1A - RI"),
+                                             ("DP2026.09.952", "Título 5003/1A - RI")]
+    # o ato identificado continua valendo como identificado
+    assert LDR.ESPECIES["SEM_ATO"] not in corpo
+
+
+def test_a_prenotacao_do_deposito_com_protocolo_do_caixa_tambem_filtra(com_vinculos):
+    with com_vinculos["db"].transaction() as con:
+        bd = banco(con)
+        p = bd.escrever(
+            """INSERT INTO cx_protocolos (numero, data_abertura, atribuicao, criado_em)
+               VALUES ('2026.09.977', '2026-09-01', 'RI', '2026-09-01T09:00:00') RETURNING id""")[0]["id"]
+        bd.escrever("UPDATE cx_depositos SET protocolo_id = %s WHERE numero = 'DP2026.09.952'",
+                    (p,))
+    c = _entrar(com_vinculos, "oficial", "ADMIN")
+    for pedido in ("5003", "2026.09.977"):
+        assert "DP2026.09.952" in [x[0] for x in _depositos_do_csv(c, f"&protocolo={pedido}")]
+    linha = [x for x in _depositos_do_csv(c, "&protocolo=2026.09.977")][0]
+    assert linha[2] == "2026.09.977"
+
+
+def test_toda_tabela_de_ato_se_identifica_sem_o_nome_da_tabela(com_vinculos):
+    """A tabela nova em `TABELAS_DE_ATO` entra aqui sozinha: a consulta tem de
+    rodar e o texto não pode trazer o nome da tabela."""
+    import ato_selado as AS
+    with com_vinculos["db"].connect() as con:
+        textos = LDP.identificar_atos(banco(con), [
+            (t, i) for t in [*AS.TABELAS_DE_ATO, "tabela_que_nao_existe"] for i in range(1, 8)])
+    for (tabela, _), texto in textos.items():
+        assert texto and tabela not in texto, (tabela, texto)
+    assert textos[("tabela_que_nao_existe", 1)] == "ato não localizado no cadastro"
+
+
+def test_protocolo_sem_fim_e_recusado_e_nao_chega_a_auditoria(casa):
+    c = _entrar(casa, "oficial", "ADMIN")
+    r = c.get(BASE + "/relatorio?formato=csv&protocolo=" + "9" * 5000)
+    assert r.status_code == 302 and "999" not in r.headers["Location"]
+    assert not _rastro(casa, "LIVRO_DEPOSITO_PREVIO")

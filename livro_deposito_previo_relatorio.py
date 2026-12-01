@@ -61,6 +61,10 @@ PROXIMO_CENTAVOS = 200
 PROXIMO_PORCENTO = 1
 
 
+#: O maior texto de protocolo que o filtro aceita (o mesmo do campo da tela).
+TETO_DO_PROTOCOLO = 60
+
+
 class FiltroError(ValueError):
     """Filtro que não se entende. A frase vai para a tela."""
 
@@ -88,6 +92,9 @@ def filtro(args: Mapping[str, Any]) -> dict:
 
     ano, mes, de, ate = campo("ano"), campo("mes"), campo("de"), campo("ate")
     situacao, protocolo = campo("situacao").upper(), campo("protocolo")
+    if len(protocolo) > TETO_DO_PROTOCOLO:
+        # vai para a auditoria da exportação: texto sem fim não entra lá
+        raise FiltroError(f"O protocolo tem no máximo {TETO_DO_PROTOCOLO} caracteres.")
     if situacao and situacao not in SITUACOES:
         raise FiltroError("Situação desconhecida: use aberto, convertido, devolvido ou encerrado.")
     if de or ate:
@@ -139,18 +146,26 @@ def _devolvido(x: dict) -> int:
     return sum(m["valor"] for m in x["devolucoes"])
 
 
-def _protocolos(x: dict) -> set[str]:
-    """O protocolo do depósito e os das conversões dele. Só calcula."""
-    return {p for p in ({str(x["protocolo"] or "").strip()}
-                        | {str(m["protocolo"] or "").strip() for m in x["conversoes"]}) if p}
+def _vinculos(x: dict) -> dict[str, str]:
+    """A chave do vínculo do depósito e as das conversões -> como se escreve.
+
+    A chave casa dois depósitos do mesmo vínculo; a do título e a do ato é
+    interna, e por isso o que vai para a tela é o texto. Só calcula.
+    """
+    saida = {str(m["protocolo"]).strip(): str(m["protocolo"]).strip()
+             for m in x["conversoes"] if str(m["protocolo"] or "").strip()}
+    if x["vinculo"]:
+        saida[x["vinculo"]] = str(x["protocolo"])
+    return saida
 
 
 def _e_do_protocolo(x: dict, pedido: str) -> bool:
-    """O número INTEIRO, e não um pedaço: «2026.05.1» não é «2026.05.12». A
-    prenotação e o ato de Notas se acham também só pelo número deles."""
+    """O número INTEIRO, e não um pedaço: «2026.05.1» não é «2026.05.12». Vale o
+    protocolo do caixa, o da conversão e o número da prenotação («5003» ou
+    «5003/1A») — nunca o id interno dela."""
     alvo = pedido.casefold()
-    return any(p.casefold() == alvo or p.casefold().endswith(f"nº {alvo}")
-               for p in _protocolos(x))
+    return any(r.casefold() == alvo for r in (
+        *x["referencias"], *(str(m["protocolo"] or "").strip() for m in x["conversoes"])))
 
 
 def _na_situacao(x: dict, situacao: str) -> bool:
@@ -326,7 +341,7 @@ def pendencias(livro: dict, recorte: dict, recebidos: Mapping[str, list[dict]] |
     for x in livro["linhas"]:
         if _devolvido(x) >= x["valor"]:
             continue
-        for p in _protocolos(x):
+        for p in _vinculos(x):
             por_protocolo.setdefault(p, []).append(x)
 
     def nota(especie: str, x: dict, texto: str, valor: int) -> None:
@@ -354,14 +369,15 @@ def pendencias(livro: dict, recorte: dict, recebidos: Mapping[str, list[dict]] |
         if _devolvido(x) >= x["valor"]:
             continue
         vistos: set[int] = set()
-        for p in sorted(_protocolos(x)):
+        for p, escrito in sorted(_vinculos(x).items()):
             for y in por_protocolo.get(p, []):
                 if y["id"] == x["id"] or y["id"] in vistos or not parecidos(x["valor"], y["valor"]):
                     continue
                 vistos.add(y["id"])
                 nota("REPETICAO", x,
                      f"A conferir com o depósito {y['numero']}, de {data_br(y['data'])}, "
-                     f"R$ {reais(y['valor'])}, no mesmo protocolo {p}.", y["valor"])
+                     f"R$ {reais(y['valor'])}, no mesmo protocolo ou título: "
+                     f"{escrito}.", y["valor"])
             somas: set[int] = set()
             for r in recebidos.get(p, []):
                 if r["valor"] in somas or not parecidos(x["valor"], r["valor"]):

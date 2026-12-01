@@ -139,13 +139,24 @@ def _linha_do_boleto(b: dict) -> str:
             f"<i class=\"fa fa-print\"></i></a></td></tr>")
 
 
-def pagina_dos_boletos(boletos: list[dict], pendentes: list[dict]) -> str:
+def _periodo(desde: str, ate: str) -> str:
+    return (f'<input type="text" name="filtroDataInicial" value="{desde}">'
+            f'<input type="text" name="filtroDataFinal" value="{ate}">'
+            f'<button type="submit" name="confirmar">OK</button>')
+
+
+HOJE_NO_PORTAL = ("29/10/2026", "29/10/2026")
+
+
+def pagina_dos_boletos(boletos: list[dict], pendentes: list[dict],
+                       periodo: tuple[str, str] = HOJE_NO_PORTAL) -> str:
     cab = ("<tr><th>Conta</th><th>Geração</th><th>Retorno</th><th>Nosso número</th>"
            "<th>Repasse</th><th>Taxa</th><th>Valor</th><th>Situação</th><th></th></tr>")
     pend = "".join(f"<tr><td>{CONTA}</td><td>26/10/2026</td><td>{p['repasse']}</td>"
-                   f"<td>PENDENTE</td></tr>" for p in pendentes)
+                   f"<td>PENDENTE</td></tr>" for p in pendentes) or (
+        "<tr><td colspan=4>Não existem resultados para o filtro informado.</td></tr>")
     return f"""<html><body><form method="post" enctype="multipart/form-data">
-<input type="hidden" name="NTISPOSTBACK" value="1">
+<input type="hidden" name="NTISPOSTBACK" value="1">{_periodo(*periodo)}
 <label>Conta <select name="conta"><option value="7">{CONTA}</option></select></label>
 <div class="portlet"><div class="caption">Boletos</div>
 <table><thead>{cab}</thead><tbody>{"".join(_linha_do_boleto(b) for b in boletos)}</tbody></table></div>
@@ -156,6 +167,53 @@ def pagina_dos_boletos(boletos: list[dict], pendentes: list[dict]) -> str:
 <div class="portlet"><div class="caption">Boletos excluídos</div>
 <table><thead>{cab}</thead><tbody></tbody></table></div>
 </form></body></html>"""
+
+
+def pagina_real(boletos: list[dict], periodo: tuple[str, str] = HOJE_NO_PORTAL) -> str:
+    """A estrutura da página como o portal a mostra (vista em 01/12/2026), com
+    dados fictícios: os pendentes chegam depois, pelo script."""
+    cab = "".join(f"<th>{t}</th>" for t in ("Conta", "Geração", "Retorno", "Nosso número",
+                                            "Repasse", "Taxa", "Valor", "Situação", ""))
+    exc = "".join(f"<th>{t}</th>" for t in ("Conta", "Geração", "Vencimento", "Retorno",
+                                            "Nosso número", "Repasse", "Taxa", "Valor",
+                                            "Ações"))
+    icones = (("Ver retornos", "UkVU", "fa-eye"), ("Boleto", "Qk9M", "fa-print"),
+              ("Detalhamento do repasse - Sintético", "U0lO", "fa-file-pdf-o"),
+              ("Detalhamento do repasse - Analitico", "QU5B", "fa-file-pdf-o"))
+    linhas = "".join(
+        f"<tr><td>{CONTA}</td><td>29/10/2026 - 09:45</td><td>26/10/2026</td>"
+        f"<td>{b['nosso']}</td><td>{b['repasse']}</td><td>0,00</td><td>{b['valor']}</td>"
+        f"<td><span class='label'>{b['situacao']}</span></td><td>"
+        + "".join(f"<a title=\"{r}\" href=\"?acao={t}{b['nosso']}\" target=\"_blank\">"
+                  f"<i class=\"fa fa-lg {i}\"></i></a>" for r, t, i in icones)
+        + "</td></tr>" for b in boletos)
+    return f"""<html><head><title>Boletos de repasse - CRA</title></head><body>
+<form method="post"><input type="hidden" name="NTISPOSTBACK" value="1">
+<div class="portlet"><div class="portlet-title"><h3>Boletos de repasse</h3>
+{_periodo(*periodo)}<select name="filtroContacra"><option value=""></option>
+<option value="7">{CONTA}</option></select>
+<a class="btn" title="Gerar boleto" href="?acao=Q0FEQVNUUk8=">GERAR BOLETO</a></div>
+<div class="portlet-body"><div class="table-scrollable"><table id="tabela_boletos_repasse">
+<thead><tr>{cab}</tr></thead><tbody>{linhas}</tbody></table></div></div></div>
+<div class="portlet light bordered"><div class="portlet-body">
+<table id="table_movimento_pendencia_repasse"><thead><tr><th>Conta</th><th>Movimento</th>
+<th>Repasse</th><th>Situação</th><th></th></tr></thead></table></div></div>
+<div class="portlet light bordered"><div class="portlet-body">
+<table><thead><tr>{exc}</tr></thead><tbody><tr><td>{CONTA}</td><td>28/10/2026 - 09:00</td>
+<td>03/11/2026</td><td>26/10/2026</td><td>000000000999</td><td>1,00</td><td>0,00</td>
+<td>1,00</td><td></td></tr></tbody></table></div></div>
+<div id="exclusao-boleto" class="modal"><h4>Exclusão do boleto</h4>
+<input type="hidden" name="boleto" value=""><textarea name="justificativa"></textarea>
+<input type="file" name="imagem_justificativa_exclusao">
+<button type="submit" name="confirmar_exclusao">Confirmar</button></div></form>
+<script src="/cra/site/js/CraVisaoCartorioListaBoleto.js?v=1"></script></body></html>"""
+
+
+MENSAGENS = """<html><head><title>CRA</title></head><body><ul><li>
+<a href="admin.php?acao=Qm9sZXRvcw==">Boletos de repasse</a></li></ul>
+<h3>Receber mensagens</h3><table><thead><tr><th>Data</th><th>Assunto</th><th>De</th></tr>
+</thead><tbody><tr><td>27/11/2026</td><td>Aviso</td><td>X</td></tr></tbody></table>
+</body></html>"""
 
 
 class _Resposta:
@@ -178,7 +236,12 @@ class PortalFalso:
     """O portal, em memória. Guarda cada pedido; nenhum sai para a rede."""
 
     def __init__(self, *, captcha: bool = False, gera: bool = True,
-                 repasse: str = "200,00", pdf: bytes = b""):
+                 repasse: str = "200,00", pdf: bytes = b"", real: bool = False,
+                 lista: str | None = None, mensagem: bool = False,
+                 ignora_periodo: bool = False):
+        self.real, self.lista, self.mensagem = real, lista, mensagem
+        self.ignora_periodo = ignora_periodo
+        self.periodo = HOJE_NO_PORTAL
         self.captcha, self.gera, self.pdf = captcha, gera, pdf
         self.logado = False
         self.pedidos: list[tuple[str, str, bytes]] = []
@@ -187,6 +250,15 @@ class PortalFalso:
 
     def html(self, texto: str, url: str = BASE) -> _Resposta:
         return _Resposta(url, texto.encode("utf-8"))
+
+    def posts_da_consulta(self) -> list[list[str]]:
+        return [[n.decode() for n in re.findall(rb'name="([^"]+)"', c)]
+                for m, _, c in self.pedidos if m == "POST" and b"filtroData" in c]
+
+    def boletos_da_pagina(self) -> str:
+        if self.real:
+            return pagina_real(self.boletos, self.periodo)
+        return pagina_dos_boletos(self.boletos, self.pendentes, self.periodo)
 
     def __call__(self, pedido, timeout=None):
         url, metodo = pedido.full_url, pedido.get_method()
@@ -205,10 +277,20 @@ class PortalFalso:
                 self.boletos.append({"nosso": NOSSO, "repasse": p["repasse"],
                                      "valor": p["repasse"],
                                      "situacao": "AGUARDANDO PAGAMENTO"})
-            return self.html(pagina_dos_boletos(self.boletos, self.pendentes), url)
+            return self.html(self.boletos_da_pagina(), url)
+        if metodo == "POST" and b'name="filtroDataInicial"' in corpo:
+            if not self.ignora_periodo:
+                datas = re.findall(rb'name="filtroData(?:Inicial|Final)"\r\n\r\n([\d/]+)',
+                                   corpo)
+                self.periodo = tuple(d.decode() for d in datas)
+            return self.html(self.boletos_da_pagina(), url)
         if "acao=Qm9sZXRvcw" in consulta:
-            return self.html(pagina_dos_boletos(self.boletos, self.pendentes), url)
-        if "acao=cGRm" in consulta:
+            self.periodo = HOJE_NO_PORTAL
+            return self.html(MENSAGENS if self.mensagem else self.boletos_da_pagina(), url)
+        if "CraAjaxCartorioListaBoleto.php" in url:
+            return _Resposta(url, ('{"data":[]}' if self.lista is None
+                                    else self.lista).encode("utf-8"))
+        if "acao=cGRm" in consulta or "acao=Qk9M" in consulta:
             return _Resposta(url, self.pdf, "application/pdf")
         return self.html(INICIO, url)
 
@@ -263,6 +345,145 @@ def test_as_tres_listas_se_leem_pelo_titulo():
     assert [p["repasse_centavos"] for p in q[CRA.PENDENTES]] == [1000]
     assert q[CRA.EXCLUIDOS] == []
     assert CRA.link_do_pdf(b).endswith("acao=cGRm" + NOSSO)
+
+
+# ------------------------------------------------------------ a tela de verdade
+
+DE, ATE = date(2026, 7, 31), date(2026, 10, 29)
+
+
+def _linha_da_lista(**troca) -> dict:
+    return {"apresentanteNome": "", "contaCraNome": CONTA, "dataMovimento": "2026-10-26",
+            "valor": "200,00", "registroViaRemessa": "0", "idCartorio": "1",
+            "idApresentante": "", **troca}
+
+
+def _quadro(portal: PortalFalso) -> dict:
+    nav = CRA.Navegador(abrir=portal)
+    inicio = CRA.entrar(nav, USUARIO, SENHA_DE_TESTE)
+    return CRA.ler_quadro(nav, CRA.abrir_boletos_de_repasse(nav, inicio, desde=DE, ate=ATE))
+
+
+def test_o_periodo_vai_preenchido_e_so_consulta():
+    portal = PortalFalso(real=True)
+    _quadro(portal)
+    assert portal.periodo == ("31/07/2026", "29/10/2026")
+    [campos] = portal.posts_da_consulta()
+    assert sorted(campos) == ["NTISPOSTBACK", "confirmar", "filtroContacra",
+                              "filtroDataFinal", "filtroDataInicial"]
+    assert not any("Q0FEQVNUUk8" in u or "gerarBoleto" in u for _, u, _ in portal.pedidos)
+
+
+def test_periodo_que_o_portal_nao_aplica_e_recusa():
+    with pytest.raises(CRA.PaginaDesconhecida, match="não aplicou o período"):
+        _quadro(PortalFalso(real=True, ignora_periodo=True))
+
+
+def test_mensagem_por_ler_se_diz_pelo_nome():
+    with pytest.raises(CRA.MensagemPorLer, match="confirme a leitura"):
+        _quadro(PortalFalso(real=True, mensagem=True))
+
+
+def test_os_pendentes_vem_da_lista_do_script():
+    lista = json.dumps({"data": [_linha_da_lista(), _linha_da_lista(
+        dataMovimento="27/10/2026", valor="1632.93", registroViaRemessa="1")]})
+    portal = PortalFalso(real=True, lista=lista)
+    q = _quadro(portal)
+    assert [(p["conta"], p["movimento_em"], p["repasse_centavos"], p["aguarda_remessa"])
+            for p in q[CRA.PENDENTES]] == [(CONTA, "2026-10-26", 20000, False),
+                                           (CONTA, "2026-10-27", 163293, True)]
+    [(metodo, url, _)] = [p for p in portal.pedidos if "CraAjax" in p[1]]
+    assert metodo == "GET"
+    assert url == ("https://crama.crabr.com.br/cra/site/"
+                   "CraAjaxCartorioListaBoleto.php?funcao=dataTable")
+
+
+@pytest.mark.parametrize("lista", [
+    LOGIN, "", "[]", '{"data": [], "error": "falhou"}', '{"data": null}', '{"erro": 1}', '{"data": [1]}',
+    json.dumps({"data": [{"contaCraNome": CONTA}]}),
+    json.dumps({"data": [{"contaCraNome": CONTA, "dataMovimento": "2026-10-26",
+                          "valor": "1.632"}]}),
+    json.dumps({"data": [{"contaCraNome": CONTA, "dataMovimento": "2026-13-26",
+                          "valor": "1,00"}]}),
+])
+def test_lista_que_nao_se_entende_e_recusa_e_nao_vazio(lista):
+    with pytest.raises(CRA.PaginaDesconhecida, match="não dá para dizer"):
+        _quadro(PortalFalso(real=True, lista=lista))
+
+
+def test_tabela_vazia_sem_a_lista_do_script_e_recusa():
+    html = pagina_real([]).replace("table_movimento_pendencia_repasse", "outra").replace(
+        "CraVisaoCartorioListaBoleto", "Outro")
+    pagina = CRA.Pagina(BASE, 200, "text/html; charset=utf-8", html.encode())
+    with pytest.raises(CRA.PaginaDesconhecida, match="de onde vem a lista"):
+        CRA.ler_quadro(CRA.Navegador(abrir=PortalFalso()), pagina)
+
+
+def test_lista_que_responde_erro_http_e_recusa():
+    with pytest.raises(CRA.PaginaDesconhecida, match="HTTP 500"):
+        CRA._ler_lista_de_pendentes(CRA.Pagina(BASE, 500, "text/html", b'{"data":[]}'))
+
+
+def test_carregando_nao_e_resposta_da_lista():
+    html = pagina_dos_boletos([], []).replace(
+        "Não existem resultados para o filtro informado.", "Carregando...")
+    pagina = CRA.Pagina(BASE, 200, "text/html; charset=utf-8", html.encode())
+    with pytest.raises(CRA.PaginaDesconhecida, match="de onde vem a lista"):
+        CRA.ler_quadro(CRA.Navegador(abrir=PortalFalso()), pagina)
+
+
+def test_sem_a_tabela_dos_boletos_e_recusa_e_nao_vazio():
+    html = re.sub(r'<table id="tabela_boletos_repasse">.*?</table>', "", pagina_real([]),
+                  flags=re.S)
+    pagina = CRA.Pagina(BASE, 200, "text/html; charset=utf-8", html.encode())
+    with pytest.raises(CRA.PaginaDesconhecida, match="não tem as listas"):
+        CRA.ler_boletos(pagina)
+
+
+def test_o_gerar_boleto_do_alto_nao_se_abre():
+    portal = PortalFalso(real=True)
+    pagina = CRA.Pagina(BASE, 200, "text/html; charset=utf-8", pagina_real([]).encode())
+    with pytest.raises(CRA.PaginaDesconhecida, match="leva a outra tela"):
+        CRA.gerar_boleto(CRA.Navegador(abrir=portal), pagina, conta=CONTA)
+    assert portal.pedidos == []
+
+
+def test_o_pdf_e_o_boleto_e_nao_o_detalhamento():
+    portal = PortalFalso(real=True)
+    portal.boletos = [{"nosso": NOSSO, "repasse": "10,00", "valor": "10,00",
+                       "situacao": "PAGO"}]
+    [b] = _quadro(portal)[CRA.BOLETOS]
+    assert CRA.link_do_pdf(b).endswith("acao=Qk9M" + NOSSO)
+    assert CRA.pago(b) and not CRA.em_aberto(b)
+    so_detalhe = dict(b, links=[k for k in b["links"] if "Qk9M" not in k["href"]])
+    assert CRA.link_do_pdf(so_detalhe) is None
+    excluir = {"texto": "excluir boleto", "rotulos": ["excluir boleto"], "href": "x"}
+    assert CRA.link_do_pdf(dict(b, links=[excluir])) is None
+
+
+def test_o_excluido_nao_se_le_como_boleto():
+    q = _quadro(PortalFalso(real=True))
+    assert q[CRA.BOLETOS] == []
+    assert [b["nosso_numero"] for b in q[CRA.EXCLUIDOS]] == ["000000000999"]
+
+
+def test_o_digito_p_do_nosso_numero_fica():
+    assert CRA.nosso_numero("0000000123-P") == "0000000123P"
+    assert CRA.nosso_numero("09/0000000123-4") == "0900000001234"
+    assert CRA.nosso_numero("(Bradesco,") == ""
+    portal = PortalFalso(real=True)
+    portal.boletos = [{"nosso": "00000000123P", "repasse": "10,00", "valor": "10,00",
+                       "situacao": "PAGO"}]
+    [b] = _quadro(portal)[CRA.BOLETOS]
+    assert b["nosso_numero"] == "00000000123P"
+
+
+def test_a_guia_se_acha_com_ou_sem_o_p():
+    g = {"id": 1}
+    for gravado in ("00000000123", "00000000123P"):
+        for lido in ("00000000123", "00000000123P"):
+            assert PRP.guia_do_boleto({gravado: g}, lido) is g
+    assert PRP.guia_do_boleto({"00000000124": g}, "00000000123P") is None
 
 
 def test_dois_botoes_sem_a_conta_na_linha_o_robo_nao_escolhe():
@@ -373,6 +594,61 @@ def test_sem_pode_agir_o_robo_entra_le_e_nao_clica_nem_grava(robo, tmp_path):
     assert portal.posts_de_geracao() == 0
     assert [a["tipo"] for a in r["achados"]] == ["PENDENTE_DE_GERACAO"]
     assert _guias(robo) == []
+
+
+def test_o_pendente_da_lista_o_robo_nao_gera_e_avisa(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(),
+                         lista=json.dumps({"data": [_linha_da_lista()]}))
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, pode_agir=True))
+    assert r["situacao"] == "AVISO" and r["acoes"] == []
+    assert [a["tipo"] for a in r["achados"]] == ["EMITA_A_MAO"]
+    assert "Gere à mão" in r["relato"]
+    assert r["estado"] is None
+    assert not any("Q0FEQVNUUk8" in u or "gerarBoleto" in u for _, u, _ in portal.pedidos)
+    assert _guias(robo) == []
+
+
+def test_o_boleto_gerado_a_mao_na_tela_real_vira_guia(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    portal.boletos = [{"nosso": NOSSO, "repasse": "200,00", "valor": "200,00",
+                       "situacao": "AGUARDANDO PAGAMENTO"}]
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["acao"] for a in r["acoes"]] == ["registrou a guia do boleto"], r["relato"]
+    [g] = _guias(robo)
+    assert (g["situacao"], g["identificador"]) == ("REGISTRADA", NOSSO)
+
+
+def test_a_rodada_olha_os_ultimos_90_dias(robo, tmp_path):
+    portal = PortalFalso(real=True)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, pode_agir=False))
+    assert r["situacao"] == "OK", r["relato"]
+    assert portal.periodo == ("31/07/2026", "29/10/2026")
+
+
+def test_guia_registrada_a_mao_e_paga_no_portal_pede_o_dia(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    portal.boletos = [{"nosso": NOSSO, "repasse": "200,00", "valor": "200,00",
+                       "situacao": "AGUARDANDO PAGAMENTO"}]
+    PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    with robo.transaction() as con:
+        nativo(con).escrever("UPDATE dp_despesas SET origem='MANUAL' WHERE origem=%s",
+                             (PRP.ORIGEM_DA_DESPESA,))
+    portal.boletos[0]["situacao"] = "PAGO"
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["tipo"] for a in r["achados"]] == ["PAGO_SEM_DIA"]
+    [g] = _guias(robo)
+    assert g["situacao"] == "REGISTRADA" and g["paga_em"] is None
+
+
+def test_mensagem_por_ler_e_aviso_e_nada_mais(robo, tmp_path):
+    portal = PortalFalso(real=True, mensagem=True)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert r["situacao"] == "AVISO"
+    assert [a["tipo"] for a in r["achados"]] == ["MENSAGEM_POR_LER"]
+    assert not any(m == "POST" and b"senha" not in c for m, _, c in portal.pedidos)
 
 
 def test_valor_que_nao_bate_e_erro_e_a_guia_nao_se_registra(robo, tmp_path):

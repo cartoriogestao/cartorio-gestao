@@ -103,6 +103,7 @@ def _minimo(especie):
                 "paternidade_tipo": "NEGATIVO"}   # pai ignorado: termo (23/10/2026)
     return {"pessoa_nome": "FALECIDO TESTE FOLHA", "data_fato": "2026-10-01",
             "local_fato_nome": "Hospital Municipal", "numero_do": "98765",
+            "local_sepultamento": "Cemitério Municipal",
             "filiacao1_nome": "IGNORADO", "filiacao2_nome": "IGNORADO",
             "declarante_nome": "FULANO",
             "obito_possui_bens": "NAO"}   # relato #130: a CRC exige

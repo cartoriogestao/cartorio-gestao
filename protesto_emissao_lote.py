@@ -10,8 +10,9 @@ QR o PDF dos avisos que VOLTARAM; este emite os que vão SAIR.
 
 O LOTE FAZ MENOS QUE A FICHA, de propósito. Ele só serve ao caso comum — título
 apontado, sem aviso nenhum, com o endereço inteiro. Tudo o que pede decisão
-(segunda tentativa, outro endereço, endereço incompleto, apontado antigo) ele
-recusa e manda para a ficha, onde se vê o caso.
+(segunda tentativa, outro endereço, endereço incompleto, apontado antigo, título
+sustado, pedido da CRA em aberto, pago por liquidação na CENPROT) ele recusa e
+manda para a ficha, onde se vê o caso.
 
 CADA TÍTULO NA SUA TRANSAÇÃO, e quem abre a transação é a rota: o que falha não
 derruba os outros.
@@ -64,7 +65,44 @@ def faltas_do_endereco(devedor: Any) -> list[str]:
     return faltas
 
 
-def a_emitir(con: sqlite3.Connection, hoje: str) -> list[dict]:
+def impedimentos(con: sqlite3.Connection, titulo_id: int,
+                 pagos: dict[int, str] | None = None) -> list[str]:
+    """O que a ficha mostra em vermelho e o lote não pode emitir por cima. Só LÊ.
+
+    Na ficha se emite diante do aviso; no lote o aviso sumiria, e o papel
+    intimaria a pagar sob pena de protesto o título que o juízo sustou ou de
+    que o credor desistiu. A situação do título não basta: nos dois casos ele
+    continua APONTADO.
+
+    QUALQUER PEDIDO EM ABERTO conta, e não só a desistência: cancelamento ou
+    autorização de título apontado é pedido a entender antes de intimar. É a
+    mesma lista da ficha (`protesto_cra_pedidos.do_titulo`), que já fecha o
+    pedido que o ato cumpriu.
+
+    `pagos` é `cenprot_conferencia.pagos_por_liquidacao`, calculado uma vez por
+    quem chama: monta o contexto inteiro da conferência.
+    """
+    import protesto_cra_pedidos as PCP
+    bd = banco(con)
+    saida = []
+    ordem = PT.sustacao_em_vigor(bd, titulo_id)
+    if ordem:
+        saida.append("protesto sustado por ordem judicial"
+                     + (f" ({ordem['juizo']})" if ordem.get("juizo") else ""))
+    if bd.tem_tabela("pt_cra_pedidos"):
+        tipos = sorted({p["tipo"] for p in PCP.do_titulo(bd, titulo_id)["abertos"]})
+        if tipos:
+            nomes = {"DP": "desistência", "AD": "autorização de desistência",
+                     "CP": "cancelamento", "AC": "autorização de cancelamento"}
+            saida.append("pedido da CRA em aberto: "
+                         + ", ".join(nomes.get(t, t) for t in tipos))
+    if pagos and int(titulo_id) in pagos:
+        saida.append("a CENPROT dá o título por pago por liquidação")
+    return saida
+
+
+def a_emitir(con: sqlite3.Connection, hoje: str,
+             pagos: dict[int, str] | None = None) -> list[dict]:
     """Os títulos apontados sem aviso, com o devedor e o endereço. Só LÊ.
 
     É a mesma lista da tela dos avisos (`apontados_sem_aviso`), com o endereço
@@ -76,12 +114,14 @@ def a_emitir(con: sqlite3.Connection, hoje: str) -> list[dict]:
     for t in AV.apontados_sem_aviso(bd, hoje):
         dev = AV._devedor(bd, t["titulo_id"])
         saida.append({**t, "devedor": dev, "faltas": (
-            faltas_do_endereco(dev) if dev else ["devedor"])})
+            faltas_do_endereco(dev) if dev else ["devedor"]),
+            "impedimentos": impedimentos(bd, t["titulo_id"], pagos)})
     return saida
 
 
 def emitir_um(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
-              sv: dict, usuario: str | None = None) -> dict:
+              sv: dict, usuario: str | None = None,
+              pagos: dict[int, str] | None = None) -> dict:
     """Emite o aviso de um título do lote. ESCREVE. Confere tudo DE NOVO: a tela
     é de minutos atrás, e o título preso (FOR UPDATE) é o de agora."""
     bd = banco(con)
@@ -92,6 +132,10 @@ def emitir_um(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
         raise AV.AvisoError(
             f"O título está {tit['situacao']}; o lote só emite de título "
             f"apontado.")
+    presos = impedimentos(bd, titulo_id, pagos)
+    if presos:
+        raise AV.AvisoError(
+            f"{'; '.join(presos)}. O lote não emite: veja o caso na ficha.")
     vivos = [a for a in AV.do_titulo(bd, titulo_id)
              if a["situacao"] != "CANCELADO"]
     if vivos:
@@ -122,11 +166,14 @@ def emitir_um(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
 
 def a_imprimir(con: sqlite3.Connection, hoje: str,
                pedidos: list[int] | None = None) -> list[dict]:
-    """Os avisos em aberto sem impressão registrada, mais os `pedidos`. Só LÊ.
+    """Os avisos em aberto, mais os `pedidos`. Só LÊ.
 
     A IMPRESSÃO REGISTRADA é a da auditoria (`PROTESTO_AVISO_ODT`), a mesma da
-    ficha. Os `pedidos` (o lote que acabou de sair) entram mesmo já impressos:
-    papel que enganchou se imprime de novo.
+    ficha. `a_imprimir_agora` separa os sem registro e os `pedidos` (o lote que
+    acabou de sair, mesmo já impresso: papel que enganchou se imprime de novo)
+    dos já impressos, que a tela mostra recolhidos. O aviso não SOME da tela
+    porque alguém abriu o .odt na ficha: ele muda de quadro, e o formulário é o
+    mesmo.
     """
     bd = banco(con)
     pedidos = list(dict.fromkeys(int(x) for x in pedidos or []))
@@ -156,8 +203,13 @@ def a_imprimir(con: sqlite3.Connection, hoje: str,
     for a in sorted(abertos, key=lambda x: (x["ano"], x["numero"])):
         a["impresso_em"] = impressos.get(int(a["id"]))
         a["pedido"] = int(a["id"]) in pedidos
-        if a["pedido"] or not a["impresso_em"]:
-            saida.append(a)
+        a["a_imprimir_agora"] = a["pedido"] or not a["impresso_em"]
+        # O AVISO EM ABERTO DE TÍTULO QUE ANDOU não é papel a entregar: a
+        # lista diz, e quem imprime decide.
+        a["titulo_situacao"] = bd.valor(
+            "SELECT situacao FROM pt_titulos WHERE id=%s", (a["titulo_id"],))
+        a["impedimentos"] = impedimentos(bd, a["titulo_id"])
+        saida.append(a)
     return saida
 
 

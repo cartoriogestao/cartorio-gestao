@@ -16,6 +16,7 @@ import pytest
 import protesto as PT
 import protesto_aviso as AV
 import protesto_emissao_lote as LOTE
+from bd_nativo import banco
 from test_protesto_aviso_web import _con, _sessao, _token, s  # noqa: F401
 
 SV = {"unit_name": "SERVENTIA EXTRAJUDICIAL DE CIDADE EXEMPLO",
@@ -225,14 +226,124 @@ def test_sem_marcar_e_acima_do_teto_nada_se_emite(casa, monkeypatch):
 
 def test_o_auditor_nao_emite_nem_imprime_em_lote(cg_casa):
     s2 = _sessao(cg_casa, "AUDITOR")
-    assert s2["c"].get(TELA).status_code in (302, 403)
-    assert s2["c"].get("/protesto/avisos/imprimir?aviso_id=1").status_code in (302, 403)
+    assert s2["c"].get(TELA).status_code == 403
+    assert s2["c"].get("/protesto/avisos/imprimir?aviso_id=1").status_code == 403
     assert TELA not in s2["c"].get("/protesto/avisos").get_data(as_text=True)
 
 
 def test_a_tela_dos_avisos_leva_ao_lote(casa):
     _titulo(casa, 1)
     assert f'href="{TELA}"' in casa["c"].get("/protesto/avisos").get_data(as_text=True)
+
+
+# ------------------------------------- o que pede decisão não entra no lote
+
+
+def _sustar(s, tid: int, revogar: bool = False) -> None:
+    db = _db(s)
+    with db.transaction() as con:
+        if revogar:
+            PT.lancar_revogacao_sustacao(con, tid, agora=db.now())
+        else:
+            PT.lancar_sustacao(con, tid, juizo="JUÍZO EXEMPLO",
+                               processo="0000000-00.2026.8.00.0000", agora=db.now())
+
+
+def _pedido_da_cra(s, tid: int, tipo: str = "DP", estado: str = "PENDENTE") -> None:
+    db = _db(s)
+    with db.transaction() as con:
+        bd = banco(con)
+        c = bd.escrever(
+            """INSERT INTO pt_cra_consultas(tipo, operacao, pedida_em, resultado)
+               VALUES (%s, 'Exemplo', %s, 'RECEBIDO') RETURNING id""",
+            (tipo, db.now()))[0]["id"]
+        bd.escrever(
+            """INSERT INTO pt_cra_pedidos(consulta_id, tipo, chave, titulo_id,
+                   estado, recebido_em) VALUES (%s,%s,%s,%s,%s,%s)""",
+            (c, tipo, f"{tipo}:{tid}:{estado}", tid, estado, db.now()))
+
+
+def _preso(s, tid: int, frase: str) -> None:
+    """Sem caixa, com o motivo e a ficha à vista — e a rota recusa de novo."""
+    html = _tela(s)
+    assert _caixa(html, tid) is None
+    assert "data-impedimento" in html and frase in html
+    assert f'href="/protesto/{tid}"' in html
+    html = _emitir(s, tid)
+    assert "NÃO emitido" in html and frase in html and "aviso(s) emitido" not in html
+    assert _avisos(s, tid) == []
+    assert _auditoria(s, "PROTESTO_AVISO") == {}
+
+
+def test_o_sustado_nao_entra_e_o_de_sustacao_revogada_entra(casa):
+    tid = _titulo(casa, 1)
+    _sustar(casa, tid)
+    _preso(casa, tid, "protesto sustado por ordem judicial (JUÍZO EXEMPLO)")
+    _sustar(casa, tid, revogar=True)
+    assert "checked" in _caixa(_tela(casa), tid)
+    assert "1 aviso(s) emitido(s)" in _emitir(casa, tid)
+
+
+@pytest.mark.parametrize("tipo, estado, frase", [
+    ("DP", "PENDENTE", "pedido da CRA em aberto: desistência"),
+    ("CP", "PENDENTE", "pedido da CRA em aberto: cancelamento"),
+    ("AC", "AGUARDANDO_DEVEDOR", "pedido da CRA em aberto: autorização de cancelamento"),
+])
+def test_o_pedido_aberto_da_cra_nao_entra(casa, tipo, estado, frase):
+    tid = _titulo(casa, 1)
+    _pedido_da_cra(casa, tid, tipo, estado)
+    _preso(casa, tid, frase)
+
+
+def test_o_pedido_ja_tratado_nao_prende(casa):
+    tid = _titulo(casa, 1)
+    _pedido_da_cra(casa, tid, estado="TRATADO")
+    assert "checked" in _caixa(_tela(casa), tid)
+    assert "1 aviso(s) emitido(s)" in _emitir(casa, tid)
+
+
+def test_o_pago_por_liquidacao_na_cenprot_nao_entra(casa, monkeypatch):
+    import cenprot_conferencia as CCONF
+    tid = _titulo(casa, 1)
+    monkeypatch.setattr(CCONF, "pagos_por_liquidacao", lambda con: {tid: "pago"})
+    _preso(casa, tid, "a CENPROT dá o título por pago por liquidação")
+
+
+def test_o_sustado_no_meio_nao_derruba_os_outros_e_a_tela_abre_no_alto(casa):
+    a, b = _titulo(casa, 1), _titulo(casa, 2)
+    _sustar(casa, a)
+    dados = {"csrf_token": _token(_tela(casa)), "titulo_id": [str(a), str(b)]}
+    r = casa["c"].post(TELA, data=dados)
+    # com falha, sem a âncora: o «NÃO emitido» fica à vista
+    assert "#" not in r.headers["Location"]
+    assert [x["titulo_id"] for x in _avisos(casa)] == [b]
+    c = _titulo(casa, 3)
+    dados = {"csrf_token": _token(_tela(casa)), "titulo_id": [str(c)]}
+    assert casa["c"].post(TELA, data=dados).headers["Location"].endswith("#imprimir")
+
+
+def test_dois_lotes_ao_mesmo_tempo_dao_um_aviso_so(casa):
+    import threading
+    tid = _titulo(casa, 1)
+    db = _db(casa)
+    juntos, feitos, recusas = threading.Barrier(2), [], []
+
+    def emite():
+        juntos.wait(timeout=10)
+        try:
+            with db.transaction() as con:
+                feitos.append(LOTE.emitir_um(con, tid, hoje=db.now()[:10],
+                                             agora=db.now(), sv=SV))
+        except AV.AvisoError as erro:
+            recusas.append(str(erro))
+
+    fios = [threading.Thread(target=emite) for _ in range(2)]
+    for f in fios:
+        f.start()
+    for f in fios:
+        f.join(timeout=60)
+    assert len(feitos) == 1 and len(recusas) == 1 and "já tem aviso" in recusas[0]
+    assert len(_avisos(casa, tid)) == 1
 
 
 # ------------------------------------------------------------------- a cobrança
@@ -312,11 +423,28 @@ def test_a_tela_mostra_o_que_ficou_sem_registro_de_impressao(casa):
     um, dois = _avisos(casa)
     _imprimir(casa, um["id"])
     html = _tela(casa)
-    assert f'name="aviso_id" value="{dois["id"]}"' in html
-    assert f'name="aviso_id" value="{um["id"]}"' not in html
+    agora, _, impressos = html.partition("data-ja-impressos")
+    assert f'name="aviso_id" value="{dois["id"]}"' in agora
+    assert f'name="aviso_id" value="{um["id"]}"' not in agora
+    # o impresso não some (o formulário é o mesmo de antes): fica recolhido, sem marca
+    assert f'name="aviso_id" value="{um["id"]}"' in impressos
+    assert re.search(rf'value="{um["id"]}"\s+style="width:auto"\s+aria-label', impressos)
     # pedido de novo (o papel enganchou), ele volta, dizendo que já saiu
     html = _tela(casa, f"?aviso_id={um['id']}")
     assert f'name="aviso_id" value="{um["id"]}"' in html and "impresso em" in html
+
+
+def test_o_odt_aberto_na_ficha_nao_tira_o_formulario_da_tela(casa):
+    """Achado da varredura das molduras (01/12/2026): o .odt da ficha grava a impressão, e a tela
+    perdia o formulário inteiro quando todos os avisos em aberto já tinham saído."""
+    a = _titulo(casa, 1)
+    _emitir(casa, a)
+    (um,) = _avisos(casa)
+    assert casa["c"].get(f"/protesto/avisos/{um['id']}.odt?formato=odt").status_code == 200
+    html = _tela(casa)
+    assert 'action="/protesto/avisos/imprimir"' in html
+    assert "Nenhum aviso em aberto sem impressão registrada" in html
+    assert f'name="aviso_id" value="{um["id"]}"' in html.partition("data-ja-impressos")[2]
 
 
 def test_um_aviso_que_nao_se_monta_segura_o_arquivo_e_nada_fica_por_impresso(casa):
@@ -333,6 +461,37 @@ def test_um_aviso_que_nao_se_monta_segura_o_arquivo_e_nada_fica_por_impresso(cas
     assert "está cancelado" in html and "Aviso 999999 não encontrado" in html
     assert "Nada foi impresso" in html
     assert _auditoria(casa, "PROTESTO_AVISO_ODT") == {}
+
+
+def test_a_impressao_tem_teto_e_nao_repete_o_aviso(casa, monkeypatch):
+    a, b = _titulo(casa, 1), _titulo(casa, 2)
+    _emitir(casa, a, b)
+    um, dois = _avisos(casa)
+    r = _imprimir(casa, um["id"], um["id"])
+    conteudo = zipfile.ZipFile(io.BytesIO(r.data)).read("content.xml").decode()
+    assert conteudo.count("DESTAQUE AQUI") == 1
+    assert _con(casa).execute("SELECT COUNT(*) FROM audit_logs WHERE "
+                              "action='PROTESTO_AVISO_ODT'").fetchone()[0] == 1
+    monkeypatch.setattr(LOTE, "LIMITE", 1)
+    assert _imprimir(casa, um["id"], dois["id"]).status_code == 302
+    assert dois["id"] not in _auditoria(casa, "PROTESTO_AVISO_ODT")
+
+
+def test_a_lista_de_imprimir_diz_o_que_houve_com_o_titulo(casa):
+    a, b, c = (_titulo(casa, n) for n in (1, 2, 3))
+    _emitir(casa, a, b, c)
+    pago, sustado, cancelado = _avisos(casa)
+    con = _con(casa)
+    with con:
+        con.execute("UPDATE pt_titulos SET situacao='PAGO' WHERE id=?", (a,))
+        con.execute("UPDATE pt_avisos SET situacao='CANCELADO' WHERE id=?",
+                    (cancelado["id"],))
+    con.close()
+    _sustar(casa, b)
+    html = _tela(casa, f"?aviso_id={cancelado['id']}")
+    assert "título PAGO" in html and "protesto sustado por ordem judicial" in html
+    assert f'name="aviso_id" value="{pago["id"]}"' in html
+    assert f'name="aviso_id" value="{cancelado["id"]}"' not in html
 
 
 def test_o_pdf_que_nao_sai_nao_conta_como_impresso(casa, monkeypatch):

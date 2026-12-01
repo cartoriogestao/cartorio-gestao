@@ -3,8 +3,8 @@
 
   Medido: 28 avisos emitidos um a um em 44 minutos, cada um com a sua emissão e
   a sua impressão. Aqui se confere o endereço de todos numa tela e se emite de
-  uma vez. O título que pede decisão (endereço incompleto, segunda tentativa,
-  apontado antigo) não tem caixa para marcar: resolve-se na ficha.
+  uma vez. O título que pede decisão (endereço incompleto, sustado, pedido da
+  CRA em aberto, pago na CENPROT) não tem caixa para marcar: resolve-se na ficha.
 #}
 {% extends 'base.html' %}
 {% block heading %}<h1>Emitir avisos de intimação em lote</h1>{% endblock %}
@@ -27,14 +27,14 @@
       Confira o endereço de cada um: é ele que <strong>congela no aviso</strong>.
       Até {{ limite }} títulos por vez.
     </p>
-    <table class="table">
+    <div style="overflow-x:auto"><table class="table">
       <thead><tr><th></th><th>Título</th><th>Devedor</th><th>Endereço que vai no aviso</th></tr></thead>
       <tbody>
         {% for t in titulos %}
         {% set d = t.devedor or {} %}
         <tr>
           <td>
-            {% if not t.faltas %}
+            {% if not t.faltas and not t.impedimentos %}
             <input type="checkbox" name="titulo_id" value="{{ t.titulo_id }}"
                    style="width:auto" {% if loop.index <= limite %}checked{% endif %}
                    aria-label="Emitir o aviso do protocolo {{ t.protocolo or t.titulo_id }}">
@@ -47,6 +47,12 @@
           <td>
             {{ d.endereco or '—' }}{% if d.bairro %}, {{ d.bairro }}{% endif %}
             <div><small>{{ d.cidade or '—' }}/{{ d.uf or '—' }} · CEP {{ d.cep or '—' }}</small></div>
+            {% if t.impedimentos %}
+            <div class="notice danger" style="margin:6px 0 0" data-impedimento>
+              <strong>{{ t.impedimentos | join('; ') }}.</strong>
+              <a href="{{ url_for('protesto_titulo', titulo_id=t.titulo_id) }}">Ver o caso na ficha</a>
+            </div>
+            {% endif %}
             {% if t.faltas %}
             <div class="notice warning" style="margin:6px 0 0">
               <strong>Falta {{ t.faltas | join(', ') }}.</strong>
@@ -57,7 +63,7 @@
         </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% if cobranca %}
     <div class="notice warning" style="margin:14px" data-cobranca-do-lote>
       <strong>A cobrança que acompanha o aviso está ligada, e o lote não a cria.</strong>
@@ -75,12 +81,42 @@
   {% endif %}
 </section>
 
+{% macro linhas(lista) %}
+<div style="overflow-x:auto"><table class="table">
+  <thead><tr><th></th><th>Aviso</th><th>Título</th><th>Devedor</th><th>Impressão</th></tr></thead>
+  <tbody>
+    {% for a in lista %}
+    <tr>
+      <td><input type="checkbox" name="aviso_id" value="{{ a.id }}" style="width:auto"
+                 {% if a.pedido %}checked{% endif %}
+                 aria-label="Imprimir o aviso {{ a.numero }}/{{ a.ano }}"></td>
+      <td><strong>{{ a.numero }}/{{ a.ano }}</strong>
+          <div><small>emitido em {{ a.emitido_em[:10] }}</small></div></td>
+      <td><a href="{{ url_for('protesto_titulo', titulo_id=a.titulo_id) }}">{{ a.protocolo or a.titulo_id }}</a></td>
+      <td>{{ a.devedor_nome or '—' }}
+          {% if a.titulo_situacao not in ('APONTADO', 'INTIMADO') %}
+          <div><small class="danger"><strong>título {{ a.titulo_situacao }}</strong></small></div>
+          {% endif %}
+          {% for x in a.impedimentos %}<div><small class="danger"><strong>{{ x }}</strong></small></div>{% endfor %}</td>
+      <td>{% if a.impresso_em %}<small>impresso em {{ a.impresso_em[:16] | replace('T', ' ') }}</small>
+          {% else %}<strong>sem registro</strong>{% endif %}
+          {% if cobranca and not a.com_cobranca %}
+          <div><small class="danger">SEM a cobrança —
+            <a href="{{ url_for('protesto_boletos') }}">emitir em Boletos</a></small></div>
+          {% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+{% set agora = avisos | selectattr('a_imprimir_agora') | list %}
+{% set ja_impressos = avisos | rejectattr('a_imprimir_agora') | list %}
 <section class="panel" id="imprimir">
   <div class="panel-head">
-    <span>Imprimir num arquivo só</span><small>{{ avisos | length }} aviso(s)</small>
+    <span>Imprimir num arquivo só</span><small>{{ agora | length }} aviso(s)</small>
   </div>
   {% if not avisos %}
-    <p style="padding:14px">Nenhum aviso em aberto sem impressão registrada.</p>
+    <p style="padding:14px">Nenhum aviso em aberto.</p>
   {% else %}
   <form method="get" target="_blank" action="{{ url_for('protesto_avisos_imprimir') }}">
     <p style="padding:14px 14px 0">
@@ -89,28 +125,14 @@
       <strong>só a frente</strong>. Se um deles não puder sair, nenhum sai, e a
       tela diz qual.
     </p>
-    <table class="table">
-      <thead><tr><th></th><th>Aviso</th><th>Título</th><th>Devedor</th><th>Impressão</th></tr></thead>
-      <tbody>
-        {% for a in avisos %}
-        <tr>
-          <td><input type="checkbox" name="aviso_id" value="{{ a.id }}" style="width:auto"
-                     {% if a.pedido %}checked{% endif %}
-                     aria-label="Imprimir o aviso {{ a.numero }}/{{ a.ano }}"></td>
-          <td><strong>{{ a.numero }}/{{ a.ano }}</strong>
-              <div><small>emitido em {{ a.emitido_em[:10] }}</small></div></td>
-          <td><a href="{{ url_for('protesto_titulo', titulo_id=a.titulo_id) }}">{{ a.protocolo or a.titulo_id }}</a></td>
-          <td>{{ a.devedor_nome or '—' }}</td>
-          <td>{% if a.impresso_em %}<small>impresso em {{ a.impresso_em[:16] | replace('T', ' ') }}</small>
-              {% else %}<strong>sem registro</strong>{% endif %}
-              {% if cobranca and not a.com_cobranca %}
-              <div><small class="danger">SEM a cobrança —
-                <a href="{{ url_for('protesto_boletos') }}">emitir em Boletos</a></small></div>
-              {% endif %}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    {% if agora %}{{ linhas(agora) }}
+    {% else %}<p style="padding:0 14px">Nenhum aviso em aberto sem impressão registrada.</p>{% endif %}
+    {% if ja_impressos %}
+    <details style="padding:0 14px" data-ja-impressos>
+      <summary>Já impressos, ainda sem entrega ({{ ja_impressos | length }})</summary>
+      {{ linhas(ja_impressos) }}
+    </details>
+    {% endif %}
     <div class="actions" style="padding:14px">
       <button class="button primary">Imprimir os marcados</button>
       <button class="button" name="formato" value="odt">Baixar em .odt</button>

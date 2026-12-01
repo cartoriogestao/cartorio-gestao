@@ -12094,10 +12094,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         Um título por vez, cada um na sua transação: o que falha não derruba
         os outros, e a frase diz qual falhou e por quê.
         """
+        import cenprot_conferencia as CCONF
         if request.method == "GET":
             pedidos = _numeros("aviso_id", request.args)[:PELOTE.LIMITE]
             with db.connect() as con:
-                titulos = PELOTE.a_emitir(con, hoje())
+                titulos = PELOTE.a_emitir(con, hoje(),
+                                          CCONF.pagos_por_liquidacao(con))
                 avisos = PELOTE.a_imprimir(con, hoje(), pedidos)
                 cobranca = _cobranca_vai_com_o_aviso(con)
                 if cobranca:
@@ -12122,6 +12124,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # emolumentos digitados.
         with db.connect() as con:
             cobranca = _cobranca_vai_com_o_aviso(con)
+            pagos = CCONF.pagos_por_liquidacao(con)
         if cobranca and _campo("sem_cobranca") != "1":
             flash("A cobrança que acompanha o aviso está ligada, e o lote não a "
                   "cria. Nada foi emitido: marque que os avisos saem sem a "
@@ -12134,7 +12137,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 with db.transaction() as con:
                     r = PELOTE.emitir_um(con, titulo_id, hoje=hoje(),
                                          agora=agora(), sv=sv(),
-                                         usuario=usuario_nome())
+                                         usuario=usuario_nome(), pagos=pagos)
             except (AV.AvisoError, PT.ProtestoError) as erro:
                 falhas.append((titulo_id, str(erro)))
                 continue
@@ -12167,9 +12170,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 flash(f"NÃO emitido — protocolo {t.get('protocolo') or '—'}, "
                       f"título {t.get('numero_titulo') or titulo_id}: {porque}",
                       "danger")
+        # COM FALHA, A TELA ABRE NO ALTO: a âncora levaria ao quadro da
+        # impressão e o «NÃO emitido» ficaria acima do que se vê.
         return redirect(url_for("protesto_avisos_emitir",
                                 aviso_id=[r["aviso_id"] for r in feitos])
-                        + ("#imprimir" if feitos else ""))
+                        + ("#imprimir" if feitos and not falhas else ""))
 
     @app.route("/protesto/avisos/imprimir")
     @roles_required("ADMIN", "MANAGER", "USER")
@@ -12182,13 +12187,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         """
         ids = _numeros("aviso_id", request.args)
         volta = url_for("protesto_avisos_emitir",
-                        aviso_id=ids[:PELOTE.LIMITE]) + "#imprimir"
+                        aviso_id=ids[:PELOTE.LIMITE])
         if not ids:
             flash("Nenhum aviso foi marcado para imprimir.", "warning")
             return redirect(volta)
         if len(ids) > PELOTE.LIMITE:
             flash(f"São {len(ids)} avisos marcados, e o arquivo vai até "
-                  f"{PELOTE.LIMITE}. Imprima em duas vezes.", "danger")
+                  f"{PELOTE.LIMITE}. Imprima em partes.", "danger")
             return redirect(volta)
         with db.connect() as con:
             avisos, recusas = PELOTE.para_o_arquivo(con, ids)

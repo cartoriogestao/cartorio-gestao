@@ -1456,6 +1456,8 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          "onr_pedidos_avisos",
                          # a e-Intimação do RI pelo ONR, só leitura (A005, 27/11/2026)
                          "onr_intimacoes",
+                         # o termo do dia nos três Livros de Protocolo (01/12/2026)
+                         "encerramento_automatico",
                          # o envio automático ao SIRC: só inclusão, nasce no piloto (A025, 30/11/2026)
                          "sirc_envio_auto")
 

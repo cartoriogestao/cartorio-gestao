@@ -152,6 +152,31 @@ def assinar_pdf(pdf: bytes, pin: str, *,
     return dados
 
 
+def certificado_de(nome: str) -> str:
+    """O thumbprint do certificado do token que é desta pessoa — 01/12/2026.
+
+    NÃO SE CHUTA: com dois tokens, o PIN de um mandado ao outro gasta tentativa
+    e bloqueia. Um só certificado no token serve; com vários, tem de haver
+    exatamente um com o nome pedido.
+    """
+    from pt_schema import normalizar_nome
+    certs = [c for c in listar_certificados() if c.get("thumbprint")]
+    if not certs:
+        raise AssinarComA3Error(
+            "nenhum certificado apareceu no token. Confira se ele está plugado "
+            "no servidor")
+    alvo = normalizar_nome(nome) or ""
+    dele = [c for c in certs if alvo and (
+        alvo in (normalizar_nome(str(c.get("subject") or "")) or "")
+        or alvo in (normalizar_nome(str(c.get("label") or "")) or ""))]
+    escolhidos = {str(c["thumbprint"]).upper() for c in (dele or certs)}
+    if len(escolhidos) != 1:
+        raise AssinarComA3Error(
+            "há mais de um certificado no servidor e não dá para saber qual é o "
+            "seu. Deixe plugado só o seu token")
+    return escolhidos.pop()
+
+
 # ACRÉSCIMO DE 15/10/2026 (sessão do protesto): a assinatura pelo repositório
 # do Windows, a rota `/assinar/pdf-windows` do serviço local. Sem PIN aqui: a
 # janela do próprio token o pede ao titular, e por isso o prazo é longo.

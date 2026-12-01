@@ -202,8 +202,8 @@ CREATE TABLE IF NOT EXISTS nu_encerramentos_diarios (
     serie TEXT NOT NULL,
     dia TEXT NOT NULL,                      -- AAAA-MM-DD
     livro_id INTEGER REFERENCES nu_livros(id),
-    primeiro INTEGER,
-    ultimo INTEGER,
+    primeiro bigint,                        -- o protocolo do Protesto tem 10 dígitos
+    ultimo bigint,
     quantidade INTEGER NOT NULL DEFAULT 0,
     teor TEXT NOT NULL,
     encerrado_em TEXT NOT NULL,
@@ -242,3 +242,13 @@ def init_nucleo_schema(con) -> None:
     for tabela, coluna, tipo in MIGRACOES:
         if not bd.tem_coluna(tabela, coluna):
             bd.escrever(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+    # 01/12/2026: só onde ainda é `integer` — o ALTER trava a tabela, e a subida
+    # não a trava à toa.
+    for linha in bd.ler(
+            """SELECT column_name FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'nu_encerramentos_diarios'
+                  AND column_name IN ('primeiro', 'ultimo') AND data_type = 'integer'
+                ORDER BY column_name"""):
+        bd.escrever("ALTER TABLE nu_encerramentos_diarios "
+                    f"ALTER COLUMN {linha['column_name']} TYPE bigint")

@@ -102,6 +102,12 @@ PALAVRA_AVISEI = "avisei"
 BARRAS_VISIVEIS = 2
 CHAVE_FERJ = "FERJ_FERC"
 FERJ_TITULO = "FERJ/FERC — recolhimento do mês"
+# O ARQUIVO DA BAIXA (01/12/2026): o PDF assinado ou o comprovante que o
+# oficial sobe junto com o «Pago». Vai para os anexos da casa (`attachments`),
+# com sha256, preso à LINHA da baixa — e nunca por cima de outro: subir de novo
+# acrescenta.
+ENTIDADE_BAIXA = "NU_AVISO_BAIXA"
+LIMITE_ARQUIVO = 25 * 1024 * 1024
 FERJ_CORPO = (
     "Recolher o FERJ e o FERC do mês e, depois de pago, informar aqui a data "
     "e o número da guia."
@@ -436,6 +442,16 @@ def remover(con: sqlite3.Connection, aviso_id: int) -> None:
             "Este aviso é do sistema e não se remove: desmarque «Ativo» para desligá-lo."
         )
     bd = banco(con)
+    if bd.um(
+        """SELECT 1 AS sim FROM attachments x JOIN nu_aviso_baixa b ON b.id = x.entity_id
+           WHERE x.entity_type=%s AND b.aviso_id=%s LIMIT 1""",
+        (ENTIDADE_BAIXA, aviso_id),
+    ):
+        # Remover apagaria a baixa e deixaria o documento assinado sem dono.
+        raise AvisoGestaoError(
+            "Este aviso tem PDF guardado nas baixas e não se remove: desmarque "
+            "«Ativo» para desligá-lo."
+        )
     bd.escrever("DELETE FROM nu_aviso_dispensa WHERE aviso_id=%s", (aviso_id,))
     bd.escrever("DELETE FROM nu_aviso_avisei WHERE aviso_id=%s", (aviso_id,))
     bd.escrever("DELETE FROM nu_aviso_baixa WHERE aviso_id=%s", (aviso_id,))
@@ -919,6 +935,76 @@ def marcar_pago(
     return ciclo
 
 
+def conferir_pdf(nome: str | None, conteudo: bytes) -> bool:
+    """Recusa o que não é PDF e devolve se ele traz assinatura digital dentro.
+
+    A RECUSA É PELO CONTEÚDO, e não só pela extensão. A assinatura embutida
+    (PAdES) deixa no PDF o `/ByteRange` — é o que se procura. Só se DETECTA a
+    assinatura; a validade dela é do validador do ITI, e aqui nada a afirma.
+    """
+    if not (nome or "").strip().lower().endswith(".pdf"):
+        raise AvisoGestaoError("O arquivo da baixa tem de ser PDF.")
+    if not conteudo:
+        raise AvisoGestaoError("O PDF veio vazio.")
+    if len(conteudo) > LIMITE_ARQUIVO:
+        raise AvisoGestaoError(
+            f"O PDF passa de {LIMITE_ARQUIVO // 1024 // 1024} MB.")
+    if b"%PDF-" not in conteudo[:1024]:
+        raise AvisoGestaoError("O arquivo não é um PDF de verdade.")
+    return b"/ByteRange" in conteudo
+
+
+def baixa_do_mes(con, aviso_id: int, mes_ref: str) -> dict | None:
+    return banco(con).um(
+        "SELECT * FROM nu_aviso_baixa WHERE aviso_id=%s AND mes_ref=%s",
+        (aviso_id, mes_ref),
+    )
+
+
+def baixa_para_anexar(con, baixa_id: int, *, papel: str | None) -> dict:
+    """A baixa, se quem pede pode dar baixa neste aviso. Só LÊ."""
+    bd = banco(con)
+    baixa = bd.um("SELECT * FROM nu_aviso_baixa WHERE id=%s", (baixa_id,))
+    aviso = baixa and bd.um("SELECT * FROM nu_avisos WHERE id=%s", (baixa["aviso_id"],))
+    if not aviso:
+        raise AvisoGestaoError("Baixa não encontrada.")
+    permitidos = papeis_do_aviso(aviso)
+    if (papel or "").upper() not in permitidos:
+        raise AvisoGestaoError(
+            "Só " + "/".join(permitidos) + " guarda o PDF desta baixa.")
+    return {**baixa, "titulo": aviso["titulo"]}
+
+
+def guardar_arquivo_da_baixa(
+    con: sqlite3.Connection, baixa_id: int, info: dict[str, Any], *,
+    user_id: int, assinado: bool, agora: str, ip: str | None = None,
+) -> int:
+    """Prende o PDF já gravado em disco à baixa. ESCREVE: o anexo e a auditoria
+    na mesma transação — a da baixa, quando o arquivo vem junto com ela."""
+    bd = banco(con)
+    baixa = bd.um("SELECT * FROM nu_aviso_baixa WHERE id=%s", (baixa_id,))
+    if not baixa:
+        raise AvisoGestaoError("Baixa não encontrada.")
+    pessoa = _quem(bd, user_id)
+    novo = bd.escrever(
+        """INSERT INTO attachments(entity_type, entity_id, original_name, stored_name,
+                  stored_path, sha256, size_bytes, description, uploaded_by, uploaded_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (ENTIDADE_BAIXA, baixa_id, info["original_name"], info["stored_name"],
+         info["stored_path"], info["sha256"], info["size_bytes"],
+         "PDF assinado da baixa" if assinado else "PDF da baixa", user_id, agora),
+    )
+    anexo = int(novo[0]["id"])
+    _auditar(
+        bd, user_id=user_id, username=pessoa["username"], acao="NU_AVISO_PDF",
+        aviso_id=int(baixa["aviso_id"]), agora=agora, ip=ip,
+        detalhes={"mes_referencia": baixa["mes_ref"], "attachment_id": anexo,
+                  "arquivo": info["original_name"], "sha256": info["sha256"],
+                  "assinatura_no_pdf": bool(assinado)},
+    )
+    return anexo
+
+
 def registrar_avisei(
     con: sqlite3.Connection,
     aviso_id: int,
@@ -983,10 +1069,19 @@ def historico_barras(
            FROM nu_avisos ORDER BY (chave IS NULL), id"""
     )
     baixas = bd.ler(
-        """SELECT aviso_id, mes_ref, data_pagamento, guia, usuario_nome, marcado_em
+        """SELECT id, aviso_id, mes_ref, data_pagamento, guia, usuario_nome, marcado_em
            FROM nu_aviso_baixa WHERE mes_ref >= %s ORDER BY mes_ref DESC, id""",
         (desde,),
     )
+    arquivos: dict[int, list[dict[str, Any]]] = {}
+    for x in bd.ler(
+        """SELECT x.id, x.entity_id, x.original_name, x.description
+           FROM attachments x JOIN nu_aviso_baixa b ON b.id = x.entity_id
+           WHERE x.entity_type=%s AND b.mes_ref >= %s AND x.retirado_em IS NULL
+           ORDER BY x.id""",
+        (ENTIDADE_BAIXA, desde),
+    ):
+        arquivos.setdefault(int(x["entity_id"]), []).append(x)
     avisos_ditos = bd.ler(
         """SELECT aviso_id, mes_ref, usuario_nome, avisado_em, oculto_ate
            FROM nu_aviso_avisei WHERE mes_ref >= %s
@@ -1018,7 +1113,8 @@ def historico_barras(
             linha(mes, int(a["id"]))
             mes = _mes_antes(mes)
     for b in baixas:
-        linha(b["mes_ref"], int(b["aviso_id"]))["baixa"] = b
+        linha(b["mes_ref"], int(b["aviso_id"]))["baixa"] = {
+            **b, "arquivos": arquivos.get(int(b["id"]), [])}
     for v in avisos_ditos:
         linha(v["mes_ref"], int(v["aviso_id"]))["avisei"].append(v)
     saida = sorted(linhas.values(), key=lambda x: posicao.get(x["aviso_id"], len(posicao)))

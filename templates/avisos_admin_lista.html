@@ -100,7 +100,19 @@
       <tr>
         <td>{{ h.mes_rotulo }}</td>
         <td>{{ h.titulo }}</td>
-        <td>{% if h.baixa %}{{ h.baixa.usuario_nome }}, em {{ fmt_dt(h.baixa.marcado_em) }} — pago em {{ fmt_date(h.baixa.data_pagamento) }}{% if h.baixa.guia %}, guia {{ h.baixa.guia }}{% endif %}{% else %}<strong>Não marcado</strong>{% endif %}</td>
+        <td>{% if h.baixa %}{{ h.baixa.usuario_nome }}, em {{ fmt_dt(h.baixa.marcado_em) }} — pago em {{ fmt_date(h.baixa.data_pagamento) }}{% if h.baixa.guia %}, guia {{ h.baixa.guia }}{% endif %}
+          {% for x in h.baixa.arquivos %}
+          <div><a target="_blank" href="{{ url_for('attachment_view', attachment_id=x.id) }}">{{ x.original_name }}</a> <small class="muted">{{ x.description }}</small></div>
+          {% endfor %}
+          <details>
+            <summary><small>{% if h.baixa.arquivos %}Guardar outro PDF{% else %}Guardar o PDF assinado{% endif %}</small></summary>
+            <form method="post" enctype="multipart/form-data" action="{{ url_for('nu_avisos_baixa_arquivo', baixa_id=h.baixa.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="file" name="arquivo" accept=".pdf,application/pdf" required aria-label="PDF assinado">
+              <button type="submit" class="button button-sm">Guardar</button>
+            </form>
+          </details>
+          {% else %}<strong>Não marcado</strong>{% endif %}</td>
         <td>{% for v in h.avisei %}{{ v.usuario_nome }} ({{ fmt_dt(v.avisado_em) }}){% if not loop.last %}; {% endif %}{% else %}<span class="muted">—</span>{% endfor %}</td>
       </tr>
       {% endfor %}

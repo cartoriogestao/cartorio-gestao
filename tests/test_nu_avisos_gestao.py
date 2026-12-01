@@ -1212,3 +1212,126 @@ def test_o_aviso_do_sistema_nao_se_remove(cg_casa):
         else:
             raise AssertionError("o aviso do FERJ/FERC foi removido")
     assert _ferj(db) is not None
+
+
+# --------------------------------------------------------------------------
+# O PDF DA BAIXA (01/12/2026) — «uma forma de eu subir junto com a pendência
+# [...] o pdf assinado», o oficial, sobre a barra mensal do RCPJ/RTD.
+# --------------------------------------------------------------------------
+
+PDF_ASSINADO = b"%PDF-1.7\n1 0 obj<</Type/Sig/ByteRange[0 1 2 3]>>endobj\n%%EOF\n"
+PDF_SEM_ASSINATURA = b"%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n"
+
+
+def _enviar(c, rota: str, conteudo: bytes | None, nome: str = "outubro.pdf", **dados) -> str:
+    import io
+    corpo = {"csrf_token": _csrf(c.get("/avisos").get_data(as_text=True)), **dados}
+    if conteudo is not None:
+        corpo["arquivo"] = (io.BytesIO(conteudo), nome)
+    return c.post(rota, data=corpo, content_type="multipart/form-data",
+                  follow_redirects=True).get_data(as_text=True)
+
+
+def _anexos(db) -> list[dict]:
+    with db.connect() as con:
+        return _banco_lx17(con).ler(
+            "SELECT * FROM attachments WHERE entity_type=%s ORDER BY id",
+            (NAV.ENTIDADE_BAIXA,))
+
+
+def _guardados(cg_casa):
+    from pathlib import Path
+    raiz = Path(cg_casa["app"].extensions["archive_root"]()) / "Avisos"
+    return [p for p in raiz.rglob("*") if p.is_file()]
+
+
+def test_o_pdf_assinado_sobe_junto_com_a_baixa(cg_casa):
+    from pathlib import Path
+    db = cg_casa["db"]
+    aid = _barra(db, "Encerramentos do mês", barra_dia_mes=1, barra_papeis=["ADMIN"])
+    c = _entrar(cg_casa, "pd1", "ADMIN", "Oficial Exemplo")
+    barra = _so_a_barra(c.get("/").get_data(as_text=True))
+    assert 'enctype="multipart/form-data"' in barra and 'name="arquivo"' in barra
+    hoje = db.now()[:10]
+    r = _enviar(c, f"/avisos/{aid}/pago", PDF_ASSINADO, next="/", data_pagamento=hoje)
+    assert "PDF assinado guardado" in r
+    (anexo,) = _anexos(db)
+    assert Path(anexo["stored_path"]).read_bytes() == PDF_ASSINADO
+    with db.connect() as con:
+        baixa = NAV.baixa_do_mes(con, aid, hoje[:7])
+        log = _banco_lx17(con).um(
+            "SELECT * FROM audit_logs WHERE action=%s", ("NU_AVISO_PDF",))
+    assert int(anexo["entity_id"]) == int(baixa["id"])
+    assert anexo["sha256"] in log["details"] and int(log["entity_id"]) == aid
+    lista = c.get("/avisos").get_data(as_text=True)
+    assert "outubro.pdf" in lista and f"/arquivo/{anexo['id']}/ver" in lista
+    ver = c.get(f"/arquivo/{anexo['id']}/ver")
+    assert ver.status_code == 200 and ver.data == PDF_ASSINADO
+    usuario = _entrar(cg_casa, "pd2", "USER", "Escrevente Exemplo")
+    assert usuario.get(f"/arquivo/{anexo['id']}/ver").status_code == 404
+
+
+def test_arquivo_recusado_nao_da_baixa(cg_casa):
+    db = cg_casa["db"]
+    aid = _barra(db, "Encerramentos do mês", barra_dia_mes=1, barra_papeis=["ADMIN"])
+    c = _entrar(cg_casa, "pr1", "ADMIN", "Oficial Exemplo")
+    for conteudo, nome in ((b"isto nao e pdf", "a.pdf"), (PDF_ASSINADO, "a.exe"),
+                           (b"", "vazio.pdf")):
+        r = _enviar(c, f"/avisos/{aid}/pago", conteudo, nome, next="/",
+                    data_pagamento=db.now()[:10])
+        assert "Marcado pago" not in r
+    assert _contar(db, "SELECT count(*) AS n FROM nu_aviso_baixa") == 0
+    assert _anexos(db) == [] and _guardados(cg_casa) == []
+
+
+def test_baixa_recusada_nao_deixa_arquivo(cg_casa):
+    db = cg_casa["db"]
+    aid = _barra(db, "Encerramentos do mês", barra_dia_mes=1, barra_papeis=["ADMIN"])
+    c = _entrar(cg_casa, "pq1", "ADMIN", "Oficial Exemplo")
+    r = _enviar(c, f"/avisos/{aid}/pago", PDF_ASSINADO, next="/",
+                data_pagamento="2999-01-01")
+    assert "não pode ser futura" in r
+    assert _anexos(db) == [] and _guardados(cg_casa) == []
+
+
+def test_falha_ao_gravar_o_anexo_desfaz_a_baixa_e_tira_o_arquivo(cg_casa, monkeypatch):
+    db = cg_casa["db"]
+    aid = _barra(db, "Encerramentos do mês", barra_dia_mes=1, barra_papeis=["ADMIN"])
+    c = _entrar(cg_casa, "pf1", "ADMIN", "Oficial Exemplo")
+
+    def _quebra(*_a, **_k):
+        raise NAV.AvisoGestaoError("falhou de propósito")
+    monkeypatch.setattr(NAV, "guardar_arquivo_da_baixa", _quebra)
+    r = _enviar(c, f"/avisos/{aid}/pago", PDF_ASSINADO, next="/",
+                data_pagamento=db.now()[:10])
+    assert "falhou de propósito" in r
+    assert _contar(db, "SELECT count(*) AS n FROM nu_aviso_baixa") == 0
+    assert _guardados(cg_casa) == []
+
+
+def test_o_pdf_entra_numa_baixa_ja_dada_e_nao_apaga_o_anterior(cg_casa):
+    db = cg_casa["db"]
+    aid = _barra(db, "Encerramentos do mês", barra_dia_mes=1, barra_papeis=["ADMIN"])
+    c = _entrar(cg_casa, "pj1", "ADMIN", "Oficial Exemplo")
+    r = _enviar(c, f"/avisos/{aid}/pago", None, next="/", data_pagamento=db.now()[:10])
+    assert "Marcado pago" in r and "PDF assinado guardado" not in r
+    assert _anexos(db) == []
+    with db.connect() as con:
+        bid = int(NAV.baixa_do_mes(con, aid, db.now()[:7])["id"])
+    assert f"/avisos/baixa/{bid}/arquivo" in c.get("/avisos").get_data(as_text=True)
+    r = _enviar(c, f"/avisos/baixa/{bid}/arquivo", PDF_SEM_ASSINATURA)
+    assert "não traz assinatura digital" in r
+    assert "PDF assinado guardado" in _enviar(
+        c, f"/avisos/baixa/{bid}/arquivo", PDF_ASSINADO)
+    assert len(_anexos(db)) == 2 and len(_guardados(cg_casa)) == 2
+    assert "Escolha o PDF" in _enviar(c, f"/avisos/baixa/{bid}/arquivo", None)
+    assert "Baixa não encontrada" in _enviar(c, "/avisos/baixa/99999/arquivo", PDF_ASSINADO)
+    # quem não é ADMIN não guarda
+    u = _entrar(cg_casa, "pj2", "USER", "Escrevente Exemplo")
+    r = u.post(f"/avisos/baixa/{bid}/arquivo",
+               data={"csrf_token": _csrf(u.get("/").get_data(as_text=True))})
+    assert r.status_code == 403
+    # com PDF guardado, o aviso não se remove
+    with db.transaction() as con:
+        with pytest.raises(NAV.AvisoGestaoError, match="PDF guardado"):
+            NAV.remover(con, aid)

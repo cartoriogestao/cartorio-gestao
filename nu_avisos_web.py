@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 from flask import flash, jsonify, redirect, render_template, request, session, url_for
 
@@ -9,6 +10,7 @@ import nu_avisos_gestao as NAV
 import tarefa_processo as TP
 from seguranca_web import destino_interno, volta_do_referer  # M1/B3 (LX11): o «volte para» só leva a caminho desta casa
 from seguranca_web import numero_digitado  # LD13: o número que a tela mandou
+from storage import save_upload
 
 
 _MODAL_SUPRIMIDO = frozenset({
@@ -365,6 +367,38 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             request.referrer, request.host, url_for("dashboard"))
         return redirect(dest)
 
+    def _pdf_enviado():
+        """(arquivo, tem assinatura), ou (None, False) se nada foi enviado."""
+        enviado = request.files.get("arquivo")
+        if not enviado or not enviado.filename:
+            return None, False
+        conteudo = enviado.stream.read(NAV.LIMITE_ARQUIVO + 1)
+        enviado.stream.seek(0)
+        return enviado, NAV.conferir_pdf(enviado.filename, conteudo)
+
+    def _guardar_pdf(con, baixa: dict, enviado, assinado: bool) -> Path:
+        """Grava o arquivo no acervo e o prende à baixa. Se o banco recusar,
+        o arquivo sai do disco: PDF sem linha ninguém acharia."""
+        pasta = (Path(app.extensions["archive_root"]()) / "Avisos"
+                 / f"aviso-{int(baixa['aviso_id']):05d}" / baixa["mes_ref"])
+        info = save_upload(enviado, pasta)
+        caminho = Path(info["stored_path"])
+        try:
+            NAV.guardar_arquivo_da_baixa(
+                con, int(baixa["id"]), info, user_id=usuario_id(),
+                assinado=assinado, agora=agora(), ip=request.remote_addr)
+        except Exception:
+            caminho.unlink(missing_ok=True)
+            raise
+        return caminho
+
+    def _avisar_do_pdf(assinado: bool) -> None:
+        if assinado:
+            flash("PDF assinado guardado.", "success")
+        else:
+            flash("PDF guardado, mas ele não traz assinatura digital dentro. Se era "
+                  "o assinado, confira o arquivo e suba o certo em Avisos.", "warning")
+
     # A BAIXA E O «AVISEI» DA BARRA FIXA (LX17). A rota barra o AUDITOR, que
     # não grava; QUEM pode dar baixa é o aviso que diz (`barra_papeis`), e o
     # módulo confere. A linha do audit_logs é gravada lá, na mesma transação —
@@ -373,7 +407,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     @login_required
     @roles_required("ADMIN", "MANAGER", "USER")
     def nu_avisos_marcar_pago(aviso_id: int):
+        # O PDF E A BAIXA SÃO UMA COISA SÓ (01/12/2026): arquivo recusado não dá
+        # baixa, e baixa recusada não deixa arquivo.
+        guardado = None
         try:
+            enviado, assinado = _pdf_enviado()
             with db.transaction() as con:
                 mes = NAV.marcar_pago(
                     con,
@@ -386,11 +424,46 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     hoje=_hoje(),
                     ip=request.remote_addr,
                 )
+                if enviado is not None:
+                    guardado = _guardar_pdf(
+                        con, NAV.baixa_do_mes(con, aviso_id, mes), enviado, assinado)
         except NAV.AvisoGestaoError as erro:
             flash(str(erro), "danger")
+        except Exception:
+            # O commit pode falhar depois de o arquivo estar no disco.
+            if guardado is not None:
+                guardado.unlink(missing_ok=True)
+            raise
         else:
             flash(f"Marcado pago o mês {mes[5:7]}/{mes[:4]}.", "success")
+            if guardado is not None:
+                _avisar_do_pdf(assinado)
         return redirect(_destino(request.form, url_for("dashboard")))
+
+    @app.route("/avisos/baixa/<int:baixa_id>/arquivo", methods=["POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def nu_avisos_baixa_arquivo(baixa_id: int):
+        """O PDF de uma baixa JÁ dada — a lista de Avisos. ESCREVE. Acrescenta,
+        e nunca substitui o que já estava guardado."""
+        guardado = None
+        try:
+            with db.connect() as con:
+                baixa = NAV.baixa_para_anexar(con, baixa_id, papel=usuario_papel())
+            enviado, assinado = _pdf_enviado()
+            if enviado is None:
+                raise NAV.AvisoGestaoError("Escolha o PDF.")
+            with db.transaction() as con:
+                guardado = _guardar_pdf(con, baixa, enviado, assinado)
+        except NAV.AvisoGestaoError as erro:
+            flash(str(erro), "danger")
+        except Exception:
+            if guardado is not None:
+                guardado.unlink(missing_ok=True)
+            raise
+        else:
+            _avisar_do_pdf(assinado)
+        return redirect(_lista_avisos_url())
 
     @app.route("/avisos/<int:aviso_id>/avisei", methods=["POST"])
     @login_required

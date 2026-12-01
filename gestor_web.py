@@ -90,6 +90,64 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               "sai na próxima conferência (todo dia às 07:30).", "success")
         return redirect(url_for("gestor_envios"))
 
+    # ---------------------------------------- o Recibo de Entrega do SIRC
+    #
+    # A CRC repassa ao SIRC e o sistema não fica sabendo (30/11/2026). A pessoa
+    # cola o recibo do SIRC-Web, vê o que ele prova e CONFIRMA. A confirmação
+    # refaz a conta pelo texto: o formulário não decide o que tem baixa.
+
+    def _comparar_com_o_recibo(con, texto):
+        import sirc_recibo as REC
+        recibo = REC.ler(texto)
+        return recibo, REC.comparar(REC.pendencias_com_matricula(con), recibo)
+
+    @app.route("/administrativo/gestor/envios/sirc-recibo", methods=["POST"])
+    @login_required
+    @roles_required(*PRATICA)
+    def gestor_envios_sirc_recibo():
+        """Compara o recibo colado com a fila do SIRC. Só LÊ."""
+        texto = request.form.get("texto") or ""
+        with db.connect() as con:
+            recibo, r = _comparar_com_o_recibo(con, texto)
+        return render_template("gestor_envios_recibo.html", recibo=recibo,
+                               r=r, texto=texto)
+
+    @app.route("/administrativo/gestor/envios/sirc-recibo/confirmar",
+               methods=["POST"])
+    @login_required
+    @roles_required(*PRATICA)
+    def gestor_envios_sirc_recibo_confirmar():
+        """Dá baixa nos marcados que o recibo prova, com a hora do SIRC."""
+        marcadas = set(request.form.getlist("referencia"))
+        with db.connect() as con:
+            _, r = _comparar_com_o_recibo(con, request.form.get("texto") or "")
+        provadas = [x for x in r["provadas"] if x["referencia"] in marcadas]
+        if not provadas:
+            flash("Nenhum item marcado que o recibo prove. Nada foi registrado.",
+                  "warning")
+            return redirect(url_for("gestor_envios"))
+        gravadas = []
+        for x in provadas:
+            prova = x["prova"]
+            try:
+                with db.transaction() as con:
+                    GE.registrar(
+                        con, "SIRC", referencias=[x["referencia"]],
+                        protocolo=f"SIRC Recibo de Entrega: {prova['formatada']}",
+                        registrado_por=usuario_nome(), canal="PORTAL",
+                        enviado_em=prova["quando"],
+                        mensagem=(f"Recibo colado na tela; tipo de envio no "
+                                  f"SIRC: {prova['envio']}")[:300])
+            except GE.EnvioError as erro:
+                flash(f"{x['referencia']}: {erro}", "danger")
+                continue
+            gravadas.append(x["referencia"])
+        audit("GESTOR_ENVIO_SIRC_RECIBO", "ge_envios", None,
+              {"referencias": gravadas})
+        flash(f"{len(gravadas)} envio(s) ao SIRC registrado(s) pelo recibo.",
+              "success" if gravadas else "warning")
+        return redirect(url_for("gestor_envios"))
+
     # ------------------------------------------------ o visto nos caixas
     #
     # O agente refaz a conta de cada caixa fechado (`gestor_caixa.parecer`); o

@@ -25,6 +25,9 @@ CAMPOS = frozenset({'nome', 'data_ato', 'data_fato', 'matricula', 'dnv',
     'local_fato_municipio', 'naturalidade_declarada', 'cor_raca', 'teor',
     'teor_formato', 'livro_a_confirmar', 'ibge_local_nascimento', 'ibge_gemeo',
     'registro_tardio', 'gemeo_ordem'})
+#: O que um assento avulso aceita além do lote: o regime de bens do casamento
+#: antigo, que a certidão imprime e o lote não traz (01/12/2026).
+CAMPOS_DO_AVULSO = CAMPOS | {'regime_bens'}
 PESSOA = frozenset({'papel', 'nome', 'sexo', 'data_nascimento',
     'documento_tipo', 'documento_numero', 'documento_orgao', 'idade_no_fato',
     'profissao', 'nacionalidade', 'naturalidade_cidade', 'naturalidade_uf',
@@ -614,18 +617,55 @@ def aplicar(con, lote, *, assinatura, raiz, usuario_id, usuario, agora):
             'resultados':resultados, 'backup':str(backup), 'sha256':lote['sha256']}
 
 
+def pessoa_que_pediu(bd, login: str) -> dict:
+    """A pessoa que deu a ordem ao agente, conferida no cadastro. Só lê.
+
+    O agente não manda por si: o pedido é de gente, com cadastro ativo, que
+    não é robô nem AUDITOR (quem confere não manda). O login é o que o agente
+    declara; esta conferência impede nome inventado e número solto no lugar do
+    nome (D15 do compliance, 01/12/2026), e não prova quem digitou o pedido.
+    """
+    chave = str(login or '').strip()
+    u = bd.um('SELECT * FROM users WHERE username=%s', (chave,)) if chave else None
+    if not u:
+        raise LoteError(
+            f'Não há usuário com o login «{chave}»: diga quem pediu a inclusão.')
+    if not u['active'] or u.get('eh_robo') or u['role'] == 'AUDITOR':
+        raise LoteError(
+            f'O login «{chave}» não pode pedir inclusão: precisa ser de pessoa '
+            'ativa, que não seja robô nem auditor.')
+    if not str(u.get('full_name') or '').strip():
+        raise LoteError(f'O login «{chave}» está sem nome completo no cadastro.')
+    return u
+
+
 def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
                    usuario_id, agora: str, extras: dict | None = None,
-                   pessoas: list | None = None, usuario: str = '') -> dict:
+                   pessoas: list | None = None, usuario: str = '',
+                   atos_a_margem: list | None = None, pedido_por: str = '',
+                   agente: str = '') -> dict:
     """Grava um assento de livro de papel, sem lavrar e sem selo.
 
     É a mesma inclusão do lote (origem ARQUIVO, livro e termo do papel, sem
     avançar `nu_numeracao`), para um registro digitado na tela. Não cria ato
     de REGISTRO: sem ato não há selo nem numeração da casa.
+
+    `atos_a_margem` são as averbações e anotações que o papel já traz, com as
+    mesmas regras do lote. `pedido_por` é o login de quem deu a ordem a um
+    agente, e `agente` o nome dele: a autoria gravada é a da pessoa, e a
+    auditoria diz o agente e a mando de quem. O agente sem `pedido_por` não
+    inclui.
     """
     import rc_assento as RC
     bd = banco(con)
     _conta, _mandante, quem = _conta_que_inclui(bd, usuario_id, usuario)
+    agente = str(agente or '').strip()
+    if agente and not str(pedido_por or '').strip():
+        raise LoteError('O agente precisa dizer o login de quem pediu (pedido_por).')
+    pedinte = pessoa_que_pediu(bd, pedido_por) if str(pedido_por or '').strip() else None
+    if pedinte:
+        quem = str(pedinte['full_name']).strip()
+    margem = _margem({'valores': {'atos_a_margem': atos_a_margem}})
     especie = str(especie or '').strip().upper()
     livro_n = livro_do_papel(livro, especie)
     folha_n = folha_do_papel(folha)
@@ -650,7 +690,7 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
         'pessoas': [dict(p) for p in (pessoas or [])],
     }
     for chave, valor in (extras or {}).items():
-        if chave in CAMPOS and valor not in (None, ''):
+        if chave in CAMPOS_DO_AVULSO and valor not in (None, ''):
             valores[chave] = valor
     valores['folha'] = folha_n
     _promover_folha_tardio_naturalidade(valores, especie)
@@ -671,10 +711,22 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
     aid = bd.valor(
         "SELECT id FROM rc_assentos WHERE origem=%s AND origem_chave=%s",
         (ORIGEM_DO_PAPEL, valores['chave']))
+    feitos = _gravar_margem(
+        bd, aid, margem, valores['chave'], quem=quem, agora=agora,
+        data_do_registro=valores.get('data_ato'),
+        lote_sha=sha256(_json([valores, margem]).encode('utf-8')).hexdigest())
+    detalhes = {'especie': especie, 'livro': livro_n, 'folha': folha_n,
+                'termo': numero, 'sem_selo': True, 'sem_lavratura': True}
+    if margem:
+        detalhes['atos_a_margem'] = feitos
+    if pedinte:
+        detalhes['pedido_por'] = pedinte['username']
+    if agente:
+        detalhes['agente_declarado'] = agente
     IDR.registrar(
         con, ts=agora, user_id=int(usuario_id), username=quem,
         action='RCPN_ACERVO_PAPEL', entity_type='rc_assentos', entity_id=aid,
-        details={'especie': especie, 'livro': livro_n, 'folha': folha_n,
-                 'termo': numero, 'sem_selo': True, 'sem_lavratura': True})
+        details=detalhes, agente=agente or None,
+        a_mando_de=quem if pedinte else None)
     return {'id': aid, 'livro': livro_n, 'folha': folha_n, 'numero': numero,
-            'quem': quem}
+            'quem': quem, 'atos_a_margem': feitos}

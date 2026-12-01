@@ -198,3 +198,103 @@ def test_robo_inclui_sem_selar_e_a_auditoria_fica_no_responsavel(cg_casa_logada)
             "WHERE action='RCPN_ACERVO_PAPEL' AND entity_id=%s", (a["id"],))
         assert aud["username_snapshot"] == "LAURA RESPONSAVEL"
         assert "PENDENTE" not in aud["username_snapshot"]
+
+
+# ------------------------- o agente que inclui: quem pediu e quem fez (D15)
+
+AGORA_D15 = "2026-12-01T14:00:00"
+
+
+def _com_robo(casa):
+    db = casa["db"]
+    db.create_user("laura", "LAURA EXEMPLO", SENHA, "USER")
+    db.create_user("robo_acervo", "Robo do Acervo", SENHA, "USER", eh_robo=1)
+    with db.transaction() as c:
+        bd = banco(c)
+        bd.escrever("UPDATE users SET robo_responsavel_id=(SELECT id FROM users "
+                    "WHERE username='mario') WHERE username='robo_acervo'")
+        return bd.valor("SELECT id FROM users WHERE username='robo_acervo'")
+
+
+def _incluir(casa, robo, **mais):
+    import rc_acervo_lote as L
+    dados = dict(especie="CASAMENTO", livro="B-6", folha="93", termo=33,
+                 nome="PESSOA UM e PESSOA DOIS", usuario_id=robo, agora=AGORA_D15,
+                 pedido_por="laura", agente="Agente de Teste")
+    dados.update(mais)
+    with casa["db"].transaction() as c:
+        return L.incluir_avulso(c, **dados)
+
+
+def test_o_agente_grava_o_nome_de_quem_pediu_e_a_auditoria_diz_o_agente(cg_casa_logada):
+    casa = cg_casa_logada
+    r = _incluir(casa, _com_robo(casa), extras={"regime_bens": "COMUNHAO_UNIVERSAL"},
+                 atos_a_margem=[{"tipo": "AVERBACAO", "natureza": "outra",
+                                 "data_ato": "1990-05-01", "teor": "Averbação de divórcio."}])
+    assert r["quem"] == "LAURA EXEMPLO" and r["atos_a_margem"] == 1
+    with casa["db"].connect() as c:
+        bd = banco(c)
+        a = bd.um("SELECT * FROM rc_assentos WHERE id=%s", (r["id"],))
+        ato = bd.um("SELECT * FROM rc_atos WHERE assento_id=%s", (r["id"],))
+        aud = bd.um("SELECT * FROM audit_logs WHERE action='RCPN_ACERVO_PAPEL' "
+                    "AND entity_id=%s", (r["id"],))
+    assert a["criado_por"] == "LAURA EXEMPLO" and a["origem"] == "ARQUIVO"
+    assert a["regime_bens"] == "COMUNHAO_UNIVERSAL"
+    assert ato["criado_por"] == "LAURA EXEMPLO" and ato["selo"] is None
+    assert aud["a_mando_de"] == "LAURA EXEMPLO" and aud["agente"]
+    assert '"pedido_por": "laura"' in aud["details"]
+    assert "Agente de Teste" in aud["details"]
+
+
+@pytest.mark.parametrize("pedido,trecho", [
+    ("", "login de quem pediu"), ("6", "Não há usuário"), ("robo_acervo", "não pode pedir")])
+def test_o_agente_sem_pessoa_de_verdade_nao_inclui(cg_casa_logada, pedido, trecho):
+    import rc_acervo_lote as L
+    casa = cg_casa_logada
+    robo = _com_robo(casa)
+    antes = _numeracao(casa)
+    with pytest.raises(L.LoteError, match=trecho):
+        _incluir(casa, robo, pedido_por=pedido)
+    assert _numeracao(casa) == antes
+    with casa["db"].connect() as c:
+        assert banco(c).valor("SELECT count(*) FROM rc_assentos") == 0
+
+
+def test_a_ferramenta_faz_previa_sem_gravar_e_grava_com_confirmar(cg_casa_logada, tmp_path, capsys):
+    import json
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import rcpn_incluir_do_papel as T
+    casa = cg_casa_logada
+    _com_robo(casa)
+    arq = tmp_path / "caso.json"
+    arq.write_text(json.dumps({"especie": "NASCIMENTO", "livro": "A-9", "folha": "80",
+                               "termo": 3052, "nome": "PESSOA EXEMPLO"}), encoding="utf-8")
+    banco_do_teste = str(casa["banco"] if "banco" in casa else casa["db"].path)
+    base = ["--arquivo", str(arq), "--conta", "robo_acervo", "--pedido-por", "laura",
+            "--agente", "Agente de Teste", "--banco", banco_do_teste]
+    assert T.main(base) == 0
+    with casa["db"].connect() as c:
+        assert banco(c).valor("SELECT count(*) FROM rc_assentos") == 0
+    assert "nada gravado" in capsys.readouterr().out
+    assert T.main(base + ["--confirmar"]) == 0
+    with casa["db"].connect() as c:
+        a = banco(c).um("SELECT criado_por, numero FROM rc_assentos")
+    assert a["criado_por"] == "LAURA EXEMPLO" and a["numero"] == 3052
+    assert T.main(base + ["--confirmar"]) == 2             # livro e termo repetidos
+    assert T.main([x if x != "robo_acervo" else "mario" for x in base]) == 2   # conta de pessoa
+
+
+def test_a_ferramenta_recusa_campo_que_a_inclusao_nao_grava(tmp_path):
+    import json
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import rcpn_incluir_do_papel as T
+    arq = tmp_path / "caso.json"
+    for ruim in ({"especie": "OBITO", "criado_por": "6"},
+                 {"especie": "OBITO", "extras": {"criado_por": "6"}}):
+        arq.write_text(json.dumps(ruim), encoding="utf-8")
+        with pytest.raises(T.PedidoError):
+            T.ler_pedido(arq)

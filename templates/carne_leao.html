@@ -115,6 +115,7 @@
       <tr><td>Selos diferidos no mês (fora da receita pelo selo; entram no caixa quando pagos)</td><td>{{ a.selo.diferidos }}</td></tr>
       <tr><td>Depósito prévio recebido no mês</td><td>R$ {{ reais(a.deposito.recebido) }}</td></tr>
       <tr><td>Depósito prévio convertido no mês (ato praticado)</td><td>R$ {{ reais(a.deposito.convertido) }}</td></tr>
+      {% if a.deposito.em_dobro %}<tr><td>— do convertido, o que repete dinheiro já contado por item (fora da receita)</td><td>R$ {{ reais(a.deposito.em_dobro) }}</td></tr>{% endif %}
       <tr><td>Depósito prévio devolvido no mês</td><td>R$ {{ reais(a.deposito.devolvido) }}</td></tr>
     </tbody>
   </table></div>

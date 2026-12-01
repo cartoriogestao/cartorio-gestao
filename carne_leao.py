@@ -923,32 +923,120 @@ def _recebido_no_caixa(bd, comp: str, forma: str, bp: int, criterio: str = SELO
 
 
 def _deposito_do_mes(livro: dict, comp: str) -> dict:
-    """Depositado, convertido e devolvido no mês, pelo livro do depósito prévio."""
-    recebido = convertido = devolvido = 0
+    """Depositado, convertido e devolvido no mês, pelo livro do depósito prévio. `em_dobro` é a
+    parte do convertido que já entrou por outro caminho (`_marcar_o_que_ja_entrou`)."""
+    recebido = convertido = devolvido = em_dobro = sem_ato = 0
     por_dia: dict[str, dict[str, int]] = {}
+    repetidas: list[dict] = []
+
+    def do_dia(dia: Any) -> dict[str, int]:
+        return por_dia.setdefault(str(dia)[:10], {"recebido": 0, "convertido": 0, "devolvido": 0,
+                                                  "em_dobro": 0})
+
     for x in livro["linhas"]:
         if _no_mes(x["data"], comp):
             recebido += x["valor"]
-            por_dia.setdefault(str(x["data"])[:10], {"recebido": 0, "convertido": 0,
-                                                     "devolvido": 0})["recebido"] += x["valor"]
-        for chave, movs in (("convertido", x["conversoes"]), ("devolvido", x["devolucoes"])):
-            for m in movs:
-                if _no_mes(m["data"], comp):
-                    por_dia.setdefault(m["data"], {"recebido": 0, "convertido": 0,
-                                                   "devolvido": 0})[chave] += m["valor"]
-                    if chave == "convertido":
-                        convertido += m["valor"]
-                    else:
-                        devolvido += m["valor"]
+            do_dia(x["data"])["recebido"] += x["valor"]
+        for m in x["conversoes"]:
+            if not _no_mes(m["data"], comp):
+                continue
+            dia = do_dia(m["data"])
+            dia["convertido"] += m["valor"]
+            convertido += m["valor"]
+            repete = int(m.get("em_dobro") or 0)
+            if repete:
+                dia["em_dobro"] += repete
+                em_dobro += repete
+                repetidas.append({"deposito": x["numero"], "dia": str(m["data"])[:10],
+                                  "valor": repete, "protocolo": m.get("protocolo_conferido", "")})
+            elif m.get("sem_ato"):
+                sem_ato += m["valor"]
+        for m in x["devolucoes"]:
+            if _no_mes(m["data"], comp):
+                do_dia(m["data"])["devolvido"] += m["valor"]
+                devolvido += m["valor"]
     return {"recebido": recebido, "convertido": convertido, "devolvido": devolvido,
+            "em_dobro": em_dobro, "repetidas": repetidas, "sem_ato": sem_ato,
             "por_dia": dict(sorted(por_dia.items()))}
+
+
+def _marcar_o_que_ja_entrou(bd, livro: dict) -> None:
+    """Marca, na conversão SEM ATO, a parte que repete dinheiro já contado. Só LÊ o banco.
+
+    Medido em 30/11/2026, na competência 11/2026: o item do protocolo pago no caixa (ou por um
+    depósito ligado a ele) e, à parte, um segundo depósito do mesmo protocolo «usado» sem item. O
+    mesmo dinheiro entrava duas vezes: num protocolo de R$ 5.683,90 havia R$ 10.611,40 convertidos.
+
+    O protocolo só rende o total dos itens dele. O que já entrou por item — o recebimento do caixa
+    que o carnê-leão conta, e o débito de depósito com item — se desconta, e a conversão solta conta
+    até o que sobra, na ordem das datas. O recebimento com a forma DEPOSITO_PREVIO não se desconta:
+    o carnê-leão não o conta, e quem o conta é justamente a conversão. Sem protocolo, ou com
+    protocolo sem item de valor, não há com que comparar: a conversão conta como antes e fica à
+    vista. Nada se apaga — o dinheiro excedente de depósito não é receita sem ato (CN-MA art. 202).
+    """
+    soltas: list[tuple[str, int, dict, str]] = []
+    for x in livro["linhas"]:
+        for ordem, m in enumerate(x["conversoes"]):
+            if m.get("ato") or int(m["valor"]) <= 0:
+                continue
+            m["sem_ato"] = True
+            numero = str(m.get("protocolo") or x.get("protocolo") or "").strip()
+            if numero:
+                soltas.append((str(m["data"])[:10], ordem, m, numero))
+    if not soltas or not bd.tem_tabela("cx_protocolo_atos"):
+        return
+    numeros = sorted({n for _, _, _, n in soltas})
+    protocolos: dict[str, list[int]] = {}
+    for r in bd.ler("SELECT id, numero FROM cx_protocolos WHERE numero = ANY(%s) ORDER BY id",
+                    (numeros,)):
+        protocolos.setdefault(str(r["numero"]).strip(), []).append(int(r["id"]))
+    # Número repetido não diz qual protocolo é: não se compara.
+    de_um_so = {n: ids[0] for n, ids in protocolos.items() if len(ids) == 1}
+    if not de_um_so:
+        return
+    ids = sorted(de_um_so.values())
+    total: dict[int, int] = {}
+    for a in bd.ler("SELECT protocolo_id, valor_total FROM cx_protocolo_atos "
+                    "WHERE protocolo_id = ANY(%s) ORDER BY id", (ids,)):
+        pid = int(a["protocolo_id"])
+        total[pid] = total.get(pid, 0) + centavos(a["valor_total"])
+    ja_entrou: dict[int, int] = {}
+    for lan in bd.ler(
+            """SELECT a.protocolo_id, l.valor, l.descricao, l.forma_pagamento
+                 FROM cx_protocolo_atos a JOIN cx_lancamentos l ON l.id = a.lancamento_id
+                WHERE a.protocolo_id = ANY(%s) AND l.natureza = 'RECEBIMENTO'
+                  AND l.sentido = 'ENTRADA' AND COALESCE(l.estornado, 0) = 0
+                  AND COALESCE(l.excluido, 0) = 0 ORDER BY l.id""", (ids,)):
+        if (lan["forma_pagamento"] or "").upper() == "DEPOSITO_PREVIO" \
+                or str(lan["descricao"] or "").startswith("Uso do depósito prévio"):
+            continue
+        pid = int(lan["protocolo_id"])
+        ja_entrou[pid] = ja_entrou.get(pid, 0) + max(0, centavos(lan["valor"]))
+    if bd.tem_tabela("cx_deposito_usos"):
+        for u in bd.ler("""SELECT protocolo_id, COALESCE(SUM(valor_centavos), 0) AS v
+                             FROM cx_deposito_usos
+                            WHERE item_id IS NOT NULL AND protocolo_id = ANY(%s)
+                            GROUP BY protocolo_id ORDER BY protocolo_id""", (ids,)):
+            pid = int(u["protocolo_id"])
+            ja_entrou[pid] = ja_entrou.get(pid, 0) + int(u["v"])
+    sobra = {pid: max(0, t - ja_entrou.get(pid, 0)) for pid, t in total.items() if t > 0}
+    for _, _, m, numero in sorted(soltas, key=lambda s: (s[0], s[1])):
+        pid = de_um_so.get(numero)
+        if pid is None or pid not in sobra:
+            continue
+        conta = min(int(m["valor"]), sobra[pid])
+        sobra[pid] -= conta
+        m["em_dobro"] = int(m["valor"]) - conta
+        m["protocolo_conferido"] = numero
 
 
 def _livro_do_deposito(bd) -> dict:
     import livro_deposito_previo as LDP
     if not bd.tem_tabela("cx_depositos"):
         return {"linhas": []}
-    return LDP.livro(bd)
+    livro = LDP.livro(bd)
+    _marcar_o_que_ja_entrou(bd, livro)
+    return livro
 
 
 # --------------------------------------------------------------- apuração
@@ -982,8 +1070,8 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
                          "descricao": o["descricao"] or "Outra entrada do caixa",
                          "valor": o["valor"], "sem_discriminacao": 0, "fundos_estimados": 0})
     for dia, v in dep["por_dia"].items():
-        bruto = v["convertido"]
-        if bruto:
+        bruto = v["convertido"] - v["em_dobro"]
+        if bruto > 0:
             valor = tirar_os_fundos(bruto, forma, bp)
             receitas.append({"dia": dia, "origem": "Depósito prévio",
                              "descricao": "Depósito prévio convertido em emolumentos",
@@ -1029,6 +1117,15 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
         avisos.append(f"{len(a_classificar)} despesa(s) do mês ainda sem marcação "
                       f"(R$ {reais(sum(d['valor'] for d in a_classificar))}): não foram "
                       f"deduzidas.")
+    if dep["em_dobro"]:
+        quais = "; ".join(f"{r['deposito']} em {r['dia']} (protocolo {r['protocolo']}): "
+                          f"R$ {reais(r['valor'])}" for r in dep["repetidas"][:12])
+        avisos.append(f"R$ {reais(dep['em_dobro'])} de depósito convertido sem ato ficaram FORA da receita, "
+                      f"porque os itens do mesmo protocolo já tinham entrado por inteiro: {quais}. "
+                      f"Confira se o segundo depósito é dinheiro de verdade.")
+    if dep["sem_ato"]:
+        avisos.append(f"R$ {reais(dep['sem_ato'])} de depósito convertido sem ato foram contados "
+                      f"como receita: confira se algum repete o que o caixa já recebeu.")
     sem_disc = sum(x["sem_discriminacao"] for x in receitas)
     fundos_est = sum(x["fundos_estimados"] for x in receitas)
     if sem_disc:
@@ -1093,7 +1190,7 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
         "receita": total_receita, "sem_discriminacao": sem_disc,
         "fundos_estimados": fundos_est,
         "fundos": {"forma": forma, "percentual": percentual(bp)},
-        "deposito": {k: dep[k] for k in ("recebido", "convertido", "devolvido")},
+        "deposito": {k: dep[k] for k in ("recebido", "convertido", "devolvido", "em_dobro")},
         "selo": {"receita": int(selo["receita_bruta"]), "atos": selo["atos"],
                  "diferidos": selo["diferidos"], "isentos": selo["isentos"],
                  "sem_valor": selo["sem_valor"]},

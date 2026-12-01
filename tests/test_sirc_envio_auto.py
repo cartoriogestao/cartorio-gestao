@@ -23,6 +23,8 @@ import sirc_remessa as SIRC                                      # noqa: E402
 from gestor_schema import init_gestor_schema                     # noqa: E402
 
 AGORA = datetime(2026, 11, 30, 15, 30)
+REGUAS = {(LAV, "o_que_falta"): LAV.o_que_falta, (SIRC, "o_que_falta"): SIRC.o_que_falta,
+          (SIRC, "faltas_so_da_remessa"): SIRC.faltas_so_da_remessa}
 
 
 def _mat(termo, tipo):
@@ -66,6 +68,7 @@ def casa(cg_casa, monkeypatch, tmp_path):
     monkeypatch.setattr(CRED, "tem", lambda *a, **k: True)
     monkeypatch.setattr(LAV, "o_que_falta", lambda con, i, **k: [])
     monkeypatch.setattr(SIRC, "o_que_falta", lambda con, r: [])
+    monkeypatch.setattr(SIRC, "faltas_so_da_remessa", lambda con, r: [])
     yield {"con": con, "db": db, "sirc": sirc, "pasta": tmp_path}
     con.close()
 
@@ -231,6 +234,16 @@ def test_ficha_incompleta_nao_vai(casa, monkeypatch):
     _assento(casa, 1)
     monkeypatch.setattr(LAV, "o_que_falta", lambda con, i, **k: [{"central": "CRC", "falta": "x"}])
     assert _rodar(casa, modo="GERAL")["acoes"] == []
+
+
+def test_as_reguas_de_verdade_seguram_o_obito_sem_natureza(casa, monkeypatch):
+    """Sem os dublês: o óbito sem natureza e sem estado civil nem é candidato."""
+    for (modulo, nome), funcao in REGUAS.items():
+        monkeypatch.setattr(modulo, nome, funcao)
+    i = _assento(casa, 1, especie="OBITO")
+    r = _rodar(casa, modo="GERAL")
+    assert r["acoes"] == [] and casa["sirc"].chamadas == []
+    assert r["achados"][0]["fora"] == {"ficha incompleta": [i]}
 
 
 def test_alteracao_nao_vai(casa, monkeypatch):

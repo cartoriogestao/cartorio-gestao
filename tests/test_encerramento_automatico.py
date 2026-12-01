@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import sys
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,9 +22,10 @@ import livro_nucleo as LN  # noqa: E402
 
 from test_encerramento_mensal import (  # noqa: E402,F401
     PDF, SV, _assinar, chave_e_cert)
-from test_nucleo_web import _con, _post, _sessao  # noqa: E402
+from test_nucleo_web import _con, _post, _sessao, _token  # noqa: E402
 
 SERIES = EM.SERIES_PADRAO
+TITULAR = "MARIO EXEMPLO DOS SANTOS"
 
 
 @pytest.fixture()
@@ -170,6 +171,7 @@ def test_o_protesto_nao_se_cobra_antes_do_mes_configurado(s):
 
 
 def _juntar_dois_meses(s) -> None:
+    s["db"].set_settings({"serventia_titular": TITULAR})
     _desde(s, "2026-07")
     EA.encerrar_e_juntar(_ctx(s, "2026-09-01T07:30:00"))
     assert len(EM.esperando(_con(s))) == 2
@@ -186,9 +188,13 @@ def a3(monkeypatch, chave_e_cert):  # noqa: F811
         return {"cms_b64": base64.b64encode(_assinar(chave_e_cert, pdf)).decode()}
     monkeypatch.setattr(A3, "assinar_pdf", _assina)
     monkeypatch.setattr(A3, "listar_certificados",
-                        lambda: [{"thumbprint": "AB12", "subject": "MARIO", "label": ""}])
+                        lambda: [{"thumbprint": "AB12", "subject": f"Common Name: {TITULAR}:00000000191, Country: BR"}])
     monkeypatch.setattr(IMPPDF, "pdf_de_odt", lambda *_a, **_k: PDF)
     return chamadas
+
+
+def _vistos(s) -> list[str]:
+    return [f"{m['id']}:{m['sha256']}" for m in EM.esperando(_con(s))]
 
 
 def test_assinar_todos_assina_cada_mes_com_um_pin_que_nao_fica_guardado(s, a3):
@@ -196,7 +202,7 @@ def test_assinar_todos_assina_cada_mes_com_um_pin_que_nao_fica_guardado(s, a3):
     origem = "/nucleo/encerramento-diario?mes=2026-08"
     assert "Assinar todos (2)" in s["c"].get(origem).get_data(as_text=True)
     html = _post(s, "/nucleo/encerramento-mensal/assinar-todos", origem=origem,
-                 pin="segredo-4321")
+                 pin="segredo-4321", visto=_vistos(s))
     assert "julho de 2026, agosto de 2026" in html
     assert a3 == [("segredo-4321", "AB12")] * 2
     assert EM.esperando(_con(s)) == []
@@ -211,36 +217,93 @@ def test_assinar_todos_assina_cada_mes_com_um_pin_que_nao_fica_guardado(s, a3):
 def test_pin_recusado_para_na_primeira_tentativa(s, a3):
     _juntar_dois_meses(s)
     html = _post(s, "/nucleo/encerramento-mensal/assinar-todos",
-                 origem="/nucleo/encerramento-diario", pin="errado")
+                 origem="/nucleo/encerramento-diario", pin="errado", visto=_vistos(s))
     assert "PIN foi recusado" in html and len(a3) == 1
     assert len(EM.esperando(_con(s))) == 2
 
 
-def test_so_o_admin_assina_todos_e_muda_o_mes(cg_casa):
-    sessao = _sessao(cg_casa, papel="MANAGER")
+@pytest.mark.parametrize("papel", ["MANAGER", "USER", "AUDITOR"])
+def test_so_o_admin_assina_todos_e_muda_o_mes(cg_casa, papel):
+    sessao = _sessao(cg_casa, papel=papel)
+    token = _token(sessao["c"].get("/nucleo/livros").get_data(as_text=True))
     for rota in ("/nucleo/encerramento-mensal/assinar-todos", "/nucleo/encerramento-automatico"):
-        assert sessao["c"].post(rota, data={"pin": "1", "desde": "2026-01"}
-                                ).status_code in (302, 400, 403)
+        assert sessao["c"].post(rota, data={"csrf_token": token, "pin": "1", "desde": "2026-11"}
+                                ).status_code == 403
     assert EM.desde(cg_casa["db"].get_setting) == EM.DESDE_PADRAO
 
 
-def test_o_mes_de_inicio_se_muda_na_tela_e_nao_aceita_futuro(s):
+def test_papel_que_mudou_depois_de_visto_nao_se_assina(s, a3):
+    _juntar_dois_meses(s)
+    vistos = _vistos(s)
+    with s["db"].transaction() as con:      # um sábado de julho, depois da tela aberta
+        ESC.encerrar_o_dia(con, "TD_PROTOCOLO", "2026-07-04", sv=SV,
+                           agora="2026-09-01T08:00:00", dia_extenso="4 de julho de 2026")
+    html = _post(s, "/nucleo/encerramento-mensal/assinar-todos",
+                 origem="/nucleo/encerramento-diario", pin="1234", visto=vistos)
+    assert "julho de 2026: o papel mudou" in html
+    assert len(a3) == 1                      # agosto, que não mudou, foi assinado
+    assert [m["competencia"] for m in EM.esperando(_con(s))] == ["2026-07"]
+
+
+def test_sem_ter_visto_nada_se_assina(s, a3):
+    _juntar_dois_meses(s)
+    _post(s, "/nucleo/encerramento-mensal/assinar-todos",
+          origem="/nucleo/encerramento-diario", pin="1234")
+    assert a3 == [] and len(EM.esperando(_con(s))) == 2
+
+
+def test_mes_com_pendencia_nao_segura_os_outros(s, a3):
+    _juntar_dois_meses(s)
+    with s["db"].transaction() as con:
+        from bd_nativo import banco
+        banco(con).escrever("DELETE FROM nu_encerramentos_diarios WHERE dia='2026-07-01'")
+    html = _post(s, "/nucleo/encerramento-mensal/assinar-todos",
+                 origem="/nucleo/encerramento-diario", pin="1234", visto=_vistos(s))
+    assert "Faltam 3" in html
+    assert [m["competencia"] for m in EM.esperando(_con(s))] == ["2026-07"]
+
+
+def test_certificado_de_outra_pessoa_nao_recebe_o_pin(s, a3, monkeypatch):
+    _juntar_dois_meses(s)
+    monkeypatch.setattr(A3, "listar_certificados", lambda: [
+        {"thumbprint": "ZZ", "subject": "Common Name: BEATRIZ EXEMPLO:1, Country: BR",
+         "label": TITULAR}])
+    html = _post(s, "/nucleo/encerramento-mensal/assinar-todos",
+                 origem="/nucleo/encerramento-diario", pin="1234", visto=_vistos(s))
+    assert "não é o do titular" in html and a3 == []
+
+
+def test_o_mes_de_inicio_tem_limite(s):
+    EM.desde_permitido("2026-11", hoje="2026-12-01", atual="2026-12")
+    EM.desde_permitido("2026-09", hoje="2026-12-01", atual="2026-09")   # o já gravado
+    for mes, frase in (("2014-01", "no máximo até novembro"), ("2026-10", "no máximo até"),
+                       ("2027-01", "futuro")):
+        with pytest.raises(EM.EncerramentoMensalError, match=frase):
+            EM.desde_permitido(mes, hoje="2026-12-01", atual="2026-12")
     origem = "/nucleo/encerramento-diario"
-    _post(s, "/nucleo/encerramento-automatico", origem=origem, desde="2026-08")
-    assert EM.desde(s["db"].get_setting) == "2026-08"
-    futuro = (date.today() + timedelta(days=62)).isoformat()[:7]
-    assert "não pode ser futuro" in _post(
-        s, "/nucleo/encerramento-automatico", origem=origem, desde=futuro)
-    assert EM.desde(s["db"].get_setting) == "2026-08"
+    _post(s, "/nucleo/encerramento-automatico", origem=origem, desde="2014-01")
+    assert EM.desde(s["db"].get_setting) == EM.DESDE_PADRAO
+    passado = EM.mes_anterior(s["db"].now()[:10])
+    _post(s, "/nucleo/encerramento-automatico", origem=origem, desde=passado)
+    assert EM.desde(s["db"].get_setting) == passado
 
 
-def test_com_dois_tokens_nao_se_chuta_o_certificado(monkeypatch):
-    certs = [{"thumbprint": "A", "subject": "CN=MARIO EXEMPLO DOS SANTOS:1"},
-             {"thumbprint": "B", "subject": "CN=OUTRA PESSOA:2"}]
-    monkeypatch.setattr(A3, "listar_certificados", lambda: certs)
+def test_o_certificado_tem_de_ser_da_pessoa(monkeypatch):
+    def lista(*pares):
+        monkeypatch.setattr(A3, "listar_certificados", lambda: [
+            {"thumbprint": t, "subject": s_, "label": TITULAR} for t, s_ in pares])
+    meu = f"Serial Number: 1, Common Name: {TITULAR}, Country: BR"
+    outro = "Common Name: BEATRIZ EXEMPLO:2, Country: BR"
+    lista(("A", meu), ("B", outro))
     assert A3.certificado_de("Mário Exemplo dos Santos") == "A"
-    with pytest.raises(A3.AssinarComA3Error, match="mais de um"):
-        A3.certificado_de("Ninguém Daqui")
-    monkeypatch.setattr(A3, "listar_certificados", lambda: [])
-    with pytest.raises(A3.AssinarComA3Error, match="plugado"):
-        A3.certificado_de("Mário")
+    for pares, frase in (((("B", outro),), "não é o do titular"),
+                         ((("C", f"Common Name: {TITULAR} JUNIOR:3"),), "não é o do titular"),
+                         ((("D", "(assunto não lido)"),), "não é o do titular"),
+                         ((("A", meu), ("E", meu)), "mais de um certificado seu"),
+                         ((), "plugado")):
+        lista(*pares)
+        with pytest.raises(A3.AssinarComA3Error, match=frase):
+            A3.certificado_de(TITULAR)
+    lista(("A", meu))
+    with pytest.raises(A3.AssinarComA3Error, match="configuração"):
+        A3.certificado_de("")

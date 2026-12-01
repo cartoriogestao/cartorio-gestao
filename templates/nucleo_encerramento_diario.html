@@ -100,8 +100,10 @@
   </div>
   {% if mensal.esperando and user.role == 'ADMIN' %}
   <form method="post" class="grid2" style="padding:14px" autocomplete="off"
+        onsubmit="return confirm('Assinar com o seu certificado: {% for m in mensal.esperando %}{{ m.nome_do_mes }}{% if not loop.last %}, {% endif %}{% endfor %}. Você conferiu os PDFs?');"
         action="{{ url_for('nucleo_encerramento_mensal_assinar_todos') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% for m in mensal.esperando %}<input type="hidden" name="visto" value="{{ m.id }}:{{ m.sha256 }}">{% endfor %}
     <label>PIN do certificado (não fica guardado)
       <input type="password" name="pin" required autocomplete="new-password" maxlength="64"></label>
     <div class="actions"><button class="button primary">Assinar todos ({{ mensal.esperando | length }})</button></div>

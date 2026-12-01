@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import urllib.error
 import urllib.request
 from typing import Any
@@ -155,26 +156,40 @@ def assinar_pdf(pdf: bytes, pin: str, *,
 def certificado_de(nome: str) -> str:
     """O thumbprint do certificado do token que é desta pessoa — 01/12/2026.
 
-    NÃO SE CHUTA: com dois tokens, o PIN de um mandado ao outro gasta tentativa
-    e bloqueia. Um só certificado no token serve; com vários, tem de haver
-    exatamente um com o nome pedido.
+    NÃO SE CHUTA: o PIN de um mandado ao token do outro gasta tentativa e
+    bloqueia. O certificado tem de ser DA PESSOA — o nome do titular do
+    certificado (o CN, sem o CPF) igual ao pedido —, mesmo quando só há um.
     """
     from pt_schema import normalizar_nome
     certs = [c for c in listar_certificados() if c.get("thumbprint")]
     if not certs:
         raise AssinarComA3Error(
-            "nenhum certificado apareceu no token. Confira se ele está plugado "
-            "no servidor")
+            "nenhum certificado apareceu no token do servidor. Confira se ele está "
+            "plugado; se estiver, assine pelo botão da tela do servidor. O PIN não "
+            "foi enviado")
     alvo = normalizar_nome(nome) or ""
-    dele = [c for c in certs if alvo and (
-        alvo in (normalizar_nome(str(c.get("subject") or "")) or "")
-        or alvo in (normalizar_nome(str(c.get("label") or "")) or ""))]
-    escolhidos = {str(c["thumbprint"]).upper() for c in (dele or certs)}
-    if len(escolhidos) != 1:
+    if not alvo:
         raise AssinarComA3Error(
-            "há mais de um certificado no servidor e não dá para saber qual é o "
-            "seu. Deixe plugado só o seu token")
-    return escolhidos.pop()
+            "o nome do titular da serventia não está na configuração, e sem ele não "
+            "dá para saber qual certificado é o seu. O PIN não foi enviado")
+    dele = {str(c["thumbprint"]).upper() for c in certs
+            if normalizar_nome(_nome_do_certificado(c)) == alvo}
+    if not dele:
+        raise AssinarComA3Error(
+            "o certificado que está no servidor não é o do titular da serventia. "
+            "Plugue o seu token. O PIN não foi enviado")
+    if len(dele) != 1:
+        raise AssinarComA3Error(
+            "há mais de um certificado seu no servidor e não dá para saber qual usar. "
+            "Deixe um só, ou assine pelo botão da tela do servidor. O PIN não foi enviado")
+    return dele.pop()
+
+
+def _nome_do_certificado(cert: dict[str, Any]) -> str:
+    """O CN do titular («NOME» ou «NOME:CPF»), sem o CPF. Vazio se não se lê: o
+    rótulo do token é texto livre, e não serve de prova."""
+    achado = re.search(r"(?:Common Name:|\bCN=)\s*([^,]+)", str(cert.get("subject") or ""))
+    return achado.group(1).split(":")[0].strip() if achado else ""
 
 
 # ACRÉSCIMO DE 15/10/2026 (sessão do protesto): a assinatura pelo repositório

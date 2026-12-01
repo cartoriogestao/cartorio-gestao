@@ -401,6 +401,24 @@ def gerar_se_mudou(con: Any, comp: str, *, series_do_mes: tuple[str, ...],
     return gerar(con, comp, series_do_mes=series_do_mes, sv=sv, **resto)
 
 
+def desde_permitido(comp: str, *, hoje: str, atual: str) -> None:
+    """Recusa o mês de início futuro ou mais antigo que o mês passado.
+
+    O automático lavra TODOS os dias do mês pedido, e termo não se desfaz: um
+    ano digitado errado escreveria milhares. O que já está gravado passa.
+    """
+    ano, mes = competencia(comp)
+    pedido = f"{ano:04d}-{mes:02d}"
+    if pedido == atual:
+        return
+    if pedido > str(hoje)[:7]:
+        raise EncerramentoMensalError("O mês de início não pode ser futuro.")
+    if pedido < mes_anterior(hoje):
+        raise EncerramentoMensalError(
+            f"O mês de início vai no máximo até {nome_do_mes(mes_anterior(hoje))}: o "
+            f"automático lavra todos os dias desde ele, e termo não se desfaz.")
+
+
 def esperando(con: Any) -> list[dict]:
     """Os meses juntados e ainda não assinados, do mais antigo. SÓ LÊ."""
     return [m for m in reversed(lista_de_meses(con)) if not m["assinado_em"]]

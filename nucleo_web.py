@@ -499,8 +499,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         noutra máquina nunca a vê. Ele vai direto ao serviço local de
         assinatura e não se grava: nem banco, nem auditoria, nem log.
 
-        PARA NA PRIMEIRA FALHA: PIN errado repetido bloqueia o token. Cada mês
-        assinado se guarda na sua transação, e o que já foi fica.
+        SÓ ASSINA O PAPEL QUE FOI VISTO: a tela manda o sha256 de cada mês; o que
+        mudou depois se refaz, não se assina e volta à tela para conferir. O mês
+        que não se prepara fica para trás e não segura os outros.
+
+        PARA NA PRIMEIRA FALHA DO TOKEN: PIN errado repetido o bloqueia. Cada
+        mês assinado se guarda na sua transação, e o que já foi fica.
         """
         import base64
 
@@ -516,22 +520,33 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if not meses:
             flash("Nenhum mês está esperando assinatura.", "info")
             return volta
-        feitos, thumb = [], None
-        try:
-            for m in meses:
-                comp = m["competencia"]
-                # O papel se refaz se algum termo ou o fecho mudou: não se assina
-                # o que já não confere com o livro. Na transação dele.
+        visto = set(request.form.getlist("visto"))
+        prontos = []
+        for m in meses:
+            comp = m["competencia"]
+            try:
                 with db.transaction() as con:
-                    EM.gerar_se_mudou(
+                    mudou = EM.gerar_se_mudou(
                         con, comp, series_do_mes=m["series_lista"],
                         e_dia_util=_dia_util(), hoje=hoje(), sv=sv(),
                         agora=agora(), usuario=usuario_nome())
                 with _ler() as con:
                     m = EM.conferir_antes_de_assinar(con, int(m["id"]))
-                pdf = _pdf_do_mes(m)
-                if thumb is None:
-                    thumb = A3.certificado_de(sv().get("serventia_titular") or "")
+                if mudou or f"{m['id']}:{m['sha256']}" not in visto:
+                    flash(f"{EM.nome_do_mes(comp)}: o papel mudou depois que você abriu a "
+                          f"tela. Nada foi assinado nele: abra o PDF, confira e assine de "
+                          f"novo.", "warning")
+                    continue
+                prontos.append((m, _pdf_do_mes(m)))
+            except (IMPPDF.PdfError, EM.EncerramentoMensalError) as erro:
+                flash(f"{EM.nome_do_mes(comp)}: {erro}", "danger")
+        if not prontos:
+            return volta
+        feitos, comp = [], prontos[0][0]["competencia"]
+        try:
+            thumb = A3.certificado_de(sv().get("serventia_titular") or "")
+            for m, pdf in prontos:
+                comp = m["competencia"]
                 cms = A3.assinar_pdf(pdf, pin, thumbprint=thumb).get("cms_b64")
                 if not cms:
                     raise EM.EncerramentoMensalError(
@@ -544,8 +559,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 audit("NUCLEO_MES_ASSINADO", EM.ENTIDADE, int(m["id"]),
                       {"mes": comp, "assinado_por": r["assinado_por"], "em_lote": True})
                 feitos.append(EM.nome_do_mes(comp))
-        except (A3.AssinarComA3Error, IMPPDF.PdfError,
-                EM.EncerramentoMensalError) as erro:
+        except (A3.AssinarComA3Error, EM.EncerramentoMensalError) as erro:
             flash(f"{EM.nome_do_mes(comp)}: {erro}", "danger")
             flash("A assinatura parou aqui. Se o PIN foi recusado, confira antes de "
                   "tentar de novo: PIN errado repetido bloqueia o token.", "warning")
@@ -573,10 +587,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             flash(str(erro), "danger")
             return volta
         comp = f"{ano:04d}-{mes:02d}"
-        if comp > hoje()[:7]:
-            flash("O mês de início não pode ser futuro.", "danger")
-            return volta
         antes = EM.desde(db.get_setting)
+        try:
+            EM.desde_permitido(comp, hoje=hoje(), atual=antes)
+        except EM.EncerramentoMensalError as erro:
+            flash(str(erro), "danger")
+            return volta
         db.set_settings({EM.CHAVE_DESDE: comp})
         audit("NUCLEO_ENCERRAMENTO_AUTOMATICO", "settings", None,
               {"desde_antes": antes, "desde": comp})

@@ -1,4 +1,4 @@
-"""O mesmo dinheiro não entra duas vezes no carnê-leão: item pago e depósito «usado» sem item.
+"""O depósito «usado» sem item que pode repetir o item pago é AVISADO, e não sai sozinho da receita.
 
 Medido em 30/11/2026: protocolo com os itens já pagos e um segundo depósito convertido sem ato.
 Pessoas, protocolos e valores fictícios.
@@ -66,15 +66,15 @@ def _outubro(db):
         return CL.apurar(con, "2026-10")
 
 
-def test_o_deposito_solto_de_protocolo_ja_pago_no_caixa_nao_soma_de_novo(casa):
+def test_o_deposito_solto_de_protocolo_ja_pago_no_caixa_e_avisado_e_continua_na_receita(casa):
     with casa["db"].transaction() as con:
         bd = banco(con)
         DEP.init_usos_schema(con)
         _usar_solto(bd, 11200, _protocolo(bd, "2026.10.900", "112,00", forma="PIX"))
     a = _outubro(casa["db"])
-    assert a["deposito_na_conta"] == 0 and a["caixa"] == 10000
+    assert a["deposito_na_conta"] == 10000 and a["caixa"] == 10000
     assert a["deposito"]["convertido"] == 11200 and a["deposito"]["em_dobro"] == 11200
-    assert any("ficaram FORA da receita" in x and "2026.10.900" in x for x in a["avisos"])
+    assert any("PODEM repetir" in x and "2026.10.900" in x for x in a["avisos"])
 
 
 def test_item_pago_com_a_forma_deposito_nao_desconta_porque_o_caixa_nao_o_conta(casa):
@@ -86,7 +86,7 @@ def test_item_pago_com_a_forma_deposito_nao_desconta_porque_o_caixa_nao_o_conta(
     assert a["caixa"] == 0 and a["deposito_na_conta"] == 10000 and a["deposito"]["em_dobro"] == 0
 
 
-def test_segundo_deposito_do_mesmo_protocolo_so_conta_ate_o_total_dos_itens(casa):
+def test_segundo_deposito_do_mesmo_protocolo_e_avisado_pelo_que_passa_do_total(casa):
     with casa["db"].transaction() as con:
         bd = banco(con)
         DEP.init_usos_schema(con)
@@ -98,7 +98,7 @@ def test_segundo_deposito_do_mesmo_protocolo_so_conta_ate_o_total_dos_itens(casa
                     item_id=int(item), motivo="Quitação do item pelo depósito prévio (selo)")
         _usar_solto(bd, 11310, pid, "2026-10-06T09:00:00")
     a = _outubro(casa["db"])
-    assert a["deposito_na_conta"] == 10000 and a["deposito"]["em_dobro"] == 11310
+    assert a["deposito_na_conta"] == 10000 + 10098 and a["deposito"]["em_dobro"] == 11310
 
 
 def test_sem_protocolo_ou_sem_item_conta_como_antes_e_avisa(casa):

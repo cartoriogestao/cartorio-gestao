@@ -72,10 +72,10 @@
 {% endif %}
   <div class="table-wrap"><table>
     <tbody>
-      <tr><td>Receita no regime de caixa<br><span class="small muted">{{ a.criterio }}</span></td><td><strong>R$ {{ reais(a.receita) }}</strong>
-        {% if a.mudanca_do_criterio.diferenca %}<br><span class="small">pelo dia do pagamento seria R$ {{ reais(a.mudanca_do_criterio.antes) }}</span>{% endif %}</td></tr>
-      <tr><td>— recebida no caixa (só o emolumento)</td><td>R$ {{ reais(a.caixa) }}</td></tr>
-      <tr><td>— depósito prévio convertido no mês (só o emolumento)</td><td>R$ {{ reais(a.deposito_na_conta) }}</td></tr>
+      <tr><td>{{ "Receita pelos selos" if a.pelos_selos else "Receita no regime de caixa" }}<br><span class="small muted">{{ a.criterio }}</span></td><td><strong>R$ {{ reais(a.receita) }}</strong>
+        {% if a.mudanca_do_criterio.diferenca and not a.pelos_selos %}<br><span class="small">pelo dia do pagamento seria R$ {{ reais(a.mudanca_do_criterio.antes) }}</span>{% endif %}</td></tr>
+      {% if a.pelos_selos %}<tr><td class="small">— emolumentos dos selos do mês (Livro Diário)</td><td class="small">R$ {{ reais(a.selo.receita) }}</td></tr>{% endif %}<tr><td>— recebida no caixa (só o emolumento){% if a.pelos_selos %}, só para comparar{% endif %}</td><td>R$ {{ reais(a.caixa) }}</td></tr>
+      <tr><td>— depósito prévio convertido no mês (só o emolumento){% if a.pelos_selos %}, fora da receita{% endif %}</td><td>R$ {{ reais(a.deposito_na_conta) }}</td></tr>
       {% if a.fundos_estimados %}<tr><td class="small">— fundos tirados pela configuração ({{ a.fundos.percentual }}%) do que veio sem separação</td><td class="small">R$ {{ reais(a.fundos_estimados) }}</td></tr>{% endif %}
       <tr><td>— lançamentos avulsos</td><td>R$ {{ reais(a.avulsas) }}</td></tr>
       <tr><td>Despesas dedutíveis pagas</td><td>R$ {{ reais(a.dedutiveis) }}</td></tr>
@@ -110,12 +110,12 @@
   <div class="table-wrap"><table>
     <tbody>
       <tr><td>Receita pelo selo (Livro Diário, emolumentos dos {{ a.selo.atos }} selo(s) do mês)</td><td>R$ {{ reais(a.selo.receita) }}</td></tr>
-      <tr><td>Receita no regime de caixa (acima)</td><td>R$ {{ reais(a.receita) }}</td></tr>
+      <tr><td>{{ 'Receita usada no imposto' if a.pelos_selos else 'Receita no regime de caixa' }} (acima)</td><td>R$ {{ reais(a.receita) }}</td></tr>
       <tr><td>Diferença</td><td>R$ {{ reais(a.receita - a.selo.receita) }}</td></tr>
       <tr><td>Selos diferidos no mês (fora da receita pelo selo; entram no caixa quando pagos)</td><td>{{ a.selo.diferidos }}</td></tr>
       <tr><td>Depósito prévio recebido no mês</td><td>R$ {{ reais(a.deposito.recebido) }}</td></tr>
       <tr><td>Depósito prévio convertido no mês (ato praticado)</td><td>R$ {{ reais(a.deposito.convertido) }}</td></tr>
-      {% if a.deposito.em_dobro %}<tr><td>— do convertido, o que repete dinheiro já contado por item (fora da receita)</td><td>R$ {{ reais(a.deposito.em_dobro) }}</td></tr>{% endif %}
+      {% if a.deposito.em_dobro %}<tr><td>— do convertido sem ato, o que pode repetir dinheiro já contado por item (a conferir)</td><td>R$ {{ reais(a.deposito.em_dobro) }}</td></tr>{% endif %}
       <tr><td>Depósito prévio devolvido no mês</td><td>R$ {{ reais(a.deposito.devolvido) }}</td></tr>
     </tbody>
   </table></div>

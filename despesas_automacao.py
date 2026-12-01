@@ -24,6 +24,7 @@ OS DOIS PROCESSOS
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import despesas as DP
@@ -41,6 +42,12 @@ CATALOGO = (
     {"codigo": "DESPESAS_RECORRENTES", "nome": "Despesas — carregar e avisar as recorrentes do mês",
      "setor": "GESTAO", "funcao": "despesas_automacao.recorrentes", "robo_oficial": "FINANCEIRO",
      "agenda": {"dias": [0, 1, 2, 3, 4], "horarios": ["07:30"]}},
+    # 24/11/2026: as cotas do FIC/SREI, FIC-RCPN e FIC-RTDPJ. Só LÊ e avisa:
+    # o boleto sai do site de cada operador, com o login da serventia.
+    {"codigo": "DESPESAS_FIC", "nome": "Despesas — cotas do FIC (ONR, ON-RCPN, ON-RTDPJ) antes do prazo",
+     "setor": "GESTAO", "funcao": "despesas_automacao.fic", "robo_oficial": "FINANCEIRO",
+     "agenda": {"dias": [0, 1, 2, 3, 4], "horarios": ["08:00"]},
+     "parametros": {"fundos": "FIC_SREI,FIC_RCPN,FIC_RTDPJ", "antecedencia_dias": ""}},
 )
 
 
@@ -190,3 +197,88 @@ def recorrentes(contexto) -> dict:
                 "achados": [], "acoes": []}
     return {"situacao": "AVISO", "relato": "; ".join(partes) + ".", "achados": achados,
             "acoes": [f"despesa {i}: carregada da recorrente" for i in novas]}
+
+
+def fic(contexto) -> dict:
+    """Avisa as cotas do FIC antes do prazo e as que venceram sem pagar. Só LÊ.
+
+    Dentro da antecedência (a da obrigação `FIC_COTAS`, ou `antecedencia_dias`
+    do processo), diz por fundo o que declarar no site do operador, o que falta
+    importar ou informar e se a despesa cadastrada ainda espera o oficial. Cota
+    cadastrada não é cota paga: só fica OK a paga, ou a declarada com zero. A
+    cota do mês anterior que ficou cadastrada e não paga aparece como vencida.
+    Não emite, não cadastra, não autoriza.
+    """
+    import despesas_fic as FIC
+    import oficial_obrigacoes as OO
+    hoje = contexto.agora.date()
+    params = dict((getattr(contexto, "processo", None) or {}).get("parametros") or {})
+    ob = next(o for o in OO.OBRIGACOES if o["codigo"] == "FIC_COTAS")
+    prazo, _ = OO.proximo_vencimento(ob, hoje)
+    comp = FIC.competencia_anterior(prazo)
+    try:
+        antecedencia = int(str(params.get("antecedencia_dias") or "").strip()
+                           or ob["antecedencia_dias"])
+    except ValueError:
+        antecedencia = int(ob["antecedencia_dias"])
+    fundos = tuple(c.strip() for c in str(params.get("fundos") or "").split(",")
+                   if c.strip() in FIC.FUNDOS) or tuple(FIC.FUNDOS)
+    faltam = (prazo - hoje).days
+    mes = f"{comp[5:7]}/{comp[:4]}"
+    achados, partes = [], []
+    try:
+        with contexto.db.connect() as con:
+            anterior = FIC.competencia_anterior(
+                date(int(comp[:4]), int(comp[5:7]), 1))
+            for codigo in fundos:
+                d = FIC.existente(con, codigo, anterior)
+                if d and d["situacao"] not in FIC.PAGAS:
+                    partes.append(f"VENCIDA {FIC.FUNDOS[codigo]['sigla']} de "
+                                  f"{anterior[5:7]}/{anterior[:4]} (despesa {int(d['id'])}, "
+                                  f"{d['situacao']})")
+                    achados.append({"tipo": "FIC_VENCIDA", "fundo": codigo,
+                                    "competencia": anterior, "despesa_id": int(d["id"]),
+                                    "situacao": d["situacao"]})
+            linhas = FIC.situacao(con, comp, fundos=fundos) if faltam <= antecedencia else []
+    except (FIC.LD.DiarioError, DP.DespesaError) as erro:
+        return {"situacao": "AVISO", "relato": f"Cotas do FIC de {mes}: {erro}",
+                "achados": [], "acoes": []}
+    pendentes = len(achados)
+    for x in linhas:
+        comum = {"fundo": x["codigo"], "competencia": comp, "prazo": prazo.isoformat()}
+        d = x["despesa"]
+        if d:
+            paga = d["situacao"] in FIC.PAGAS
+            pendentes += not paga
+            partes.append(f"{x['sigla']}: despesa {int(d['id'])}, {d['situacao']}")
+            achados.append({"tipo": "FIC_PAGA" if paga else "FIC_A_PAGAR", **comum,
+                            "despesa_id": int(d["id"]), "situacao": d["situacao"]})
+            continue
+        if x["zerado"]:
+            partes.append(f"{x['sigla']}: declarada com zero")
+            achados.append({"tipo": "FIC_ZERADA", **comum})
+            continue
+        pendentes += 1
+        if x["cota"] is None:
+            tipo, frase = "FIC_SEM_BASE", "falta a base"
+        elif x["cota"] == 0:
+            tipo, frase = "FIC_DECLARAR_ZERO", f"declarar zero no site do {x['operador']}"
+        else:
+            tipo = "FIC_A_EMITIR"
+            frase = f"emitir no site do {x['operador']} — R$ {reais(x['cota'])}"
+        partes.append(f"{x['sigla']}: {frase}")
+        achados.append({"tipo": tipo, **comum, "operador": x["operador"], "portal": x["portal"],
+                        "cota": x["cota"],
+                        "campos": {k: (None if v is None else reais(int(v)))
+                                   for k, v in x["campos"].items()},
+                        "memoria": x["memoria"], "pendencias": x["pendencias"],
+                        "fonte": x["fonte"]})
+    if not partes:
+        return {"situacao": "OK",
+                "relato": f"Cotas do FIC de {mes}: prazo em {prazo.strftime('%d/%m/%Y')}, "
+                          f"faltam {faltam} dias. O aviso começa {antecedencia} dias antes.",
+                "achados": [], "acoes": []}
+    return {"situacao": "AVISO" if pendentes else "OK",
+            "relato": f"Cotas do FIC de {mes}, prazo {prazo.strftime('%d/%m/%Y')} "
+                      f"(faltam {faltam} dia(s)): " + "; ".join(partes) + ".",
+            "achados": achados, "acoes": []}

@@ -1625,10 +1625,10 @@ def regra_caixa_do_dia(con, hoje: date) -> list[dict]:
 
 
 def regra_caixa(con, hoje: date) -> list[dict]:
-    """Caixa fechado sem conferência, diferença sem explicação, caixa esquecido.
+    """Caixa fechado que não fecha a conta, diferença sem explicação, caixa esquecido.
 
-    Conferir é ato do oficial (a casa recusa quem confere o próprio caixa), e
-    por isso vai para a Gestão.
+    O caixa que fecha não vira achado (30/11/2026). Conferir o que tem problema
+    é ato do oficial ou do gerente, e por isso vai para a Gestão.
     """
     import gestor_caixa
     saida = []
@@ -1639,21 +1639,17 @@ def regra_caixa(con, hoje: date) -> list[dict]:
                 WHERE aberto_em >= %s ORDER BY id""", (IMPLANTACAO,)):
         dia = _dia(r["data"])
         if r["fechado_em"] and not r["conferido_por"] and dia and (hoje - dia).days >= 1:
-            # O AGENTE REFAZ A CONTA (06/10/2026): o caixa que fecha vai para o
-            # visto do oficial; o que tem ponto diz qual — e a pergunta vai a
-            # quem contou, com o oficial vendo.
+            # O AGENTE REFAZ A CONTA (06/10/2026), e SÓ O PROBLEMA VIRA AVISO:
+            # «não quero mais essa revisão manual [...] quero receber aviso só
+            # se aparecer algum problema da verificação automática» — o
+            # oficial, 30/11/2026. O caixa que fecha não gera achado; o que tem
+            # ponto diz qual, e o aviso fica até alguém conferir o caixa.
             pontos = gestor_caixa.parecer(con, r)
             if pontos:
                 saida.append(_achado(
                     f"CAIXA_CONF:{r['id']}", "CAIXA_COM_PONTOS", "ATENCAO", "GESTAO",
                     f"Caixa de {dia:%d/%m} ({r['operador_nome']}): "
                     + "; ".join(pontos), "Perguntar a quem contou e conferir.", None, ""))
-            else:
-                saida.append(_achado(
-                    f"CAIXA_CONF:{r['id']}", "CAIXA_PRONTO_PARA_VISTO", "ATENCAO", "GESTAO",
-                    f"Caixa de {dia:%d/%m} ({r['operador_nome']}) fecha — falta o seu visto",
-                    "O agente refez a conta: esperado, contado e lançamentos batem.",
-                    None, ""))
         if abs(_reais(r["diferenca"])) >= 0.01 and not (r["justificativa"] or "").strip():
             saida.append(_achado(
                 f"CAIXA_DIF:{r['id']}", "CAIXA_DIFERENCA", "VENCIDO", "GESTAO",
@@ -2113,4 +2109,7 @@ def conferir(con: sqlite3.Connection, hoje: date, *,
 #: tudo o que o agente aponta.
 SEGURA_QUANDO_A_REGRA_QUEBRA: dict[str, tuple[str, ...]] = {
     "PROTESTO": ("PROTESTO_*",),
+    # O problema do caixa é o único aviso do caixa (30/11/2026): a rodada que
+    # não mediu não pode fechá-lo calada.
+    "CAIXA": ("CAIXA_COM_PONTOS", "CAIXA_DIFERENCA", "CAIXA_ABERTO"),
 }

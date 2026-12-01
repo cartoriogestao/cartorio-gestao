@@ -6,8 +6,9 @@ O QUE O AGENTE FAZ, E O QUE ELE NÃO FAZ
     Refaz a conta de cada caixa fechado com a MESMA função da tela
     (`caixa_schema.resumo_caixa`) e aponta o que não fecha. Ele **não grava
     `conferido_por`**: a coluna guarda o id de quem conferiu, e pôr ali o id do
-    oficial afirmaria uma conferência que ele não fez. O caixa sem ponto vai
-    para o visto do oficial — que pode ser dado em lote, pela tela do gestor.
+    oficial afirmaria uma conferência que ele não fez. Desde 30/11/2026, por
+    ordem do oficial, o caixa sem ponto não pede visto nem gera aviso; só o que
+    tem ponto avisa.
 
 MEDIDO EM 06/10/2026 nos 49 caixas fechados e não conferidos desde 10/09:
     42 sem ponto nenhum; 7 com ponto. Seis dos sete têm diferença, e cinco
@@ -34,15 +35,27 @@ VISTO_DESDE = "2026-08-01"
 
 
 def fila_do_visto(con) -> list[dict]:
-    """Os caixas fechados que esperam o visto, do mais antigo. Só LÊ.
+    """Os caixas fechados sem visto, do mais antigo, para a tela. Só LÊ.
 
-    Uma régua só: a tela do visto (`gestor_web`) e a checklist de gestão
-    (`gestor_checklist`) perguntam a mesma coisa.
+    O visto é opcional desde 30/11/2026: estar aqui não é pendência.
     """
     return banco(con).ler(
         """SELECT * FROM cx_caixas WHERE situacao = 'FECHADO'
               AND fechado_em IS NOT NULL AND conferido_em IS NULL
               AND data >= %s ORDER BY data, id""", (VISTO_DESDE,))
+
+
+def com_problema(con) -> set[int]:
+    """Os ids dos caixas que a última conferência do gestor apontou. Só LÊ.
+
+    Lê o achado gravado, e não refaz a conta: a tela do caixa abre o dia todo.
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("ge_achados"):
+        return set()
+    return {int(r["chave"].split(":")[1]) for r in bd.ler(
+        """SELECT chave FROM ge_achados WHERE resolvido_em IS NULL
+              AND regra IN ('CAIXA_COM_PONTOS', 'CAIXA_DIFERENCA')""")}
 
 
 def parecer(con: sqlite3.Connection, caixa: dict) -> list[str]:

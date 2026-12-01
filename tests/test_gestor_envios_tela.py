@@ -146,7 +146,7 @@ def test_o_visto_em_lote_so_vale_para_o_caixa_que_fecha(cg_casa_logada):
     con.commit()
     c = cg_casa_logada["c"]
     pagina = c.get("/administrativo/gestor/caixas").get_data(as_text=True)
-    assert "Fecham — falta o visto (1)" in pagina and "diferença de R$ 5,00" in pagina
+    assert "Fecham — nada a fazer (1)" in pagina and "diferença de R$ 5,00" in pagina
     with c.session_transaction() as s:
         token = s.get("csrf_token")
     c.post("/administrativo/gestor/caixas/visto",

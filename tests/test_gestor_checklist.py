@@ -195,7 +195,7 @@ def test_todo_item_tem_rota_e_codigo_unico():
     assert CK.DEPENDEM_DO_GESTOR <= CK.CODIGOS
     rotulos = {r for _, r, *_ in CK.CONFERENCIAS}
     assert {"Envios às Centrais", "Automação", "Robôs", "Leitura dos textos (IA)",
-            "Caixas para o visto", "Selos cancelados", "Gratuidades",
+            "Selos cancelados", "Gratuidades",
             "Problemas do sistema", "Correções de ofício", "Avisos", "Tarefas",
             "Painel de conformidade do ONR"} == rotulos
 

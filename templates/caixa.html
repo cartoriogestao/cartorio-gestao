@@ -265,12 +265,10 @@
    que faltava. #}
 {% if a_conferir and user.role in ['ADMIN','MANAGER'] %}
 <section class="panel">
-  <div class="panel-head"><span>Caixas fechados esperando conferência</span></div>
+  <div class="panel-head"><span>Caixas com problema na verificação automática</span></div>
   <div style="padding:14px 14px 0"><small>
-    <strong>Fechar não é conferir</strong>, e são duas pessoas: quem atende
-    fecha o próprio caixa e conta o próprio dinheiro; quem confere é você,
-    depois. Se fossem a mesma pessoa, a conferência não valeria nada — e é
-    justamente «quem conferiu este dia» que a correição pergunta.
+    O sistema refaz a conta de todo caixa fechado, e aqui só aparece o que não
+    fechou. Pergunte a quem contou; com a explicação, clique em «Conferi».
   </small></div>
   <div class="table-wrap"><table>
     <thead><tr><th>Data</th><th>Operador</th>

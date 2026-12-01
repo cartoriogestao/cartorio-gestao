@@ -236,9 +236,9 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "O expediente acabou e o seu caixa de hoje está aberto.",
         ["Abra o Caixa, conte o dinheiro e feche antes de sair."]),
     "CAIXA_COM_PONTOS": (
-        "O agente refez a conta destes caixas fechados e achou ponto a explicar.",
+        "A verificação automática refez a conta destes caixas fechados e achou problema.",
         ["Abra Administrativo → Caixas para o visto e leia o ponto de cada caixa.",
-         "Pergunte a quem contou; com a explicação, dê o visto no caixa."]),
+         "Pergunte a quem contou; com a explicação, clique em «Conferi» na tela do Caixa."]),
     "CAIXA_PRONTO_PARA_VISTO": (
         "Estes caixas fecham (esperado, contado e lançamentos batem) e esperam o "
         "visto do oficial.",

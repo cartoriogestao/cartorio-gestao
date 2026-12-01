@@ -3,15 +3,15 @@
 {% block content %}
 
 <section class="panel">
-  <p>O agente refez a conta de cada caixa fechado e ainda não conferido, com a
-  mesma conta da tela do caixa: esperado, contado, diferença e lançamentos.
-  <strong>Os que fecham esperam o seu visto</strong>; os que têm ponto ficam
-  embaixo, com o ponto escrito. O visto grava o seu usuário e a hora — e
-  ninguém dá visto no próprio caixa.</p>
+  <p>O sistema refaz a conta de cada caixa fechado, com a mesma conta da tela do
+  caixa: esperado, contado, diferença e lançamentos.
+  <strong>Os que fecham não pedem nada a ninguém</strong>; só os que têm
+  problema geram aviso, com o ponto escrito. O visto é opcional: grava o seu
+  usuário e a hora — e ninguém dá visto no próprio caixa.</p>
 </section>
 
 <section class="panel">
-  <h2>Fecham — falta o visto ({{ prontos|length }})</h2>
+  <h2>Fecham — nada a fazer ({{ prontos|length }})</h2>
   {% if prontos %}
   <form method="post" action="{{ url_for('gestor_caixas_visto') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -19,19 +19,19 @@
     <table>
       <tr><th></th><th>Dia</th><th>Quem atendeu</th></tr>
       {% for c in prontos %}
-      <tr><td>{% if c.operador != eu %}<input type="checkbox" name="caixa_id" value="{{ c.id }}" checked>{% endif %}</td>
+      <tr><td>{% if c.operador != eu %}<input type="checkbox" name="caixa_id" value="{{ c.id }}">{% endif %}</td>
           <td>{{ c.data[8:10] }}/{{ c.data[5:7] }}/{{ c.data[:4] }}</td>
           <td>{{ c.operador }}{% if c.operador == eu %} <small class="muted">(o seu — outra pessoa confere)</small>{% endif %}</td></tr>
       {% endfor %}
     </table>
     </div>
-    <button type="submit">Dar o visto nos marcados</button>
+    <button type="submit">Dar o visto nos marcados (opcional)</button>
   </form>
-  {% else %}<p class="muted">Nenhum caixa esperando visto.</p>{% endif %}
+  {% else %}<p class="muted">Nenhum.</p>{% endif %}
 </section>
 
 <section class="panel">
-  <h2>Com ponto a explicar ({{ com_pontos|length }})</h2>
+  <h2>Com problema ({{ com_pontos|length }})</h2>
   {% if com_pontos %}
   <div class="table-wrap">
   <table>

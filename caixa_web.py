@@ -251,6 +251,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     def bloco_serventia() -> dict:
         return dados_serventia(db.get_settings)
 
+    def _caixas_com_problema() -> set[int]:
+        import gestor_caixa
+        with db.connect() as con:
+            return gestor_caixa.com_problema(con)
+
     def caixa_aberto(operador: str):
         return q1("""SELECT * FROM cx_caixas
                      WHERE operador_nome=%s AND situacao='ABERTO'
@@ -716,6 +721,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         res = resumo_caixa(lanc, aberto["saldo_inicial"] if aberto else 0)
         anteriores = q("""SELECT * FROM cx_caixas WHERE operador_nome=%s
                           ORDER BY data DESC LIMIT 15""", (operador,))
+        # SÓ O QUE A VERIFICAÇÃO AUTOMÁTICA APONTOU (30/11/2026): o caixa que
+        # fecha não pede a conferência de ninguém.
+        #
         # O QUE ESPERA CONFERÊNCIA — e nunca o do próprio operador.
         #
         #   Quem atende fecha o próprio caixa e conta o próprio dinheiro; quem
@@ -727,8 +735,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         #   sempre.
         a_conferir = q("""SELECT * FROM cx_caixas
                            WHERE situacao='FECHADO' AND conferido_em IS NULL
-                             AND operador_nome <> %s
-                           ORDER BY data DESC, id DESC LIMIT 30""", (operador,))
+                             AND operador_nome <> %s AND id = ANY(%s)
+                           ORDER BY data DESC, id DESC LIMIT 30""",
+                       (operador, sorted(_caixas_com_problema())))
         import cobranca as CB
         caixa_geral = q1(
             """SELECT * FROM cx_caixas

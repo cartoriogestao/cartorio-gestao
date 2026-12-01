@@ -144,7 +144,7 @@ def test_o_despacho_e_um_por_dia_e_o_de_ontem_fica_no_historico(con):
     linhas = con.execute("SELECT dia, corpo FROM rd_relatos WHERE origem='GESTOR_DESPACHO' "
                          "ORDER BY dia").fetchall()
     assert [l[0] for l in linhas] == ["2026-10-05", "2026-10-06"]
-    assert "O QUE SÓ VOCÊ DECIDE" in linhas[1][1] and "CAIXAS" in linhas[1][1]
+    assert "O QUE SÓ VOCÊ DECIDE" in linhas[1][1] and "MALOTE" in linhas[1][1]
 
 
 def test_a_tarefa_despacho_que_ja_existia_fecha_com_o_porque(con):

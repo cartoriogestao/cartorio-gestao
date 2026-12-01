@@ -210,8 +210,9 @@ REGRAS_SEM_TAREFA = frozenset({
     # CAIXA_ABERTO e CAIXA_DIFERENCA) saíram desta lista. São trabalho do
     # escrevente no cartório, e a Checklist do dia agora só mostra o da TI e
     # do admin: sem tarefa, ninguém os veria. Ver `gestor_destino`.
-    "CAIXA_COM_PONTOS",
-    "CAIXA_PRONTO_PARA_VISTO",
+    # CAIXA_COM_PONTOS saiu desta lista em 30/11/2026: sem a revisão manual, a
+    # tarefa é o aviso que o oficial pediu quando a verificação acha problema.
+    "CAIXA_PRONTO_PARA_VISTO",   # extinta em 30/11/2026; fica pelos achados antigos
     "FECHAMENTO_DO_MES",
     "DADO_DE_TESTE",
     "PLD_COAF",               # sigilo do art. 154 do CNN: vai ao despacho do oficial
@@ -851,10 +852,19 @@ def despacho_do_oficial(con, hoje: date, resumo: dict,
             linhas.append("1. O QUE SÓ VOCÊ DECIDE")
         linhas += [f"   PLD/COAF: {pld} caso(s) com prazo vencido ou perto de vencer — "
                    "Administrativo → PLD/COAF (sigiloso).", ""]
-    linhas += ["2. CAIXAS",
-               f"   {conta('CAIXA_PRONTO_PARA_VISTO')} fecham e esperam o seu visto; "
-               f"{conta('CAIXA_COM_PONTOS')} têm ponto a explicar; "
-               f"{conta('CAIXA_ABERTO')} esquecido(s) aberto(s).", ""]
+    # SÓ COM PROBLEMA (30/11/2026): «quero receber aviso só se aparecer algum
+    # problema da verificação automática» — o oficial. A verificação que não
+    # mediu (`NAO_MEDIU:CAIXA`) também é problema.
+    do_caixa = bd.ler(
+        """SELECT titulo FROM ge_achados WHERE resolvido_em IS NULL
+              AND regra IN ('CAIXA_COM_PONTOS', 'CAIXA_DIFERENCA', 'CAIXA_ABERTO', 'CAIXA')
+            ORDER BY id""")
+    if do_caixa:
+        linhas.append(f"2. CAIXAS — {len(do_caixa)} problema(s) na verificação automática")
+        linhas += [f"   {a['titulo']}" for a in do_caixa[:20]]
+        if len(do_caixa) > 20:
+            linhas.append(f"   … e mais {len(do_caixa) - 20}: Administrativo → Caixas para o visto")
+        linhas.append("")
     ciencia = GX.para_ciencia(con)
     linhas.append(f"3. MALOTE PARA CIÊNCIA ({len(ciencia)}) — o agente leu; nada pedem à casa")
     for c in ciencia[:20]:

@@ -69,6 +69,18 @@
    23/10/2026 («a parte do agente de minutas tem que ser a primeira da tela»).
    Acima dele fica só o alerta da CNIB, que só aparece quando há ocorrência. #}
 {% if agente_minutas is defined %}<div data-fase="novo-ato">{% include '_agente_de_minuta.html' %}</div>{% endif %}
+{# O ENCERRAMENTO ESTÁ NO LIVRO E A FICHA SEGUE ABERTA — RI015. Para todo perfil e em toda aba
+   (sem `data-fase`): quem vai registrar precisa ver. Só aponta; quem encerra é o oficial. #}
+{% if encerramentos_no_livro %}
+<div class="notice warning" id="encerramento-lavrado" role="alert" style="border-left:4px solid #b00020">
+  <strong>Esta ficha tem encerramento lavrado e continua aberta.</strong>
+  <br>{% for a in encerramentos_no_livro %}AV-{{ '%02d'|format(a.numero) }} de {{ fmt_date(a.data_ato) }}{% if not loop.last %}; {% endif %}{% endfor %}.
+  Não registre nem averbe nela antes de conferir esse ato.
+  {% if user.role in ['ADMIN','MANAGER'] %}
+  <br><a href="#encerrar-pelo-ato">Encerrar a ficha pelo ato já lavrado</a> — não lavra ato novo, não sela e não cobra.
+  {% else %}<br><span class="small">Quem encerra a ficha é o oficial ou a gestão.</span>{% endif %}
+</div>
+{% endif %}
 
 
 
@@ -1364,9 +1376,12 @@
      | rejectattr('cancelado')
      | list %}
 {% if _avs_encerrar %}
-{% set _ultimo_av_encerrar = _avs_encerrar[-1] %}
-<details class="panel" id="encerrar-pelo-ato" data-fase="novo-ato">
-  <summary class="small">Marcar ato lavrado como encerramento</summary>
+{# O ato com título de encerramento (RI015) vem escolhido; na falta dele, o último AV. #}
+{% set _apontado = encerramentos_no_livro[-1] if encerramentos_no_livro else none %}
+{% set _ultimo_av_encerrar = _apontado or _avs_encerrar[-1] %}
+<details class="panel" id="encerrar-pelo-ato" data-fase="novo-ato"{% if _apontado %} open{% endif %}>
+  <summary class="small">Marcar ato lavrado como encerramento{% if _apontado %} —
+    <strong>Encerrar a ficha pelo ato já lavrado (AV-{{ '%02d'|format(_apontado.numero) }} de {{ fmt_date(_apontado.data_ato) }})</strong>{% endif %}</summary>
   <form method="post" class="stack"
         action="{{ url_for('ri_encerrar_pelo_ato', matricula_id=m.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -1376,19 +1391,28 @@
       <select name="ato_id" required>
         {% for a in _avs_encerrar %}
         <option value="{{ a.id }}"{% if a.id == _ultimo_av_encerrar.id %} selected{% endif %}>
-          AV-{{ '%02d'|format(a.numero) }} ({{ fmt_date(a.data_ato) }})
+          AV-{{ '%02d'|format(a.numero) }} ({{ fmt_date(a.data_ato) }}){% if a.id in (encerramentos_no_livro|map(attribute='id')|list) %} — encerramento{% endif %}
         </option>
         {% endfor %}
       </select>
     </label>
+    {% if _apontado %}
+    <p class="small muted">Vem escolhido o ato que diz encerramento no título. Confira o teor antes de encerrar.</p>
+    {% set _depois = atos | selectattr('lavrado_em') | rejectattr('cancelado') | selectattr('numero', 'gt', _apontado.numero) | list %}
+    {% if _depois %}
+    <p class="small danger">Há ato lavrado depois dele:
+      {% for a in _depois %}{{ a.tipo }}-{{ '%02d'|format(a.numero) }}{% if not loop.last %}, {% endif %}{% endfor %}. Veja se ele é válido antes de encerrar.</p>
+    {% endif %}
+    {% else %}
     <p class="small muted">O padrão é o último AV da ficha. Se escolher outro,
       confira o teor — a rota aceita, mas o usual é o mais recente.</p>
+    {% endif %}
     <label>Motivo do encerramento
       <textarea name="motivo" rows="2" required minlength="10"
                 placeholder="Ex.: averbação de encerramento já lavrada sem a marca na ficha."></textarea>
     </label>
     <label>Destino (opcional)
-      <input name="destino" placeholder="Ex.: número de outra matrícula">
+      <input name="destino" placeholder="Ex.: número da matrícula para onde foi transportada">
     </label>
     <div><button class="danger">Marcar como encerrada</button></div>
   </form>

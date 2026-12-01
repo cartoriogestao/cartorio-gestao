@@ -376,21 +376,27 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         enviado.stream.seek(0)
         return enviado, NAV.conferir_pdf(enviado.filename, conteudo)
 
-    def _guardar_pdf(con, baixa: dict, enviado, assinado: bool) -> Path:
+    def _guardar_pdf(con, baixa: dict, enviado, assinado: bool) -> Path | None:
         """Grava o arquivo no acervo e o prende à baixa. Se o banco recusar,
         o arquivo sai do disco: PDF sem linha ninguém acharia."""
-        pasta = (Path(app.extensions["archive_root"]()) / "Avisos"
-                 / f"aviso-{int(baixa['aviso_id']):05d}" / baixa["mes_ref"])
+        acervo = Path(app.extensions["archive_root"]()).resolve()
+        pasta = (acervo / "Avisos"
+                 / NAV.pasta_do_mes(baixa["aviso_id"], baixa["mes_ref"])).resolve()
+        if not pasta.is_relative_to(acervo):
+            raise NAV.AvisoGestaoError("A pasta do PDF saiu do acervo. Nada foi guardado.")
         info = save_upload(enviado, pasta)
-        caminho = Path(info["stored_path"])
+        # O arquivo se acha NA LISTA DA PASTA, pelo nome que o `save_upload`
+        # devolveu; caminho montado com o nome enviado não se apaga.
+        gravado = next((p for p in pasta.iterdir() if p.name == info["stored_name"]), None)
         try:
             NAV.guardar_arquivo_da_baixa(
                 con, int(baixa["id"]), info, user_id=usuario_id(),
                 assinado=assinado, agora=agora(), ip=request.remote_addr)
         except Exception:
-            caminho.unlink(missing_ok=True)
+            if gravado is not None:
+                gravado.unlink(missing_ok=True)
             raise
-        return caminho
+        return gravado
 
     def _avisar_do_pdf(assinado: bool) -> None:
         if assinado:

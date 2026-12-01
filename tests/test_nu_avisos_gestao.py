@@ -1335,3 +1335,36 @@ def test_o_pdf_entra_numa_baixa_ja_dada_e_nao_apaga_o_anterior(cg_casa):
     with db.transaction() as con:
         with pytest.raises(NAV.AvisoGestaoError, match="PDF guardado"):
             NAV.remover(con, aid)
+
+
+def test_mes_ref_adulterado_nao_vira_caminho(cg_casa):
+    """CodeQL py/path-injection (01/12/2026): o texto da baixa não monta pasta."""
+    db = cg_casa["db"]
+    assert NAV.pasta_do_mes(37, "2026-12") == "aviso-00037/2026-12"
+    for torto in ("../../..", "2026-13", "2026-00", "2026/12", "2026-1", "2026-12/..",
+                  "..\\..\\x", "/etc/aa", "C:\\aaaa", "", None, "２０２６-12", "2026-1\x00"):
+        with pytest.raises(NAV.AvisoGestaoError, match="não é um mês"):
+            NAV.pasta_do_mes(37, torto)
+    aid = _barra(db, "Encerramentos do mês", barra_dia_mes=1, barra_papeis=["ADMIN"])
+    c = _entrar(cg_casa, "pa1", "ADMIN", "Oficial Exemplo")
+    _enviar(c, f"/avisos/{aid}/pago", None, next="/", data_pagamento=db.now()[:10])
+    with db.connect() as con:
+        bid = int(NAV.baixa_do_mes(con, aid, db.now()[:7])["id"])
+    with db.transaction() as con:
+        _banco_lx17(con).escrever("UPDATE nu_aviso_baixa SET mes_ref=%s WHERE id=%s",
+                                  ("../../../fora", bid))
+    r = _enviar(c, f"/avisos/baixa/{bid}/arquivo", PDF_ASSINADO)
+    assert "não é um mês" in r and _anexos(db) == [] and _guardados(cg_casa) == []
+
+
+def test_nome_de_arquivo_com_caminho_fica_dentro_da_pasta(cg_casa):
+    from pathlib import Path
+    db = cg_casa["db"]
+    aid = _barra(db, "Encerramentos do mês", barra_dia_mes=1, barra_papeis=["ADMIN"])
+    c = _entrar(cg_casa, "pn1", "ADMIN", "Oficial Exemplo")
+    _enviar(c, f"/avisos/{aid}/pago", PDF_ASSINADO, "../../fora.pdf", next="/",
+            data_pagamento=db.now()[:10])
+    (anexo,) = _anexos(db)
+    pasta = (Path(cg_casa["app"].extensions["archive_root"]()) / "Avisos").resolve()
+    assert Path(anexo["stored_path"]).is_relative_to(pasta)
+    assert len(_guardados(cg_casa)) == 1

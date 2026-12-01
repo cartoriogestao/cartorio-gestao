@@ -954,6 +954,17 @@ def conferir_pdf(nome: str | None, conteudo: bytes) -> bool:
     return b"/ByteRange" in conteudo
 
 
+def pasta_do_mes(aviso_id: Any, mes_ref: Any) -> str:
+    """`aviso-NNNNN/AAAA-MM`, montado de INTEIROS conferidos — o texto gravado
+    na baixa nunca vira pedaço de caminho."""
+    texto = str(mes_ref or "")
+    ano, mes = texto[:4], texto[5:]
+    if not (len(texto) == 7 and texto[4] == "-" and texto.isascii()
+            and ano.isdigit() and mes.isdigit() and 1 <= int(mes) <= 12):
+        raise AvisoGestaoError("O mês de referência desta baixa não é um mês (AAAA-MM).")
+    return f"aviso-{int(aviso_id):05d}/{int(ano):04d}-{int(mes):02d}"
+
+
 def baixa_do_mes(con, aviso_id: int, mes_ref: str) -> dict | None:
     return banco(con).um(
         "SELECT * FROM nu_aviso_baixa WHERE aviso_id=%s AND mes_ref=%s",

@@ -25,6 +25,8 @@ O QUE PODE IR (todas as condições)
       aqui também seria duplicar o canal;
     - sem outro assento ativo com a mesma matrícula;
     - sem achado CRÍTICO aberto do gestor sobre ele;
+    - sem CPF a conferir (`rc_cpf_das_cargas`): a tela avisa e não retém, mas
+      aqui não há quem leia o aviso;
     - passada a carência da lavratura, e dentro de `dias_max` dias: o mais
       antigo espera gente.
 
@@ -173,6 +175,8 @@ def candidatos(con, *, agora: datetime, carencia_h: int, dias_max: int) -> dict:
             motivo = "dentro da carência"
         elif SIRC.o_que_falta(con, p) or LAV.o_que_falta(con, ident):
             motivo = "ficha incompleta"
+        elif SIRC.cpf_a_conferir(con, p):
+            motivo = "CPF a conferir"
         else:
             prontos.append(p)
             continue

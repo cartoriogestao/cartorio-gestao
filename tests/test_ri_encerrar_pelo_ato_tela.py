@@ -367,11 +367,21 @@ def test_quadro_presente_para_admin_com_ficha_ativa(casa):
     html = casa["admin"].get(f"/registro-imoveis/{mid}").get_data(as_text=True)
     assert "Marcar ato lavrado como encerramento" in html
     assert f'value="{ids["av2"]}"' in html
-    assert "selected" in html
-    # o último AV (av2) deve estar pré-selecionado
-    assert re.search(
-        rf'value="{ids["av2"]}"[^>]*selected|selected[^>]*value="{ids["av2"]}"',
-        html)
+    # RI015: o ato com título de encerramento (av) vem escolhido, e não o último (av2).
+    assert re.search(rf'<option value="{ids["av"]}"[^>]*selected', html)
+    assert not re.search(rf'<option value="{ids["av2"]}"[^>]*selected', html)
+
+
+def test_sem_ato_de_encerramento_o_padrao_e_o_ultimo_av(casa):
+    con = _con(casa)
+    with con:
+        mid = _ficha(con)
+        _ato(con, mid, numero=1, teor="AV-01/9.900 - CONSTRUÇÃO.")
+        ultimo = _ato(con, mid, numero=2, teor="AV-02/9.900 - DEMOLIÇÃO.")
+    con.close()
+    html = casa["admin"].get(f"/registro-imoveis/{mid}").get_data(as_text=True)
+    assert re.search(rf'<option value="{ultimo}"[^>]*selected', html)
+    assert "tem encerramento lavrado" not in html
 
 
 def test_quadro_ausente_quando_encerrada(casa):

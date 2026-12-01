@@ -4,14 +4,12 @@
      diário; assinatura num PDF único assinado digitalmente» — o oficial,
      23/10/2026, sobre os Livros de Protocolo do RCPJ e do RTD
 
-O ENCERRAMENTO DIÁRIO CONTINUA MANUAL, TODO DIA
-    Decisão do oficial no mesmo dia: o termo de cada dia nasce no dia, pela
-    tela de sempre (`escrituracao.encerrar_o_dia`), com quem encerrou e quando
-    — inclusive o dia sem movimento. Este módulo **não escreve termo nenhum, e
-    não encerra dia em lote**: junta os que já existem, na ordem do livro, e
-    põe o conjunto na fila de assinatura da casa (`as_documentos`). Encerrar o
-    mês inteiro de uma vez, no fim dele, seria exatamente o que a rotina
-    diária existe para evitar.
+O TERMO DO DIA NASCE FORA DAQUI
+    Este módulo **não escreve termo nenhum**: junta os que já existem, na ordem
+    do livro, e põe o conjunto na fila de assinatura da casa (`as_documentos`).
+    O termo do dia sai pela tela ou, desde 01/12/2026, sozinho no fim do dia
+    (`encerramento_automatico`, ordem do oficial, que revogou a decisão de
+    23/10 de só encerrar à mão).
 
 O MÊS SÓ SE JUNTA INTEIRO
     O PDF afirma que aqueles são os termos do mês. Com um dia útil sem termo
@@ -25,15 +23,15 @@ DEPOIS DE ASSINADO, O MÊS FECHA
     `escrituracao.encerrar_o_dia`, que pergunta a `mes_assinado`.
 
 QUAIS LIVROS
-    Os protocolos do RCPJ e do RTD, que foi o que o oficial pediu. A
-    configuração `encerramento_mensal_series` muda a lista (o Protesto também é
-    livro diário); série que não for diária é recusada.
+    Os protocolos do RCPJ e do RTD e, do mês configurado em diante (`desde`),
+    o do Protesto («rtd, rcpj e protesto», 01/12/2026). A configuração
+    `encerramento_mensal_series` muda a lista; série que não for diária é
+    recusada.
 
 O QUE ELE NÃO FAZ
     Não assina. Quem assina é o A3 do delegatário, fora do processo, pelo
-    serviço local (`assinar_com_a3`) — o mesmo caminho do instrumento de
-    protesto. Aqui só se confere que o PDF de dentro do pacote assinado é,
-    byte a byte, o que a casa gerou.
+    serviço local (`assinar_com_a3`). Aqui só se confere que o PDF de dentro do
+    pacote assinado é, byte a byte, o que a casa gerou.
 """
 from __future__ import annotations
 
@@ -47,7 +45,12 @@ from bd_nativo import banco
 
 ENTIDADE = "nu_encerramentos_mensais"
 CHAVE_DAS_SERIES = "encerramento_mensal_series"
-SERIES_PADRAO = ("PJ_PROTOCOLO", "TD_PROTOCOLO")
+SERIES_PADRAO = ("PJ_PROTOCOLO", "TD_PROTOCOLO", "PT_PROTOCOLO")
+#: Entrou depois: só conta do mês configurado em diante, para não cobrar termo
+#: de livro que a casa não encerrava.
+SERIE_QUE_ENTROU_DEPOIS = "PT_PROTOCOLO"
+CHAVE_DESDE = "encerramento_automatico_desde"
+DESDE_PADRAO = "2026-12"
 
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
          "agosto", "setembro", "outubro", "novembro", "dezembro")
@@ -88,14 +91,36 @@ def dias_do_mes(comp: str) -> list[date]:
     return saida
 
 
+def dia_por_extenso(dia: str) -> str:
+    d = date.fromisoformat(str(dia)[:10])
+    return f"{d.day} de {MESES[d.month - 1]} de {d.year}"
+
+
+def desde(get_setting: Callable[[str, str], Any]) -> str:
+    """O mês (AAAA-MM) em que começa o encerramento automático."""
+    comp = str(get_setting(CHAVE_DESDE, "") or "").strip()[:7] or DESDE_PADRAO
+    competencia(comp)
+    return comp
+
+
+def dias_encerrados(con: Any, serie: str, de: str, ate: str) -> set[str]:
+    return {r["dia"] for r in banco(con).ler(
+        """SELECT dia FROM nu_encerramentos_diarios
+            WHERE serie=%s AND dia BETWEEN %s AND %s""", (serie, de, ate))}
+
+
 def mes_anterior(hoje: str) -> str:
     """O mês que acabou: é o que a tela oferece para juntar."""
     primeiro = date.fromisoformat(str(hoje)[:8] + "01")
     return (primeiro - timedelta(days=1)).isoformat()[:7]
 
 
-def series(get_setting: Callable[[str, str], Any] | None = None) -> tuple[str, ...]:
+def series(get_setting: Callable[[str, str], Any] | None = None,
+           comp: str | None = None) -> tuple[str, ...]:
     """Os livros que o PDF do mês junta. A configuração muda a lista.
+
+    Com `comp`, o livro que entrou depois fica fora dos meses anteriores ao
+    configurado — a menos que a lista da configuração o peça.
 
     **SÉRIE QUE NÃO É DIÁRIA É RECUSADA**, e não ignorada: encerramento do dia
     só existe em livro diário, e um código digitado errado deixaria o livro
@@ -105,7 +130,11 @@ def series(get_setting: Callable[[str, str], Any] | None = None) -> tuple[str, .
     if get_setting is not None:
         bruto = str(get_setting(CHAVE_DAS_SERIES, "") or "").strip()
     codigos = tuple(c.strip().upper() for c in bruto.replace(";", ",").split(",")
-                    if c.strip()) or SERIES_PADRAO
+                    if c.strip())
+    if not codigos:
+        codigos = SERIES_PADRAO
+        if comp and get_setting is not None and str(comp)[:7] < desde(get_setting):
+            codigos = tuple(c for c in codigos if c != SERIE_QUE_ENTROU_DEPOIS)
     for c in codigos:
         if c not in LN.SERIES:
             raise EncerramentoMensalError(
@@ -131,19 +160,13 @@ def pendencias(con: Any, comp: str, *, series_do_mes: tuple[str, ...],
     sábado também tem de estar encerrado. Hoje e o que ainda não chegou não
     contam: o dia de hoje se encerra no fim dele.
     """
-    bd = banco(con)
+    import escrituracao as ESC
     ultimo = str(hoje)[:10]
     inicio, fim = f"{comp}-01", f"{comp}-31"
     saida = []
     for codigo in series_do_mes:
-        feitos = {r["dia"] for r in bd.ler(
-            """SELECT dia FROM nu_encerramentos_diarios
-                WHERE serie=%s AND dia BETWEEN %s AND %s""",
-            (codigo, inicio, fim))}
-        com_movimento = {r["dia"] for r in bd.ler(
-            """SELECT DISTINCT dia FROM nu_livros
-                WHERE serie=%s AND dia BETWEEN %s AND %s""",
-            (codigo, inicio, fim))}
+        feitos = dias_encerrados(con, codigo, inicio, fim)
+        com_movimento = ESC.dias_com_movimento(con, codigo, inicio, fim)
         nome = LN.SERIES[codigo].nome
         for d in dias_do_mes(comp):
             iso = d.isoformat()
@@ -212,10 +235,14 @@ def montar_html(comp: str, lista: list[dict], series_do_mes: tuple[str, ...],
                 f"{_esc(str(t['encerrado_em'])[:16])} por "
                 f"{_esc(t['encerrado_por'] or 'usuário não gravado')})</i></p>")
         partes.append("<p></p>")
+    # O FECHO DIZ O QUE ACONTECEU (01/12/2026): o termo elaborado depois do dia
+    # (a regularização de outubro, o servidor desligado) não foi lavrado nele.
+    no_dia = all(str(t["encerrado_em"] or "")[:10] == t["dia"] for t in lista)
+    quando = ("lavrados no sistema nos dias a que se referem" if no_dia else
+              "com a data de elaboração indicada em cada um")
     partes += [
         f"<p>Reúno neste documento os {len(lista)} termo(s) de encerramento "
-        f"diário acima, lavrados no sistema nos dias a que se referem, e os "
-        f"assino digitalmente.</p>",
+        f"diário acima, {quando}, e os assino digitalmente.</p>",
         "<p></p>",
         f'<p align="center">{_esc(sv.get("serventia_titular"))}</p>',
         f'<p align="center">{_esc(sv.get("serventia_titulo"))}</p>',
@@ -358,6 +385,25 @@ def gerar(con: Any, comp: str, *, series_do_mes: tuple[str, ...],
             (ENTIDADE, mensal_id, titulo, impressao, agora, usuario))
     return {"id": mensal_id, "competencia": comp, "quantidade": len(lista),
             "sha256": impressao, "refeito": bool(ja)}
+
+
+def gerar_se_mudou(con: Any, comp: str, *, series_do_mes: tuple[str, ...],
+                   sv: dict, **resto: Any) -> dict | None:
+    """Junta o mês que falta, ou refaz o que mudou. None se já está igual. ESCREVE."""
+    ja = mensal(con, comp)
+    if ja and ja.get("assinado_em"):
+        return None
+    if ja and ja["series_lista"] == tuple(series_do_mes):
+        lista = termos(con, comp, series_do_mes)
+        if (_ids(lista) == ja["termos_json"]
+                and montar_html(comp, lista, series_do_mes, sv) == ja["html"]):
+            return None
+    return gerar(con, comp, series_do_mes=series_do_mes, sv=sv, **resto)
+
+
+def esperando(con: Any) -> list[dict]:
+    """Os meses juntados e ainda não assinados, do mais antigo. SÓ LÊ."""
+    return [m for m in reversed(lista_de_meses(con)) if not m["assinado_em"]]
 
 
 def conferir_antes_de_assinar(con: Any, mensal_id: int) -> dict:

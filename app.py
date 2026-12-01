@@ -4096,6 +4096,11 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     andamento_web.registrar_rotas(app, db, login_required, roles_required, audit,
                                   fmt_date)
 
+    # A alteração do SIRC sem ato: monta e mostra, e não envia (S010, 01/12/2026)
+    import sirc_alteracao_web
+    sirc_alteracao_web.registrar_rotas(app, db, login_required, roles_required,
+                                       audit, fmt_date)
+
     import acervo_correcao_web
     acervo_correcao_web.registrar_rotas(app, db, login_required,
                                         roles_required, audit, fmt_date)

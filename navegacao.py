@@ -638,6 +638,7 @@ PAI: dict[str, tuple[str, str]] = {
     # Registro Civil
     "rcpn_eprotocolo_ficha": ("RCPN", "Certidões"),
     "rcpn_assento": ("RCPN", "Assento lavrado"),
+    "rcpn_sirc_alteracao": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_lote": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_sequencia": ("RCPN", "Assento lavrado"),
     "rcpn_assento_editar": ("RCPN", "Assento lavrado"),

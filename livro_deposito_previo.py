@@ -190,11 +190,20 @@ def livro(con, *, ano: Any = None) -> dict:
             "encerrado": bool(d["encerrado"]),
             "diferenca": diferenca, "faltas": faltas,
         })
+    return {"linhas": linhas, **totais(linhas)}
+
+
+def totais(linhas: list[dict]) -> dict:
+    """Os totais das linhas dadas. Só calcula.
+
+    Uma conta só para a tela, o relatório, a planilha e o papel (F015): o
+    recorte do período muda as LINHAS, e nunca a forma de somar.
+    """
     return {
-        "linhas": linhas,
         "total_depositado": sum(x["valor"] for x in linhas),
         "total_convertido": sum(m["valor"] for x in linhas for m in x["conversoes"]),
         "total_devolvido": sum(m["valor"] for x in linhas for m in x["devolucoes"]),
+        "total_diferenca": sum(x["diferenca"] for x in linhas),
         "saldo": sum(x["saldo"] for x in linhas),
         "com_falta": sum(1 for x in linhas if x["faltas"]),
     }

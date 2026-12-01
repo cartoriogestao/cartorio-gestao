@@ -12,6 +12,21 @@
   conferência — é ela que confere o registro e fecha a cobrança.</p>
 </section>
 
+<section class="panel">
+  <details>
+    <summary><strong>SIRC: conferir pelo Recibo de Entrega</strong></summary>
+    <p>No SIRC-Web, abra Funções de Serventia → Recibo de Entrega de Registros
+    Civis, busque o período (até 3 meses) e copie a tela inteira. Cole aqui, um
+    tipo de registro atrás do outro. <strong>Conferir não grava nada.</strong></p>
+    <form method="post" action="{{ url_for('gestor_envios_sirc_recibo') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Texto do recibo
+        <textarea name="texto" rows="6" required></textarea></label>
+      <button type="submit">Conferir com a fila do SIRC</button>
+    </form>
+  </details>
+</section>
+
 {% if not grupos %}
 <section class="panel">
   <p><strong>Nenhum envio cobrado agora.</strong> Ou está tudo registrado, ou a

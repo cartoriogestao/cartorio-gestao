@@ -761,6 +761,10 @@ ACHADAS_EM_16_11_2026: dict[str, str] = {
 ACHADAS_EM_23_11_2026: dict[str, str] = {
     "verificar": "nfse_aviso — chamada pelo catálogo da central de automação; "
                  "test_nfse guarda o processo (nasce desligado) e a leitura",
+    # As cotas do FIC (F009, 30/11/2026): o mesmo caminho («despesas_automacao.fic»).
+    # A apuração tem tela própria (`/administrativo/despesas/fic`).
+    "fic": "despesas_automacao — chamada pelo catálogo da central de automação; "
+           "test_despesas_fic guarda o processo (nasce desligado) e a leitura",
 }
 
 

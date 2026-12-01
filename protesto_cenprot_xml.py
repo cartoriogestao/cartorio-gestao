@@ -1078,8 +1078,10 @@ def pendentes(con, letra: str, *,
               acervo: sqlite3.Connection | None = None) -> dict:
     """Os atos lavrados POR ESTE SISTEMA que a Central ainda não recebeu. Só LÊ.
 
-    O que veio do E-Ofício já foi mandado por ele. Devolve `entram` (prontos)
-    e `fora` (com o motivo de cada um) — o que não entra aparece, e não some.
+    O que veio do E-Ofício não entra aqui: a regra é que ele já o mandou, e o
+    que se provou que não foi sai pela lista conferida do oficial
+    (`protesto_cenprot_acervo`). Devolve `entram` (prontos) e `fora` (com o
+    motivo de cada um) — o que não entra aparece, e não some.
     """
     if letra not in ATOS_DA_LETRA:
         raise CenprotXmlError(f"Letra de arquivo desconhecida: {letra!r}.")
@@ -1095,6 +1097,16 @@ def pendentes(con, letra: str, *,
                AND COALESCE(a.origem, '') <> 'EOFICIO'
                {sem_liquidacao}
              ORDER BY a.data_ato, a.id""", ATOS_DA_LETRA[letra])
+    return montar_lista(bd, atos, acervo=acervo)
+
+
+def montar_lista(con, atos: list[dict], *,
+                 acervo: sqlite3.Connection | None = None) -> dict:
+    """Monta o título de cada ato e separa `entram` de `fora`. Só LÊ.
+
+    Cada ato traz `id`, `tipo`, `data_ato`, `titulo_id`, `protocolo` e
+    `chave_cenprot`. Quem escolhe os atos é quem chama."""
+    bd = banco(con)
     entram, fora = [], []
     # O BLOCO DO ARQUIVO É POR APRESENTANTE REAL — código + documento (ver
     # `APRESENTANTES_DO_TITULO`). Dois títulos com o mesmo documento e nome ou
@@ -1154,6 +1166,19 @@ def gerar(con, letra: str, *, uf: str, comarca: str,
             "Não há ato pronto para este arquivo"
             + (f" — {len(lista['fora'])} esperam o que falta (veja a lista)."
                if lista["fora"] else "."))
+    return guardar_arquivo(bd, letra, lista, uf=uf, comarca=comarca,
+                           cartorio=cartorio, dia=dia, agora=agora,
+                           usuario=usuario)
+
+
+def guardar_arquivo(con, letra: str, lista: dict, *, uf: str, comarca: str,
+                    cartorio: str, dia: str, agora: str,
+                    usuario: str | None = None) -> dict:
+    """Escreve o arquivo com a lista já montada, guarda e marca. ESCREVE.
+
+    Quem chama já pegou a trava `pt_cenprot_xml.sequencial` ANTES de montar a
+    lista, na mesma transação."""
+    bd = banco(con)
     # Um bloco por apresentante REAL (código + documento), como o E-Ofício
     # fazia — o TAB sai em tantos blocos quantos forem os solicitantes.
     grupos: dict[tuple[str, str], dict] = {}

@@ -29,7 +29,7 @@ O CRITÉRIO, E ELE É O DO PLANO DO GESTOR
     |          | prazo não se lê); regra que NAO_MEDIU; gravidade desconhecida  |
     | VERDE    | nada disso                                                     |
 
-    O ATENCAO não muda a cor: é controle interno (o caixa esperando o visto,
+    O ATENCAO não muda a cor: é controle interno (o caixa com ponto a explicar,
     por exemplo) e, se mudasse, nenhuma área seria verde. Ele é contado e
     aparece no número da área, sem esconder.
 

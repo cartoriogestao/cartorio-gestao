@@ -304,9 +304,11 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
         s["por_atr"][g] = s["por_atr"].get(g, 0.0) + lido["total"]
     r["selos"] = s
     r["ri_altos"] = _ri_de_valor_alto(bd, comp)
-    r["caixas_sem_conferencia"] = int(bd.valor(
-        """SELECT count(*) AS n FROM cx_caixas WHERE data ILIKE %s
-              AND fechado_em IS NOT NULL AND conferido_por IS NULL""", (comp,)))
+    import gestor_caixa
+    r["caixas_com_problema"] = sum(1 for c in bd.ler(
+        """SELECT * FROM cx_caixas WHERE data ILIKE %s
+              AND fechado_em IS NOT NULL AND conferido_por IS NULL ORDER BY id""", (comp,))
+        if gestor_caixa.parecer(con, c))
     return r
 
 
@@ -388,7 +390,7 @@ Quem deposita nem sempre é a parte: «não achado» quer dizer «conferir», e 
 <li>Movimento de troco (saldo inicial e complemento), fora da receita: R$ {_brl(r['troco'])}</li>
 <li>Saídas do caixa (devolução, sangria, despesa, outras saídas), fora da receita: {r['saidas']['qtd']} (R$ {_brl(r['saidas']['total'])}){saidas}</li>
 <li>Outras entradas, que não são recebimento de ato, fora da receita: {r['outras_entradas'][0]} (R$ {_brl(r['outras_entradas'][1])})</li>
-<li>Caixas do mês fechados e não conferidos: {r['caixas_sem_conferencia']}</li></ul>
+<li>Caixas do mês com problema na verificação automática, ainda sem conferência: {r['caixas_com_problema']}</li></ul>
 <h3>Lançamentos incoerentes</h3><ul>{incoerentes}</ul>
 </body></html>"""
 

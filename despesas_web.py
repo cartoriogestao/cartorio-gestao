@@ -284,6 +284,96 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             _LOG.info("guia do portal recusada: %s", erro)
             return jsonify(erro="A guia não foi importada. Confira o documento e o cadastro existente."), 400
 
+    def _ressarcimento_do_mes(valor) -> int:
+        # «0» é resposta (não houve ressarcimento no mês); vazio, não.
+        if not str(valor or "").strip():
+            raise DP.DespesaError("Informe o ressarcimento do mês; zero, se não houve.")
+        return DP.centavos_da_tela(valor)
+
+    @app.route("/administrativo/despesas/fic", methods=["GET", "POST"])
+    @login_required
+    @roles_required("ADMIN")
+    @so_o_titular
+    def despesas_fic():
+        """As cotas do FIC: a apuração do mês, o que o oficial informa e o boleto do operador.
+
+        Sessão do titular + CSRF, como as guias do Portal do Selo. O cadastro
+        nasce AGUARDANDO a autorização do oficial: nada aqui autoriza.
+        """
+        import despesas_fic as FIC
+        mes = ""
+        try:
+            mes = FIC.LD.competencia(request.values.get("mes")
+                                     or FIC.competencia_anterior(_agora().date()))
+            if request.method == "GET":
+                with db.connect() as con:
+                    quadro = FIC.situacao(con, mes)
+                return render_template("despesas_fic.html", mes=mes, quadro=quadro, reais=DP.reais)
+            acao = request.form.get("acao") or "boleto"
+            if acao == "faturamento":
+                arquivo = request.files.get("relatorio")
+                if not arquivo:
+                    raise DP.DespesaError("Escolha o XLSX da especialidade.")
+                if not archive_root:
+                    raise DP.DespesaError("A pasta de documentos não está configurada.")
+                with db.transaction() as con:
+                    feito = FP.registrar_especialidade(
+                        con, arquivo.read(FP.MAX_BYTES + 1), cns=FP.cns_da_casa(con),
+                        pasta=archive_root() / "faturamento_portal", por=usuario_nome(),
+                        usuario_id=usuario_id(), agora=db.now())
+                mes = feito["competencia"]
+                flash(f"Faturamento de {feito['especialidade']} de {mes[5:]}/{mes[:4]} importado: "
+                      f"R$ {DP.reais(feito['bruto'])} em {feito['atos']} ato(s).", "success")
+            elif acao in ("ressarcimento", "zerado"):
+                with db.transaction() as con:
+                    FIC.informar(
+                        con, mes, por=usuario_nome(), usuario_id=usuario_id(), agora=db.now(),
+                        ressarcimento_centavos=(_ressarcimento_do_mes(request.form.get("ressarcimento"))
+                                                if acao == "ressarcimento" else None),
+                        zerado=request.form.get("fundo") if acao == "zerado" else None)
+                flash("Informação do mês guardada.", "success")
+            elif acao == "boleto":
+                arquivo = request.files.get("documento")
+                if not arquivo:
+                    raise DP.DespesaError("Escolha o boleto PDF.")
+                conteudo = arquivo.read(FIC.MAX_BYTES + 1)
+                if request.form.get("conferir") == "1":
+                    with db.connect() as con:
+                        g = FIC.conferir(con, conteudo, hoje=_agora().date())
+                    # Só os dados operacionais: o código de pagamento não volta ao navegador.
+                    resposta = {k: g[k] for k in ("fundo", "sigla", "competencia", "vencimento",
+                                                  "valor_centavos", "valor_esperado_centavos",
+                                                  "diferenca_centavos", "motivo_pix")}
+                    resposta["tem_pix"] = bool(g["pix"])
+                    resposta["existente"] = ({k: g["existente"][k] for k in ("id", "situacao")}
+                                             if g["existente"] else None)
+                    resposta["memoria"] = g["apuracao"]["memoria"] if g["apuracao"] else []
+                    resposta["pendencias"] = g["apuracao"]["pendencias"] if g["apuracao"] else []
+                    return jsonify(resposta)
+                pasta = _pasta()
+                if pasta is None:
+                    raise DP.DespesaError("A pasta dos anexos não está configurada.")
+                with db.transaction() as con:
+                    r = FIC.importar(con, conteudo, agora=_agora(), por=usuario_nome(),
+                                     pasta=pasta, usuario_id=usuario_id())
+                audit("DESPESA_FIC_IMPORTADA", "dp_despesas", r["id"],
+                      {"fundo": r["fundo"], "competencia": r["competencia"], "novo": r["novo"],
+                       "situacao": r["situacao"]})
+                if request.accept_mimetypes.best == "application/json":
+                    return jsonify(r)
+                return _ficha(r["id"])
+            else:
+                raise DP.DespesaError("Pedido desconhecido.")
+        except (DP.DespesaError, FIC.LD.DiarioError, ValueError) as erro:
+            _LOG.info("cota do FIC recusada: %s", erro)
+            if request.method == "POST" and request.accept_mimetypes.best == "application/json":
+                return jsonify(erro="O pedido não foi atendido. Confira o boleto, o mês e o "
+                                    "cadastro existente."), 400
+            flash(str(erro), "danger")
+            if request.method == "GET":
+                return redirect(url_for("despesas_lista"))
+        return redirect(url_for("despesas_fic", **({"mes": mes} if mes else {})))
+
     @app.route("/administrativo/despesas/ler-codigo", methods=["POST"])
     @login_required
     @roles_required(*QUEM_CADASTRA)

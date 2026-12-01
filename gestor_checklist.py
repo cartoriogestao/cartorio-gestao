@@ -255,12 +255,6 @@ def _conta_leituras(con, hoje):
     return {"n": n, "texto": f"{n} apontamento(s) da IA sem conferir"}
 
 
-def _conta_caixas(con, hoje):
-    import gestor_caixa as GX
-    n = len(GX.fila_do_visto(con))
-    return {"n": n, "texto": f"{n} caixa(s) fechado(s) esperando o visto"}
-
-
 def _conta_selos_cancelados(con, hoje):
     import selo_portal as SP
     n = int(SP.nao_comunicados(con)["n"] or 0)
@@ -319,8 +313,8 @@ CONFERENCIAS: tuple[tuple[str, str, str, Callable | None, str], ...] = (
      "prazo, protocolo e comprovante?"),
     ("LEITURAS", "Leitura dos textos (IA)", "gestor_leituras", _conta_leituras,
      "O que a IA apontou nas minutas e escrituras, para quem qualifica decidir."),
-    ("CAIXAS", "Caixas para o visto", "gestor_caixas", _conta_caixas,
-     "Os caixas fechados, com o parecer do agente."),
+    # «CAIXAS» saiu em 30/11/2026, por ordem do oficial: a conferência do caixa
+    # é automática, e só o problema aparece, como achado (`CAIXA_COM_PONTOS`).
     ("SELOS_CANCELADOS", "Selos cancelados", "selo_cancelamentos", _conta_selos_cancelados,
      "O cancelamento comunicado ao TJMA."),
     ("GRATUIDADES", "Gratuidades", "selo_gratuidades_portal", _conta_gratuidades,

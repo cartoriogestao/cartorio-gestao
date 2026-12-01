@@ -41,10 +41,17 @@ OBRIGACOES: tuple[dict, ...] = (
         "codigo": "FIC_COTAS",
         "titulo": "Recolhimento das cotas do FIC-SREI, FIC-RCPN e FIC-RTDPJ",
         "periodicidade": "MENSAL",
+        # ÚLTIMO DIA ÚTIL, e não último dia (24/11/2026): é o que dizem o CNN
+        # (art. 218, § 2º) e as próprias circulares («até o último dia útil de
+        # cada mês»). A 222/2026 deu 31/10/2026, um sábado; o boleto do
+        # operador venceu antes. O aviso que chega um dia antes não custa nada.
         "dia": "ULTIMO",
-        "fundamento": "CIRC-CSERVCOGEX 222/2026 (malote, EXP-2026-000029)",
-        "fonte": "um caso visto: referência 09/2026 com prazo 31/10/2026 — o mês "
-                 "seguinte, até o último dia",
+        "ultimo_dia_util": True,
+        "fundamento": "CNN, art. 218, § 2º, e art. 219-B (Prov. CNJ 159/2023); "
+                      "CIRC-CSERVCOGEX 222/2026 e 245/2026 (malote, EXP-2026-000029 "
+                      "e EXP-2026-000085)",
+        "fonte": "base_normativa/nacional (CNN, art. 218, § 2º) e as circulares 222 "
+                 "(ref. 09/2026) e 245 (ref. 10/2026, prazo 30/11/2026)",
         "confirmada": True,
         "antecedencia_dias": 10,
         "nota": "Apurar o percebido no mês de referência por especialidade e recolher. "

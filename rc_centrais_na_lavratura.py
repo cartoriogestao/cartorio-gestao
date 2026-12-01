@@ -121,6 +121,10 @@ def o_que_falta(con, assento_id: int, *,
                     "tipo": especie, "onde": "rc_assentos"}
         for frase in SIRCM.o_que_falta(con, registro):
             faltas.append({"central": SIRC, "falta": frase})
+        # O que só a remessa retém (30/11/2026), como na CRC acima.
+        if not para_lavratura:
+            for frase in SIRCM.faltas_so_da_remessa(con, registro):
+                faltas.append({"central": SIRC, "falta": frase})
     return faltas
 
 

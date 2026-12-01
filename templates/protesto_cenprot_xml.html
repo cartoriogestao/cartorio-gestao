@@ -13,6 +13,7 @@
   <a class="button" href="{{ url_for('protesto_painel') }}">&larr; Roteiro das Centrais</a>
   <a class="button" href="{{ url_for('protesto_instrumentos') }}">Instrumentos de protesto</a>
   <a class="button" href="{{ url_for('protesto_cenprot') }}">Chave do CENPROT</a>
+  {% if user.role == 'ADMIN' %}<a class="button" href="{{ url_for('protesto_cenprot_acervo') }}">P do acervo</a>{% endif %}
 </div>
 
 {% if faltam_codigos_da_chave %}

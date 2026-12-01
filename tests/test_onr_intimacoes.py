@@ -32,8 +32,11 @@ STATUS = [{"IDStatus": 1, "NomeStatus": "Em aberto"},
 class SessaoDeMentira:
     """Responde só as leituras; qualquer outra chamada derruba o teste."""
 
-    def __init__(self, pedidos, *, falha=None):
+    def __init__(self, pedidos, *, falha=None, por_mensagem=None, falha_na_mensagem=None,
+                 paginas=1):
         self.pedidos, self.falha, self.chamadas = pedidos, falha, []
+        self.por_mensagem = pedidos if por_mensagem is None else por_mensagem
+        self.falha_na_mensagem, self.paginas, self.buscas = falha_na_mensagem, paginas, []
 
     def status_da_intimacao(self):
         self.chamadas.append("ListStatusIN")
@@ -41,9 +44,13 @@ class SessaoDeMentira:
             raise WS.WSOficioError(self.falha)
         return STATUS
 
-    def pedidos_da_intimacao(self, **kw):
-        self.chamadas.append("ListPedidosIN")
-        return {"qtde_registros": len(self.pedidos), "qtde_paginas": 1, "pedidos": self.pedidos}
+    def pedidos_da_intimacao(self, *, por_mensagem=False, **kw):
+        self.chamadas.append("ListPedidosIN-M" if por_mensagem else "ListPedidosIN-P")
+        self.buscas.append((por_mensagem, kw))
+        if por_mensagem and self.falha_na_mensagem:
+            raise WS.WSOficioError(self.falha_na_mensagem)
+        lista = self.por_mensagem if por_mensagem else self.pedidos
+        return {"qtde_registros": len(lista), "qtde_paginas": self.paginas, "pedidos": lista}
 
     def __getattr__(self, nome):
         pytest.fail(f"a leitura chamou {nome}, que não é leitura da lista")
@@ -95,7 +102,7 @@ def test_a_leitura_grava_a_tabela_de_status_e_os_pedidos_e_so_le(cg_casa):
     s = SessaoDeMentira([_pedido(11, 1), _pedido(12, 3)])
     r = _ler(db, s)
     assert r["situacao"] == "OK" and r["listados"] == 2 and r["novos"] == 2
-    assert s.chamadas == ["ListStatusIN", "ListPedidosIN"]
+    assert s.chamadas == ["ListStatusIN", "ListPedidosIN-P", "ListPedidosIN-M"]
     with db.connect() as con:
         assert len(IN.status_lidos(con, WS.PRODUCAO)) == 4
         p = banco(con).um("SELECT * FROM onr_in_pedidos WHERE id_pedido=11")
@@ -103,6 +110,43 @@ def test_a_leitura_grava_a_tabela_de_status_e_os_pedidos_e_so_le(cg_casa):
     # O status mudou no ONR: a segunda leitura conta.
     r = _ler(db, SessaoDeMentira([_pedido(11, 3), _pedido(12, 3)]))
     assert r["novos"] == 0 and r["mudaram"] == 1
+
+
+def test_a_busca_vai_um_ano_para_tras_pelas_duas_datas(cg_casa):
+    s = SessaoDeMentira([])
+    _ler(cg_casa["db"], s)
+    assert [b[0] for b in s.buscas] == [False, True]
+    assert all(b[1]["de"] == "2025-11-27" and b[1]["ate"] == "2026-11-27" for b in s.buscas)
+
+
+def test_o_pedido_antigo_entra_pela_mensagem_e_nao_conta_duas_vezes(cg_casa):
+    db = cg_casa["db"]
+    velho = {**_pedido(71, 1), "DataPedido": "2024-05-10T08:00:00"}
+    r = _ler(db, SessaoDeMentira([_pedido(72, 1)], por_mensagem=[velho, _pedido(72, 1)]))
+    assert r["situacao"] == "OK" and r["listados"] == 2 and r["novos"] == 2
+    with db.connect() as con:
+        achados = sorted(p["id_pedido"] for p in IN.parados(con, WS.PRODUCAO, db.get_setting,
+                                                           agora=AGORA))
+    assert achados == [71, 72]
+
+
+def test_metade_da_lista_nao_vale_como_leitura_boa(cg_casa):
+    """Falhou a busca por mensagem, ou a lista não coube: ERRO, e nunca «0 pendente»."""
+    db = cg_casa["db"]
+    r = _ler(db, SessaoDeMentira([_pedido(81, 3)], falha_na_mensagem="caiu no meio"))
+    assert r["situacao"] == "ERRO" and "caiu no meio" in r["erro"]
+    r = _ler(db, SessaoDeMentira([_pedido(81, 3)], paginas=21))
+    assert r["situacao"] == "ERRO" and "21 páginas" in r["erro"]
+    with db.connect() as con:
+        assert IN.ultima_leitura(con, WS.PRODUCAO) is None
+
+
+def test_o_prazo_de_fabrica_antigo_vira_um_ano_e_o_escolhido_vale():
+    assert IN._dias_da_busca({"dias": 90}) == 365          # o gravado de fábrica, nunca mexido
+    assert IN._dias_da_busca({}) == IN._dias_da_busca(None) == 365
+    assert IN._dias_da_busca({"dias": 120}) == 120
+    assert IN._dias_da_busca({"dias": 9999}) == 365
+    assert IN.CATALOGO[0]["parametros"] == {"dias": 365}
 
 
 def test_o_onr_fora_do_ar_grava_a_leitura_com_erro(cg_casa):

@@ -641,6 +641,30 @@ def pessoa_que_pediu(bd, login: str) -> dict:
     return u
 
 
+DECLARADO = '(declarado pelo agente)'
+
+
+def autoria_declarada(con, assento_id: int) -> dict | None:
+    """{"agente", "login"} do assento do papel incluído por agente, ou None.
+
+    Para a ficha dizer que a autoria é declarada, e não provada, com o login de
+    quem pediu ao lado do nome. O login vem da auditoria e fica só na ficha: o
+    `criado_por`, que a certidão pode imprimir, leva só o nome. Só lê.
+    """
+    linha = banco(con).um(
+        """SELECT agente, a_mando_de, details FROM audit_logs
+            WHERE entity_type='rc_assentos' AND entity_id=%s
+              AND action='RCPN_ACERVO_PAPEL' ORDER BY id DESC LIMIT 1""",
+        (int(assento_id),))
+    if not linha or DECLARADO not in str(linha['a_mando_de'] or ''):
+        return None
+    try:
+        login = str(json.loads(linha['details'] or '{}').get('pedido_por') or '')
+    except (ValueError, AttributeError):
+        login = ''
+    return {'agente': str(linha['agente'] or ''), 'login': login}
+
+
 def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
                    usuario_id, agora: str, extras: dict | None = None,
                    pessoas: list | None = None, usuario: str = '',
@@ -670,6 +694,10 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
         raise LoteError('Só o agente, com a conta de robô dele, inclui a mando de '
                         'outra pessoa.')
     pedinte = pessoa_que_pediu(bd, pedido_por) if pedido_por else None
+    # Só o responsável cadastrado do robô (decisão do titular, 01/12/2026).
+    if pedinte and int(pedinte['id']) != int(conta.get('robo_responsavel_id') or 0):
+        raise LoteError('Só o responsável cadastrado desta conta de robô pode ser '
+                        'declarado como quem pediu.')
     if pedinte:
         quem = str(pedinte['full_name']).strip()
     margem = _margem({'valores': {'atos_a_margem': atos_a_margem}})
@@ -744,6 +772,6 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
         con, ts=agora, user_id=int(usuario_id), username=quem,
         action='RCPN_ACERVO_PAPEL', entity_type='rc_assentos', entity_id=aid,
         details=detalhes, agente=agente or None,
-        a_mando_de=f'{quem} (declarado pelo agente)' if pedinte else None)
+        a_mando_de=f'{quem} {DECLARADO}' if pedinte else None)
     return {'id': aid, 'livro': livro_n, 'folha': folha_n, 'numero': numero,
             'quem': quem, 'atos_a_margem': feitos}

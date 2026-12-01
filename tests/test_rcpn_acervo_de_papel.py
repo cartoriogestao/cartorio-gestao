@@ -212,7 +212,7 @@ def _com_robo(casa):
     with db.transaction() as c:
         bd = banco(c)
         bd.escrever("UPDATE users SET robo_responsavel_id=(SELECT id FROM users "
-                    "WHERE username='mario') WHERE username='robo_acervo'")
+                    "WHERE username='laura') WHERE username='robo_acervo'")
         return bd.valor("SELECT id FROM users WHERE username='robo_acervo'")
 
 
@@ -243,7 +243,10 @@ def test_o_agente_grava_o_nome_de_quem_pediu_e_a_auditoria_diz_o_agente(cg_casa_
     assert ato["criado_por"] == "LAURA EXEMPLO" and ato["selo"] is None
     assert aud["a_mando_de"] == "LAURA EXEMPLO (declarado pelo agente)"
     assert aud["agente"] == "Robo do Acervo"
-    assert "MARIO EXEMPLO DOS SANTOS" in aud["details"]      # o responsável do robô
+    html = casa["c"].get(f"/rcpn/{r['id']}").get_data(as_text=True)
+    assert html.count("declarado pelo agente") == 2     # o assento e a averbação
+    assert "LAURA EXEMPLO (laura)" in html               # o login, só na ficha
+    assert "laura" not in (a["criado_por"] + ato["criado_por"])
     assert '"pedido_por": "laura"' in aud["details"]
     assert "Agente de Teste" in aud["details"]
 
@@ -428,3 +431,21 @@ def test_a_ferramenta_exige_conta_pedido_e_agente(cg_casa_logada, campo):
     with casa["db"].connect() as c, pytest.raises(T.PedidoError):
         T.incluir(c, {"especie": "NASCIMENTO", "livro": "A-9", "folha": "80", "termo": 1,
                       "nome": "PESSOA EXEMPLO"}, agora=AGORA_D15, **dados)
+
+
+def test_so_o_responsavel_do_robo_pode_ser_declarado(cg_casa_logada):
+    """Decisão do titular, 01/12/2026."""
+    import rc_acervo_lote as L
+    casa = cg_casa_logada
+    robo = _com_robo(casa)
+    with pytest.raises(L.LoteError, match="responsável cadastrado"):
+        _incluir(casa, robo, pedido_por="mario")
+    with casa["db"].connect() as c:
+        assert banco(c).valor("SELECT count(*) FROM rc_assentos") == 0
+
+
+def test_a_ficha_do_papel_da_tela_nao_diz_declarado(cg_casa_logada):
+    casa = cg_casa_logada
+    html = _post(casa["c"], "nascimento", livro="12", folha="48", termo="8",
+                 pessoa_nome="PESSOA EXEMPLO").get_data(as_text=True)
+    assert "declarado pelo agente" not in html

@@ -6288,8 +6288,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             atos = banco(con).ler(
                 "SELECT * FROM rc_atos WHERE assento_id=%s ORDER BY id",
                 (assento_id,))
+            import rc_acervo_lote as ACLOTE
+            autoria_declarada = ACLOTE.autoria_declarada(con, assento_id)
             for a in atos:
                 a["lavrou"] = RCETQ.nome_de_quem_lavrou(con, a.get("criado_por"))
+                # A averbação do papel que entrou com o assento (D15).
+                a["declarado"] = bool(
+                    autoria_declarada and str(a.get("origem_chave") or "").startswith("PAPEL:"))
                 # FICHA_FOLHA_SEGURANCA_20261009: a folha de seguranca baixada
                 # no REGISTRO (a que foi ao TJMA no `papelMoeda`). A linha «Folha»
                 # do quadro do assento e a folha do LIVRO - outra coisa.
@@ -6373,6 +6378,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 habilitacao=dict(habilitacao_vinculo) if habilitacao_vinculo else None,
                 digi=digi)
         return render_template("atrib_rcpn_ficha.html", assento=dict(assento),
+                               autoria_declarada=autoria_declarada,
                                livro_divergente=RCE.livro_divergente(
                                    dict(assento)),
                                abas_da_ficha=abas_da_ficha,

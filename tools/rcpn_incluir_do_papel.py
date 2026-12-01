@@ -63,7 +63,7 @@ def ler_pedido(caminho: Path) -> dict:
     extras = pedido.get("extras") or {}
     if not isinstance(extras, dict):
         raise PedidoError("«extras» precisa ser um objeto.")
-    sobra = set(extras) - ACLOTE.CAMPOS_DO_AVULSO
+    sobra = set(extras) - (ACLOTE.CAMPOS_DO_AVULSO - {"nome"})
     if sobra:
         raise PedidoError("Campo de «extras» que a inclusão não grava: "
                           + ", ".join(sorted(sobra)))
@@ -95,6 +95,14 @@ def incluir(con, pedido: dict, *, conta: str, pedido_por: str, agente: str,
         agente=agente)
 
 
+def _desfazer(con) -> None:
+    try:
+        if con is not None:
+            con.rollback()
+    except Exception:  # noqa: BLE001 — a conexão pode já ter caído
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--arquivo", required=True, type=Path)
@@ -106,8 +114,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--confirmar", action="store_true",
                    help="grava. Sem isto, só mostra a prévia.")
     a = p.parse_args(argv)
-    con = banco_pg.conectar(str(a.banco))
+    con = None
     try:
+        con = banco_pg.conectar(str(a.banco))
         r = incluir(con, ler_pedido(a.arquivo), conta=a.conta, pedido_por=a.pedido_por,
                     agente=a.agente, agora=datetime.now().isoformat(timespec="seconds"))
         if a.confirmar:
@@ -115,11 +124,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             con.rollback()
     except (PedidoError, ACLOTE.LoteError) as erro:
-        con.rollback()
+        _desfazer(con)
         print(f"RECUSADO: {erro}")
         return 2
+    except Exception as erro:  # noqa: BLE001
+        # A mensagem do banco traz o que se ia gravar, inclusive o nome da
+        # parte: só o tipo do erro aparece.
+        _desfazer(con)
+        print(f"ERRO ({type(erro).__name__}): gravação não confirmada. Confira na ficha "
+              "antes de repetir.")
+        return 1
     finally:
-        con.close()
+        if con is not None:
+            con.close()
     print(f"{'GRAVADO' if a.confirmar else 'PRÉVIA (nada gravado)'}: Livro {r['livro']}, "
           f"folha {r['folha']}, termo {r['numero']}; autor {r['quem']}; "
           f"atos à margem: {r['atos_a_margem']}.")

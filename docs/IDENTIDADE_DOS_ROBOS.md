@@ -59,7 +59,8 @@ Agente não grava assento direto no banco. Ele usa
 conta de robô, o login de quem pediu e o nome do agente: a autoria gravada é o
 nome da pessoa, e a auditoria traz o agente e a mando de quem. O login é
 declarado pelo agente e conferido no cadastro (pessoa ativa, que não é robô nem
-auditor); isto não prova quem fez o pedido.
+auditor); isto não prova quem fez o pedido, e o `a_mando_de` diz «(declarado pelo
+agente)». Conta de pessoa não inclui em nome de outra.
 
 ## A corrente de hash
 

@@ -241,7 +241,9 @@ def test_o_agente_grava_o_nome_de_quem_pediu_e_a_auditoria_diz_o_agente(cg_casa_
     assert a["criado_por"] == "LAURA EXEMPLO" and a["origem"] == "ARQUIVO"
     assert a["regime_bens"] == "COMUNHAO_UNIVERSAL"
     assert ato["criado_por"] == "LAURA EXEMPLO" and ato["selo"] is None
-    assert aud["a_mando_de"] == "LAURA EXEMPLO" and aud["agente"]
+    assert aud["a_mando_de"] == "LAURA EXEMPLO (declarado pelo agente)"
+    assert aud["agente"] == "Robo do Acervo"
+    assert "MARIO EXEMPLO DOS SANTOS" in aud["details"]      # o responsável do robô
     assert '"pedido_por": "laura"' in aud["details"]
     assert "Agente de Teste" in aud["details"]
 
@@ -283,7 +285,12 @@ def test_a_ferramenta_faz_previa_sem_gravar_e_grava_com_confirmar(cg_casa_logada
         a = banco(c).um("SELECT criado_por, numero FROM rc_assentos")
     assert a["criado_por"] == "LAURA EXEMPLO" and a["numero"] == 3052
     assert T.main(base + ["--confirmar"]) == 2             # livro e termo repetidos
-    assert T.main([x if x != "robo_acervo" else "mario" for x in base]) == 2   # conta de pessoa
+    arq.write_text(json.dumps({"especie": "NASCIMENTO", "livro": "A-9", "folha": "81",
+                               "termo": 3053, "nome": "PESSOA EXEMPLO"}), encoding="utf-8")
+    # termo novo: a recusa é pela conta de pessoa, e não por repetição
+    assert T.main([x if x != "robo_acervo" else "mario" for x in base] + ["--confirmar"]) == 2
+    with casa["db"].connect() as c:
+        assert banco(c).valor("SELECT count(*) FROM rc_assentos") == 1
 
 
 def test_a_ferramenta_recusa_campo_que_a_inclusao_nao_grava(tmp_path):
@@ -298,3 +305,126 @@ def test_a_ferramenta_recusa_campo_que_a_inclusao_nao_grava(tmp_path):
         arq.write_text(json.dumps(ruim), encoding="utf-8")
         with pytest.raises(T.PedidoError):
             T.ler_pedido(arq)
+
+
+def _ferramenta():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import rcpn_incluir_do_papel as T
+    return T
+
+
+def _caminho_do_banco(casa):
+    return str(casa["banco"] if "banco" in casa else casa["db"].db_path)
+
+
+def test_a_ferramenta_segura_a_trava_do_acervo_ate_o_fim(cg_casa_logada):
+    """G1 da verificação do #602: em autocommit a trava se soltava na hora e o
+    lote gravava o mesmo livro e termo."""
+    import banco_pg
+    T = _ferramenta()
+    casa = cg_casa_logada
+    _com_robo(casa)
+    con = banco_pg.conectar(_caminho_do_banco(casa))
+    try:
+        T.incluir(con, {"especie": "NASCIMENTO", "livro": "A-9", "folha": "80",
+                        "termo": 777, "nome": "PESSOA EXEMPLO"},
+                  conta="robo_acervo", pedido_por="laura", agente="Agente de Teste",
+                  agora=AGORA_D15)
+        presas = banco(con).valor(
+            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' "
+            "AND pid=pg_backend_pid() AND ((classid::bigint << 32) | objid::bigint) "
+            "= hashtextextended('rc_acervo_lote', 0)")
+        assert presas == 1
+    finally:
+        con.rollback()
+        con.close()
+
+
+def test_pessoa_nao_inclui_em_nome_de_outra(cg_casa_logada):
+    """G2: conta de pessoa com `pedido_por` de outra gravava a outra como autora."""
+    import rc_acervo_lote as L
+    casa = cg_casa_logada
+    robo = _com_robo(casa)
+    with casa["db"].connect() as c:
+        mario = banco(c).valor("SELECT id FROM users WHERE username='mario'")
+    for mais in ({"usuario_id": mario, "agente": ""},
+                 {"usuario_id": mario},                    # agente, mas conta de pessoa
+                 {"usuario_id": robo, "agente": ""}):
+        with pytest.raises(L.LoteError):
+            _incluir(casa, robo, **mais)
+    with casa["db"].connect() as c:
+        assert banco(c).valor("SELECT count(*) FROM rc_assentos") == 0
+
+
+@pytest.mark.parametrize("mudar", ["active=0", "role='AUDITOR'", "full_name=''",
+                                   "full_name='6'", "full_name='Sistema'"])
+def test_quem_pede_precisa_ser_pessoa_ativa_com_nome(cg_casa_logada, mudar):
+    import rc_acervo_lote as L
+    casa = cg_casa_logada
+    robo = _com_robo(casa)
+    with casa["db"].transaction() as c:
+        banco(c).escrever(f"UPDATE users SET {mudar} WHERE username='laura'")
+    with pytest.raises(L.LoteError):
+        _incluir(casa, robo)
+
+
+def test_averbacao_que_se_perderia_recusa_tudo(cg_casa_logada):
+    """G3: de duas averbações, uma contida na outra, gravava uma só em silêncio."""
+    import rc_acervo_lote as L
+    casa = cg_casa_logada
+    robo = _com_robo(casa)
+    with pytest.raises(L.LoteError, match="pedidos 2, gravaria 1"):
+        _incluir(casa, robo, atos_a_margem=[
+            {"tipo": "AVERBACAO", "data_ato": "1990-05-01", "teor": "Averbacao de CPF"},
+            {"tipo": "AVERBACAO", "data_ato": "1990-05-02",
+             "teor": "Averbacao de CPF do conjuge em 2020"}])
+    with casa["db"].connect() as c:
+        assert banco(c).valor("SELECT count(*) FROM rc_assentos") == 0
+        assert banco(c).valor("SELECT count(*) FROM rc_atos") == 0
+
+
+def test_nota_sem_data_nao_ganha_a_data_de_hoje(cg_casa_logada):
+    import rc_acervo_lote as L
+    casa = cg_casa_logada
+    robo = _com_robo(casa)
+    nota = [{"tipo": "ANOTACAO", "teor": "Nota do livro."}]
+    with pytest.raises(L.LoteError, match="data do registro"):
+        _incluir(casa, robo, atos_a_margem=nota)
+    r = _incluir(casa, robo, atos_a_margem=nota, extras={"data_ato": "1980-03-04"})
+    with casa["db"].connect() as c:
+        assert banco(c).valor("SELECT data_ato FROM rc_atos WHERE assento_id=%s",
+                              (r["id"],)) == "1980-03-04"
+
+
+def test_o_erro_nao_mostra_o_nome_da_parte(cg_casa_logada, tmp_path, capsys, monkeypatch):
+    """M5: o traceback do banco trazia o nome da parte."""
+    import json
+    T = _ferramenta()
+    casa = cg_casa_logada
+    _com_robo(casa)
+
+    def quebra(*_a, **_k):
+        raise RuntimeError("INSERT ... 'NOME DE PARTE SIGILOSA'")
+
+    monkeypatch.setattr(T, "incluir", quebra)
+    arq = tmp_path / "caso.json"
+    arq.write_text(json.dumps({"especie": "NASCIMENTO"}), encoding="utf-8")
+    codigo = T.main(["--arquivo", str(arq), "--conta", "robo_acervo", "--pedido-por", "laura",
+                     "--agente", "Agente de Teste", "--banco", _caminho_do_banco(casa)])
+    saida = capsys.readouterr()
+    assert codigo == 1
+    assert "SIGILOSA" not in saida.out + saida.err
+
+
+@pytest.mark.parametrize("campo", ["conta", "pedido_por", "agente"])
+def test_a_ferramenta_exige_conta_pedido_e_agente(cg_casa_logada, campo):
+    T = _ferramenta()
+    casa = cg_casa_logada
+    _com_robo(casa)
+    dados = {"conta": "robo_acervo", "pedido_por": "laura", "agente": "Agente de Teste"}
+    dados[campo] = " "
+    with casa["db"].connect() as c, pytest.raises(T.PedidoError):
+        T.incluir(c, {"especie": "NASCIMENTO", "livro": "A-9", "folha": "80", "termo": 1,
+                      "nome": "PESSOA EXEMPLO"}, agora=AGORA_D15, **dados)

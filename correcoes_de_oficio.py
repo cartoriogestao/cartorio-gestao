@@ -2373,7 +2373,7 @@ CAMPOS_DO_ASSENTO: tuple[tuple[str, str], ...] = (
     ("nome", "Nome do assento"), ("data_fato", "Data do fato"), ("sexo", "Sexo"),
     ("regime_bens", "Regime de bens"), ("livro_volume", "Livro"),
     ("numero", "Número do termo"), ("folha", "Folha"))
-#: Entram na matrícula: só onde o assento ainda não tem matrícula.
+#: Entram na matrícula: onde ela existe, só mudam para o que ela já diz.
 CAMPOS_QUE_COMPOEM_A_MATRICULA = ("livro_volume", "numero", "folha")
 #: O que se corrige na pessoa. Sem documento e sem endereço.
 CAMPOS_DA_PESSOA_DO_ASSENTO = (
@@ -2384,6 +2384,40 @@ CAMPOS_DA_PESSOA_DO_ASSENTO = (
 LIMITE_DE_PESSOAS = 10
 #: O nome do titular é o do assento: corrige-se no campo do assento.
 PAPEIS_QUE_LEVAM_O_NOME = ("REGISTRADO", "FALECIDO")
+
+
+def _fora_da_matricula(matricula: str, campos: dict) -> list[str]:
+    """O que o pedido deixaria diferente da matrícula do assento. Só calcula.
+
+    A matrícula não muda por esta fila: a correção do livro, do termo e da
+    folha serve para o assento passar a bater com ela (a folha «137v» que é
+    137). Matrícula que não se lê, ou com o dígito errado, não é régua.
+    """
+    import rc_matricula as RM
+    c = RM.confere(matricula)
+    if not c["ok"]:
+        return ["a matrícula do assento não confere, e não serve de régua"]
+    p = c["partes"]
+    saida = []
+    for nome, parte, rotulo in (("livro_volume", "livro", "o livro"),
+                                ("numero", "termo", "o termo"), ("folha", "folha", "a folha")):
+        if nome not in campos:
+            continue
+        digitos = "".join(x for x in str(campos[nome]) if x.isdigit())
+        bate = bool(digitos) and int(digitos) == int(p[parte])
+        if nome == "livro_volume" and bate:
+            letra = next((x for x in str(campos[nome]).upper() if x.isalpha()), "")
+            bate = not letra or letra == (p["livro_nome"] or "?")[:1].upper()
+        if not bate:
+            saida.append(f"{rotulo} pedido ({campos[nome]}) não é o da matrícula")
+    return saida
+
+
+def _sem_acento(texto: Any) -> str:
+    """O texto em maiúscula, sem acento e com um espaço só, para comparar."""
+    import unicodedata
+    plano = unicodedata.normalize("NFKD", _corrido(texto).upper())
+    return "".join(c for c in plano if not unicodedata.combining(c))
 
 
 def _dia_iso(texto: str, rotulo: str, recusas: list[str]) -> str | None:
@@ -2442,6 +2476,8 @@ class DadosDoAssento(Tipo):
         ("pessoa_campo", "Campo da pessoa", "texto",
          "um de: " + ", ".join(CAMPOS_DA_PESSOA_DO_ASSENTO)),
         ("pessoa_valor", "Valor certo do campo da pessoa", "texto", ""),
+        ("livro_conferido", "Onde se conferiu no livro de papel (livro, folha, termo)", "texto",
+         "obrigatório quando o assento não tem imagem no sistema"),
     )
 
     def normalizar(self, pedido):
@@ -2450,7 +2486,7 @@ class DadosDoAssento(Tipo):
         rotulos = dict(CAMPOS_DO_ASSENTO)
         # A LISTA É FECHADA: campo a mais recusa, em vez de sumir calado.
         conhecidos = {"assento_id", "pessoas", "pessoa_id", "pessoa_campo",
-                      "pessoa_valor", "campos", *rotulos}
+                      "pessoa_valor", "campos", "livro_conferido", *rotulos}
         estranhos = sorted(set(pedido) - conhecidos)
         pedidos = pedido.get("campos")
         if pedidos is not None and not isinstance(pedidos, dict):
@@ -2479,7 +2515,8 @@ class DadosDoAssento(Tipo):
         if "nome" in campos and pessoas:
             recusas.append("O nome do assento e a pessoa vão em propostas separadas: o nome "
                            "do titular acompanha o do assento.")
-        return {"assento_id": aid, "campos": campos, "pessoas": pessoas}, recusas
+        return {"assento_id": aid, "campos": campos, "pessoas": pessoas,
+                "livro_conferido": _corrido(pedido.get("livro_conferido"))[:200] or None}, recusas
 
     def _pessoas(self, pedido, recusas) -> dict[str, dict]:
         lista = pedido.get("pessoas")
@@ -2564,11 +2601,10 @@ class DadosDoAssento(Tipo):
             # O QUE JÁ ESTÁ CERTO SAI do pedido.
             if str(antes["valores"].get(nome) or "") == str(campos[nome]):
                 del campos[nome]
-        if a["matricula"]:
-            presos = [n for n in CAMPOS_QUE_COMPOEM_A_MATRICULA if n in campos]
-            if presos:
-                recusas.append(f"O assento {aid} já tem matrícula, e {', '.join(presos)} "
-                               "entra nela: corrija pela tela, com a matrícula junto.")
+        if a["matricula"] and any(n in campos for n in CAMPOS_QUE_COMPOEM_A_MATRICULA):
+            for frase in _fora_da_matricula(a["matricula"], campos):
+                recusas.append(f"O assento {aid} tem matrícula, e ela não muda por esta fila: "
+                               f"{frase}. Confira no livro e corrija pela tela.")
         if campos.get("regime_bens"):
             import rc_assento as RC
             if a["especie"].upper() not in RC.ESPECIES_DE_CASAMENTO | {"UNIAO_ESTAVEL"}:
@@ -2592,17 +2628,30 @@ class DadosDoAssento(Tipo):
                                "corrija pela tela.")
         if not recusas and not campos and not pessoas:
             recusas.append("O valor pedido já é o que está no sistema.")
+        # O NOME ANTIGO NO TERMO: trocar só a ficha deixaria o assento dizendo
+        # uma coisa e o termo, outra. Os dois se corrigem juntos, pela tela.
+        antigos = [antes["valores"].get("nome")] if "nome" in campos else []
+        antigos += [antes["pessoas"][pid].get("nome") for pid, m in pessoas.items()
+                    if "nome" in m and pid in antes["pessoas"]]
+        teor = _sem_acento(bd.valor("SELECT teor FROM rc_assentos WHERE id = %s", (aid,)))
+        if any(n and _sem_acento(n) in teor for n in antigos):
+            recusas.append(f"O nome que sairia da ficha está escrito no termo do assento {aid}: "
+                           "corrija os dois juntos, pela tela.")
+        if not a["digitalizacao"] and not parametros.get("livro_conferido"):
+            recusas.append(f"O assento {aid} não tem imagem do livro no sistema: diga onde se "
+                           "conferiu no livro de papel (livro, folha e termo).")
         if not recusas:
             frases = {f"{t}.{c}": f for t, c, f in VINCULOS_DO_ASSENTO}
             for onde, n in sorted(a["vinculos"].items()):
                 avisos.append(f"O assento {aid} tem {frases[onde]} ({n}): confira o que já "
                               "saiu com o dado antigo.")
             if not a["digitalizacao"]:
-                avisos.append(f"O assento {aid} não tem imagem do livro no sistema: confira "
-                              "no livro de papel antes de aprovar.")
+                avisos.append(f"O assento {aid} não tem imagem do livro no sistema; conferido, "
+                              f"segundo a proposta, em: {parametros['livro_conferido']}. "
+                              "Confira no livro de papel antes de aprovar.")
             avisos.append("O teor e a matrícula não mudam. Se o termo transcrito traz o mesmo "
                           "erro, corrija-o pela tela. Não avisa a CRC nem o SIRC.")
-        return {"assento_id": aid, "campos": campos, "pessoas": pessoas}, recusas, avisos
+        return {**parametros, "campos": campos, "pessoas": pessoas}, recusas, avisos
 
     def calcular_depois(self, parametros, antes, *, motivo, numero):
         return {"campos": dict(parametros["campos"]),

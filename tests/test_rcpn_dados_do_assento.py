@@ -36,17 +36,17 @@ def _pessoas(db) -> dict:
 
 
 def _assento(db, *, origem="IMPORTACAO", situacao="ATIVO", matricula=None,
-             especie="NASCIMENTO") -> dict:
+             especie="NASCIMENTO", teor="Termo de exemplo.", sha="a" * 64) -> dict:
     with db.transaction() as con:
         bd = banco(con)
         aid = int(bd.escrever(
             """INSERT INTO rc_assentos (serie, especie, numero, matricula, nome, data_ato,
                    data_fato, teor, situacao, origem, origem_chave, livro_volume, dados_json,
-                   criado_em)
+                   criado_em, digi_sha256)
                VALUES ('RC_A', %s, 10, %s, 'FULANO EXENPLO', '2005-03-15', '2005-03-01',
-                   'Termo de exemplo.', %s, %s, %s, 'A-9', %s, %s) RETURNING id""",
-            (especie, matricula, situacao, origem, f"teste:{uuid.uuid4()}",
-             json.dumps({"folha": "12", "x": "ação"}), AGORA))[0]["id"])
+                   %s, %s, %s, %s, 'A-9', %s, %s, %s) RETURNING id""",
+            (especie, matricula, teor, situacao, origem, f"teste:{uuid.uuid4()}",
+             json.dumps({"folha": "12", "x": "ação"}), AGORA, sha))[0]["id"])
         ids = {}
         for papel, nome in (("REGISTRADO", "FULANO EXENPLO"), ("MAE", "MARIA EXENPLO"),
                             ("TESTEMUNHA", "JOSE UM"), ("TESTEMUNHA", "PEDRO DOIZ")):
@@ -54,6 +54,13 @@ def _assento(db, *, origem="IMPORTACAO", situacao="ATIVO", matricula=None,
                 "INSERT INTO rc_pessoas (assento_id, papel, nome, criado_em) "
                 "VALUES (%s, %s, %s, %s) RETURNING id", (aid, papel, nome, AGORA))[0]["id"])
     return {"id": aid, **ids}
+
+
+def _matricula(folha: int) -> str:
+    """Uma matrícula inventada, com o dígito certo: livro A-9, termo 10."""
+    import rc_matricula as RM
+    base = "000001" + "01" + "55" + "2005" + "1" + "00009" + f"{folha:03d}" + "0000010"
+    return base + RM.digito_verificador(base)
 
 
 def _linha(db, sql, args=()):
@@ -140,7 +147,7 @@ def test_so_o_assento_do_acervo_ativo_e_com_a_matricula_livre(cg_casa):
     p = _pessoas(db)
     daqui, cancelado, com_mat = (_assento(db, origem="MANUAL"),
                                  _assento(db, situacao="CANCELADO"),
-                                 _assento(db, matricula="MATRICULA-1"))
+                                 _assento(db, matricula=_matricula(folha=12)))
     for x, trecho in ((daqui, "não é do acervo"), (cancelado, "CANCELADO")):
         r = _propor(db, p["carla"], assento_id=x["id"], campos={"nome": "OUTRO NOME"})
         assert not r["ok"] and any(trecho in f for f in r["recusas"]), r["recusas"]
@@ -191,3 +198,56 @@ def test_o_robo_propoe_e_nao_aprova(cg_casa):
     x = _aprovar(db, dict(p["mario"], eh_robo=1), r["id"])
     assert not x["ok"] and "robô" in x["recusa"]
     assert _linha(db, "SELECT nome FROM rc_assentos WHERE id=%s", (a["id"],))["nome"] == "FULANO EXENPLO"
+
+
+def test_com_matricula_a_folha_so_muda_para_a_que_ela_diz(cg_casa):
+    """O caso real: a folha «137v» que é 137, com a matrícula certa."""
+    db = cg_casa["db"]
+    p, a = _pessoas(db), _assento(db, matricula=_matricula(folha=137))
+    for pedido in ({"folha": "138"}, {"livro_volume": "A-8"}, {"livro_volume": "B-9"},
+                   {"numero": "11"}):
+        r = _propor(db, p["carla"], assento_id=a["id"], campos=pedido)
+        assert not r["ok"] and any("matrícula" in f for f in r["recusas"]), pedido
+    r = _propor(db, p["carla"], assento_id=a["id"], campos={"folha": "137"})
+    assert r["ok"], r["recusas"]
+    assert _aprovar(db, p["mario"], r["id"])["ok"]
+    x = _linha(db, "SELECT matricula, dados_json FROM rc_assentos WHERE id=%s", (a["id"],))
+    assert x["matricula"] == _matricula(folha=137)
+    assert str(json.loads(x["dados_json"])["folha"]) == "137"
+
+
+def test_matricula_com_digito_errado_nao_serve_de_regua(cg_casa):
+    db = cg_casa["db"]
+    p = _pessoas(db)
+    m = _matricula(folha=137)
+    a = _assento(db, matricula=m[:-2] + f"{(int(m[-2:]) + 1) % 100:02d}")
+    r = _propor(db, p["carla"], assento_id=a["id"], campos={"folha": "137"})
+    assert not r["ok"] and any("não confere" in f for f in r["recusas"])
+
+
+@pytest.mark.parametrize("no_termo", ["fulano  exenplo", "FULANO\nEXENPLO"])
+def test_o_nome_que_esta_no_termo_vai_para_a_tela(cg_casa, no_termo):
+    db = cg_casa["db"]
+    p, a = _pessoas(db), _assento(db, teor=f"Compareceu o pai e disse que nasceu {no_termo}, ...")
+    r = _propor(db, p["carla"], assento_id=a["id"], campos={"nome": "FULANO EXEMPLO"})
+    assert not r["ok"] and any("pela tela" in f for f in r["recusas"])
+
+
+def test_o_nome_de_pessoa_que_esta_no_termo_tambem(cg_casa):
+    db = cg_casa["db"]
+    p, a = _pessoas(db), _assento(db, teor="Filho de María Exenplo, brasileira.")
+    r = _propor(db, p["carla"], assento_id=a["id"],
+                pessoas=[{"pessoa_id": a["MARIA EXENPLO"], "campos": {"nome": "MARIA EXEMPLO"}}])
+    assert not r["ok"] and any("pela tela" in f for f in r["recusas"])
+
+
+def test_sem_imagem_a_proposta_diz_onde_conferiu(cg_casa):
+    db = cg_casa["db"]
+    p, a = _pessoas(db), _assento(db, sha=None)
+    r = _propor(db, p["carla"], assento_id=a["id"], campos={"nome": "FULANO EXEMPLO"})
+    assert not r["ok"] and any("imagem" in f for f in r["recusas"])
+    r = _propor(db, p["carla"], assento_id=a["id"], campos={"nome": "FULANO EXEMPLO"},
+                livro_conferido="livro A-9, folha 12, termo 10")
+    assert r["ok"], r["recusas"]
+    assert any("livro A-9, folha 12" in f for f in r["avisos"])
+    assert _aprovar(db, p["mario"], r["id"])["ok"]

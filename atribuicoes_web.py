@@ -115,6 +115,7 @@ import protesto_fases as PFASES
 import protesto_cra_xml as PCRAXML
 import protesto_cra_imagens as PCIMG
 import protesto_aviso as AV
+import protesto_emissao_lote as PELOTE
 import protesto_intimacoes_lote as PILOTE
 import protesto_base_endereco as PBE
 import arquivo_visivel as ARQVIS
@@ -4620,12 +4621,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             avisos = AV.do_titulo(con, titulo_id)
             # PR007: a intimação sai com a cobrança (Parcela) só com as duas
             # chaves ligadas — a integração do boleto e a do aviso.
-            import protesto_boleto as _PBOL
-            import protesto_integracoes as _PINTEG
-            cobranca_no_aviso = (
-                _PBOL.ligada_no_aviso(con)
-                and _PINTEG.configuracao(con, _PINTEG.BOLETO)["modo"]
-                != _PINTEG.DESLIGADO)
+            cobranca_no_aviso = _cobranca_vai_com_o_aviso(con)
             for a in avisos:
                 a["tentativas"] = AV.tentativas(con, a["id"])
                 a["comprovantes"] = AV.comprovantes(con, a["id"])
@@ -12004,18 +12000,37 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             with db.transaction() as con:
                 r = AV.emitir(con, titulo_id, hoje=hoje(), agora=agora(),
                               usuario=usuario_nome(),
-                              endereco=endereco or None)
+                              endereco=endereco or None,
+                              # O SEGUNDO AVISO IGUAL (01/12/2026): o motivo só
+                              # conta com a confirmação marcada.
+                              motivo_do_segundo=(_campo("motivo_segundo")
+                                                 if _campo("confirmo_segundo") == "1"
+                                                 else None))
+        except AV.AvisoEmAbertoError as erro:
+            flash(str(erro), "warning")
+            return redirect(volta)
         except (AV.AvisoError, PT.ProtestoError) as erro:
             flash(str(erro), "danger")
             return redirect(volta)
         audit("PROTESTO_AVISO", "pt_avisos", r["aviso_id"],
               {"titulo_id": titulo_id, "numero": r["numero"],
-               "ano": r["ano"], "devedor": r["devedor_nome"]})
+               "ano": r["ano"], "devedor": r["devedor_nome"],
+               **({"em_aberto_iguais": r["repetidos"],
+                   "motivo_do_segundo": r["motivo_do_segundo"]}
+                  if r["repetidos"] else {})})
         flash(f"Aviso {r['numero']}/{r['ano']} emitido para "
               f"{r['devedor_nome']}. Imprima pelo botão «Imprimir» na lista "
               f"de avisos da ficha e mande entregar.", "success")
         _cobranca_do_aviso(r)
         return redirect(volta)
+
+    def _cobranca_vai_com_o_aviso(con) -> bool:
+        """As duas chaves da cobrança do aviso estão ligadas? Só LÊ."""
+        import protesto_boleto as PBOL
+        import protesto_integracoes as PINTEG
+        return (PBOL.ligada_no_aviso(con)
+                and PINTEG.configuracao(con, PINTEG.BOLETO)["modo"]
+                != PINTEG.DESLIGADO)
 
     def _cobranca_do_aviso(r: dict) -> None:
         """A COBRANÇA QUE VAI COM O AVISO (PR007, 24/11/2026). ESCREVE NO PROVEDOR.
@@ -12030,9 +12045,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         import protesto_integracoes as PINTEG
         import boleto_api as PBAPI
         with db.connect() as con:
-            if not PBOL.ligada_no_aviso(con):
-                return
-            if PINTEG.configuracao(con, PINTEG.BOLETO)["modo"] == PINTEG.DESLIGADO:
+            if not _cobranca_vai_com_o_aviso(con):
                 return
         if _papel_atual() not in ("ADMIN", "MANAGER"):
             flash("O aviso saiu SEM a cobrança: quem cria a cobrança do devedor é o "
@@ -12062,6 +12075,153 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               f"{str(c['vencimento'])[:4]}"
               + (" (HOMOLOGAÇÃO — não se paga)" if c["ambiente"] != "PRODUCAO" else "")
               + ". Ela sai impressa no aviso.", "success")
+
+    # ------------------- os avisos emitidos e impressos juntos (01/12/2026)
+
+    def _numeros(nome: str, origem) -> list[int]:
+        """Os números que a tela mandou, sem repetir; o que não é número não
+        foi marcado (LD13)."""
+        return list(dict.fromkeys(
+            n for n in (numero_digitado(x, maximo=MAIOR_INTEGER)
+                        for x in origem.getlist(nome)) if n is not None))
+
+    @app.route("/protesto/avisos/emitir", methods=["GET", "POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_avisos_emitir():
+        """Emite JUNTOS os avisos dos títulos marcados. O POST ESCREVE.
+
+        NÃO É `/protesto/avisos/lote`, que recebe o PDF dos que voltaram.
+        Um título por vez, cada um na sua transação: o que falha não derruba
+        os outros, e a frase diz qual falhou e por quê.
+        """
+        if request.method == "GET":
+            pedidos = _numeros("aviso_id", request.args)[:PELOTE.LIMITE]
+            with db.connect() as con:
+                titulos = PELOTE.a_emitir(con, hoje())
+                avisos = PELOTE.a_imprimir(con, hoje(), pedidos)
+                cobranca = _cobranca_vai_com_o_aviso(con)
+                if cobranca:
+                    import protesto_boleto as PBOL
+                    for a in avisos:
+                        a["com_cobranca"] = bool(PBOL.bloco_de_pagamento(con, a))
+            return render_template(
+                "protesto_avisos_emitir.html", titulos=titulos, avisos=avisos,
+                cobranca=cobranca, limite=PELOTE.LIMITE)
+        volta = url_for("protesto_avisos_emitir")
+        marcados = _numeros("titulo_id", request.form)
+        if not marcados:
+            flash("Nenhum título foi marcado.", "warning")
+            return redirect(volta)
+        if len(marcados) > PELOTE.LIMITE:
+            flash(f"São {len(marcados)} títulos marcados, e o lote vai até "
+                  f"{PELOTE.LIMITE}. Nada foi emitido: marque menos e repita.",
+                  "danger")
+            return redirect(volta)
+        # COM A COBRANÇA LIGADA, O LOTE NÃO CRIA NEM PRESUME: quem emite diz que
+        # os avisos saem sem ela, e ela se faz título a título, com os
+        # emolumentos digitados.
+        with db.connect() as con:
+            cobranca = _cobranca_vai_com_o_aviso(con)
+        if cobranca and _campo("sem_cobranca") != "1":
+            flash("A cobrança que acompanha o aviso está ligada, e o lote não a "
+                  "cria. Nada foi emitido: marque que os avisos saem sem a "
+                  "cobrança, ou emita cada um na ficha, com os emolumentos.",
+                  "danger")
+            return redirect(volta)
+        feitos, falhas = [], []
+        for titulo_id in marcados:
+            try:
+                with db.transaction() as con:
+                    r = PELOTE.emitir_um(con, titulo_id, hoje=hoje(),
+                                         agora=agora(), sv=sv(),
+                                         usuario=usuario_nome())
+            except (AV.AvisoError, PT.ProtestoError) as erro:
+                falhas.append((titulo_id, str(erro)))
+                continue
+            except Exception:  # noqa: BLE001 — um título não derruba o lote
+                app.logger.exception("aviso em lote: título %s", titulo_id)
+                falhas.append((titulo_id, "o sistema não conseguiu emitir; "
+                                          "tente pela ficha do título."))
+                continue
+            feitos.append(r)
+            audit("PROTESTO_AVISO", "pt_avisos", r["aviso_id"],
+                  {"titulo_id": titulo_id, "numero": r["numero"],
+                   "ano": r["ano"], "devedor": r["devedor_nome"],
+                   "em_lote": True,
+                   **({"sem_cobranca": True} if cobranca else {})})
+        if feitos:
+            flash(f"{len(feitos)} aviso(s) emitido(s): "
+                  + ", ".join(f"{r['numero']}/{r['ano']}" for r in feitos)
+                  + ". Imprima-os abaixo, num arquivo só.", "success")
+            if cobranca:
+                flash(f"{len(feitos)} aviso(s) saíram SEM a cobrança. Emita-a em "
+                      f"Protesto → Boletos, com os emolumentos, antes de "
+                      f"imprimir.", "warning")
+        if falhas:
+            with db.connect() as con:
+                nomes = {t["id"]: t for t in banco(con).ler(
+                    "SELECT id, protocolo, numero_titulo FROM pt_titulos "
+                    "WHERE id = ANY(%s)", ([t for t, _ in falhas],))}
+            for titulo_id, porque in falhas:
+                t = nomes.get(titulo_id) or {}
+                flash(f"NÃO emitido — protocolo {t.get('protocolo') or '—'}, "
+                      f"título {t.get('numero_titulo') or titulo_id}: {porque}",
+                      "danger")
+        return redirect(url_for("protesto_avisos_emitir",
+                                aviso_id=[r["aviso_id"] for r in feitos])
+                        + ("#imprimir" if feitos else ""))
+
+    @app.route("/protesto/avisos/imprimir")
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_avisos_imprimir():
+        """Os avisos marcados num arquivo só, um por folha. Só LÊ e audita.
+
+        TUDO OU NADA: o aviso que não se monta volta com o motivo, e nenhum é
+        dado por impresso. A auditoria é por aviso e só depois de o arquivo
+        existir — é ela que diz, depois, qual aviso não foi impresso.
+        """
+        ids = _numeros("aviso_id", request.args)
+        volta = url_for("protesto_avisos_emitir",
+                        aviso_id=ids[:PELOTE.LIMITE]) + "#imprimir"
+        if not ids:
+            flash("Nenhum aviso foi marcado para imprimir.", "warning")
+            return redirect(volta)
+        if len(ids) > PELOTE.LIMITE:
+            flash(f"São {len(ids)} avisos marcados, e o arquivo vai até "
+                  f"{PELOTE.LIMITE}. Imprima em duas vezes.", "danger")
+            return redirect(volta)
+        with db.connect() as con:
+            avisos, recusas = PELOTE.para_o_arquivo(con, ids)
+            # o teor de TODOS antes de perguntar qualquer coisa ao banco
+            for a in avisos:
+                try:
+                    AV.montar_teor_do_aviso(con, a, sv=sv())
+                except AV.AvisoError as erro:
+                    recusas.append(f"Aviso {a['numero']}/{a['ano']}: {erro}")
+        if recusas:
+            for r in recusas:
+                flash(r, "danger")
+            flash("Nada foi impresso. Desmarque os avisos recusados e imprima "
+                  "os outros.", "warning")
+            return redirect(volta)
+        corpos, imagens = [], {}
+        for i, a in enumerate(avisos):
+            odf, figuras = _corpo_do_papel_do_protesto(
+                **_partes_do_aviso(a), sufixo=f"-{int(a['id'])}")
+            corpos.append((QUEBRA_ENTRE_AVISOS if i else "") + odf)
+            imagens.update(figuras)
+        arquivo = _odt_do_protesto("".join(corpos), imagens,
+                                   titulo=f"Avisos ({len(avisos)})",
+                                   estilos=ESTILO_DA_QUEBRA)
+        resposta = IMPW.resposta_do_papel(
+            arquivo, nome=f"avisos-{hoje()}-{len(avisos)}",
+            get_setting=db.get_setting, voltar_para=volta)
+        if resposta.status_code == 200:
+            for a in avisos:
+                audit("PROTESTO_AVISO_ODT", "pt_avisos", int(a["id"]),
+                      {"numero": a["numero"], "ano": a["ano"], "em_lote": True,
+                       "avisos_no_arquivo": len(avisos)})
+        return resposta
 
     @app.route("/protesto/avisos/<int:aviso_id>/entrega", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
@@ -12609,21 +12769,55 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         célula; sem a marca, vai no alto da primeira folha. `rodape_html` vem
         DEPOIS da assinatura — é onde mora o canhoto destacável do aviso.
         """
+        odf, imagens = _corpo_do_papel_do_protesto(
+            html, qr_png=qr_png, qr_legenda=qr_legenda, rodape_html=rodape_html,
+            qr_de_pagar_png=qr_de_pagar_png)
+        return _odt_do_protesto(odf, imagens, titulo=titulo)
+
+    def _odt_do_protesto(odf: str, imagens: dict, *, titulo: str,
+                         estilos: str = "") -> bytes:
+        """O pacote `.odt` com o cabeçalho da casa, de um corpo já montado."""
+        cab_odf, cab_imgs = RODT.cabecalho_certidao_completo_odf(sv())
+        todas = {**dict(cab_imgs or {}), **imagens}
+        return gerar_odt(odf, titulo=titulo, cabecalho_odf=cab_odf,
+                         imagens=todas or None,
+                         cabecalho_altura_min="2.0cm",
+                         cabecalho_margem_baixo="0.25cm",
+                         cabecalho_borda=False, estilos_do_conteudo=estilos)
+
+    # A QUEBRA ENTRE UM AVISO E O SEGUINTE. Parágrafo de um ponto e sem margem:
+    # o canhoto cabe justo no pé da folha, e uma linha em branco de tamanho
+    # normal no alto o empurraria para a segunda.
+    QUEBRA_ENTRE_AVISOS = '<text:p text:style-name="P-quebra-aviso"/>'
+    ESTILO_DA_QUEBRA = (
+        '<style:style style:name="P-quebra-aviso" style:family="paragraph">'
+        '<style:paragraph-properties fo:break-before="page" fo:margin-top="0cm" '
+        'fo:margin-bottom="0cm" fo:line-height="1pt"/>'
+        '<style:text-properties fo:font-size="1pt"/></style:style>')
+
+    def _corpo_do_papel_do_protesto(html: str, *, qr_png: bytes | None = None,
+                                    qr_legenda: str = "", rodape_html: str = "",
+                                    qr_de_pagar_png: bytes | None = None,
+                                    sufixo: str = "") -> tuple[str, dict]:
+        """O corpo ODF do papel, com a assinatura, e as figuras dele.
+
+        `sufixo` separa as figuras de papéis que vão no mesmo arquivo: sem ele
+        o QR do último aviso sairia em todos.
+        """
         s = sv()
         assinatura = (f'<p></p><p align="center">_________________________________</p>'
                       f'<p align="center">{s["serventia_titular"]}</p>'
                       f'<p align="center">{s["serventia_titulo"]}</p>')
-        cab_odf, cab_imgs = RODT.cabecalho_certidao_completo_odf(s)
-        imagens = dict(cab_imgs or {})
+        imagens: dict = {}
         fragmentos = None
         if qr_png:
-            imagens["qr-do-papel.png"] = (qr_png, "image/png")
+            imagens[f"qr-do-papel{sufixo}.png"] = (qr_png, "image/png")
             fragmentos = {"@@QRPAPEL@@": (
                 '<text:p text:style-name="P-centro">'
                 '<draw:frame draw:style-name="Fr-qr" '
                 'text:anchor-type="as-char" svg:width="2.5cm" '
                 'svg:height="2.5cm"><draw:image '
-                'xlink:href="Pictures/qr-do-papel.png" xlink:type="simple" '
+                f'xlink:href="Pictures/qr-do-papel{sufixo}.png" xlink:type="simple" '
                 'xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>'
                 '</text:p>')}
             from html import escape as _esc
@@ -12636,22 +12830,18 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # O QR DE PAGAR (PR007) mora no corpo do aviso, a parte que fica com
             # o devedor; o do papel, no canhoto que volta. O lote só lê o QR
             # `CG-AVISO`, e este outro conta como «outro QR» da folha.
-            imagens["qr-de-pagar.png"] = (qr_de_pagar_png, "image/png")
+            imagens[f"qr-de-pagar{sufixo}.png"] = (qr_de_pagar_png, "image/png")
             fragmentos = dict(fragmentos or {})
             fragmentos["@@QRPAGAR@@"] = (
                 '<text:p text:style-name="P-centro">'
                 '<draw:frame draw:style-name="Fr-qr" '
                 'text:anchor-type="as-char" svg:width="3.5cm" '
                 'svg:height="3.5cm"><draw:image '
-                'xlink:href="Pictures/qr-de-pagar.png" xlink:type="simple" '
+                f'xlink:href="Pictures/qr-de-pagar{sufixo}.png" xlink:type="simple" '
                 'xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>'
                 '</text:p>')
-        return gerar_odt(html_para_odf(html + assinatura + rodape_html,
-                                       fragmentos=fragmentos), titulo=titulo,
-                         cabecalho_odf=cab_odf, imagens=imagens or None,
-                         cabecalho_altura_min="2.0cm",
-                         cabecalho_margem_baixo="0.25cm",
-                         cabecalho_borda=False)
+        return (html_para_odf(html + assinatura + rodape_html,
+                              fragmentos=fragmentos), imagens)
 
     def _linhas_em_html(teor: str) -> str:
         from html import escape as _esc
@@ -12815,6 +13005,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                         titulo_id=aviso["titulo_id"]))
         audit("PROTESTO_AVISO_ODT", "pt_avisos", aviso_id,
               {"numero": aviso["numero"], "ano": aviso["ano"]})
+        partes = _partes_do_aviso(aviso, teor)
+        arquivo = _papel_do_protesto(
+            partes.pop("html"), titulo=f"Aviso {aviso['numero']}/{aviso['ano']}",
+            **partes)
+        return IMPW.resposta_do_papel(
+            arquivo, nome=f"aviso-{aviso['numero']}-{aviso['ano']}",
+            get_setting=db.get_setting,
+            voltar_para=url_for("protesto_titulo", titulo_id=aviso["titulo_id"]))
+
+    def _partes_do_aviso(aviso, teor: str | None = None) -> dict:
+        """O corpo, o canhoto e os QR de um aviso — os mesmos na impressão de um
+        e na de vários. Só LÊ aqui; pode perguntar a linha do boleto ao banco."""
+        if teor is None:
+            with db.connect() as con:
+                teor = AV.montar_teor_do_aviso(con, aviso, sv=sv())
         # O QR DO AVISO (15/10/2026): quando o papel volta assinado e
         # escaneado num maço, é ele que diz de que aviso é cada folha.
         with db.connect() as con:
@@ -12868,14 +13073,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                    "</small></p>" if bloco["qr"] else ""))
             if bloco["qr"]:
                 qr_de_pagar = PILOTE.png_do_qr(bloco["qr"])
-        arquivo = _papel_do_protesto(
-            corpo,
-            titulo=f"Aviso {aviso['numero']}/{aviso['ano']}", qr_png=qr,
-            rodape_html=rodape, qr_de_pagar_png=qr_de_pagar)
-        return IMPW.resposta_do_papel(
-            arquivo, nome=f"aviso-{aviso['numero']}-{aviso['ano']}",
-            get_setting=db.get_setting,
-            voltar_para=url_for("protesto_titulo", titulo_id=aviso["titulo_id"]))
+        return {"html": corpo, "qr_png": qr, "rodape_html": rodape,
+                "qr_de_pagar_png": qr_de_pagar}
 
     @app.route("/protesto/editais/<int:edital_id>.odt")
     @login_required

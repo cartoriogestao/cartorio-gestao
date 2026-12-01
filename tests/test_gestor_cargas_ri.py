@@ -350,6 +350,21 @@ def test_complemento_fica_na_carga_inicial_e_nao_mexe_no_incremental(casa):
         == "nada esquecido"
 
 
+def test_complemento_leva_a_parte_acrescida_depois_a_ato_antigo(casa):
+    """O incremental antigo só via o ato NOVO: a parte nova em ato velho ficava."""
+    con = casa["con"]
+    mid = _matricula(con)
+    ato = _ato(con, mid, numero=3, lavrado_em="2020-01-01T09:00:00")
+    _parte(con, mid, "PARTE QUE JA FOI", ato_id=ato)
+    _completa_levada(casa)
+    corte = con.execute("SELECT MAX(id) FROM ri_partes").fetchone()[0]
+    _parte(con, mid, "ACRESCIDA DEPOIS", ato_id=ato)
+    desde = "2026-01-01T00:00:00"
+    assert G.vinculos_esquecidos(con, desde) == []
+    lista = G.vinculos_esquecidos(con, desde, acima_da_parte=corte)
+    assert [v["nome"] for v in lista] == ["ACRESCIDA DEPOIS"]
+
+
 # -------------------------------------------------------------- as imagens
 
 def _pdf(caminho: Path, paginas: int = 2) -> str:

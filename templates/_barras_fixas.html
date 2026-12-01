@@ -19,13 +19,15 @@
     {% if b.pode_marcar_pago %}
     <details class="barra-fixa-pago">
       <summary>Pago — informar data/guia</summary>
-      <form method="post" action="{{ url_for('nu_avisos_marcar_pago', aviso_id=b.id) }}">
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('nu_avisos_marcar_pago', aviso_id=b.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="next" value="{{ request.path }}">
         <label>Data do pagamento
           <input type="date" name="data_pagamento" required max="{{ b.hoje }}" value="{{ b.hoje }}"></label>
         <label>Guia
           <input name="guia" maxlength="60" autocomplete="off"></label>
+        <label>PDF assinado ou comprovante (opcional)
+          <input type="file" name="arquivo" accept=".pdf,application/pdf"></label>
         <button type="submit">Confirmar pago</button>
       </form>
     </details>

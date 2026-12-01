@@ -1275,10 +1275,10 @@ def regra_malote_parado(ctx: Contexto) -> list[dict]:
                 "este arquivo como anexo (conferido pelo sha256)."
                 + ("" if com_feriados else " Conta feita sem o calendário de feriados."),
                 evidencia=str(p),
-                o_que_fazer="Rodar o agente do malote (MALOTE_CADASTRAR_AGORA) ou cadastrar o "
-                            "expediente à mão; abrir o prazo pelo documento. Se for aviso de fraude "
-                            "que a IA interna não conseguiu ler, ele fica aqui de propósito: rodar "
-                            "de novo, ou incluir as pessoas à mão na tela de fraudes."))
+                o_que_fazer="Cadastrar o expediente na tela Processos e malote, com este arquivo "
+                            "como anexo, e abrir o prazo pelo documento. Se for aviso de fraude "
+                            "que a IA interna não conseguiu ler, ele fica aqui de propósito: "
+                            "incluir as pessoas ou o ato à mão na tela de fraudes."))
     return achados
 
 

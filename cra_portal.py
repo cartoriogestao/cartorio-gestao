@@ -24,6 +24,18 @@ A TÉCNICA: HTTP COM SESSÃO, E NÃO NAVEGADOR SEM TELA
     pelo TEXTO do menu. Montar o endereço seria adivinhar o que o portal
     escreveria.
 
+A TELA «BOLETOS DE REPASSE», COMO ELA É (vista em 01/12/2026)
+    - O período abre em HOJE ATÉ HOJE e é pela data de GERAÇÃO: quem só abre a
+      página não vê o boleto de ontem. `abrir_boletos_de_repasse` preenche o
+      período e confere que o portal o devolveu preenchido.
+    - «Boletos pendentes de geração» NÃO vem na página: um script a busca
+      depois (`LISTA_DE_PENDENTES`, um GET que devolve JSON). A tabela da
+      página está sempre vazia — e lê-la como «nada pendente» era errado.
+    - Cada boleto tem quatro links: «Ver retornos», «Boleto» e dois
+      «Detalhamento do repasse», que são PDF mas não são o boleto.
+    - Com mensagem do IEPTB por ler, o portal mostra «Receber mensagens» no
+      lugar dos boletos: é `MensagemPorLer`, e quem lê e confirma é gente.
+
 AS TRÊS RECUSAS
     - CAPTCHA ou segundo fator no login: `DesafioNoLogin`. O robô PARA, e a
       guia vira pendência «emita à mão». Nunca se contorna.
@@ -41,6 +53,7 @@ from __future__ import annotations
 
 import http.cookiejar
 import io
+import json
 import re
 import secrets
 import time
@@ -50,6 +63,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
 import centrais_http as HTTP
@@ -64,6 +78,23 @@ PRAZO_S = 40
 TETO_DA_RESPOSTA = 16 * 1024 * 1024
 
 BOLETOS, PENDENTES, EXCLUIDOS = "BOLETOS", "PENDENTES", "EXCLUIDOS"
+#: De onde veio a linha pendente: da lista que o script da página busca.
+DA_LISTA = "LISTA"
+
+#: A lista dos pendentes, como o script da página a pede
+#: (`CraVisaoCartorioListaBoleto.js`, lido em 01/12/2026): relativa à página,
+#: sem token. O endereço não traz nada de adivinhado — é o do script.
+LISTA_DE_PENDENTES = "../../cra/site/CraAjaxCartorioListaBoleto.php?funcao=dataTable"
+SCRIPT_DOS_PENDENTES = "CraVisaoCartorioListaBoleto"
+TABELA_DOS_PENDENTES = "table_movimento_pendencia_repasse"
+#: Os campos do período no formulário da página.
+CAMPO_DESDE, CAMPO_ATE = "filtroDataInicial", "filtroDataFinal"
+#: O que vai no envio da consulta, e só: o mesmo formulário guarda os campos da
+#: exclusão de boleto, e nenhum deles sai daqui.
+CAMPOS_DA_CONSULTA = {CAMPO_DESDE, CAMPO_ATE, "NTISPOSTBACK", "NTSUPERIORREF",
+                      "filtroContacra"}
+#: O que cerca a tabela dos boletos (é o que o script da página recarrega).
+ID_DOS_BOLETOS = "tabela_boletos_repasse"
 
 #: O que, na página, quer dizer «o portal está pedindo mais que usuário e
 #: senha». Comparado sem acento e sem caixa. Frases inteiras, e não «token»
@@ -93,6 +124,10 @@ class LoginRecusado(PortalError):
 
 class PaginaDesconhecida(PortalError):
     """A página não tem o que esta rotina espera — o portal mudou."""
+
+
+class MensagemPorLer(PaginaDesconhecida):
+    """O portal mostra as mensagens do IEPTB no lugar dos boletos."""
 
 
 # ------------------------------------------------------------------ o texto
@@ -127,6 +162,12 @@ def data_iso(texto: Any) -> str | None:
 
 def so_digitos(texto: Any) -> str:
     return re.sub(r"\D", "", str(texto or ""))
+
+
+def nosso_numero(texto: Any) -> str:
+    """O nosso número sem pontuação. O dígito do Bradesco pode ser «P», e fica."""
+    limpo = re.sub(r"[^0-9A-Z]", "", str(texto or "").upper())
+    return limpo if re.fullmatch(r"\d{4,}P", limpo) else so_digitos(texto)
 
 
 # ------------------------------------------------------------------ a sessão
@@ -398,8 +439,35 @@ def achar_link(pagina: Pagina, texto: str) -> str | None:
     return (exatos or parecidos or [None])[0]
 
 
-def abrir_boletos_de_repasse(nav: Navegador, inicio: Pagina) -> Pagina:
-    """Retorno → «Boletos de repasse». Só lê."""
+def _titulos(doc) -> list[str]:
+    return [normalizar(el.text_content())
+            for el in doc.iter("h1", "h2", "h3", "h4", "h5", "title")] + [
+        normalizar(el.text_content())
+        for el in doc.xpath("//*[contains(concat(' ', normalize-space(@class), ' '),"
+                            " ' caption ')]")]
+
+
+def _formulario_do_periodo(doc):
+    for form in doc.iter("form"):
+        nomes = {c.get("name") for c in form.iter("input")}
+        if {CAMPO_DESDE, CAMPO_ATE} <= nomes:
+            return form
+    return None
+
+
+def _valor_do_campo(form, nome: str) -> str:
+    campo = next((c for c in form.iter("input") if c.get("name") == nome), None)
+    return "" if campo is None else (campo.get("value") or "").strip()
+
+
+def abrir_boletos_de_repasse(nav: Navegador, inicio: Pagina, *,
+                             desde: date, ate: date) -> Pagina:
+    """Retorno → «Boletos de repasse», no período pedido. Só lê.
+
+    A página abre em hoje até hoje; o período se preenche e o OK se envia —
+    é consulta, não muda nada no portal. O que volta tem de trazer as datas
+    pedidas: período ignorado em silêncio seria lista vazia por engano.
+    """
     url = achar_link(inicio, "Boletos de repasse")
     if not url:
         retorno = achar_link(inicio, "Retorno")
@@ -412,6 +480,29 @@ def abrir_boletos_de_repasse(nav: Navegador, inicio: Pagina) -> Pagina:
     if pagina.status >= 400:
         raise PaginaDesconhecida(f"A página dos boletos de repasse respondeu "
                                  f"HTTP {pagina.status}.")
+    doc = _documento(pagina)
+    form = _formulario_do_periodo(doc)
+    if form is None:
+        if any(t.startswith("receber mensagens") for t in _titulos(doc)):
+            raise MensagemPorLer(
+                "Há mensagem do IEPTB por ler no portal da CRA, e ele não mostra os "
+                "boletos enquanto isso. Leia e confirme a leitura em Mensagens, no "
+                "portal; a rodada seguinte retoma.")
+        raise PaginaDesconhecida("A página dos boletos de repasse não tem o período "
+                                 "(data inicial e final) que se esperava.")
+    datas = {CAMPO_DESDE: desde.strftime("%d/%m/%Y"), CAMPO_ATE: ate.strftime("%d/%m/%Y")}
+    campos = [(n, datas.get(n, v)) for n, v in _valores_do_formulario(form)
+              if n in CAMPOS_DA_CONSULTA]
+    if any(b.get("name") == "confirmar" for b in form.iter("button", "input")):
+        campos.append(("confirmar", ""))
+    pagina = nav.enviar(form.get("action") or pagina.url, campos)
+    if pagina.status >= 400:
+        raise PaginaDesconhecida(f"A consulta dos boletos de repasse respondeu "
+                                 f"HTTP {pagina.status}.")
+    form = _formulario_do_periodo(_documento(pagina))
+    if form is None or any(_valor_do_campo(form, n) != v for n, v in datas.items()):
+        raise PaginaDesconhecida("O portal não aplicou o período pedido aos boletos de "
+                                 "repasse: a lista não se lê.")
     return pagina
 
 
@@ -431,7 +522,14 @@ def _chave(cabecalho: str) -> str:
 
 
 def _secao(tabela, cabecalhos: list[str]) -> str | None:
-    """Qual das três listas é esta tabela, pelo título que vem antes dela."""
+    """Qual das três listas é esta tabela: pelos cabeçalhos próprios dela ou,
+    na falta, pelo título que vem antes."""
+    if any(el.get("id") == ID_DOS_BOLETOS for el in (tabela, *tabela.iterancestors())):
+        return BOLETOS
+    if "nosso_numero" in cabecalhos and "acoes" in cabecalhos:
+        return EXCLUIDOS
+    if "movimento" in cabecalhos and "nosso_numero" not in cabecalhos:
+        return PENDENTES
     no = tabela
     for _ in range(5):
         irmaos = list(no.itersiblings(preceding=True))[:4]
@@ -467,7 +565,10 @@ def _links_da_linha(tr) -> list[dict]:
     for a in tr.iter("a"):
         href = (a.get("href") or "").strip()
         if href and not href.startswith("javascript:") and not href.endswith("#"):
-            saida.append({"texto": _texto_do_controle(a), "href": href})
+            rotulos = [normalizar(x) for x in (a.text_content(), a.get("title"),
+                                               a.get("data-original-title"))]
+            saida.append({"texto": _texto_do_controle(a), "href": href,
+                          "rotulos": [r for r in rotulos if r]})
     return saida
 
 
@@ -478,7 +579,7 @@ def ler_boletos(pagina: Pagina) -> dict[str, list[dict]]:
     `geracao`, `retorno`, `nosso_numero`, `repasse`, `taxa`, `valor`,
     `situacao`, `movimento`), mais os valores lidos (`*_centavos`, `*_em`) e
     os links da linha. A lista que não se reconhece fica de fora — e, se não
-    se reconhece nenhuma, a página não é a que se espera.
+    se reconhece a dos boletos, a página não é a que se espera.
     """
     doc = _documento(pagina)
     quadro: dict[str, list[dict]] = {BOLETOS: [], PENDENTES: [], EXCLUIDOS: []}
@@ -493,7 +594,7 @@ def ler_boletos(pagina: Pagina) -> dict[str, list[dict]]:
         secao = _secao(tabela, cabecalhos)
         if secao is None:
             continue
-        achou = True
+        achou = achou or secao == BOLETOS
         linhas = tabela.xpath(".//tbody/tr") or tabela.xpath(".//tr[td]")
         for tr in linhas:
             celulas = tr.xpath("./td")
@@ -507,7 +608,7 @@ def ler_boletos(pagina: Pagina) -> dict[str, list[dict]]:
                 linha[f"{k}_centavos"] = centavos(linha.get(k))
             for k in ("geracao", "retorno", "movimento"):
                 linha[f"{k}_em"] = data_iso(linha.get(k))
-            linha["nosso_numero"] = so_digitos(linha.get("nosso_numero"))
+            linha["nosso_numero"] = nosso_numero(linha.get("nosso_numero"))
             linha["situacao_norm"] = normalizar(linha.get("situacao"))
             linha["links"] = _links_da_linha(tr)
             quadro[secao].append(linha)
@@ -517,15 +618,107 @@ def ler_boletos(pagina: Pagina) -> dict[str, list[dict]]:
     return quadro
 
 
+def _centavos_da_lista(valor: Any) -> int | None:
+    """O valor do JSON: «1.632,93», «1632.93» ou número. None quando é outra coisa.
+
+    «1.632» não se lê: tanto pode ser mil e tantos como um e pouco."""
+    if isinstance(valor, bool):
+        return None
+    texto = re.sub(r"^R\$\s*", "", str(valor if valor is not None else "").strip())
+    if re.fullmatch(r"\d{1,3}(\.\d{3})*,\d{2}|\d+,\d{2}", texto):
+        return centavos(texto)
+    if isinstance(valor, (int, float)) or re.fullmatch(r"\d+\.\d{2}", texto):
+        try:
+            total = Decimal(texto) * 100
+        except InvalidOperation:
+            return None
+        return int(total) if total == total.to_integral_value() and total >= 0 else None
+    return None
+
+
+def _dia_da_lista(valor: Any) -> str | None:
+    """A data do movimento: «2026-10-26…» ou «26/10/2026»."""
+    achado = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(valor or ""))
+    if not achado:
+        return data_iso(valor)
+    try:
+        return date(*(int(x) for x in achado.groups())).isoformat()
+    except ValueError:
+        return None
+
+
+def _ler_lista_de_pendentes(pagina: Pagina) -> list[dict]:
+    """O JSON da lista dos pendentes. Linha que não se entende é recusa."""
+    recusa = PaginaDesconhecida("A lista dos boletos pendentes de geração não veio como "
+                                "se esperava: não dá para dizer se há pendente.")
+    if pagina.status >= 400:
+        raise PaginaDesconhecida(f"A lista dos boletos pendentes de geração respondeu "
+                                 f"HTTP {pagina.status}.")
+    try:
+        dados = json.loads(pagina.texto)
+    except ValueError as erro:
+        raise recusa from erro
+    linhas = (dados.get("data") if isinstance(dados, dict) and not dados.get("error")
+              else None)
+    if not isinstance(linhas, list):
+        raise recusa
+    saida = []
+    for x in linhas:
+        if not isinstance(x, dict):
+            raise recusa
+        conta = " ".join(str(x.get("contaCraNome") or "").split())
+        dia, valor = _dia_da_lista(x.get("dataMovimento")), _centavos_da_lista(x.get("valor"))
+        if not conta or dia is None or valor is None:
+            raise recusa
+        aguarda = str(x.get("registroViaRemessa") or "") == "1"
+        saida.append({"conta": conta, "movimento": dia, "movimento_em": dia,
+                      "repasse": str(x.get("valor")), "repasse_centavos": valor,
+                      "situacao": "Aguardando remessa" if aguarda else "BOLETO NÃO GERADO",
+                      "aguarda_remessa": aguarda, "origem": DA_LISTA, "links": []})
+    return saida
+
+
+def _pendentes_na_tabela(doc) -> bool:
+    """A tabela dos pendentes diz alguma coisa (linha ou «não existem resultados»)."""
+    for tabela in doc.iter("table"):
+        ths = tabela.xpath(".//thead//th") or tabela.xpath(".//tr[1]/th")
+        if _secao(tabela, [_chave(th.text_content()) for th in ths]) != PENDENTES:
+            continue
+        for tr in tabela.xpath(".//tr[td]"):
+            if len(tr.xpath("./td")) > 1 or \
+                    "nao existem resultados" in normalizar(tr.text_content()):
+                return True
+    return False
+
+
+def ler_quadro(nav: Navegador, pagina: Pagina) -> dict[str, list[dict]]:
+    """As três listas, com os pendentes da lista que o script buscaria. Só lê.
+
+    É a leitura que vale: `ler_boletos` só enxerga o que a página traz, e a
+    tabela dos pendentes chega vazia. Sem a lista e sem linha na tabela,
+    recusa: vazio sem resposta não é «nada pendente».
+    """
+    quadro = ler_boletos(pagina)
+    doc = _documento(pagina)
+    pelo_script = doc.xpath(f"//*[@id='{TABELA_DOS_PENDENTES}']") or any(
+        SCRIPT_DOS_PENDENTES in (s.get("src") or "") for s in doc.iter("script"))
+    if pelo_script:
+        quadro[PENDENTES] = _ler_lista_de_pendentes(
+            nav.abrir(urllib.parse.urljoin(pagina.url, LISTA_DE_PENDENTES)))
+    elif not _pendentes_na_tabela(doc):
+        raise PaginaDesconhecida("Não achei de onde vem a lista dos boletos pendentes de "
+                                 "geração: não dá para dizer se há pendente.")
+    return quadro
+
+
 def em_aberto(boleto: dict) -> bool:
     """«AGUARDANDO PAGAMENTO» — o único que o robô registra como guia nova."""
     return "aguardando" in boleto.get("situacao_norm", "")
 
 
 def pago(boleto: dict) -> bool:
-    """A situação que o portal mostra depois do pagamento. A palavra exata
-    está A CONFERIR (o boleto pago em 29/10 seguia «AGUARDANDO PAGAMENTO»);
-    vale «PAGO» como palavra inteira — «PAGAMENTO» não conta."""
+    """A situação que o portal mostra depois do pagamento: «PAGO» (visto em
+    01/12/2026). Vale como palavra inteira — «PAGAMENTO» não conta."""
     return re.search(r"\bpago\b", boleto.get("situacao_norm", "")) is not None
 
 
@@ -558,6 +751,9 @@ def gerar_boleto(nav: Navegador, pagina: Pagina, *, conta: str) -> Pagina:
     else:
         raise PaginaDesconhecida(f"Há mais de um «GERAR BOLETO» e nenhum na linha da "
                                  f"conta «{conta}»: o robô não escolhe.")
+    if escolhido.tag == "a" and not na_linha:
+        raise PaginaDesconhecida("O «GERAR BOLETO» do alto da página leva a outra tela, "
+                                 "que o robô não conhece: gere à mão no portal.")
     if escolhido.tag == "a":
         href = (escolhido.get("href") or "").strip()
         if not href or href.startswith("javascript:") or href.endswith("#"):
@@ -583,11 +779,22 @@ def gerar_boleto(nav: Navegador, pagina: Pagina, *, conta: str) -> Pagina:
 
 
 def link_do_pdf(boleto: dict) -> str | None:
-    """O link do PDF do boleto, na linha dele. Só lê."""
+    """O link do PDF do boleto, na linha dele. Só lê.
+
+    Vale primeiro o rótulo exato «Boleto». Os detalhamentos do repasse são PDF
+    também, e os retornos são outra tela: nenhum deles é o boleto. Link que
+    escreve no portal (excluir, remover, cancelar, gerar) nunca se abre.
+    """
+    links = [k for k in (boleto.get("links") or ())
+             if not re.search(r"detalhamento|\bretornos?\b|exclu|remov|cancel|gerar",
+                              k["texto"])]
+    for link in links:
+        if {"boleto", "imprimir boleto"} & set(link.get("rotulos") or ()):
+            return link["href"]
     preferidos = ("pdf", "imprimir", "print", "segunda via", "2a via", "visualizar",
                   "download", "baixar", "barcode", "boleto")
     for palavra in preferidos:
-        for link in boleto.get("links") or ():
+        for link in links:
             if palavra in link["texto"]:
                 return link["href"]
     return None
@@ -634,7 +841,7 @@ def ler_boleto_pdf(conteudo: bytes) -> dict:
     except DP.DespesaError as erro:
         raise PortalError(f"A linha digitável do PDF não confere: {erro}") from erro
     norm = normalizar(plano)
-    nosso = re.search(r"nosso numero\D{0,30}?([\d][\d./ -]{4,30}\d)", norm)
+    nosso = re.search(r"nosso numero\D{0,30}?([\d][\d./ -]{4,30}\d(?:\s?-?\s?p\b)?)", norm)
     venc = re.search(r"vencimento\D{0,30}?(\d{2}/\d{2}/\d{4})", norm)
     valor = re.search(r"valor do documento\D{0,30}?(\d{1,3}(?:\.\d{3})*,\d{2})", norm)
     benef = re.search(r"(?:beneficiario|cedente)\s*:?\s*([a-z0-9 .&/-]{3,80}?)"
@@ -642,7 +849,7 @@ def ler_boleto_pdf(conteudo: bytes) -> dict:
     return {"linha_digitavel": linha, "barras": lido["barras"],
             "valor_centavos": lido["valor_centavos"],
             "vencimentos": lido["vencimentos"],
-            "nosso_numero": so_digitos(nosso.group(1)) if nosso else "",
+            "nosso_numero": nosso_numero(nosso.group(1)) if nosso else "",
             "vencimento_impresso": data_iso(venc.group(1)) if venc else None,
             "valor_impresso_centavos": centavos(valor.group(1)) if valor else None,
             "beneficiario": benef.group(1).strip().upper() if benef else ""}

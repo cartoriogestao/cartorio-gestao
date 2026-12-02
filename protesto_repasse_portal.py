@@ -19,6 +19,12 @@ O PROCESSO — PROTESTO_REPASSE_BOLETO_CRA (central de automação)
     boleto não tem guia e qual foi pago — e não clica nem grava nada. É assim
     que se confere, na primeira vez, que a leitura do portal está certa.
 
+    A LEITURA olha os boletos gerados nos últimos `JANELA_DA_LEITURA_DIAS`
+    dias (a página abre só no dia) e busca a lista dos pendentes, que o portal
+    carrega por script. O PENDENTE DESSA LISTA O ROBÔ NÃO GERA: o botão dele é
+    outro, por linha de movimento, e nunca foi visto em uso — o robô avisa
+    para gerar à mão, e registra o boleto que aparecer.
+
     Com «pode agir»:
       1. clica «GERAR BOLETO» para cada conta com movimento pendente — e ANTES
          do clique grava a marca da geração em curso. Gerou e não confirmou
@@ -79,6 +85,9 @@ ENTIDADE_DO_ANEXO = "pt_repasse_guias"
 #: 29/10/2026 foi de sexta a segunda. Quatro dias cobrem fim de semana e
 #: feriado; além disso, não se casa.
 JANELA_DO_RETORNO_DIAS = 4
+#: Quanto do passado a leitura olha, pela data de geração do boleto: cobre o
+#: boleto que se paga e se concilia dias depois de gerado.
+JANELA_DA_LEITURA_DIAS = 90
 CHAVE_DO_ESTADO = "geracao_incerta"
 
 #: OS PORTAIS. Hoje um. Cada um diz onde fica, qual item do cofre usa e qual
@@ -126,10 +135,22 @@ def guias_por_nosso_numero(con) -> dict[str, dict]:
                  FROM pt_repasse_guias
                 WHERE situacao <> 'CANCELADA' AND identificador IS NOT NULL"""):
         for parte in re.split(r"[,;\s]+", str(g["identificador"] or "")):
-            digitos = CRA.so_digitos(parte)
-            if len(digitos) >= 5:
-                saida[digitos] = dict(g)
+            numero = CRA.nosso_numero(parte)
+            if len(numero) >= 5:
+                saida[numero] = dict(g)
     return saida
+
+
+def _sem_o_p(nosso: str) -> str:
+    """O nosso número sem o dígito «P»: o robô já o gravou assim, e quem registra
+    à mão pode não o escrever."""
+    return str(nosso or "").removesuffix("P")
+
+
+def guia_do_boleto(registradas: dict[str, dict], nosso: str) -> dict | None:
+    """A guia do nosso número, com ou sem o «P» do dígito."""
+    sem = _sem_o_p(nosso)
+    return registradas.get(nosso) or registradas.get(sem) or registradas.get(sem + "P")
 
 
 def candidatos_da_cra(con, *, hoje: str) -> list[dict]:
@@ -281,7 +302,7 @@ def anexar_pdf(con, guia_id: int, conteudo: bytes, *, pasta: Path,
         "stored_path, sha256, size_bytes, description, uploaded_by, uploaded_at) "
         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
         (ENTIDADE_DO_ANEXO, int(guia_id),
-         f"boleto_repasse_cra_{CRA.so_digitos(nosso_numero)}.pdf", destino.name,
+         f"boleto_repasse_cra_{CRA.nosso_numero(nosso_numero)}.pdf", destino.name,
          str(destino), sha, len(conteudo),
          "Boleto de repasse da CRA-MA, baixado do portal pelo robô", None,
          agora))[0]["id"])
@@ -292,7 +313,9 @@ def _despesa_do_boleto(con, nosso_numero: str) -> dict | None:
     if not bd.tem_tabela("dp_despesas"):
         return None
     return bd.um("SELECT id, situacao, paga_em FROM dp_despesas WHERE origem=%s "
-                 "AND chave_origem=%s", (ORIGEM_DA_DESPESA, f"CRA:{nosso_numero}"))
+                 "AND chave_origem IN (%s, %s, %s) ORDER BY id LIMIT 1",
+                 (ORIGEM_DA_DESPESA, f"CRA:{nosso_numero}",
+                  f"CRA:{_sem_o_p(nosso_numero)}", f"CRA:{_sem_o_p(nosso_numero)}P"))
 
 
 def conciliar_pelo_portal(con, guia: dict, boleto: dict, *, hoje: str, agora: str,
@@ -474,6 +497,13 @@ def _resultado(situacao: str, relato: str, achados=(), acoes=(), **extra) -> dic
             "acoes": list(acoes), **extra}
 
 
+def _ler_o_portal(nav, inicio, *, ate: date) -> tuple:
+    """A página dos boletos, na janela da leitura, e o quadro dela. Só lê."""
+    pagina = CRA.abrir_boletos_de_repasse(
+        nav, inicio, desde=ate - timedelta(days=JANELA_DA_LEITURA_DIAS), ate=ate)
+    return pagina, CRA.ler_quadro(nav, pagina)
+
+
 def emitir_boletos_da_cra(contexto) -> dict:
     """O processo PROTESTO_REPASSE_BOLETO_CRA. Ver o docstring do módulo."""
     import centrais_trava_sandbox as TRAVA
@@ -501,8 +531,7 @@ def emitir_boletos_da_cra(contexto) -> dict:
         inicio = CRA.entrar(nav, cred.get("usuario", ""), cred.get("senha", ""))
         cred = {}
         _log(contexto.db, "ENTROU", "sessão aberta no portal da CRA")
-        pagina = CRA.abrir_boletos_de_repasse(nav, inicio)
-        quadro = CRA.ler_boletos(pagina)
+        pagina, quadro = _ler_o_portal(nav, inicio, ate=agora_dt.date())
     except CRA.DesafioNoLogin as erro:
         _log(contexto.db, "DESAFIO_NO_LOGIN", str(erro), nivel="AVISO")
         return _resultado("AVISO", f"{erro} Os boletos de repasse ficam para emitir à "
@@ -511,6 +540,10 @@ def emitir_boletos_da_cra(contexto) -> dict:
     except CRA.LoginRecusado as erro:
         _log(contexto.db, "LOGIN_RECUSADO", str(erro), nivel="AVISO")
         return _resultado("AVISO", str(erro), [{"tipo": "EMITA_A_MAO", "motivo": str(erro)}])
+    except CRA.MensagemPorLer as erro:
+        _log(contexto.db, "MENSAGEM_POR_LER", str(erro), nivel="AVISO")
+        return _resultado("AVISO", str(erro), [{"tipo": "MENSAGEM_POR_LER",
+                                                "motivo": str(erro)}])
     except CRA.PortalError as erro:
         _log(contexto.db, "PORTAL_NAO_RESPONDEU", str(erro), nivel="ERRO")
         return _resultado("ERRO", f"O robô não chegou aos boletos de repasse: {erro}",
@@ -530,12 +563,12 @@ def emitir_boletos_da_cra(contexto) -> dict:
 
     def da_conta(conta: str) -> set[str]:
         alvo = CRA.normalizar(conta)
-        return {b["nosso_numero"] for b in quadro[CRA.BOLETOS]
+        return {_sem_o_p(b["nosso_numero"]) for b in quadro[CRA.BOLETOS]
                 if b["nosso_numero"] and CRA.normalizar(b.get("conta")) == alvo}
 
     # 1. A MARCA DA GERAÇÃO INCERTA SE RESOLVE QUANDO O BOLETO APARECE.
     for conta, marca in list(incertas.items()):
-        if da_conta(conta) - set(marca.get("nossos_antes") or []):
+        if da_conta(conta) - {_sem_o_p(n) for n in marca.get("nossos_antes") or []}:
             incertas.pop(conta)
             _log(contexto.db, "GERACAO_CONFIRMADA", f"conta {conta}: o boleto apareceu")
 
@@ -555,6 +588,21 @@ def emitir_boletos_da_cra(contexto) -> dict:
                             "movimento": pendente.get("movimento_em"),
                             "repasse": reais(int(pendente.get("repasse_centavos") or 0))})
             continue
+        if pendente.get("origem") == CRA.DA_LISTA:
+            # O botão desta lista é por linha, e não o «GERAR BOLETO» do alto, que
+            # leva a outra tela: nenhum dos dois foi visto em uso. Não se clica.
+            espera = " (o portal diz «aguardando remessa»)" if pendente.get(
+                "aguarda_remessa") else ""
+            avisos.append(
+                f"Há boleto pendente de geração na conta {conta}, movimento de "
+                f"{pendente.get('movimento_em')}, R$ "
+                f"{reais(int(pendente['repasse_centavos']))}{espera}: o robô ainda não "
+                f"gera por esta tela. Gere à mão no portal; ele registra o boleto na "
+                f"rodada seguinte.")
+            achados.append({"tipo": "EMITA_A_MAO", "conta": conta,
+                            "movimento": pendente.get("movimento_em"),
+                            "repasse": reais(int(pendente["repasse_centavos"]))})
+            continue
         antes = da_conta(conta)
         incertas[conta] = {"desde": agora, "movimento": pendente.get("movimento_em"),
                            "repasse_centavos": pendente.get("repasse_centavos"),
@@ -566,8 +614,7 @@ def emitir_boletos_da_cra(contexto) -> dict:
             _log(contexto.db, "GERAR_BOLETO",
                  f"conta {conta}, movimento {pendente.get('movimento') or '—'}, "
                  f"repasse {pendente.get('repasse') or '—'}")
-            pagina = CRA.abrir_boletos_de_repasse(nav, inicio)
-            quadro = CRA.ler_boletos(pagina)
+            pagina, quadro = _ler_o_portal(nav, inicio, ate=agora_dt.date())
         except CRA.PortalError as erro:
             erros.append(f"Ao gerar o boleto da conta {conta}: {erro} A marca fica — o "
                          f"robô não gera de novo sozinho.")
@@ -595,7 +642,7 @@ def emitir_boletos_da_cra(contexto) -> dict:
         nosso = boleto["nosso_numero"]
         if not nosso or not CRA.em_aberto(boleto):
             continue
-        if nosso in registradas:
+        if guia_do_boleto(registradas, nosso):
             esperando_pagamento += 1
             continue
         if not pode_agir:
@@ -622,7 +669,7 @@ def emitir_boletos_da_cra(contexto) -> dict:
         nosso = boleto["nosso_numero"]
         if not nosso or not CRA.pago(boleto):
             continue
-        guia = registradas.get(nosso)
+        guia = guia_do_boleto(registradas, nosso)
         if not guia:
             avisos.append(f"O boleto {nosso} está pago no portal e não é guia no sistema: "
                           f"confira os títulos dele e registre a guia à mão.")
@@ -636,6 +683,16 @@ def emitir_boletos_da_cra(contexto) -> dict:
             continue
         try:
             with contexto.db.transaction() as con:
+                if guia["situacao"] == "REGISTRADA" and not _despesa_do_boleto(con, nosso):
+                    # Registrada à mão, sem a despesa do robô: o portal diz que pagou
+                    # e não diz o dia, e é pelo dia que se mede o prazo do repasse.
+                    avisos.append(
+                        f"O boleto {nosso} está pago no portal e a guia "
+                        f"{guia['numero']}/{guia['ano']} foi registrada à mão: informe o "
+                        f"dia do pagamento na guia.")
+                    achados.append({"tipo": "PAGO_SEM_DIA", "nosso_numero": nosso,
+                                    "guia": f"{guia['numero']}/{guia['ano']}"})
+                    continue
                 r = conciliar_pelo_portal(con, guia, boleto, hoje=hoje, agora=agora,
                                           usuario=QUEM)
         except (REP.RepasseError, ValueError) as erro:

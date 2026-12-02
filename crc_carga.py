@@ -53,6 +53,7 @@ from xml.sax.saxutils import escape
 #   remessa do IBGE, que le as mesmas colunas que esta carga.
 from ibge_schema import normalizar_nome as _sem_acento
 from ibge_geracao import lugar as _lugar_ibge
+import rc_cpf_das_cargas as CPFS
 from ri_schema import valida_cpf_cnpj as _cpf_valido
 import rc_matricula as _RCM
 from bd_nativo import banco
@@ -858,6 +859,7 @@ def o_que_arrumar(con: sqlite3.Connection, assento: dict,
     import rc_certidao as RCE
     livro = RCE.livro_divergente(assento)
     return (([livro] if livro else [])
+            + CPFS.avisos(CPFS.do_assento(con, assento, pessoas))
             + _o_que_arrumar_da_especie(con, assento, pessoas))
 
 
@@ -1636,6 +1638,10 @@ def registro_de_casamento(con: sqlite3.Connection, assento: dict,
     `NOMEPAICONJUGE1` «não era esperado» ali — a mensagem aponta para o
     elemento seguinte, não para o que falta.
     """
+    # **O CPF DO CÔNJUGE PODE ESTAR NA HABILITAÇÃO** — 01/12/2026, ver
+    # `rc_cpf_das_cargas`: a ficha guarda um documento só.
+    cpfs = CPFS.dos_conjuges(con, assento.get("id"), {
+        n: pessoas.get(f"NUBENTE{n}", {}) for n in (1, 2)})
     partes = [_tag("INDICEREGISTRO", indice)]
     for n, papel in ((1, "NUBENTE1"), (2, "NUBENTE2")):
         p = pessoas.get(papel, {})
@@ -1652,7 +1658,7 @@ def registro_de_casamento(con: sqlite3.Connection, assento: dict,
         # certidão de casamento existe. Medido: o segundo cônjuge muda em
         # 17 dos 20.
         partes.append(_tag(f"NOVONOMECONJUGE{n}", _novo_nome(p)))
-        partes.append(_tag(f"CPFCONJUGE{n}", _cpf(p)))
+        partes.append(_tag(f"CPFCONJUGE{n}", cpfs[n]["cpf"]))
         # SEXOCONJUGE também não tem vazio no enum (`M`/`F`/`I`) — `I` de
         # Ignorado é a resposta honesta, como no SEXO do nascimento.
         partes.append(_tag(f"SEXOCONJUGE{n}",
@@ -1748,7 +1754,10 @@ def registro_de_obito(con: sqlite3.Connection, assento: dict, pessoas: dict,
         _tag("INDICEREGISTRO", indice),
         _tag("FLAGDESCONHECIDO", "N"),
         _tag("NOMEFALECIDO", nome),
-        _tag("CPFFALECIDO", _cpf(fal)),
+        # O da ficha, ou o do campo do assento (`rc_cpf_das_cargas`).
+        _tag("CPFFALECIDO", CPFS.do_falecido(
+            assento.get("cpf_registrado"), fal,
+            [p for papel, p in pessoas.items() if papel != "FALECIDO"])["cpf"]),
         _tag("MATRICULA", _digitos(assento.get("matricula"))),
         _tag("DATAREGISTRO", _data(assento.get("data_ato"))),
     ]

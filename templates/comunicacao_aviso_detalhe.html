@@ -14,24 +14,53 @@
   <p class="notice">Encerrado por {{ item.encerrado_por_nome }} em {{ item.encerrado_em[8:10] }}/{{ item.encerrado_em[5:7] }} {{ cm_hora(item.encerrado_em) }}. Ele não aparece mais na tela de ninguém.</p>
   {% elif pode_encerrar %}
   <form method="post" action="{{ url_for('comunicacao_aviso_encerrar', aviso_id=item.id) }}"
-        onsubmit="return confirm('Encerrar o aviso? Ele sai da tela de todos; o histórico fica.')">
+        onsubmit="return confirm('Encerrar o aviso? {% if falta %}AINDA FALTA: {{ falta }}. {% endif %}Ele sai da tela de todos; o histórico fica.')">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button class="button cm-b" type="submit">Encerrar o aviso</button>
+    {% if falta %}<span class="small cm-atencao">Ainda falta: {{ falta }}.</span>{% endif %}
   </form>
   {% endif %}
 </section>
 <section class="panel">
-  <div class="panel-head"><h2>Quem recebeu ({{ destinos|length }})</h2></div>
+  <div class="panel-head"><h2>Quem recebeu ({{ destinos|length }})</h2>
+    {% set _pendentes = destinos|selectattr('situacao', 'equalto', 'FEITO')|selectattr('feito_texto')|rejectattr('conferido_em')|rejectattr('user_id', 'equalto', eu)|list %}
+    {% if pode_conferir and _pendentes|length > 1 %}
+    <form method="post" action="{{ url_for('comunicacao_aviso_conferir', aviso_id=item.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% for d in _pendentes %}<input type="hidden" name="pessoa" value="{{ d.user_id }}">{% endfor %}
+      <button class="button cm-b" type="submit">Conferir os {{ _pendentes|length }} feitos</button>
+    </form>{% endif %}</div>
+  {% macro quando(t) %}{{ cm_hora(t) or '—' }}{% if t and t[:10] != item.criado_em[:10] %} ({{ t[8:10] }}/{{ t[5:7] }}){% endif %}{% endmacro %}
   <div class="table-wrap">
   <table>
-    <tr><th>Pessoa</th><th>Situação</th><th>Viu</th><th>Estou fazendo</th><th>Feito</th><th>Grau a que chegou</th><th>Agora</th><th>Recolheu</th></tr>
+    <tr><th>Pessoa</th><th>Situação</th><th>Viu</th><th>Estou fazendo</th><th>Feito</th><th>O que foi feito</th><th>Grau a que chegou</th><th>Agora</th><th>Recolheu</th></tr>
     {% for d in destinos %}
     <tr>
       <td>{{ d.nome }}</td>
-      <td><strong>{{ CM_SITUACAO[d.situacao] }}</strong></td>
-      <td class="small">{{ cm_hora(d.visto_em) or '—' }}{% if d.visto_em and d.visto_em[:10] != item.criado_em[:10] %} ({{ d.visto_em[8:10] }}/{{ d.visto_em[5:7] }}){% endif %}</td>
-      <td class="small">{{ cm_hora(d.fazendo_em) or '—' }}{% if d.fazendo_em and d.fazendo_em[:10] != item.criado_em[:10] %} ({{ d.fazendo_em[8:10] }}/{{ d.fazendo_em[5:7] }}){% endif %}</td>
-      <td class="small">{{ cm_hora(d.feito_em) or '—' }}{% if d.feito_em and d.feito_em[:10] != item.criado_em[:10] %} ({{ d.feito_em[8:10] }}/{{ d.feito_em[5:7] }}){% endif %}</td>
+      <td><strong>{{ 'Ciente' if item.tipo == 'CIENCIA' and d.situacao == 'FEITO' else CM_SITUACAO[d.situacao] }}</strong>
+        {% if d.ha %}<div class="small">há {{ d.ha }}{% if not item.encerrado_em %} · cartão às {{ cm_hora(d.volta) }}{% endif %}</div>{% endif %}
+        {% if d.aindas %}<div class="small cm-atencao">«ainda estou fazendo» {{ d.aindas }}×</div>{% endif %}
+        {% if d.devolucoes %}<div class="small cm-atencao">devolvido {{ d.devolucoes }}×</div>{% endif %}</td>
+      <td class="small">{{ quando(d.visto_em) }}</td>
+      <td class="small">{{ quando(d.fazendo_em) }}</td>
+      <td class="small">{{ quando(d.feito_em) }}</td>
+      <td class="small">{{ d.feito_texto if d.feito_texto and d.situacao == 'FEITO' else '—' }}
+        {% if d.situacao == 'FEITO' and d.feito_texto %}
+        {% if d.conferido_em %}<div class="muted">conferido por {{ d.conferido_por_nome }} às {{ quando(d.conferido_em) }}</div>{% endif %}
+        {% if pode_conferir and d.user_id != eu %}
+        <div class="cm-conferencia">
+          {% if not d.conferido_em %}
+          <form method="post" action="{{ url_for('comunicacao_aviso_conferir', aviso_id=item.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="pessoa" value="{{ d.user_id }}">
+            <button class="button primary cm-b" type="submit">Conferido</button>
+          </form>{% endif %}
+          <details><summary class="small">Devolver</summary>
+            <form method="post" action="{{ url_for('comunicacao_aviso_devolver', aviso_id=item.id, pessoa_id=d.user_id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input name="motivo" required minlength="5" maxlength="300" placeholder="O que falta" aria-label="O que falta para {{ d.nome }}">
+              <button class="button cm-b" type="submit">Devolver</button>
+            </form></details>
+        </div>{% endif %}{% endif %}</td>
       <td class="small">{{ CM_GRAU[d.grau_max] }}</td>
       <td class="small">{{ CM_GRAU[d.grau_agora] if d.grau_agora else '—' }}</td>
       <td class="small">{{ d.recolhidas }}</td>
@@ -44,7 +73,7 @@
   <details>
     <summary><strong>A trilha</strong> ({{ eventos|length }} registros)</summary>
     <ul class="small">
-      {% for e in eventos %}<li>{{ e.em[8:10] }}/{{ e.em[5:7] }} {{ e.em[11:19] }} — {{ e.por_nome or '—' }} — {{ e.evento }}{% if e.grau %} (grau {{ e.grau }}){% endif %}</li>{% endfor %}
+      {% for e in eventos %}<li>{{ e.em[8:10] }}/{{ e.em[5:7] }} {{ e.em[11:19] }} — {{ e.por_nome or '—' }} — {{ CM_EVENTO.get(e.evento, e.evento) }}{% if e.grau %} (grau {{ e.grau }}){% endif %}{% if e.detalhe %}: {{ e.detalhe }}{% endif %}</li>{% endfor %}
     </ul>
   </details>
 </section>

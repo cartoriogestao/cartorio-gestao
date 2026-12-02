@@ -22,7 +22,9 @@ DE ONDE VEM CADA MEDIDA, E O QUE CADA UMA NÃO FAZ
     - CRA: **não chama `RemessaPendente`** — a operação está entre as que podem
       marcar o arquivo como baixado do lado de lá (`cra21_api.
       OPERACOES_QUE_ESCREVEM`). Confere a ligação pela única operação sem
-      parâmetro (`diagnostico`) e lê no log das Centrais se alguém baixou hoje.
+      parâmetro (`diagnostico`), lê no log das Centrais se alguém consultou
+      hoje e compara a cópia de cada remessa baixada com as recebidas
+      (`protesto_cra_recebidas`).
     - SIRC e CRC: as Centrais não têm consulta de «o que está pendente». A
       medida é a que o sistema JÁ calcula (`sirc_remessa`, `crc_carga`).
     - Backup e minutas do CNIB: rodam fora do pacote, pelo Agendador. Aqui se
@@ -165,10 +167,36 @@ def _achados_dos_prazos(atrasadas: list[dict]) -> list[dict]:
             for o in atrasadas]
 
 
+def _remessas_baixadas(ctx: Contexto) -> tuple[dict | None, str | None]:
+    """Cada remessa baixada foi recebida? SÓ LÊ a pasta das cópias e o banco.
+
+    Devolve (a medida de `protesto_cra_recebidas`, o motivo de não ter medido).
+    """
+    import modo_reserva as MRES
+    import protesto_cra_recebidas as CREC
+    try:
+        raiz = (MRES.raiz_dos_arquivos() if MRES.ativo() else None)
+        if raiz is None:        # a regra de `app.archive_root`
+            configurada = ctx.setting("archive_root", "").strip()
+            raiz = Path(configurada).expanduser() if configurada else ctx.pasta_dados / "arquivos"
+        with ctx.db.connect() as con:
+            return CREC.medir(con, raiz, agora=ctx.agora,
+                              dias=int(ctx.parametros.get("dias_das_copias") or CREC.DIAS)), None
+    except Exception as erro:                       # noqa: BLE001 — vira «não mediu»
+        return None, (str(erro) if isinstance(erro, CREC.MedidaError)
+                      else f"{type(erro).__name__}: {erro}")
+
+
 def verificar_cra(ctx: Contexto) -> dict:
-    """A casa está em dia com a CRA? A remessa de hoje foi baixada, a ligação
-    responde, e nenhum prazo da casa passou: o retorno e o andamento (11h30
-    do dia útil seguinte ao ato) e a confirmação (14h10).
+    """A casa está em dia com a CRA? Toda remessa baixada foi recebida, alguém
+    consultou hoje, a ligação responde, e nenhum prazo da casa passou: o
+    retorno e o andamento (11h30 do dia útil seguinte ao ato) e a confirmação
+    (14h10).
+
+    BAIXADA NÃO É RECEBIDA. Até 01/12/2026 a chamada à CRA bastava para o OK,
+    e as remessas de 05/11 (recebida cinco dias depois) e de 30/11 (três horas
+    e meia) ficaram verdes sem ter entrado (PR012). A cobrança vale também no
+    dia sem expediente: o título baixado e não protocolizado continua na rua.
 
     NÃO BAIXA NADA: `RemessaPendente` pode marcar o arquivo como baixado do
     lado de lá, e baixar sem receber no sistema faria a remessa sumir das duas
@@ -188,7 +216,23 @@ def verificar_cra(ctx: Contexto) -> dict:
     prazos = _achados_dos_prazos(atrasadas)
     atraso = (f" Passaram da hora: {_frase_dos_prazos(atrasadas)}. Veja Protesto → "
               "O dia da CRA." if atrasadas else "")
+    import protesto_cra_recebidas as CREC
+    medida, copias_sem_medida = _remessas_baixadas(ctx)
+    if copias_sem_medida:
+        r = _nao_mediu("se as remessas baixadas da CRA foram recebidas", copias_sem_medida)
+        r["relato"] = (r["relato"] + atraso)[:600]
+        r["achados"] = prazos
+        return r
+    falta_receber = CREC.frase(medida)
+    if falta_receber:
+        prazos = [{"remessas_nao_recebidas": medida["nao_recebidas"],
+                   "baixadas_sem_copia": medida["sem_copia"]}, *prazos]
+        atraso = f" {falta_receber}.{atraso}"
     if not eh_dia_util(ctx.hoje, ctx.feriados()):
+        if falta_receber:
+            return resultado(SCH.AVISO, f"Hoje ({ctx.hoje:%d/%m/%Y}) não é dia útil, mas há "
+                             f"remessa da CRA por receber.{atraso}",
+                             [{"dia_util": False}, *prazos])
         if atrasadas:
             return resultado(SCH.AVISO, f"Hoje ({ctx.hoje:%d/%m/%Y}) não é dia útil e não "
                              f"há remessa a cobrar, mas há prazo da CRA vencido.{atraso}",
@@ -196,8 +240,11 @@ def verificar_cra(ctx: Contexto) -> dict:
         return resultado(SCH.OK, f"Hoje ({ctx.hoje:%d/%m/%Y}) não é dia útil: não há "
                          "remessa da CRA a cobrar.", [{"dia_util": False}])
     if nao_mediu:
-        return _nao_mediu("os prazos da casa com a CRA (retorno, andamento e confirmação)",
-                          nao_mediu)
+        r = _nao_mediu("os prazos da casa com a CRA (retorno, andamento e confirmação)",
+                       nao_mediu)
+        r["relato"] = (r["relato"] + atraso)[:600]
+        r["achados"] = prazos
+        return r
     import centrais_cred as CRED
     if not CRED.tem(CRED.CRA, CRED.PRODUCAO, ctx.pasta_dados):
         r = _sem_credencial("CRA", "Administrativo → Configurações → Centrais")
@@ -223,19 +270,22 @@ def verificar_cra(ctx: Contexto) -> dict:
                   AND nivel <> 'ERRO' AND quando >= %s""",
             (CRED.CRA, ctx.hoje.isoformat()))
     baixadas = int(linha["n"] or 0)
-    achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"]})
+    achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"],
+                    "copias_conferidas": medida["lidas"], "dias_das_copias": medida["dias"]})
     if not baixadas:
         return resultado(
             SCH.AVISO,
             f"Ninguém baixou a remessa da CRA hoje até as {ctx.agora:%H:%M}. Pelo roteiro "
             "das Centrais, o retorno e o andamento vão até as 11:30 e a confirmação até as "
             "14:10. Baixe em Protesto → O dia da CRA." + atraso, achados, acoes)
-    feito = (f"A remessa da CRA foi baixada hoje ({baixadas} chamada(s), a última às "
+    feito = (f"A CRA foi consultada hoje ({baixadas} chamada(s), a última às "
              f"{str(linha['ultima'])[11:16]}).")
-    if atrasadas:
+    if falta_receber or atrasadas:
         return resultado(SCH.AVISO, feito + atraso, achados, acoes)
-    return resultado(SCH.OK, feito + " Nenhum prazo da casa com a CRA passou da hora.",
-                     achados, acoes)
+    return resultado(
+        SCH.OK, feito + f" Toda remessa baixada nos últimos {medida['dias']} dias está recebida "
+        f"({medida['lidas']} cópia(s) conferida(s)). Nenhum prazo da casa com a CRA passou da "
+        "hora.", achados, acoes)
 
 
 def verificar_cenprot(ctx: Contexto) -> dict:
@@ -1242,8 +1292,9 @@ SEMENTES: tuple[dict, ...] = (
     {"codigo": "PROTESTO_CRA", "nome": "CRA — a remessa do dia foi baixada?", "setor": "PROTESTO",
      "alvo": "automacao_processos:verificar_cra", "robo_oficial": "PROTESTO", "timeout_s": 120,
      "agenda": {"dias": _UTEIS, "horarios": ["11:30", "14:10"]},
-     "descricao": "Às 11:30 e 14:10 (os prazos da CRA): confere a ligação com a CRA, se a remessa "
-                  "de hoje foi baixada no sistema e, no banco, se algum ato ficou sem arquivo "
+     "descricao": "Às 11:30 e 14:10 (os prazos da CRA): confere a ligação com a CRA, se alguém "
+                  "consultou a remessa hoje, se toda remessa baixada foi RECEBIDA no sistema "
+                  "(a cópia salva contra o banco) e se algum ato ficou sem arquivo "
                   "aceito depois das 11:30 do dia útil seguinte ou alguma confirmação depois "
                   "das 14:10. Não baixa nem envia nada sozinho."},
     {"codigo": "PROTESTO_CENPROT", "nome": "CENPROT — pedidos de protesto pendentes", "setor": "PROTESTO",
@@ -1404,7 +1455,9 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          # os avisos dos pedidos do ONR parados à escrevente (A005, 26/11/2026)
                          "onr_pedidos_avisos",
                          # a e-Intimação do RI pelo ONR, só leitura (A005, 27/11/2026)
-                         "onr_intimacoes")
+                         "onr_intimacoes",
+                         # o envio automático ao SIRC: só inclusão, nasce no piloto (A025, 30/11/2026)
+                         "sirc_envio_auto")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

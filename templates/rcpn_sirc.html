@@ -61,6 +61,34 @@
 {% endif %}{% endset %}
 {% if not layout_novo %}{{ os_do_acervo }}{% endif %}
 
+{# **O CPF QUE PEDE CONFERÊNCIA** — 01/12/2026 (S010). Estes VÃO; o que se diz é
+   o que a casa tem em dois lugares e não bate, ou o CPF que não se usou. Avisar
+   não retém. #}
+{% macro quadro_a_conferir(lista) %}
+{% if lista %}
+<div class="card">
+  <p><strong>{{ lista|length }} registro(s) vão no arquivo com o CPF a conferir.</strong></p>
+  <div class="table-wrap">
+    <table class="tabela">
+      <thead><tr><th>Quem</th><th>O quê</th><th>O que conferir</th><th></th></tr></thead>
+      <tbody>
+      {% for x in lista %}
+        <tr>
+          <td>{{ x.nome or '—' }}</td>
+          <td class="small">{{ x.tipo }}</td>
+          <td class="small">{% for f in x.conferir %}{{ f }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+          <td>{% if x.assento_id %}<a class="button secondary"
+                href="{{ url_for('rcpn_assento', assento_id=x.assento_id) }}"
+                >abrir e conferir</a>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endmacro %}
+
 {# **A CARGA DO ACERVO EM .DOCX — decisão do oficial em 14/09/2026.** O
    número grande AQUI é o esperado, ao contrário da lista de baixo: é
    justamente a subida do que nunca foi enviado. Mesma lógica da carga da
@@ -104,6 +132,7 @@
      estar medido contra o XSD antes de sair.</p>
   {% endif %}
 
+  {{ quadro_a_conferir(montado_carga.a_conferir) }}
   {% if montado_carga.retidos %}
   <p class="danger"><strong>{{ montado_carga.retidos|length }} ficaram de
      fora da carga</strong>, e nenhum some calado.</p>
@@ -221,6 +250,7 @@
 </div>
 {% endif %}
 
+{{ quadro_a_conferir(montado.a_conferir) }}
 {% if layout_novo %}{{ os_do_acervo }}{% endif %}
 {% if montado.retidos %}
 {% if layout_novo %}{{ abre('sirc-retidos', 'Ficaram de fora — abrir e corrigir', (montado.retidos | length) ~ ' retido(s), cada um com o motivo', aberto=true) }}{% endif %}

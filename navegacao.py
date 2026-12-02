@@ -769,6 +769,7 @@ PAI: dict[str, tuple[str, str]] = {
     "relatos_diarios": ("FIN", "Produtividade"),
     "produtividade_relatorio": ("FIN", "Produtividade"),
     # Gestão
+    "gestor_envios_sirc_recibo": ("GESTAO", "Envios às Centrais"),
     "gestor_relatorio_ia_papel": ("GESTAO", "LGPD e auditoria"),
     "minuta_ia_pedido": ("GESTAO", "Agente e leituras"),
     "ajuda_consulta": ("GESTAO", "Agente e leituras"),

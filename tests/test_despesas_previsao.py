@@ -17,10 +17,21 @@ sys.path.insert(0, str(RAIZ))
 import despesas as DP
 import despesas_previsao as DV
 import despesas_recorrentes as RC
+import despesas_web as DW
 from tests.conftest import cg_login
 
 AGORA = datetime(2026, 11, 3, 9, 0, tzinfo=timezone(timedelta(hours=-3)))
 HOJE = AGORA.date()
+
+
+class _Hoje(date):
+    """O `date` da tela no dia do exemplo: a rota usa a data da máquina."""
+
+    @classmethod
+    def today(cls):
+        return HOJE
+
+
 CPF = "00000000191"
 LISTA = "/administrativo/despesas"
 RECORRENTE = {"descricao": "Folha de pagamento, salário líquido", "categoria": "PESSOAL",
@@ -56,6 +67,7 @@ def test_classificacao_pendente_nao_vira_sugestao_de_darf(cg_casa_logada, monkey
         assert 'incompleta' in _linha(q, 'Carnê-leão')['nota']
         with pytest.raises(DP.DespesaError, match='incompleta'):
             DV.formulario_do_darf(con, '2026-10')
+    monkeypatch.setattr(DW, 'date', _Hoje)
     html = cg_casa_logada['c'].get('/administrativo/despesas').get_data(as_text=True)
     assert 'apuração de 10/2026 incompleta' in html and 'Cadastrar o DARF' not in html
 

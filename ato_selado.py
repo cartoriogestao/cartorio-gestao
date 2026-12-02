@@ -750,6 +750,10 @@ def recortar_alteracao_do_selo(alteracao: Any) -> str:
     O teor completo continua em `rc_atos.teor`. Só o envelope do selador
     leva o recorte — senão o Tribunal responde «tamanho ... entre 1 e 500»
     e o lançamento é desfeito. Não inventar texto: só corta o que passou.
+
+    A RETIFICAÇÃO TEM O MESMO TETO — medido em 26/11/2026: «O tamanho do campo
+    "retificacao" deve estar entre 1 e 500». A anotação usa o mesmo corte por
+    analogia (o teto de `anotacao` ainda não foi medido).
     """
     texto = str(alteracao or "").strip()
     if not texto:
@@ -907,8 +911,10 @@ def envelope_da_averbacao_civil(*, escrevente: Any, livro: Any, folha: Any,
 # `/selo/civil/{especie}/anotacao`. O Tribunal recusa com «campo anotacao
 # obrigatório» e «campo codigoAto obrigatório» (medido 23/11/2026).
 #
-# Sem teto de tamanho inventado para `anotacao`: o schema oficial só marca
-# required/optional. O teto 1..500 foi medido só para `alteracao` da averbação.
+# O teto de `anotacao` NÃO foi medido: o schema oficial só marca
+# required/optional. O de `alteracao` e o de `retificacao` (26/11/2026) são
+# 1..500, e o envelope da anotação leva o mesmo corte por analogia — mandar
+# menos texto não é recusado, e o teor inteiro fica em `rc_atos.teor`.
 
 def envelope_da_anotacao_civil(*, escrevente: Any, livro: Any, folha: Any,
                                termo: Any, versao_tabela: Any,
@@ -957,10 +963,14 @@ def envelope_da_anotacao_civil(*, escrevente: Any, livro: Any, folha: Any,
                 "conferência do Tribunal lê no selo.")
         dados_selo["isentoGratuito"] = "GRATUITO"
         dados_selo["motivoIsentoGratuito"] = motivo_escrito.upper()
+    # O MESMO `isento` DA AVERBAÇÃO (medido em `/averbacao`, 08/09/2026): sem o
+    # booleano o Tribunal responde «precisa informar se o selo é isento», e o
+    # `isentoGratuito` sozinho não isenta.
+    dados_selo["isento"] = bool(dados_selo.get("motivoIsentoGratuito"))
 
     return {
         "codigoAto": codigo,
-        "anotacao": str(anotacao).strip(),
+        "anotacao": recortar_alteracao_do_selo(anotacao),
         "dadosSelo": dados_selo,
     }
 
@@ -1020,10 +1030,12 @@ def envelope_da_retificacao_civil(*, escrevente: Any, livro: Any, folha: Any,
                 "conferência do Tribunal lê no selo.")
         dados_selo["isentoGratuito"] = "GRATUITO"
         dados_selo["motivoIsentoGratuito"] = motivo_escrito.upper()
+    # Como na anotação e na averbação: o booleano vai sempre.
+    dados_selo["isento"] = bool(dados_selo.get("motivoIsentoGratuito"))
 
     return {
         "codigoAto": codigo,
-        "retificacao": str(retificacao).strip(),
+        "retificacao": recortar_alteracao_do_selo(retificacao),
         "dadosSelo": dados_selo,
     }
 

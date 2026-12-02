@@ -101,6 +101,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from bd_nativo import banco
 import ibge_geracao as IBG
 import rc_assento as RCA
+import rc_cpf_das_cargas as CPFS
 import rc_matricula as RCM
 from ri_schema import valida_cpf_cnpj as _cpf_valido
 
@@ -1198,6 +1199,32 @@ def _e_do_papel_antigo(con, registro: dict) -> bool:
         for c in ("origem", "origem_chave", "dados_json")})
 
 
+def _cpfs(con, registro: dict) -> dict[str, dict]:
+    """O CPF do falecido ou dos cônjuges, com a fonte e o que conferir. Só lê.
+
+    **O CPF ESTAVA NO SISTEMA E SAÍA «IGNORADO» — 01/12/2026** (ver
+    `rc_cpf_das_cargas`): a ficha guarda um documento só, e nela estava o RG ou
+    a CNH.
+    """
+    tipo = _texto(registro.get("tipo")).upper()
+    assento_id = registro.get("assento_id")
+    if (con is None or assento_id is None
+            or tipo not in ("OBITO", "CASAMENTO", "CASAMENTO_RELIGIOSO")):
+        return {}
+    pessoas: dict[str, dict] = {}
+    for p in RCA.pessoas_do_assento(con, assento_id):
+        pessoas.setdefault(_texto(p["papel"]).upper(), dict(p))
+    return CPFS.do_assento(con, {
+        "tipo": tipo, "assento_id": assento_id,
+        "cpf_registrado": (_coluna_do_assento(con, registro, "cpf_registrado")
+                           if tipo == "OBITO" else "")}, pessoas)
+
+
+def cpf_a_conferir(con, registro: dict) -> list[str]:
+    """O que conferir no CPF deste registro. Só lê. **Avisa, e não retém.**"""
+    return CPFS.avisos(_cpfs(con, registro))
+
+
 def faltas_so_da_remessa(con, registro: dict) -> list[str]:
     """O que retém o óbito NA REMESSA, sem recusar a lavratura. Só lê.
 
@@ -1445,7 +1472,7 @@ def montar(con, registros: list[dict], *,
     inexata** com a penalidade do art. 92 da Lei 8.212/1991 e com **ação
     regressiva do INSS**. Mandar errado é pior que não mandar.
     """
-    prontos, retidos = [], []
+    prontos, retidos, a_conferir = [], [], []
     for r in registros:
         faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
         if faltas:
@@ -1461,6 +1488,11 @@ def montar(con, registros: list[dict], *,
                             "assento_id": r.get("assento_id")})
             continue
         prontos.append(r)
+        conferir = cpf_a_conferir(con, r)
+        if conferir:
+            a_conferir.append({"nome": r.get("nome"), "tipo": r.get("tipo"),
+                               "conferir": conferir,
+                               "assento_id": r.get("assento_id")})
 
     # **CADA ESPÉCIE VAI NUM ARQUIVO PRÓPRIO, E NUNCA MISTURADA** — medido
     # nos três exemplos do manual (seção 7): `movimentoNascimentoTO`,
@@ -1520,7 +1552,8 @@ def montar(con, registros: list[dict], *,
                           "referencias": [referencia_do_envio(r) for r in lote],
                           "bytes": cabe["bytes"], "cabe": cabe["cabe"],
                           "avisos": conferir_marcadores(xml)})
-    return {"lotes": lotes, "quantos": len(prontos), "retidos": retidos}
+    return {"lotes": lotes, "quantos": len(prontos), "retidos": retidos,
+            "a_conferir": a_conferir}
 
 
 # ------------------------------------- os TRÊS ATOS, embutidos na Alteração
@@ -1896,7 +1929,7 @@ def _filiacoes_casamento(con, assento_id: Any,
 
 
 def _conjuge(con, assento_id: Any,
-            indice: int) -> str:
+            indice: int, cpf: str | None = None) -> str:
     """Um `<conjuge1>` ou `<conjuge2>` inteiro — nome, sexo, CPF e as duas
     filiações.
 
@@ -1916,7 +1949,10 @@ def _conjuge(con, assento_id: Any,
         pessoa = dict(achados[0]) if achados else {}
     nome = pessoa.get("nome", "")
     sexo_bruto = _texto(pessoa.get("sexo")).upper()
-    cpf = _cpf_declarado(pessoa)
+    # O CPF vem de `_registro_casamento`, que olha também a habilitação; a
+    # chamada solta fica com o da ficha.
+    if cpf is None:
+        cpf = _cpf_declarado(pessoa)
     documento = (
         f"<documentosConjuge><dono>CONJUGE{indice}</dono>"
         f"{_tag('numero', cpf)}<tipo>CPF</tipo></documentosConjuge>"
@@ -1979,8 +2015,11 @@ def _registro_casamento(con, r: dict) -> str:
     # `registroCasamentoAbstrato`; `conjuge1`/`conjuge2` só entram na
     # extensão de fora (`registroCasamento`), por isso ficam por último.
     partes.append(_bloco_dos_atos("CASAMENTO", r.get("atos") or []))
-    partes.append(_conjuge(con, assento_id, 1))
-    partes.append(_conjuge(con, assento_id, 2))
+    cpfs = _cpfs(con, {**r, "tipo": _texto(r.get("tipo")) or "CASAMENTO"})
+    for n in (1, 2):
+        partes.append(_conjuge(
+            con, assento_id, n,
+            cpfs.get(f"NUBENTE{n}", {}).get("cpf", "") if cpfs else None))
     raiz = ("registroCasamentoAlteracao" if r.get("atos")
            else "registroCasamentoInclusao")
     return f"<{raiz}>" + "".join(partes) + f"</{raiz}>"
@@ -2050,12 +2089,13 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
     return "".join(partes)
 
 
-def _documento_obito(dono: str, pessoa: dict, tag: str) -> str:
+def _documento_obito(dono: str, pessoa: dict, tag: str,
+                     cpf: str | None = None) -> str:
     """Um `<documentosDeclarante>`/`<documentosFalecido>` com CPF, ou nada —
     a mesma forma de `documento` já usada em `_conjuge` (casamento): só sai
     o CPF declarado e válido (`_cpf_declarado`), porque outro número
     afirmaria um CPF que ninguém conferiu."""
-    numero = _cpf_declarado(pessoa)
+    numero = _cpf_declarado(pessoa) if cpf is None else cpf
     if not numero:
         return ""
     return (f"<{tag}><dono>{dono}</dono>"
@@ -2131,8 +2171,11 @@ def _registro_obito(con, r: dict) -> str:
 
     doc_declarante = _documento_obito(
         "DECLARANTE", declarante, "documentosDeclarante")
+    # O natimorto não passa por aqui: `_cpfs` volta vazio, e fica a ficha.
+    cpfs = _cpfs(con, r)
     doc_falecido = _documento_obito(
-        "FALECIDO", falecido, "documentosFalecido")
+        "FALECIDO", falecido, "documentosFalecido",
+        cpfs["FALECIDO"]["cpf"] if cpfs else None)
 
     partes = [
         # --- base (`registroCivil`) — MESMA ORDEM do nascimento/casamento ---

@@ -11,13 +11,20 @@ O QUE É
     (`ListStatusIN`) e `Sessao.pedidos_da_intimacao` (`ListPedidosIN`).
 
 O QUE ESTA ETAPA FAZ — E SÓ ISSO
-    Lê. A tabela de status do serviço e a lista dos pedidos dos últimos dias,
-    gravadas em tabela própria (`onr_in_status`, `onr_in_pedidos`), com cada
-    leitura registrada (`onr_in_leituras`). **Nada se responde ao ONR**: as
+    Lê. A tabela de status do serviço e a lista dos pedidos, gravadas em tabela
+    própria (`onr_in_status`, `onr_in_pedidos`), com cada leitura registrada (`onr_in_leituras`). **Nada se responde ao ONR**: as
     mensagens, as custas e os cancelamentos continuam presos em
     `onr_wsoficio.ESPERAM_O_PODE_DO_TITULAR`. Não abre a ficha (`GetDetalhesIN`)
     nem lista mensagens: a lista basta para saber se o pedido está parado, e
     ler mensagem pode marcá-la como lida do lado de lá.
+
+POR QUE A BUSCA É DE UM ANO E POR DUAS DATAS (A026, 01/12/2026)
+    Só a data do CADASTRO («P»), em 90 dias, deixava de fora o procedimento
+    aberto antes disso e ainda sem fim: a primeira leitura real trouxe «0 pedidos»
+    e o portal tinha um aberto. Zero na lista não pode passar por nada pendente.
+    A lista agora é pedida pelo cadastro e pela ÚLTIMA MENSAGEM («M»), as duas até
+    um ano para trás, e as duas se juntam por IDPedido. O pedido sem cadastro NEM
+    mensagem no último ano continua fora, e só o portal o mostra.
 
 «PARADO» DEPENDE DE UMA TABELA QUE SÓ O ONR TEM
     O status do PEDIDO de intimação não está no manual: vem de `ListStatusIN`.
@@ -55,6 +62,12 @@ ORIGEM_ROBO, ORIGEM_TELA = "ROBO", "TELA"
 LEITURA_BOA = ("OK",)
 #: Uma leitura boa mais velha que isto não mede: a fonte fica «não medida».
 HORAS_PARA_A_LEITURA_VALER = 26
+#: Quantos dias para trás a lista vai, nas duas buscas (A026). O teto é um ano.
+DIAS_DA_BUSCA = 365
+#: O prazo de fábrica até 01/12/2026. `automacao.semear` não mexe no parâmetro já
+#: gravado, e a casa que nunca o mudou ficaria em 90 para sempre: 90 no cadastro
+#: vale como «o de fábrica», e não como escolha. Outro número é respeitado.
+DIAS_DE_FABRICA_ANTIGOS = 90
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS onr_in_status (
@@ -257,12 +270,17 @@ def guardar_pedido(con, amb: str, p: dict, agora: str) -> dict:
 
 
 def ler(db, amb: str, *, hoje: date, agora: Callable[[], str], origem: str = ORIGEM_ROBO,
-        dias: int = 90, paginas_no_maximo: int = 20, pasta=None, sessao=None) -> dict:
+        dias: int = DIAS_DA_BUSCA, paginas_no_maximo: int = 20, pasta=None, sessao=None) -> dict:
     """Uma leitura: a tabela de status e a lista dos pedidos. SÓ LÊ o ONR.
+
+    A lista é pedida duas vezes, pela data do cadastro e pela da última mensagem,
+    e as duas se juntam por IDPedido. Se uma das duas falha, a leitura é ERRO: meia
+    lista não pode valer como «lido e nada pendente». Lista maior que
+    `paginas_no_maximo` também é ERRO, pela mesma razão.
 
     `sessao` é para o teste (um objeto com `status_da_intimacao` e
     `pedidos_da_intimacao`); sem ela, a sessão do WSOfício da casa."""
-    dias = max(1, min(365, int(dias or 90)))
+    dias = max(1, min(365, int(dias or DIAS_DA_BUSCA)))
     with db.transaction() as con:
         leitura_id = abrir_leitura(con, amb, origem, agora())
     numeros = {"listados": 0, "novos": 0, "mudaram": 0}
@@ -272,17 +290,27 @@ def ler(db, amb: str, *, hoje: date, agora: Callable[[], str], origem: str = ORI
         with db.transaction() as con:
             guardar_status(con, amb, status, agora())
         de, ate = (hoje - timedelta(days=dias)).isoformat(), hoje.isoformat()
-        pagina, paginas = 1, 1
-        while pagina <= min(paginas, paginas_no_maximo):
-            r = sessao.pedidos_da_intimacao(de=de, ate=ate, pagina=pagina)
-            paginas = int(r.get("qtde_paginas") or 1)
-            with db.transaction() as con:
-                for p in r.get("pedidos") or []:
-                    g = guardar_pedido(con, amb, p, agora())
-                    numeros["listados"] += 1
-                    numeros["novos"] += 1 if g["novo"] else 0
-                    numeros["mudaram"] += 1 if g["mudou"] else 0
-            pagina += 1
+        vistos: set[Any] = set()
+        for por_mensagem in (False, True):
+            pagina, paginas = 1, 1
+            while pagina <= paginas:
+                if pagina > paginas_no_maximo:
+                    raise IntimacaoOnrError(
+                        f"a lista do ONR tem {paginas} páginas, mais que as {paginas_no_maximo} "
+                        "que a leitura busca; não dá para dizer que está completa")
+                r = sessao.pedidos_da_intimacao(de=de, ate=ate, pagina=pagina,
+                                                por_mensagem=por_mensagem)
+                paginas = int(r.get("qtde_paginas") or 1)
+                with db.transaction() as con:
+                    for p in r.get("pedidos") or []:
+                        if p.get("IDPedido") in vistos:
+                            continue
+                        g = guardar_pedido(con, amb, p, agora())
+                        vistos.add(p["IDPedido"])
+                        numeros["listados"] += 1
+                        numeros["novos"] += 1 if g["novo"] else 0
+                        numeros["mudaram"] += 1 if g["mudou"] else 0
+                pagina += 1
     except (WS.WSOficioError, IntimacaoOnrError, ValueError, OSError) as erro:
         motivo = f"{type(erro).__name__}: {erro}"
         with db.transaction() as con:
@@ -369,12 +397,20 @@ CATALOGO = (
      "setor": "RI", "funcao": "onr_intimacoes.rodada_das_intimacoes", "robo_oficial": "CARGAS_RI",
      "timeout_s": 300,
      "agenda": {"dias": [0, 1, 2, 3, 4], "intervalo_min": 60, "janela": ["08:00", "18:00"]},
-     "parametros": {"dias": 90},
+     "parametros": {"dias": DIAS_DA_BUSCA},
      "descricao": "De hora em hora nos dias úteis, das 8h às 18h: traz do ONR a tabela de status e "
-                  "os pedidos de e-Intimação dos últimos 90 dias e mostra em Registro de Imóveis → "
-                  "ONR: e-Intimação. SÓ LÊ: não responde, não informa custas e não abre mensagem. "
+                  "os pedidos de e-Intimação com cadastro ou mensagem no último ano e mostra em "
+                  "Registro de Imóveis → ONR: e-Intimação. SÓ LÊ: não responde, não informa custas e não abre mensagem. "
                   "Quem cobra o pedido parado é o processo dos avisos (RI_ONR_PEDIDOS_AVISOS)."},
 )
+
+
+def _dias_da_busca(parametros: dict | None) -> int:
+    """O prazo da busca do processo. Só calcula (ver `DIAS_DE_FABRICA_ANTIGOS`)."""
+    dias = int((parametros or {}).get("dias") or DIAS_DA_BUSCA)
+    if dias == DIAS_DE_FABRICA_ANTIGOS:
+        dias = DIAS_DA_BUSCA
+    return max(1, min(365, dias))
 
 
 def rodada_das_intimacoes(ctx) -> dict:
@@ -391,15 +427,16 @@ def rodada_das_intimacoes(ctx) -> dict:
     def agora() -> str:
         return datetime.now().replace(microsecond=0).isoformat()
 
-    par = getattr(ctx, "parametros", None) or {}
+    dias = _dias_da_busca(getattr(ctx, "parametros", None))
     r = ler(ctx.db, amb, hoje=ctx.hoje, agora=agora, origem=ORIGEM_ROBO,
-            dias=int(par.get("dias", 90) or 90), pasta=ctx.pasta_dados)
+            dias=dias, pasta=ctx.pasta_dados)
     if r["situacao"] == "ERRO":
         return PROC._nao_mediu("os pedidos de e-Intimação do ONR", r["erro"])
     with ctx.db.connect() as con:
         regra = regra_dos_parados(con, amb, ctx.setting)
         lista = parados(con, amb, ctx.setting, agora=ctx.agora) or []
-    relato = (f"e-Intimação do RI: {r['listados']} pedido(s) na lista do ONR, {r['novos']} novo(s), "
+    relato = (f"e-Intimação do RI: {r['listados']} pedido(s) na lista do ONR ({dias} dias), "
+              f"{r['novos']} novo(s), "
               f"{r['mudaram']} mudaram de status; {len(lista)} com a vez da casa"
               + (" (status pela SUGESTÃO do nome; confira na tela)" if regra["de_onde"] == "SUGESTAO"
                  else "") + ".")

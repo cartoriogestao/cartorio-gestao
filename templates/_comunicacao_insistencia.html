@@ -22,9 +22,19 @@
   Acessibilidade (GOV.UK, *notification banner*): `role="region"` com título, e
   um `aria-live="polite"` que já existe na página e só anuncia a chegada.
 
+  «ESTOU FAZENDO» NÃO TIRA O AVISO DA TELA (30/11/2026): ele fica na faixa, e o cartão
+  volta perguntando se já fez. Só «Já fiz» tira — e pede, na gaveta, o que foi feito.
+
   Os botões são FORMULÁRIOS de verdade (funcionam sem script); o script os manda
   por trás e redesenha este pedaço sem recarregar a tela.
 #}
+{% macro cm_botao_pegar(a, volta, classe) %}
+    <form method="post" action="{{ url_for('comunicacao_aviso_feito' if a.tipo == 'CIENCIA' else 'comunicacao_aviso_fazendo', aviso_id=a.id) }}" data-cm-acao>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ volta }}">
+      <button class="{{ classe }}" type="submit">{{ 'Ciente' if a.tipo == 'CIENCIA' else 'Estou fazendo' }}</button>
+    </form>
+{% endmacro %}
 <div class="cm-insistencia" data-cm-insistencia>
   <p class="cm-anuncio" aria-live="polite" data-cm-anuncio></p>
   {% if cm and cm.insistencia %}
@@ -35,42 +45,59 @@
   <section class="cm-faixa" role="region" aria-labelledby="cm-faixa-t-{{ f.id }}" data-cm-aviso="{{ f.id }}" data-cm-grau="2">
     <svg class="cm-faixa-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><path d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15Z"/><path d="M10 21h4"/></svg>
     <span class="cm-faixa-txt">
+      {% if f.situacao == 'FAZENDO' %}<span class="cm-etiqueta" data-cm-ha="f{{ f.id }}">Fazendo há {{ f.ha }}</span>{% elif f.devolvido_em %}<span class="cm-etiqueta cm-etiqueta-dev">Devolvido</span>{% endif %}
       <strong id="cm-faixa-t-{{ f.id }}">{{ f.titulo }}</strong>
-      <span class="cm-faixa-de">— {{ f.criado_por_nome }} · {{ cm_hora(f.criado_em) }}{% if f.recolhido %} · recolhido até {{ cm_hora(f.recolhido_ate) }}{% elif f.sobe_em %} · vira cartão às {{ cm_hora(f.sobe_em) }}{% endif %}</span>
+      <span class="cm-faixa-de">— {{ f.criado_por_nome }} · {{ cm_hora(f.criado_em) }}{% if f.recolhido %} · recolhido até {{ cm_hora(f.recolhido_ate) }}{% elif f.situacao == 'FAZENDO' %} · o cartão volta às {{ cm_hora(f.sobe_em) }}{% elif f.sobe_em %} · vira cartão às {{ cm_hora(f.sobe_em) }}{% endif %}</span>
       {% if ins.faixas > 1 %}<span class="cm-mais">+{{ ins.faixas - 1 }}</span>{% endif %}
     </span>
+    {% if f.situacao == 'FAZENDO' %}
+    <a class="button primary cm-b" href="{{ url_for('comunicacao_inicio', aba='avisos', aviso=f.id) }}" data-cm-ver-aviso="{{ f.id }}">Já fiz…</a>
+    {% else %}
     <a class="button cm-b" href="{{ url_for('comunicacao_inicio', aba='avisos', aviso=f.id) }}" data-cm-ver-aviso="{{ f.id }}">Ler</a>
-    <form method="post" action="{{ url_for('comunicacao_aviso_fazendo', aviso_id=f.id) }}" data-cm-acao>
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="next" value="{{ _volta }}">
-      <button class="button primary cm-b" type="submit">Estou fazendo</button>
-    </form>
+    {{ cm_botao_pegar(f, _volta, 'button primary cm-b') }}
+    {% endif %}
+  </section>
+  {% endif %}
+  {# QUEM MANDOU TAMBÉM É COBRADO: o «feito» que ninguém confere é outro jeito de esquecer. #}
+  {% if cm.conferir and cm.conferir.faixa %}
+  <section class="cm-faixa cm-faixa-conferir" role="region" aria-labelledby="cm-conferir-t">
+    <svg class="cm-faixa-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+    <span class="cm-faixa-txt"><strong id="cm-conferir-t">{{ cm.conferir.n }} {{ 'feito espera' if cm.conferir.n == 1 else 'feitos esperam' }} sua conferência</strong>
+      <span class="cm-faixa-de">— {{ cm.conferir.titulo }}{% if cm.conferir.de %} · mandado por {{ cm.conferir.de }}{% endif %} · há {{ cm.conferir.ha }}</span></span>
+    <a class="button primary cm-b" href="{{ url_for('comunicacao_aviso_detalhe', aviso_id=cm.conferir.aviso_id) }}">Conferir</a>
   </section>
   {% endif %}
   {% if ins.cartao %}
   {% set a = ins.cartao %}
-  <section class="cm-cartao{% if a.urgencia == 'IMEDIATA' %} cm-imediata{% endif %}" role="region"
+  <section class="cm-cartao{% if a.urgencia == 'IMEDIATA' %} cm-imediata{% endif %}{% if a.situacao == 'FAZENDO' or a.devolvido_em %} cm-voltou{% endif %}" role="region"
            aria-labelledby="cm-cartao-t" data-cm-aviso="{{ a.id }}" data-cm-grau="3">
     <header class="cm-cartao-topo">
-      <span>Aviso da gerência{% if a.urgencia != 'NORMAL' %} · <b>{{ CM_URGENCIA[a.urgencia] }}</b>{% endif %}</span>
+      <span>Aviso da gerência{% if a.urgencia != 'NORMAL' %} · <b>{{ CM_URGENCIA[a.urgencia] }}</b>{% endif %}{% if a.situacao == 'FAZENDO' %} · <b>já fez?</b>{% elif a.devolvido_em %} · <b>devolvido</b>{% endif %}</span>
       {% if ins.cartoes > 1 %}<span class="cm-mais">1 de {{ ins.cartoes }}</span>{% endif %}
     </header>
     <h2 class="cm-cartao-t" id="cm-cartao-t">{{ a.titulo }}</h2>
+    {% if a.situacao == 'FAZENDO' %}<p class="cm-voltou-p"><strong data-cm-ha="c{{ a.id }}">Você disse que está fazendo há {{ a.ha }}. Já fez?</strong>{% if a.aindas %} <span class="cm-so-inteiro">(«ainda» {{ a.aindas }}×)</span>{% endif %}</p>{% endif %}
+    {% if a.devolvido_em %}<p class="cm-voltou-p"><strong>{{ a.devolvido_por_nome }} devolveu:</strong> {{ a.devolvido_motivo }}</p>{% endif %}
     <p class="cm-cartao-de">De <strong>{{ a.criado_por_nome }}</strong><span class="cm-so-inteiro"> · enviado às {{ cm_hora(a.criado_em) }}{% if a.criado_em[:10] != (cm.agora or '')[:10] %} de {{ a.criado_em[8:10] }}/{{ a.criado_em[5:7] }}{% endif %} · para {{ a.destino_rotulo }}</span></p>
     {% if a.texto %}<div class="cm-cartao-texto">{{ a.texto|cm_texto }}</div>{% endif %}
     <div class="cm-cartao-acoes">
-      <form method="post" action="{{ url_for('comunicacao_aviso_fazendo', aviso_id=a.id) }}" data-cm-acao>
+      {% if a.situacao == 'FAZENDO' %}
+      <a class="button primary cm-fica" href="{{ url_for('comunicacao_inicio', aba='avisos', aviso=a.id) }}" data-cm-ver-aviso="{{ a.id }}">Já fiz…</a>
+      <form method="post" action="{{ url_for('comunicacao_aviso_ainda', aviso_id=a.id) }}" data-cm-acao>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="next" value="{{ _volta }}">
-        <button class="button primary" type="submit">Estou fazendo</button>
+        <button class="button" type="submit" title="O cartão desce à faixa e volta mais cedo da próxima vez">Ainda estou fazendo</button>
       </form>
+      {% else %}
+      {{ cm_botao_pegar(a, _volta, 'button primary') }}
+      {% endif %}
       <form method="post" action="{{ url_for('comunicacao_aviso_recolher', aviso_id=a.id) }}" data-cm-acao>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="next" value="{{ _volta }}">
         <button class="button" type="submit" title="O aviso vira faixa por 5 minutos e volta sozinho">Recolher por 5 min</button>
       </form>
       {# só aparece no cartão recolhido a uma linha, quando falta altura: o texto abre na gaveta #}
-      <a class="button cm-ler" href="{{ url_for('comunicacao_inicio', aba='avisos', aviso=a.id) }}" data-cm-ver-aviso="{{ a.id }}">Ler</a>
+      {% if a.situacao != 'FAZENDO' %}<a class="button cm-ler" href="{{ url_for('comunicacao_inicio', aba='avisos', aviso=a.id) }}" data-cm-ver-aviso="{{ a.id }}">Ler</a>{% endif %}
       <a class="small" href="{{ url_for('comunicacao_inicio', para=a.criado_por) }}" data-cm-ver-aviso="{{ a.id }}">Perguntar a {{ cm_primeiro_nome(a.criado_por_nome) }}</a>
     </div>
   </section>

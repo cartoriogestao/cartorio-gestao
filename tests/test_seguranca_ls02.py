@@ -994,6 +994,8 @@ INSERTS_DE_ANEXO = {
     "selo_portal.py": "SELO_GRATUIDADE_CERTIDAO",
     "protesto_imagens.py": "PT_TITULO", "onr_certidoes.py": "ONR_CERTIDAO",
     "database.py": None,
+    # o PDF da baixa da barra fixa (01/12/2026), na lista de Avisos
+    "nu_avisos_gestao.py": "NU_AVISO_BAIXA",
     "protesto_cra_imagens.py": "PT_TITULO",
     # o pedido de protesto da CENPROT e os anexos dele, na ficha do título
     "cenprot_pendencias.py": "PT_TITULO",

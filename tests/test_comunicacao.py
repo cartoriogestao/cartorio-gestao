@@ -9,7 +9,8 @@ O QUE SE PROVA AQUI
     - quem manda aviso (ADMIN, MANAGER, TI) e quem não manda (USER, AUDITOR: 403);
     - a tela de quem recebe em cada grau, nos dois layouts;
     - que no grau máximo o trabalho continua (sem modal, sem `inert`, a tela grava);
-    - «estou fazendo» acaba com a insistência e fica na trilha e no `audit_logs`;
+    - «estou fazendo» NÃO tira o aviso da tela: só o «feito», com o que foi feito, e quem mandou
+      confere ou devolve; tudo fica na trilha e no `audit_logs`;
     - «recolher», «feito», «encerrar» e o «vi» (que só o POST grava);
     - o mensageiro: conversa direta entre quaisquer dois, grupo, «vista», resposta,
       edição de 15 min, anexo só para quem participa, busca sem acento, texto escapado.
@@ -480,7 +481,28 @@ def test_harmonicamente_sem_som_sem_piscar_e_com_menos_movimento(casa):
     assert 'aria-live="polite"' in tpl
 
 
-def test_estou_fazendo_acaba_a_insistencia_e_fica_na_trilha(casa):
+FEITO_TEXTO = "Conferi os 40 selos do lote 3."
+
+
+def _por(casa, aviso_id: int, login: str, **campos) -> None:
+    """Muda a linha da pessoa (o tempo, sem esperar por ele)."""
+    with casa["db"].transaction() as con:
+        for campo, valor in campos.items():
+            banco(con).escrever(f"UPDATE cm_aviso_destinos SET {campo}=%s WHERE aviso_id=%s AND user_id=%s",
+                                (valor, aviso_id, casa["ids"][login]))
+
+
+def _ha(minutos: float) -> str:
+    return (datetime.now() - timedelta(minutes=minutos)).strftime(ISO)
+
+
+def _cartao(html: str) -> str:
+    return html[html.index('class="cm-cartao'):].split("</section>")[0]
+
+
+def test_estou_fazendo_nao_tira_o_aviso_da_tela(casa):
+    """O titular, 30/11/2026: «é possível a escrevente dizer que está fazendo e simplesmente
+    esquecer». O aviso fica na faixa, o botão continua âmbar, e tudo fica na trilha."""
     aid = _aviso(casa)
     _envelhecer(casa, aid, 70)
     c = _entrar(casa, "ester")
@@ -488,32 +510,492 @@ def test_estou_fazendo_acaba_a_insistencia_e_fica_na_trilha(casa):
     r = _post(c, f"/comunicacao/avisos/{aid}/fazendo", next="/minha-rotina")
     assert r.status_code == 302 and r.headers["Location"].endswith("/minha-rotina")
     html = _tela(c)
-    assert not _tem_cartao(html) and not _tem_faixa(html)
-    assert 'class="cm-atalho cm-com-aviso"' not in html
+    assert not _tem_cartao(html) and _tem_faixa(html)
+    faixa = html[html.index('class="cm-faixa"'):].split("</section>")[0]
+    assert "Fazendo há" in faixa and "o cartão volta às" in faixa and "Já fiz" in faixa
+    assert "Fechar" not in faixa and "Estou fazendo" not in faixa
+    assert re.search(r'class="cm-atalho cm-com-aviso"', html)
     d = _destino(casa, aid, "ester")
-    assert d["situacao"] == CA.FAZENDO and d["fazendo_em"] and d["visto_em"]
+    assert d["situacao"] == CA.FAZENDO and d["fazendo_em"] and d["visto_em"] and d["volta_em"]
     assert "FAZENDO" in _eventos(casa, aid, "ester")
     with casa["db"].connect() as con:
         assert banco(con).valor("SELECT COUNT(*) FROM audit_logs WHERE action='COMUNICACAO_AVISO_FAZENDO' "
-                                "AND entity_id=%s AND user_id=%s", (aid, casa["ids"]["ester"])) == 1
-    # repetir não grava de novo; o outro escrevente continua sendo cobrado
+                                "AND entity_id=%s AND user_id=%s", (str(aid), casa["ids"]["ester"])) == 1
+    # o outro escrevente continua sendo cobrado
+    assert _tem_cartao(_tela(_entrar(casa, "ana")))
+    # repetir não grava outra vez nem renova o prazo
     _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
     assert _eventos(casa, aid, "ester").count("FAZENDO") == 1
-    assert _tem_cartao(_tela(_entrar(casa, "ana")))
+    assert _destino(casa, aid, "ester")["volta_em"] == d["volta_em"]
 
 
-def test_feito_depois_de_fazendo_e_feito_direto(casa):
+@pytest.mark.parametrize("urgencia, prazos", [
+    (CA.NORMAL, [60, 30, 15, 10, 10]), (CA.URGENTE, [30, 15, 10, 10]), (CA.IMEDIATA, [15, 10, 10])])
+def test_cada_ainda_estou_fazendo_vale_metade_ate_dez_minutos(urgencia, prazos):
+    assert [CA.prazo_da_volta(urgencia, n) for n in range(len(prazos))] == prazos
+
+
+def test_o_cartao_volta_perguntando_se_ja_fez(casa):
+    aid = _aviso(casa)
+    _envelhecer(casa, aid, 200)
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    _por(casa, aid, "ester", fazendo_em=_ha(61), volta_em=_ha(1))
+    html = _tela(c)
+    cartao = _cartao(html)
+    assert "Você disse que está fazendo há 1 h 01. Já fez?" in cartao
+    assert "Já fiz" in cartao and "Ainda estou fazendo" in cartao and ">Estou fazendo<" not in cartao
+    # o «vi» grava a volta uma vez só
+    for _ in range(3):
+        _post(c, "/comunicacao/avisos/visto", fetch=True, ids=str(aid))
+    assert _eventos(casa, aid, "ester").count("VOLTOU") == 1
+    # «ainda»: desce à faixa por um prazo menor; clique repetido não ganha outro
+    assert _post(c, f"/comunicacao/avisos/{aid}/ainda", fetch=True).get_json() == {"ok": True}
+    _post(c, f"/comunicacao/avisos/{aid}/ainda", fetch=True)
+    d = _destino(casa, aid, "ester")
+    assert d["aindas"] == 1 and _eventos(casa, aid, "ester").count("AINDA_FAZENDO") == 1
+    falta = (CM._dt(d["volta_em"]) - datetime.now()).total_seconds() / 60
+    assert 28 < falta <= 30.1
+    html = _tela(c)
+    assert _tem_faixa(html) and not _tem_cartao(html)
+    # e volta de novo, quantas vezes for, até o «feito»
+    _por(casa, aid, "ester", volta_em=_ha(0.5))
+    assert "Ainda estou fazendo" in _cartao(_tela(c))
+    _post(c, "/comunicacao/avisos/visto", fetch=True, ids=str(aid))
+    assert _eventos(casa, aid, "ester").count("VOLTOU") == 2
+
+
+def test_quem_ja_estava_fazendo_antes_da_mudanca_volta_a_ser_cobrado(casa):
+    aid = _aviso(casa)
+    _envelhecer(casa, aid, 3000)
+    _por(casa, aid, "ester", situacao="FAZENDO", fazendo_em=_ha(2900))
+    assert "há 2 dias. Já fez?" in _cartao(_tela(_entrar(casa, "ester")))
+
+
+def test_o_recolher_tambem_vale_para_o_cartao_que_voltou(casa):
     aid = _aviso(casa)
     c = _entrar(casa, "ester")
     _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
-    r = _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True)
+    _por(casa, aid, "ester", volta_em=_ha(1))
+    assert _post(c, f"/comunicacao/avisos/{aid}/recolher", fetch=True).get_json() == {"ok": True}
+    assert not _tem_cartao(_tela(c))
+    _por(casa, aid, "ester", recolhido_ate=_ha(0.1))
+    assert _tem_cartao(_tela(c))
+
+
+def test_feito_pede_o_que_foi_feito_e_so_ele_tira_da_tela(casa):
+    aid = _aviso(casa, urgencia=CA.IMEDIATA)
+    c = _entrar(casa, "ester")
+    for vazio in ({}, {"feito_texto": ""}, {"feito_texto": "   ok    "}, {"feito_texto": "feito"}):
+        r = _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, **vazio)
+        assert r.status_code == 400 and "o que foi feito" in r.get_json()["erro"]
+    assert _destino(casa, aid, "ester")["situacao"] == CA.ESPERANDO and _tem_cartao(_tela(c))
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    r = _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
     assert r.get_json() == {"ok": True}
-    assert _destino(casa, aid, "ester")["situacao"] == CA.FEITO
+    html = _tela(c)
+    assert not _tem_cartao(html) and not _tem_faixa(html) and "cm-com-aviso" not in html
+    d = _destino(casa, aid, "ester")
+    assert d["situacao"] == CA.FEITO and d["feito_texto"] == FEITO_TEXTO and not d["conferido_em"]
+    # direto, sem passar por «fazendo», vale: grava os dois momentos
     ana = _entrar(casa, "ana")
-    _post(ana, f"/comunicacao/avisos/{aid}/feito", fetch=True)
+    _post(ana, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
     d = _destino(casa, aid, "ana")
     assert d["situacao"] == CA.FEITO and d["fazendo_em"] and d["feito_em"]
     assert _eventos(casa, aid, "ana") == ["FAZENDO", "FEITO"]
+    # o formulário está na gaveta, com o campo obrigatório
+    _aviso(casa, titulo="Outro aviso")
+    html = _tela(_entrar(casa, "ester"), "/comunicacao/painel?aba=avisos")
+    assert 'name="feito_texto"' in html and "required" in html and "esperando conferência" in html
+
+
+def test_quem_mandou_confere_ou_devolve_e_o_devolvido_volta_na_hora(casa):
+    aid = _aviso(casa)
+    _envelhecer(casa, aid, 5)                     # ainda seria só o sinal
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    gina = _entrar(casa, "gina")
+    assert "1 a conferir</span>" in _tela(gina, "/comunicacao?aba=avisos")
+    html = _tela(gina, f"/comunicacao/avisos/{aid}")
+    assert FEITO_TEXTO in html and "Conferido</button>" in html and "Devolver" in html
+    ester = casa["ids"]["ester"]
+    # sem motivo não devolve
+    _post(gina, f"/comunicacao/avisos/{aid}/devolver/{ester}", motivo="  ")
+    assert _destino(casa, aid, "ester")["situacao"] == CA.FEITO
+    r = _post(gina, f"/comunicacao/avisos/{aid}/devolver/{ester}", motivo="Falta o selo 17 <b>do lote</b>")
+    assert r.status_code == 302
+    d = _destino(casa, aid, "ester")
+    assert d["situacao"] == CA.ESPERANDO and d["devolucoes"] == 1
+    cartao = _cartao(_tela(c))
+    assert "GINA DE TESTE devolveu:" in cartao and "Falta o selo 17 &lt;b&gt;do lote&lt;/b&gt;" in cartao
+    assert "DEVOLVIDA" in _eventos(casa, aid)
+    # fez de novo; agora confere
+    _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto="Achei o selo 17 e conferi.")
+    _post(gina, f"/comunicacao/avisos/{aid}/conferir", pessoa=str(ester))
+    d = _destino(casa, aid, "ester")
+    assert d["conferido_em"] and d["conferido_por_nome"] == "GINA DE TESTE"
+    _post(gina, f"/comunicacao/avisos/{aid}/conferir", pessoa=str(ester))
+    assert _eventos(casa, aid).count("CONFERIDA") == 1
+    assert not re.search(r"\d a conferir</span>", _tela(gina, "/comunicacao?aba=avisos"))
+    html = _tela(gina, f"/comunicacao/avisos/{aid}")
+    assert "devolveu" in html and "devolvido 1×" in html and "conferido por GINA DE TESTE" in html
+    with casa["db"].connect() as con:
+        for acao in ("COMUNICACAO_AVISO_DEVOLVIDO", "COMUNICACAO_AVISO_CONFERIDO"):
+            assert banco(con).valor("SELECT COUNT(*) FROM audit_logs WHERE action=%s", (acao,)) == 1
+
+
+@pytest.mark.parametrize("login, esperado", [("ester", 403), ("carla", 403), ("tiago", 302), ("mario", 302)])
+def test_so_quem_mandou_ou_o_administrador_confere_e_devolve(casa, login, esperado):
+    aid = _aviso(casa)
+    ana = casa["ids"]["ana"]
+    _post(_entrar(casa, "ana"), f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    c = _entrar(casa, login)
+    assert _post(c, f"/comunicacao/avisos/{aid}/devolver/{ana}", motivo="Falta conferir").status_code == esperado
+    assert _post(c, f"/comunicacao/avisos/{aid}/conferir", pessoa=str(ana)).status_code == esperado
+    assert (_destino(casa, aid, "ana")["situacao"] == CA.ESPERANDO) == (esperado == 302)
+
+
+def test_gerente_nao_confere_o_aviso_de_outro(casa):
+    aid = _aviso(casa, de="mario")
+    ana = casa["ids"]["ana"]
+    _post(_entrar(casa, "ana"), f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    gina = _entrar(casa, "gina")
+    assert _post(gina, f"/comunicacao/avisos/{aid}/conferir", pessoa=str(ana)).status_code == 403
+    assert "Conferido</button>" not in _tela(gina, f"/comunicacao/avisos/{aid}")
+
+
+def test_so_ciencia_encerra_com_ciente_e_nao_se_confere(casa):
+    aid = _aviso(casa, tipo=CA.CIENCIA, urgencia=CA.IMEDIATA)
+    c = _entrar(casa, "ester")
+    cartao = _cartao(_tela(c))
+    assert ">Ciente<" in cartao and "Estou fazendo" not in cartao
+    r = _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    assert r.status_code == 400 and "ciência" in r.get_json()["erro"]
+    assert _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True).get_json() == {"ok": True}
+    html = _tela(c)
+    assert not _tem_cartao(html) and not _tem_faixa(html)
+    assert _eventos(casa, aid, "ester") == ["CIENTE"]
+    gina = _entrar(casa, "gina")
+    assert not re.search(r"\d a conferir</span>", _tela(gina, "/comunicacao?aba=avisos"))
+    _post(gina, f"/comunicacao/avisos/{aid}/devolver/{casa['ids']['ester']}", motivo="Leia de novo")
+    assert _destino(casa, aid, "ester")["situacao"] == CA.FEITO
+
+
+def test_o_mais_urgente_vem_primeiro_no_cartao(casa):
+    """Defeito 4 da verificação: o imediato ficava escondido atrás do normal mais antigo."""
+    _envelhecer(casa, _aviso(casa), 200)
+    _aviso(casa, titulo="Atender o balcão agora", urgencia=CA.IMEDIATA)
+    cartao = _cartao(_tela(_entrar(casa, "ester")))
+    assert "Atender o balcão agora" in cartao and "1 de 2" in cartao
+
+
+def test_a_gestao_ve_quem_esta_adiando(casa):
+    aid = _aviso(casa)
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    _por(casa, aid, "ester", volta_em=_ha(1))
+    _post(c, f"/comunicacao/avisos/{aid}/ainda", fetch=True)
+    gina = _entrar(casa, "gina")
+    assert "1 adiando" in _tela(gina, "/comunicacao/avisos")
+    html = _tela(gina, f"/comunicacao/avisos/{aid}")
+    assert "«ainda estou fazendo» 1×" in html and "cartão às" in html
+
+
+@pytest.mark.parametrize("texto", [
+    "aaaaaaaaaa", "..........", "\u200b" * 12, "feito", "feitooooooooo", "ok ok ok ok", "1234567890", "a b c d e f", "fiz tudo",
+    "x" + "\u200b" * 20 + "y", "          "])
+def test_o_feito_que_nao_diz_nada_e_recusado(texto):
+    with pytest.raises(CM.ComunicacaoErro):
+        CA.texto_do_feito(texto)
+
+
+@pytest.mark.parametrize("texto", ["Conferi os selos", "já está conferido", "Liguei e remarquei p/ terça",
+                                   "Nota 123 emitida"])
+def test_o_feito_curto_que_diz_algo_passa(texto):
+    assert CA.texto_do_feito(f"  {texto}\u200b ") == texto
+
+
+def test_quem_mandou_e_cobrado_a_conferir(casa):
+    """Verificação de 30/11/2026: o feito que ninguém confere é o mesmo esquecimento, com outro botão."""
+    aid = _aviso(casa)
+    _post(_entrar(casa, "ester"), f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    gina = _entrar(casa, "gina")
+    j = gina.get("/comunicacao/estado.json").get_json()
+    assert j["conferir"] == 1 and j["esperando"] == 0 and "cm-faixa-conferir" not in j["html"]
+    html = _tela(gina)
+    assert re.search(r'class="cm-atalho cm-com-aviso"', html) and re.search(r"data-cm-conta[^>]*>1<", html)
+    # passou de uma hora: vira faixa, sem fechar, até conferir ou devolver
+    _por(casa, aid, "ester", feito_em=_ha(61))
+    j2 = gina.get("/comunicacao/estado.json").get_json()
+    assert j2["versao"] != j["versao"] and "1 feito espera sua conferência" in j2["html"]
+    faixa = _tela(gina).split("cm-faixa-conferir")[1].split("</section>")[0]
+    assert f'href="/comunicacao/avisos/{aid}"' in faixa and "Fechar" not in faixa and "há 1 h 01" in faixa
+    # quem não mandou não é cobrado, nem o administrador, com quem mandou na casa
+    for login in ("ester", "mario", "carla"):
+        assert "cm-faixa-conferir" not in _tela(_entrar(casa, login))
+    # quem mandou saiu da casa: fica com o administrador
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE users SET active=0 WHERE username='gina'")
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "mario"))
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE users SET active=1 WHERE username='gina'")
+    _post(_entrar(casa, "gina"), f"/comunicacao/avisos/{aid}/conferir", pessoa=str(casa["ids"]["ester"]))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "gina"))
+
+
+def test_o_feito_sem_conferir_nao_some_do_painel_de_quem_fez(casa):
+    aid = _aviso(casa)
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    _por(casa, aid, "ester", feito_em=_ha(60 * 24 * 30))
+    assert "esperando conferência" in _tela(c, "/comunicacao/painel?aba=avisos")
+    _por(casa, aid, "ester", conferido_em=_ha(60 * 24 * 29))
+    assert "Conferir os selos do lote de ontem" not in _tela(c, "/comunicacao/painel?aba=avisos")
+
+
+@pytest.mark.parametrize("login", ["mario", "tiago"])
+def test_ninguem_confere_devolve_nem_encerra_o_proprio(casa, login):
+    aid = _aviso(casa)                             # gina manda a todos; o administrador também recebe
+    c = _entrar(casa, login)
+    eu = casa["ids"][login]
+    # sem fazer, não encerra o aviso para se livrar dele
+    _post(c, f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert not banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+    _post(c, f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    assert f'devolver/{eu}"' not in _tela(c, f"/comunicacao/avisos/{aid}")
+    _post(c, f"/comunicacao/avisos/{aid}/conferir", pessoa=str(eu))
+    _post(c, f"/comunicacao/avisos/{aid}/devolver/{eu}", motivo="Eu mesmo devolvo")
+    _post(c, f"/comunicacao/avisos/{aid}/encerrar")
+    d = _destino(casa, aid, login)
+    assert d["situacao"] == CA.FEITO and not d["conferido_em"]
+    with casa["db"].connect() as con:
+        assert not banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+    # conferido por quem mandou, o administrador volta a poder encerrar
+    _post(_entrar(casa, "gina"), f"/comunicacao/avisos/{aid}/conferir", pessoa=str(eu))
+    _post(c, f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+
+def _feito(casa, aviso_id: int, login: str, minutos: float = 0) -> None:
+    _post(_entrar(casa, login), f"/comunicacao/avisos/{aviso_id}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    if minutos:
+        _por(casa, aviso_id, login, feito_em=_ha(minutos))
+
+
+def _usuario(casa, login: str, **campos) -> None:
+    with casa["db"].transaction() as con:
+        for campo, valor in campos.items():
+            banco(con).escrever(f"UPDATE users SET {campo}=%s WHERE username=%s", (valor, login))
+
+
+@pytest.mark.parametrize("mudou", [{"role": "USER"}, {"role": "AUDITOR"}, {"active": 0}])
+def test_quem_mandou_perdeu_o_papel_ou_saiu_e_a_cobranca_sobe(casa, mudou):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester", 61)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+    _usuario(casa, "gina", **mudou)
+    for login in ("mario", "tiago"):
+        html = _tela(_entrar(casa, login))
+        assert "cm-faixa-conferir" in html and "mandado por GINA DE TESTE" in html
+    _post(_entrar(casa, "tiago"), f"/comunicacao/avisos/{aid}/conferir", pessoa=str(casa["ids"]["ester"]))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+
+
+def test_um_dia_sem_conferir_sobe_aos_administradores(casa):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester", 60 * 24 - 5)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+    _por(casa, aid, "ester", feito_em=_ha(60 * 24 + 1))
+    j = _entrar(casa, "mario").get("/comunicacao/estado.json").get_json()
+    assert j["conferir"] == 1 and "cm-faixa-conferir" in j["html"]
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "gina"))          # e continua com quem mandou
+    for login in ("ester", "ana", "carla"):
+        assert "cm-faixa-conferir" not in _tela(_entrar(casa, login))
+
+
+def test_o_feito_do_administrador_e_cobrado_de_outro(casa):
+    """Quem mandou saiu: o feito de um administrador é com o outro, e nunca com ele mesmo."""
+    aid = _aviso(casa)
+    _feito(casa, aid, "mario", 61)
+    _usuario(casa, "gina", active=0)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "tiago"))
+
+
+def test_quem_recebeu_nao_encerra_sem_fazer_nem_com_quem_mandou_fora(casa):
+    aid = _aviso(casa)
+    _usuario(casa, "gina", active=0)
+    mario = _entrar(casa, "mario")
+
+    def encerrado():
+        with casa["db"].connect() as con:
+            return banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+    _post(mario, f"/comunicacao/avisos/{aid}/encerrar")
+    assert not encerrado()
+    _feito(casa, aid, "mario")
+    _post(mario, f"/comunicacao/avisos/{aid}/encerrar")
+    assert not encerrado()                      # o TI pode conferir: não encerra antes
+    # sozinho na casa para conferir, e com a parte dele feita: pode encerrar
+    _usuario(casa, "tiago", active=0)
+    _post(mario, f"/comunicacao/avisos/{aid}/encerrar")
+    assert encerrado()
+
+
+def _encerrado(casa, aid: int):
+    with casa["db"].connect() as con:
+        return banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+
+def test_robo_nao_conta_como_quem_confere(casa):
+    """F1: com o robô administrador na conta, o aviso do único administrador ficava preso."""
+    aid = _aviso(casa)
+    _usuario(casa, "gina", active=0)
+    _usuario(casa, "tiago", eh_robo=1, role="ADMIN")
+    _feito(casa, aid, "mario")
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    assert _encerrado(casa, aid)
+
+
+def test_com_quem_mandou_na_casa_o_unico_administrador_espera_a_conferencia(casa):
+    aid = _aviso(casa)
+    _usuario(casa, "tiago", active=0)
+    _feito(casa, aid, "mario")
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    assert not _encerrado(casa, aid)            # a gina, que mandou, pode conferir
+    _usuario(casa, "gina", role="USER")
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    assert _encerrado(casa, aid)                # perdeu o papel: não há mais quem confira
+
+
+def test_a_cobranca_que_sobe_nao_vai_a_outro_gerente(casa):
+    casa["db"].create_user("gilda", "GILDA DE TESTE", SENHA, "MANAGER")
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester", 60 * 24 * 3)
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "mario"))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "gilda"))
+    _usuario(casa, "gina", active=0)
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "gilda"))
+
+
+def test_o_aviso_do_ti_nao_sobe_antes_da_hora(casa):
+    aid = _aviso(casa, de="tiago")
+    _feito(casa, aid, "ester", 61)
+    assert "cm-faixa-conferir" in _tela(_entrar(casa, "tiago"))
+    assert "cm-faixa-conferir" not in _tela(_entrar(casa, "mario"))
+
+
+def test_a_versao_do_estado_muda_com_o_aviso_a_conferir(casa):
+    um, dois = _aviso(casa), _aviso(casa, titulo="Segundo aviso")
+    _feito(casa, um, "ester", 120)
+    gina = _entrar(casa, "gina")
+    v1 = gina.get("/comunicacao/estado.json").get_json()["versao"]
+    _feito(casa, dois, "ester", 90)
+    _post(gina, f"/comunicacao/avisos/{um}/conferir", pessoa=str(casa["ids"]["ester"]))
+    j = gina.get("/comunicacao/estado.json").get_json()
+    assert j["conferir"] == 1 and j["versao"] != v1 and "Segundo aviso" in j["html"]
+
+
+def test_nao_se_devolve_em_aviso_encerrado(casa):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester")
+    gina = _entrar(casa, "gina")
+    _post(gina, f"/comunicacao/avisos/{aid}/encerrar")
+    _post(gina, f"/comunicacao/avisos/{aid}/devolver/{casa['ids']['ester']}", motivo="Falta conferir")
+    d = _destino(casa, aid, "ester")
+    assert d["situacao"] == CA.FEITO and d["devolucoes"] == 0
+
+
+@pytest.mark.parametrize("rota", ["devolver", "conferir"])
+def test_a_propria_rota_barra_quem_nao_manda_aviso(casa, monkeypatch, rota):
+    aid = _aviso(casa)
+    chamadas = []
+    monkeypatch.setattr(CA, rota, lambda *a, **k: chamadas.append(1))
+    url = f"/comunicacao/avisos/{aid}/{rota}" + (f"/{casa['ids']['ana']}" if rota == "devolver" else "")
+    for login in ("ester", "carla"):
+        assert _post(_entrar(casa, login), url, motivo="Falta conferir").status_code == 403
+    assert not chamadas
+
+
+def test_o_feito_de_antes_da_mudanca_nao_prende_quem_encerra(casa):
+    """E6: o feito da 3.7.23 não tem texto; não há o que conferir."""
+    aid = _aviso(casa)
+    _por(casa, aid, "mario", situacao="FEITO", feito_em=_ha(5000))
+    _post(_entrar(casa, "mario"), f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT encerrado_em FROM cm_avisos WHERE id=%s", (aid,))
+
+
+def test_o_motivo_da_devolucao_fica_no_cartao_depois_de_estou_fazendo(casa):
+    aid = _aviso(casa)
+    _feito(casa, aid, "ester")
+    _post(_entrar(casa, "gina"), f"/comunicacao/avisos/{aid}/devolver/{casa['ids']['ester']}", motivo="Falta o selo 17")
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    _por(casa, aid, "ester", volta_em=_ha(1))
+    cartao = _cartao(_tela(c))
+    assert "Já fez?" in cartao and "Falta o selo 17" in cartao
+
+
+def test_o_script_nao_recarrega_a_gaveta_com_texto_comecado_e_o_tempo_anda(casa):
+    """Contrato do script (visto na tela)."""
+    js = (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
+    assert "&& !escrevendoNoQuadro())" in js and "else { andarOTempo(j.html); }" in js
+    # a frase começada fica na memória da moldura, e a recusa não recarrega a gaveta (F4)
+    acao = js[js.index('if (f.matches("[data-cm-acao]")) {'):]
+    assert acao.index("if (!j.ok) {") < acao.index("window.location.reload();")
+    trecho = js[js.index("function memoria()"):js.index("avisos abertos na gaveta contam")]
+    assert "window.parent.cmFeitos" in trecho and "Storage" not in trecho
+    aid = _aviso(casa)
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    assert f'data-cm-ha="f{aid}"' in c.get("/comunicacao/estado.json").get_json()["html"]
+
+
+def test_encerrar_diz_quem_ainda_nao_fez(casa):
+    aid = _aviso(casa)
+    _post(_entrar(casa, "ester"), f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    _post(_entrar(casa, "ana"), f"/comunicacao/avisos/{aid}/feito", fetch=True, feito_texto=FEITO_TEXTO)
+    gina = _entrar(casa, "gina")
+    html = _tela(gina, f"/comunicacao/avisos/{aid}")
+    frase = "3 sem começar, 1 fazendo, 1 feito sem conferir"
+    assert f"AINDA FALTA: {frase}" in html and f"Ainda falta: {frase}" in html
+    _post(gina, f"/comunicacao/avisos/{aid}/encerrar")
+    with casa["db"].connect() as con:
+        assert banco(con).valor("SELECT detalhe FROM cm_aviso_eventos WHERE aviso_id=%s AND evento='ENCERRADA'",
+                                (aid,)) == frase
+    assert "cm-faixa-conferir" not in _tela(gina)
+
+
+def test_ha_quanto_tempo():
+    assert CA.ha_quanto(_t(0), _t(5)) == "5 min"
+    assert CA.ha_quanto(_t(0), _t(61)) == "1 h 01"
+    assert CA.ha_quanto(_t(0), _t(60 * 24)) == "1 dia"
+    assert CA.ha_quanto(_t(0), _t(60 * 50)) == "2 dias"
+    assert CA.ha_quanto(None, _t(5)) == ""
+
+
+def test_a_mudanca_do_esquema_entra_numa_base_da_3_7_23(casa):
+    """A casa já tem as tabelas e linhas: as colunas e a régua nova dos eventos entram sem perder."""
+    aid = _aviso(casa)
+    with casa["db"].transaction() as con:
+        bd = banco(con)
+        bd.escrever("ALTER TABLE cm_aviso_eventos DROP CONSTRAINT cm_aviso_eventos_evento_v2")
+        bd.escrever("ALTER TABLE cm_aviso_eventos ADD CONSTRAINT cm_aviso_eventos_evento_check CHECK (evento IN "
+                    "('CRIADA','VISTA','SUBIU_GRAU','RECOLHIDA','FAZENDO','FEITO','ENCERRADA'))")
+        for tabela, coluna in (("cm_avisos", "tipo"), ("cm_aviso_destinos", "volta_em"),
+                               ("cm_aviso_destinos", "aindas"), ("cm_aviso_destinos", "feito_texto"),
+                               ("cm_aviso_eventos", "detalhe")):
+            bd.escrever(f"ALTER TABLE {tabela} DROP COLUMN {coluna}")
+        for _ in range(2):
+            CA.init_avisos_schema(con)
+    c = _entrar(casa, "ester")
+    _post(c, f"/comunicacao/avisos/{aid}/fazendo", fetch=True)
+    _por(casa, aid, "ester", volta_em=_ha(1))
+    assert _post(c, f"/comunicacao/avisos/{aid}/ainda", fetch=True).get_json() == {"ok": True}
+    assert _eventos(casa, aid)[0] == "CRIADA"
 
 
 def test_recolher_desce_o_cartao_a_faixa_e_ele_volta(casa):

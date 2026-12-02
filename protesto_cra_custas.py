@@ -49,6 +49,19 @@ o devedor viria ao balcão com ela.
 
 A REDE CORRE FORA DE TRANSAÇÃO, como em `protesto_cra_envio`: ler (curta) →
 transmitir (sem transação) → gravar o resultado (curta).
+
+UM TETO POR RODADA (T039, 02/12/2026). A primeira rodada da casa mandaria
+mais de mil títulos num arquivo só. Agora cada arquivo leva no máximo
+`limite_por_rodada` títulos (parâmetro do processo `PROTESTO_CRA_CUSTAS`; sem
+ele, `LIMITE_PADRAO_POR_RODADA`), e o botão da tela usa o mesmo teto. O que
+passa dele fica para a rodada seguinte — que é natural: só vai o que a CRA
+ainda não aceitou. A ordem: primeiro o título com desistência (DP) ou
+autorização de cancelamento (AC) da CRA em aberto, que é o banco esperando a
+custa; depois o apontamento mais novo. E são no máximo nove arquivos por dia
+(`SEQUENCIA_MAXIMA`): esgotados, a rodada não envia e diz que o resto vai
+amanhã. Para a primeira rodada sair pequena, um filtro opcional por número de
+título (`so_titulos`). No botão, a tela diz quantos vão e pede confirmação; a
+rota confere a quantidade de novo e recusa se ela mudou.
 """
 from __future__ import annotations
 
@@ -101,9 +114,25 @@ CODIGO_DA_ROTINA = "PROTESTO_CRA_CUSTAS"
 QUEM_ENVIA_PELA_ROTINA = "automação (custas dos títulos à CRA)"
 AGENTE = "automação — custas dos títulos à CRA"
 
+#: Quantos títulos vão num arquivo quando o processo não diz (T039,
+#: 02/12/2026). Cem títulos dão uns 55 KB de XML, contra os ~593 KB da
+#: primeira rodada inteira; o oficial muda em `parametros.limite_por_rodada`.
+LIMITE_PADRAO_POR_RODADA = 100
+#: Quantos números o filtro da rodada aceita. Ele é para a primeira rodada
+#: sair pequena, não para escolher a mão mil títulos.
+MAXIMO_NO_FILTRO = 200
+#: Os pedidos da CRA que passam o título na frente da fila, quando em aberto
+#: (`protesto_cra_pedidos.ESTADOS_ABERTOS`): a desistência e a autorização de
+#: cancelamento — o banco está esperando a custa para dar o passo seguinte.
+PEDIDOS_QUE_PASSAM_NA_FRENTE = ("DP", "AC")
+
 
 class CustasCraError(CRA.CraError):
     """O envio das custas não pôde nem começar, com a frase para o balcão."""
+
+
+class QuantidadeMudou(CustasCraError):
+    """A rodada não tem mais a quantidade que a tela mostrou ao confirmar."""
 
 
 # ------------------------------------------------------------------ formas
@@ -236,8 +265,11 @@ def precos(tabela: dict, valor_centavos: int) -> dict:
 
 
 def _candidatos(con: Any) -> list[dict]:
+    import protesto_cra_pedidos as PED
     situacoes = SITUACOES_DA_RETIRADA + (SITUACAO_DO_CANCELAMENTO,)
     marcas = ", ".join(["%s"] * len(situacoes))
+    tipos = ", ".join(["%s"] * len(PEDIDOS_QUE_PASSAM_NA_FRENTE))
+    abertos = ", ".join(["%s"] * len(PED.ESTADOS_ABERTOS))
     return banco(con).ler(
         f"""SELECT t.id, t.situacao, t.apresentante_codigo, t.protocolo,
                    t.numero_titulo, t.nosso_numero, t.valor_centavos,
@@ -245,11 +277,14 @@ def _candidatos(con: Any) -> list[dict]:
                      WHERE d.titulo_id = t.id ORDER BY d.id LIMIT 1) AS documento,
                    (SELECT MIN(a.data_ato) FROM pt_atos a
                      WHERE a.titulo_id = t.id AND a.tipo = 'APONTAMENTO'
-                       AND COALESCE(a.cancelado, 0) = 0) AS data_apontamento
+                       AND COALESCE(a.cancelado, 0) = 0) AS data_apontamento,
+                   EXISTS (SELECT 1 FROM pt_cra_pedidos q
+                            WHERE q.titulo_id = t.id AND q.tipo IN ({tipos})
+                              AND q.estado IN ({abertos})) AS pedido_aberto
               FROM pt_titulos t
              WHERE t.origem = %s AND t.situacao IN ({marcas})
              ORDER BY t.apresentante_codigo, t.protocolo, t.id""",
-        (ORIGEM, *situacoes))
+        (*PEDIDOS_QUE_PASSAM_NA_FRENTE, *PED.ESTADOS_ABERTOS, ORIGEM, *situacoes))
 
 
 def _informadas(con: Any) -> dict[tuple[int, str], dict]:
@@ -330,9 +365,118 @@ def pendentes(con: Any, *, hoje: str) -> dict:
             "nosso_numero": t["nosso_numero"],
             "valor_centavos": int(t["valor_centavos"]),
             "emolumentos": mudou,
+            "pedido_aberto": bool(t["pedido_aberto"]),
         })
     return {"itens": itens, "fora": fora, "vigencia": tabela["vigencia"],
             "fim": tabela["fim"], "erro": None, "em_dia": em_dia}
+
+
+# ------------------------------------------------------------------ a rodada
+
+
+def limite_por_rodada(valor: Any = None) -> int:
+    """O teto de títulos por arquivo. Só calcula.
+
+    Vazio ou ilegível é o padrão (`LIMITE_PADRAO_POR_RODADA`) — um parâmetro
+    digitado errado não pode virar «sem teto»; abaixo de 1 é 1.
+    """
+    texto = str(valor if valor is not None else "").strip()
+    if not texto or isinstance(valor, bool):
+        return LIMITE_PADRAO_POR_RODADA
+    try:
+        return max(1, int(texto))
+    except ValueError:
+        return LIMITE_PADRAO_POR_RODADA
+
+
+def limite_configurado(con: Any) -> int:
+    """O teto que o processo `PROTESTO_CRA_CUSTAS` tem nos parâmetros. SÓ LÊ.
+
+    É o mesmo para a rotina e para o botão da tela. Sem o processo, ou sem o
+    parâmetro (o processo que já existia nasceu com `{}`), o padrão.
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("au_processos"):
+        return LIMITE_PADRAO_POR_RODADA
+    linha = bd.um("SELECT parametros FROM au_processos WHERE codigo = %s",
+                  (CODIGO_DA_ROTINA,))
+    par = linha["parametros"] if linha else None
+    if isinstance(par, str):
+        try:
+            par = json.loads(par or "{}")
+        except ValueError:
+            par = None
+    return limite_por_rodada((par or {}).get("limite_por_rodada")
+                             if isinstance(par, dict) else None)
+
+
+def ler_filtro(valor: Any) -> list[int] | None:
+    """O filtro da rodada: os números dos títulos (`pt_titulos.id`). Só calcula.
+
+    Aceita «12, 34 56» (a tela) ou `[12, 34]` (os parâmetros do processo).
+    Vazio é `None`: sem filtro. Texto que não é número é recusado com a frase —
+    um filtro mal lido que virasse «sem filtro» mandaria a rodada inteira.
+    """
+    if valor is None:
+        return None
+    partes = (list(valor) if isinstance(valor, (list, tuple, set))
+              else re.split(r"[\s,;]+", str(valor)))
+    ids: list[int] = []
+    for parte in partes:
+        texto = str(parte).strip()
+        if not texto:
+            continue
+        if not (texto.isascii() and texto.isdigit()) or int(texto) <= 0:
+            raise CustasCraError(
+                f"«{texto[:20]}» não é o número de um título. O filtro aceita os "
+                f"números dos títulos (o da ficha, /protesto/<número>), "
+                f"separados por vírgula.")
+        if int(texto) not in ids:
+            ids.append(int(texto))
+    if len(ids) > MAXIMO_NO_FILTRO:
+        raise CustasCraError(
+            f"O filtro aceita até {MAXIMO_NO_FILTRO} títulos, e vieram {len(ids)}. "
+            f"Para mandar muitos, tire o filtro: o teto por rodada já reparte.")
+    return ids or None
+
+
+def ordem_da_rodada(item: dict) -> tuple:
+    """Quem vai primeiro. Só calcula.
+
+    O título com DP ou AC da CRA em aberto (o banco esperando a custa); depois
+    o apontamento mais novo (a `data_protocolo`, que é a do apontamento, ou a
+    do protocolo no título do acervo); no empate, o título mais novo.
+    """
+    dia = datetime.strptime(item["data_protocolo"], "%d/%m/%Y").toordinal()
+    return (0 if item.get("pedido_aberto") else 1, -dia, -int(item["titulo_id"]))
+
+
+def rodada(con: Any, *, hoje: str, limite: Any = None, so_titulos: Any = None) -> dict:
+    """O que VAI nesta rodada: os pendentes, com o filtro e o teto. SÓ LÊ.
+
+    Devolve tudo o que `pendentes` devolve (os `itens` continuam sendo TODOS
+    os pendentes) e mais: `vao`, os desta rodada, na ordem de `pendentes`
+    (apresentante e protocolo — o arquivo sai agrupado); `ficam`, os
+    pendentes que esperam as rodadas seguintes; `limite`; `so_titulos`, o
+    filtro lido; e `filtro_sem_pendencia`, os números do filtro que não têm o
+    que ir (já em dia, sem dado, ou fora da CRA). `limite=None` é o teto do
+    processo (`limite_configurado`).
+    """
+    teto = (limite_configurado(con) if limite is None
+            else limite_por_rodada(limite))
+    filtro = ler_filtro(so_titulos)
+    p = pendentes(con, hoje=hoje)
+    candidatos = p["itens"]
+    sem_pendencia: list[int] = []
+    if filtro is not None:
+        quero = set(filtro)
+        candidatos = [i for i in candidatos if i["titulo_id"] in quero]
+        achados = {i["titulo_id"] for i in candidatos}
+        sem_pendencia = [t for t in filtro if t not in achados]
+    escolhidos = {i["titulo_id"] for i in sorted(candidatos, key=ordem_da_rodada)[:teto]}
+    vao = [i for i in candidatos if i["titulo_id"] in escolhidos]
+    return {**p, "vao": vao, "ficam": len(p["itens"]) - len(vao), "limite": teto,
+            "so_titulos": filtro, "filtro_sem_pendencia": sem_pendencia}
 
 
 def montar_xml(itens: list[dict]) -> str:
@@ -451,26 +595,54 @@ def _reservar_nome(con: Any, dia: date) -> tuple[int | None, str, int]:
     qualquer código) já tem nome dela, e o próximo leva a sequência seguinte.
     Devolve `(id do envio a reaproveitar ou None, nome, sequência)`.
     """
-    bd = banco(con)
-    ultimo = bd.um(
-        """SELECT id, sequencia, nome_arquivo, codigo, enviado_em
-             FROM pt_cra_custas_envios WHERE dia = %s
-            ORDER BY sequencia DESC LIMIT 1""", (dia.isoformat(),))
+    ultimo = _ultimo_do_dia(con, dia)
     if ultimo and not ultimo["codigo"] and not ultimo["enviado_em"]:
         return int(ultimo["id"]), str(ultimo["nome_arquivo"]), int(ultimo["sequencia"])
     seq = int(ultimo["sequencia"]) + 1 if ultimo else 1
     return None, nome_do_arquivo(dia, seq), seq
 
 
+def _ultimo_do_dia(con: Any, dia: date) -> dict | None:
+    return banco(con).um(
+        """SELECT id, sequencia, nome_arquivo, codigo, enviado_em
+             FROM pt_cra_custas_envios WHERE dia = %s
+            ORDER BY sequencia DESC LIMIT 1""", (dia.isoformat(),))
+
+
+def arquivos_livres_no_dia(con: Any, dia: date) -> int:
+    """Quantos arquivos de custas ainda cabem no dia (de 0 a 9). SÓ LÊ.
+
+    O que não chegou à CRA não gastou o nome (`_reservar_nome`), e por isso
+    conta como livre.
+    """
+    if not banco(con).tem_tabela("pt_cra_custas_envios"):
+        return SEQUENCIA_MAXIMA
+    ultimo = _ultimo_do_dia(con, dia)
+    if not ultimo:
+        return SEQUENCIA_MAXIMA
+    usados = int(ultimo["sequencia"])
+    if not ultimo["codigo"] and not ultimo["enviado_em"]:
+        usados -= 1
+    return max(0, SEQUENCIA_MAXIMA - usados)
+
+
 def enviar(transacao: Callable[[], Any], *, hoje: date | None = None,
-           usuario: str | None = None, pasta=None) -> dict:
-    """Manda à CRA as custas novas ou mudadas. ESCREVE (no banco e na Central).
+           usuario: str | None = None, pasta=None, limite: Any = None,
+           so_titulos: Any = None, quantidade_vista: int | None = None) -> dict:
+    """Manda à CRA as custas novas ou mudadas — UMA RODADA. ESCREVE (no banco
+    e na Central).
 
     `transacao` abre a transação (`db.transaction`), e não é uma conexão: a
     rede corre entre duas transações curtas. Só produção (14/10/2026).
+    A rodada é a de `rodada`: no máximo `limite` títulos (`None` = o teto do
+    processo), só os de `so_titulos` se vier o filtro; o resto fica para a
+    rodada seguinte. Com `quantidade_vista` (a tela que pediu confirmação),
+    a rodada que não tiver mais essa quantidade é recusada com
+    `QuantidadeMudou`, antes de gravar ou enviar qualquer coisa.
     Devolve `{"enviado", "nome_arquivo", "titulos", "informados", "recusas",
-    "fora", "motivo", "envio_id"}`. Falha de rede ou recusa da Central sobe
-    como `CraError`/`CraRecusou` DEPOIS de gravada no envio.
+    "fora", "ficam", "limite", "esgotado", "motivo", "envio_id"}`. Falha de
+    rede ou recusa da Central sobe como `CraError`/`CraRecusou` DEPOIS de
+    gravada no envio.
     """
     dia = hoje or date.today()
     qual = CRED.ambiente_de_uso(CRED.CRA, CRED.PRODUCAO)
@@ -479,20 +651,36 @@ def enviar(transacao: Callable[[], Any], *, hoje: date | None = None,
             "A credencial de PRODUÇÃO da CRA não está informada — informe-a em "
             "Administrativo → Configurações → Centrais.")
     with transacao() as con:                                 # 1. ler — curta
-        p = pendentes(con, hoje=dia.isoformat())
+        p = rodada(con, hoje=dia.isoformat(), limite=limite, so_titulos=so_titulos)
         if p["erro"]:
             raise CustasCraError(p["erro"])
-        if not p["itens"]:
-            return {"enviado": False, "nome_arquivo": None, "titulos": 0,
-                    "informados": 0, "recusas": [], "fora": p["fora"],
-                    "em_dia": p["em_dia"], "envio_id": None,
-                    "motivo": (f"Nada mudou: a CRA já tem as custas de "
-                               f"{p['em_dia']} título(s).")}
+        vao = p["vao"]
+        if quantidade_vista is not None and int(quantidade_vista) != len(vao):
+            raise QuantidadeMudou(
+                f"A tela mostrava {int(quantidade_vista)} título(s) nesta rodada, e "
+                f"agora são {len(vao)}. Nada foi enviado — confira o quadro e "
+                f"confirme de novo.")
+        nada = {"enviado": False, "nome_arquivo": None, "titulos": 0,
+                "informados": 0, "recusas": [], "fora": p["fora"],
+                "em_dia": p["em_dia"], "envio_id": None, "ficam": p["ficam"],
+                "limite": p["limite"], "esgotado": False}
+        if not vao:
+            if p["so_titulos"] and p["itens"]:
+                return {**nada, "motivo": (
+                    "Nenhum dos títulos do filtro tem custa a informar à CRA "
+                    "(já em dia, sem dado para ir, ou não vieram da CRA).")}
+            return {**nada, "motivo": (f"Nada mudou: a CRA já tem as custas de "
+                                       f"{p['em_dia']} título(s).")}
+        if arquivos_livres_no_dia(con, dia) <= 0:
+            return {**nada, "esgotado": True, "motivo": (
+                f"A CRA aceita no máximo {SEQUENCIA_MAXIMA} arquivos de custas por "
+                f"dia, e os de hoje já foram. Os {len(p['itens'])} título(s) "
+                f"pendentes vão nas rodadas de amanhã.")}
         reaproveitar, nome, seq = _reservar_nome(con, dia)
-        xml = montar_xml(p["itens"])
+        xml = montar_xml(vao)
         guardado = json.dumps(
             [{"titulo_id": i["titulo_id"], "protocolo": i["protocolo"],
-              "emolumentos": i["emolumentos"]} for i in p["itens"]],
+              "emolumentos": i["emolumentos"]} for i in vao],
             ensure_ascii=False)
         bd = banco(con)
         if reaproveitar:
@@ -500,14 +688,14 @@ def enviar(transacao: Callable[[], Any], *, hoje: date | None = None,
                 """UPDATE pt_cra_custas_envios SET conteudo=%s, titulos=%s,
                        itens_json=%s, gerado_em=%s, gerado_por=%s, erro=NULL
                     WHERE id=%s""",
-                (xml, len(p["itens"]), guardado, _agora(), usuario, reaproveitar))
+                (xml, len(vao), guardado, _agora(), usuario, reaproveitar))
             envio_id = reaproveitar
         else:
             envio_id = int(bd.escrever(
                 """INSERT INTO pt_cra_custas_envios(nome_arquivo, dia, sequencia,
                        conteudo, titulos, itens_json, gerado_em, gerado_por, ambiente)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                (nome, dia.isoformat(), seq, xml, len(p["itens"]), guardado,
+                (nome, dia.isoformat(), seq, xml, len(vao), guardado,
                  _agora(), usuario, qual))[0]["id"])
 
     lido = erro = None                                       # 2. a rede — sem transação
@@ -531,7 +719,7 @@ def enviar(transacao: Callable[[], Any], *, hoje: date | None = None,
             agora = _agora()
             aceitos = lido["protocolos_aceitos"]
             informados = 0
-            for item in p["itens"]:
+            for item in vao:
                 if aceitos is not None and _digitos(item["protocolo"]) not in aceitos:
                     continue
                 informados += 1
@@ -555,13 +743,16 @@ def enviar(transacao: Callable[[], Any], *, hoje: date | None = None,
                  qual, envio_id))
     if erro is not None:
         raise erro
-    return {"enviado": True, "nome_arquivo": nome, "titulos": len(p["itens"]),
+    return {"enviado": True, "nome_arquivo": nome, "titulos": len(vao),
             "informados": informados, "recusas": lido["recusas"],
             "fora": p["fora"], "em_dia": p["em_dia"], "envio_id": envio_id,
+            "ficam": p["ficam"], "limite": p["limite"], "esgotado": False,
             "motivo": (f"{nome}: a CRA atualizou as custas de {informados} de "
-                       f"{len(p['itens'])} título(s)"
+                       f"{len(vao)} título(s)"
                        + (f"; recusou {len(lido['recusas'])}" if lido["recusas"] else "")
-                       + ".")}
+                       + "."
+                       + (f" Ficam {p['ficam']} para as próximas rodadas (teto de "
+                          f"{p['limite']} por arquivo)." if p["ficam"] else ""))}
 
 
 def ultimos_envios(con: Any, limite: int = 10) -> list[dict]:
@@ -590,11 +781,17 @@ CATALOGO = (
      "funcao": "protesto_cra_custas.rodar",
      "timeout_s": 300,
      "agenda": {"dias": [0, 1, 2, 3, 4], "horarios": ["12:00", "17:30"]},
+     # O teto por arquivo (T039). O processo que já existia nasceu com `{}`
+     # e `semear` não mexe nele: lá vale o mesmo padrão, pelo código.
+     "parametros": {"limite_por_rodada": LIMITE_PADRAO_POR_RODADA},
      "descricao": (
          "Informa à CRA (operação CustasTitulo) quanto custa retirar cada título "
          "apontado e cancelar cada protesto — só os novos e os que mudaram. Com "
          "«pode agir», envia; desligado, conta o que iria. Os valores são os da "
-         "tabela do dia, os mesmos do retorno e do arquivo da CENPROT.")},
+         "tabela do dia, os mesmos do retorno e do arquivo da CENPROT. Cada "
+         "rodada leva no máximo «limite_por_rodada» títulos (o resto vai na "
+         "seguinte), primeiro os com desistência ou autorização da CRA em "
+         "aberto; «so_titulos» (lista de números) restringe a rodada.")},
 )
 
 
@@ -607,13 +804,25 @@ def _auditar(contexto, r: dict) -> None:
         int(r["envio_id"]),
         {"nome_arquivo": r.get("nome_arquivo"), "titulos": r.get("titulos"),
          "informados": r.get("informados"), "recusas": len(r.get("recusas") or []),
+         "ficam": r.get("ficam"), "limite": r.get("limite"),
          "pela_rotina": CODIGO_DA_ROTINA},
         agente=AGENTE, a_mando_de=IDR.PELO_RESPONSAVEL)
 
 
 def rodar(contexto) -> dict:
-    """O processo PROTESTO_CRA_CUSTAS. Envia (com `pode_agir`) ou conta."""
-    pode_agir = bool((getattr(contexto, "processo", None) or {}).get("pode_agir"))
+    """O processo PROTESTO_CRA_CUSTAS. Envia (com `pode_agir`) ou conta.
+
+    Uma rodada por execução: no máximo `parametros.limite_por_rodada` títulos
+    (sem ele, `LIMITE_PADRAO_POR_RODADA`), e só os de `parametros.so_titulos`
+    se o filtro estiver lá. Sem «pode agir», conta o que a rodada levaria.
+    """
+    processo = getattr(contexto, "processo", None) or {}
+    pode_agir = bool(processo.get("pode_agir"))
+    par = processo.get("parametros") or {}
+    if not isinstance(par, dict):
+        par = {}
+    limite = limite_por_rodada(par.get("limite_por_rodada"))
+    so_titulos = par.get("so_titulos")
     pasta = getattr(contexto, "pasta_dados", None)
     hoje = contexto.agora.date()
     if not CRED.tem(CRED.CRA, CRED.PRODUCAO, pasta):
@@ -625,7 +834,8 @@ def rodar(contexto) -> dict:
     if not pode_agir:
         try:
             with contexto.db.connect() as con:
-                p = pendentes(con, hoje=hoje.isoformat())
+                p = rodada(con, hoje=hoje.isoformat(), limite=limite,
+                           so_titulos=so_titulos)
         except Exception as erro:  # noqa: BLE001 — «não mediu» não é «zero»
             return {"situacao": "ERRO", "erro": f"{type(erro).__name__}: {erro}"[:500],
                     "relato": f"Não deu para medir as custas a informar: {erro}"[:600],
@@ -634,19 +844,26 @@ def rodar(contexto) -> dict:
             return {"situacao": "ERRO", "erro": p["erro"][:500],
                     "relato": f"As custas não se calculam: {p['erro']}"[:600],
                     "achados": [], "acoes": []}
-        achados = [{"a_informar": len(p["itens"]), "fora": len(p["fora"]),
-                    "em_dia": p["em_dia"]}]
+        achados = [{"a_informar": len(p["itens"]), "nesta_rodada": len(p["vao"]),
+                    "limite": p["limite"], "filtro": p["so_titulos"],
+                    "fora": len(p["fora"]), "em_dia": p["em_dia"]}]
         if p["itens"]:
+            filtro = (f", só os {len(p['so_titulos'])} do filtro"
+                      if p["so_titulos"] else "")
             return {"situacao": "AVISO", "achados": achados, "acoes": [],
                     "relato": (f"{len(p['itens'])} título(s) com custas a informar "
-                               f"à CRA ({len(p['fora'])} sem dado para ir). Ligue "
-                               f"«pode agir» para a rotina enviar, ou envie em "
-                               f"Protesto → CRA pela API.")}
+                               f"à CRA ({len(p['fora'])} sem dado para ir). A "
+                               f"próxima rodada levaria {len(p['vao'])} (teto de "
+                               f"{p['limite']} por arquivo{filtro}); {p['ficam']} "
+                               f"ficam para as seguintes. Ligue «pode agir» para "
+                               f"a rotina enviar, ou envie em Protesto → CRA pela "
+                               f"API.")[:600]}
         return {"situacao": "OK", "achados": achados, "acoes": [],
                 "relato": f"A CRA tem as custas em dia ({p['em_dia']} título(s))."}
     try:
         r = enviar(contexto.db.transaction, hoje=hoje,
-                   usuario=QUEM_ENVIA_PELA_ROTINA, pasta=pasta)
+                   usuario=QUEM_ENVIA_PELA_ROTINA, pasta=pasta,
+                   limite=limite, so_titulos=so_titulos)
     except Exception as erro:  # noqa: BLE001 — a falha vira ERRO com o motivo
         return {"situacao": "ERRO", "erro": f"{type(erro).__name__}: {erro}"[:500],
                 "relato": (f"As custas NÃO foram à CRA: {erro}. Veja em "
@@ -655,11 +872,11 @@ def rodar(contexto) -> dict:
     _auditar(contexto, r)
     achados = [{"titulos": r["titulos"], "informados": r["informados"],
                 "recusas": r["recusas"][:20], "fora": len(r["fora"]),
-                "em_dia": r["em_dia"]}]
+                "em_dia": r["em_dia"], "ficam": r["ficam"], "limite": r["limite"]}]
     acoes = ([{"acao": "enviou as custas à CRA", "arquivo": r["nome_arquivo"],
                "titulos": r["titulos"], "informados": r["informados"]}]
              if r["enviado"] else [])
-    situacao = "AVISO" if (r["recusas"] or r["fora"]) else "OK"
+    situacao = "AVISO" if (r["recusas"] or r["fora"] or r["esgotado"]) else "OK"
     relato = r["motivo"]
     if r["fora"]:
         relato += f" {len(r['fora'])} título(s) ficaram de fora por falta de dado."

@@ -199,6 +199,29 @@ class CobrancaError(ValueError):
     """Impedimento de regra, com a frase pronta para a tela."""
 
 
+class CobrancaRepetida(CobrancaError):
+    """Já há cobrança em aberto do mesmo protocolo e valor. `outras` são elas."""
+
+    def __init__(self, frase: str, outras: list[dict]):
+        super().__init__(frase)
+        self.outras = outras
+
+
+# A VENDA QUE NÃO É DESTA COBRANÇA (30/11/2026). A maquininha que não acha a
+# venda pelo service_id procura no dia e no valor (`cobranca_parcela`), e a
+# cobrança de um cliente tomava a venda de outro. Quem grava confere aqui.
+#: Marcas que o adaptador deixa na leitura. Começam com «_»: não se gravam.
+ACHADA_POR_DIA_E_VALOR = "_achada_por_dia_e_valor"
+HORA_DA_VENDA = "_hora_da_venda"
+#: O relógio da casa e o da Parcela não batem ao segundo.
+FOLGA_DO_RELOGIO = timedelta(minutes=2)
+#: `banco_status` da cobrança cuja venda não se aceitou. É nosso, não do banco:
+#: a ficha o mostra como aviso, e a consulta seguinte o troca pelo do banco.
+CONFERIR_A_VIA = "CONFERIR_VIA"
+#: Para repetir uma cobrança em aberto, o motivo tem ao menos isto.
+MOTIVO_MINIMO = 10
+
+
 def init_cobranca_schema(con) -> None:
     """Cria as tabelas e os índices que faltarem. Idempotente."""
     bd = banco(con)
@@ -451,8 +474,16 @@ def conferir_pagamento_por_fora(forma: str, cfg: Mapping[str, Any], *,
 def cadastrar(con, *, agora: datetime, por: str, banco_codigo: str, ambiente: str,
               protocolo_id: int | None, valor_centavos: int, vencimento: Any,
               pagador: Mapping[str, Any], mensagem: str = "",
-              dias_apos_vencimento: int = 0, forma_pedida: str = "") -> int:
-    """Cadastra a cobrança A_EMITIR. ESCREVE. Não fala com o banco."""
+              dias_apos_vencimento: int = 0, forma_pedida: str = "",
+              repetir_motivo: str = "", repetir_ciencia: bool = False) -> int:
+    """Cadastra a cobrança A_EMITIR. ESCREVE. Não fala com o banco.
+
+    A COBRANÇA REPETIDA PEDE MOTIVO (30/11/2026). Com outra do mesmo protocolo
+    e valor ainda a emitir, emitindo ou aberta, o balcão emitia a segunda
+    sem perceber, e as duas disputavam o mesmo pagamento. Recusa com a lista
+    delas (`CobrancaRepetida`); repete com o motivo e a ciência de quem emite.
+    A que falhou, foi cancelada ou baixada não barra.
+    """
     if banco_codigo not in BANCOS:
         raise CobrancaError("Banco desconhecido.")
     if ambiente not in AMBIENTES:
@@ -474,6 +505,24 @@ def cadastrar(con, *, agora: datetime, por: str, banco_codigo: str, ambiente: st
     if protocolo_id is not None and not bd.um("SELECT id FROM cx_protocolos WHERE id = %s",
                                               (int(protocolo_id),)):
         raise CobrancaError(f"Protocolo {protocolo_id} não encontrado.")
+    repetida = ""
+    if protocolo_id is not None:
+        # Duas abas no mesmo minuto não passam as duas pela conferência.
+        bd.travar(f"cobranca.cadastro:{int(protocolo_id)}")
+        outras = bd.ler(
+            """SELECT id, seu_numero, situacao, forma_pedida, criada_em FROM cb_cobrancas
+                WHERE protocolo_id = %s AND valor = %s AND situacao = ANY(%s)
+                ORDER BY id""", (int(protocolo_id), valor, [A_EMITIR, EMITINDO, ABERTA]))
+        if outras:
+            motivo = _texto(repetir_motivo, 300)
+            nomes = ", ".join(str(o["seu_numero"] or o["id"]) for o in outras)
+            if len(motivo) < MOTIVO_MINIMO or not repetir_ciencia:
+                raise CobrancaRepetida(
+                    f"Este protocolo já tem cobrança em aberto com o mesmo valor ({nomes}). "
+                    "Se o cliente já pagou, ela se confirma sozinha. Para emitir outra, "
+                    "escreva o motivo (por exemplo, a maquininha recusou ou o cliente "
+                    "trocou a forma) e marque a ciência; ou cancele a anterior.", outras)
+            repetida = f"; repete {nomes}: {motivo}"
     quando = _carimbo(agora)
     novo = bd.escrever(
         """INSERT INTO cb_cobrancas
@@ -492,7 +541,8 @@ def cadastrar(con, *, agora: datetime, por: str, banco_codigo: str, ambiente: st
     # aparece no extrato do banco.
     bd.escrever("UPDATE cb_cobrancas SET seu_numero = %s WHERE id = %s",
                 (f"CG{cid}"[:LIMITE_SEU_NUMERO], cid))
-    _evento(bd, cid, "CADASTRAR", "OK", f"R$ {reais(valor)}, vencimento {venc}", por, quando)
+    _evento(bd, cid, "CADASTRAR", "OK", f"R$ {reais(valor)}, vencimento {venc}{repetida}",
+            por, quando)
     return cid
 
 
@@ -544,6 +594,12 @@ def gravar_resposta(con, cobranca_id: int, r: Mapping[str, Any], *, por: str,
         nova = c["situacao"]
     if c["situacao"] == RECEBIDA and nova in (A_EMITIR, EMITINDO, ABERTA, FALHOU):
         nova = RECEBIDA
+    # O PAGAMENTO QUE NÃO É DESTA COBRANÇA NÃO A DÁ POR PAGA (30/11/2026). Só
+    # na passagem a RECEBIDA: a que já foi gravada assim não muda por consulta.
+    if nova == RECEBIDA and c["situacao"] != RECEBIDA:
+        frase = _venda_de_outra(bd, c, r) or _outra_aberta_igual(bd, c, r)
+        if frase:
+            return _recusar_a_venda(bd, c, frase, por=por, agora=agora)
     campos = {"situacao": nova, "consultada_em": _carimbo(agora)}
     # EVIDENCIA (HOTFIX-2026-11-12-COBRANCA-BAIXADA): o resumo da resposta da Parcela, sem
     # token, link, pagador ou credencial, na primeira consulta e a cada mudanca de situacao.
@@ -573,6 +629,89 @@ def gravar_resposta(con, cobranca_id: int, r: Mapping[str, Any], *, por: str,
             con, cobranca_id, por=por, agora=agora):
         nova = LANCADA
     return nova
+
+
+def _venda_de_outra(bd, c: Mapping[str, Any], r: Mapping[str, Any]) -> str:
+    """A frase de recusa, se a venda lida já está noutra cobrança. Só LÊ.
+
+    Prende a venda até o fim da transação: a rodada da maquininha e a de meia
+    hora, ao mesmo tempo, não a dão às duas cobranças."""
+    referencia = str(r.get("banco_pagamento_id") or "").strip() or None
+    na_maquina = str(r.get("banco_id") or "").strip()
+    na_maquina = na_maquina if na_maquina.startswith("pos:") else None
+    if not referencia and not na_maquina:
+        return ""
+    bd.travar(f"cobranca.venda:{c['banco']}:{c['ambiente']}:{referencia or na_maquina}")
+    outra = bd.um(
+        """SELECT id, seu_numero FROM cb_cobrancas
+            WHERE id <> %s AND banco = %s AND ambiente = %s
+              AND (banco_pagamento_id = %s
+                   OR (banco_id = %s AND situacao = ANY(%s)))
+            ORDER BY id LIMIT 1""",
+        (int(c["id"]), c["banco"], c["ambiente"], referencia, na_maquina,
+         [RECEBIDA, LANCADA]))
+    if not outra:
+        return ""
+    return (f"Pagamento não aceito: a venda {referencia or na_maquina[4:]} já está na "
+            f"cobrança {outra['seu_numero'] or outra['id']}. Esta continua aberta. "
+            "Confira a via ou a tela da maquininha antes de dar por pago.")
+
+
+def _outra_aberta_igual(bd, c: Mapping[str, Any], r: Mapping[str, Any]) -> str:
+    """A frase de recusa, se a venda veio do dia e do valor e outra cobrança
+    aberta, de outro protocolo, também poderia ser a dona dela. Só LÊ.
+
+    Pelo service_id a venda é desta cobrança; pelo dia e valor, não se sabe.
+    Com duas candidatas, não se escolhe: as duas ficam abertas."""
+    if not r.get(ACHADA_POR_DIA_E_VALOR):
+        return ""
+    filtro, parametros = "", []
+    if c.get("protocolo_id") is not None:
+        filtro = "AND (protocolo_id IS NULL OR protocolo_id <> %s)"
+        parametros = [int(c["protocolo_id"])]
+    outras = bd.ler(
+        f"""SELECT id, seu_numero, criada_em FROM cb_cobrancas
+             WHERE id <> %s AND banco = %s AND ambiente = %s AND situacao = ANY(%s)
+               AND forma_pedida = %s AND valor = %s AND substr(criada_em, 1, 10) = %s
+               {filtro}
+             ORDER BY id""",
+        (int(c["id"]), c["banco"], c["ambiente"], list(EM_ABERTO),
+         str(c.get("forma_pedida") or ""), int(c["valor"]),
+         str(c.get("criada_em") or "")[:10], *parametros))
+    hora = str(r.get(HORA_DA_VENDA) or "")
+    if hora:
+        try:
+            limite = _carimbo(datetime.fromisoformat(hora) + FOLGA_DO_RELOGIO)
+        except ValueError:
+            limite = ""
+        # A cobrança criada depois da venda não pode ser a dona dela.
+        if limite:
+            outras = [o for o in outras if str(o["criada_em"] or "") <= limite]
+    if not outras:
+        return ""
+    nomes = ", ".join(str(o["seu_numero"] or o["id"]) for o in outras)
+    return ("Pagamento não aceito: a venda foi achada só pelo dia e pelo valor, e há "
+            f"outra cobrança aberta igual, de outro protocolo ({nomes}). Nenhuma foi "
+            "dada por paga. Confira a via ou a tela da maquininha.")
+
+
+def _recusar_a_venda(bd, c: Mapping[str, Any], frase: str, *, por: str,
+                     agora: datetime) -> str:
+    """A cobrança fica onde estava, sem a venda, com o aviso na ficha. ESCREVE.
+
+    Não grava venda, valor, data nem forma: a próxima consulta procura de
+    novo. O evento sai uma vez por motivo, e não a cada rodada."""
+    situacao = ABERTA if c["situacao"] == EMITINDO else c["situacao"]
+    quando = _carimbo(agora)
+    bd.escrever("""UPDATE cb_cobrancas SET situacao = %s, consultada_em = %s,
+                       banco_status = %s, banco_motivo = %s WHERE id = %s""",
+                (situacao, quando, CONFERIR_A_VIA, _texto(frase, 600), int(c["id"])))
+    ultimo = bd.um("""SELECT mensagem FROM cb_eventos
+                       WHERE cobranca_id = %s AND operacao = 'CONFERIR_VENDA'
+                       ORDER BY id DESC LIMIT 1""", (int(c["id"]),))
+    if not ultimo or ultimo["mensagem"] != _texto(frase, 1000):
+        _evento(bd, int(c["id"]), "CONFERIR_VENDA", "RECUSADA", frase, por, quando)
+    return situacao
 
 
 def em_espera(c: Mapping[str, Any], agora: datetime) -> bool:

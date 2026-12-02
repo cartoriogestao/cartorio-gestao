@@ -693,21 +693,162 @@ def enviar(db, especie: Any, *, ambiente: Any = CRED.PRODUCAO,
                 f"A decisão da pendência {linha['id']} não abre — grave-a de "
                 f"novo antes de enviar.") from erro
 
-    resposta = _MANDA_DA_ESPECIE[qual](corpos, onde, pasta=pasta)
+    if qual in _UM_POR_VEZ:
+        # O CONTRATO É UNITÁRIO: cada chamada se grava logo depois da resposta
+        # dela. Gravar só no fim deixava o primeiro já cancelado lá e DECIDIDO
+        # aqui quando o segundo dava erro — e o clique seguinte o mandava de novo.
+        enviadas, recusadas, respostas = 0, [], []
+        for linha, corpo in zip(fila, corpos):
+            try:
+                resposta = _MANDA_DA_ESPECIE[qual]([corpo], onde, pasta=pasta)
+            except Exception as erro:
+                if enviadas or recusadas:
+                    raise PendenciaError(
+                        f"A CENPROT recebeu {enviadas + len(recusadas)} antes "
+                        f"de falhar na pendência {linha['id']}: {erro} O que "
+                        f"já subiu ficou gravado; as outras continuam "
+                        f"decididas.") from erro
+                raise
+            respostas.append(resposta)
+            if _gravar_resultado(db, qual, [linha], [corpo], resposta,
+                                 quem=quem)["enviadas"]:
+                enviadas += 1
+            else:
+                recusadas.append(int(linha["id"]))
+        return {"especie": qual, "ambiente": onde, "enviadas": enviadas,
+                "recusadas": recusadas, "resposta": respostas}
 
+    resposta = _MANDA_DA_ESPECIE[qual](corpos, onde, pasta=pasta)
+    feito = _gravar_resultado(db, qual, fila, corpos, resposta, quem=quem)
+    return {"especie": qual, "ambiente": onde, "enviadas": feito["enviadas"],
+            "recusadas": feito["recusadas"], "resposta": resposta}
+
+
+# ------------------------------------------- a resposta, item por item
+#
+# 26/11/2026, PENDÊNCIA 9: a CENPROT respondeu 200 com
+# `[{"cd_anuencia": ..., "status": "falha", "mensagem": "Anuência já foi
+# cotada"}]`, e a pendência ficou ENVIADA. O 200 é do lote; quem diz se cada
+# item entrou é o item. Daí a regra: **só vira ENVIADA o item que a resposta
+# não recusa**. O recusado volta a DECIDIDA, com a resposta gravada, e quem
+# responde pela serventia decide de novo ou dispensa com o motivo.
+#
+# Resposta sem item nenhum e sem sinal de falha (o «Processamento realizado
+# com sucesso») continua valendo para o lote inteiro, como antes. Falha que não
+# se consegue ligar a um item segura o lote inteiro: reenviar o que entrou a
+# Central recusa («já foi cotada»); dar por enviado o que não entrou ninguém vê.
+
+_CHAVE_DO_ITEM: dict[str, tuple[str, ...]] = {
+    CN.ANUENCIA: ("cd_anuencia",),
+    CN.CERTIDAO: ("cd_pedido",),
+    CN.CANCELAMENTO: ("cd_pedido",),
+    CN.PEDIDO_PROTESTO: ("cd_pedido_protesto",),
+    CN.RENEGOCIACAO: ("cd_renegociacao_divida",),
+}
+_UM_POR_VEZ: frozenset[str] = frozenset({CN.CANCELAMENTO})
+_PALAVRAS_DE_FALHA = ("falha", "erro", "error", "fail", "recus", "rejeit",
+                      "invalid", "negad")
+
+
+def _falhou(item: Any) -> bool | None:
+    """O item diz que falhou (True), que entrou (False) ou não diz (None)?"""
+    if not isinstance(item, dict):
+        return None
+    for campo in ("successo", "sucesso", "success", "ok"):
+        if isinstance(item.get(campo), bool):
+            return not item[campo]
+    codigo = item.get("status_http", item.get("status_code"))
+    try:
+        if codigo not in (None, "") and int(codigo) >= 400:
+            return True
+    except (TypeError, ValueError):
+        pass
+    status = str(item.get("status") or "").strip().lower()
+    if status:
+        return any(p in status for p in _PALAVRAS_DE_FALHA)
+    return None
+
+
+def _itens_da_resposta(resposta: Any) -> list[dict]:
+    """Os itens que a Central devolveu, onde quer que venham."""
+    if isinstance(resposta, list):
+        return [i for i in resposta if isinstance(i, dict)]
+    if not isinstance(resposta, dict):
+        return []
+    dados = resposta.get("data") if isinstance(resposta.get("data"), dict) else resposta
+    itens = []
+    for campo in ("processados", "erros", "itens", "resultados", "results"):
+        if isinstance(dados.get(campo), list):
+            itens += [i for i in dados[campo] if isinstance(i, dict)]
+    return itens
+
+
+def _chave(item: dict, campos: tuple[str, ...]) -> str:
+    for campo in campos:
+        if str(item.get(campo) or "").strip():
+            return str(item[campo]).strip()
+    return ""
+
+
+def _frase(item: dict, padrao: str) -> str:
+    for campo in ("mensagem", "menssagem", "message", "status"):
+        if str(item.get(campo) or "").strip():
+            return str(item[campo]).strip()
+    return padrao
+
+
+def resultado_por_item(especie: str, corpos: list, resposta: Any) -> list[str]:
+    """Para cada corpo enviado, o que a Central disse dele: «ENVIADA» ou a
+    frase da recusa. Só calcula."""
+    itens = _itens_da_resposta(resposta)
+    if isinstance(resposta, dict) and _falhou(resposta) and not itens:
+        return [_frase(resposta, "a Central recusou o lote")] * len(corpos)
+    campos = _CHAVE_DO_ITEM.get(especie, ())
+    chaves = [_chave(c if isinstance(c, dict) else {}, campos) for c in corpos]
+    recusas: dict[str, str] = {}
+    sem_dono = False
+    for item in itens:
+        if not _falhou(item):
+            continue
+        k = _chave(item, campos)
+        if k and k in chaves:
+            recusas.setdefault(k, _frase(item, "a Central recusou"))
+        elif len(corpos) == 1:
+            recusas.setdefault(chaves[0], _frase(item, "a Central recusou"))
+        else:
+            sem_dono = True
+    if sem_dono:
+        return ["a Central recusou um item que não se liga a nenhuma pendência "
+                "do lote; nenhuma foi dada por enviada"] * len(corpos)
+    return [recusas.get(k, CN.ENVIADA) for k in chaves]
+
+
+def _gravar_resultado(db, especie: str, fila: list, corpos: list, resposta: Any,
+                      *, quem: str) -> dict:
     agora = db.now()
     texto = json.dumps(resposta, ensure_ascii=False)[:4000]
+    veredito = resultado_por_item(especie, corpos, resposta)
+    enviadas, recusadas = 0, []
     with db.transaction() as con:
-        for linha in fila:
-            banco(con).escrever(
-                """UPDATE cn_pendencias
-                      SET situacao = %s, enviada_em = %s, enviada_por = %s,
-                          resposta = %s
-                    WHERE id = %s AND situacao = %s""",
-                (CN.ENVIADA, agora, quem or None, texto, linha["id"],
-                 CN.DECIDIDA))
-    return {"especie": qual, "ambiente": onde, "enviadas": len(fila),
-            "resposta": resposta}
+        for linha, o_que in zip(fila, veredito):
+            if o_que == CN.ENVIADA:
+                banco(con).escrever(
+                    """UPDATE cn_pendencias
+                          SET situacao = %s, enviada_em = %s, enviada_por = %s,
+                              resposta = %s
+                        WHERE id = %s AND situacao = %s""",
+                    (CN.ENVIADA, agora, quem or None, texto, linha["id"],
+                     CN.DECIDIDA))
+                enviadas += 1
+            else:
+                # Continua DECIDIDA: a resposta fica gravada para quem decide
+                # de novo ou dispensa, com o motivo, o que a Central recusou.
+                banco(con).escrever(
+                    "UPDATE cn_pendencias SET resposta = %s "
+                    "WHERE id = %s AND situacao = %s",
+                    (texto, linha["id"], CN.DECIDIDA))
+                recusadas.append(int(linha["id"]))
+    return {"enviadas": enviadas, "recusadas": recusadas}
 
 
 def _mandar_anuencias(corpos: list, ambiente, *, pasta=None):

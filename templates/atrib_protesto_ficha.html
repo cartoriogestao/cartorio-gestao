@@ -167,6 +167,14 @@
 </div>
 {% endif %}
 
+{# A DESISTÊNCIA PENDENTE E O PEDIDO QUE NÃO VEM PELA CRA (T040, 02/12/2026).
+   A pendência — da CRA ou registrada aqui — tira da ficha a intimação, o aviso e
+   o protesto (o domínio os recusa de qualquer jeito). O pedido que chega pelo
+   balcão, por e-mail ou pela CENPROT se registra aqui e fica pendente até a
+   desistência ser aplicada (o ato «Desistência» desta ficha, com o caixa) ou
+   recusada com o motivo. #}
+{% include '_protesto_desistencia_recebida.html' %}
+
 {# O REGISTRO QUE NÃO TRAZ O CREDOR DO CADASTRO (29/10/2026). O termo congelou
    o credor do dia da lavratura; quando ele discorda do cadastro, o instrumento
    não sai (`protesto_instrumento.emitir`) até a averbação de retificação do

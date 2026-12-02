@@ -979,6 +979,12 @@ def lancar_intimacao(con, titulo_id: int, *, modo: str,
     tit = titulo_para_gravar(bd, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    # A DESISTÊNCIA PENDENTE TRAVA A INTIMAÇÃO (T040, 02/12/2026): um título
+    # com DP da CRA aberto foi intimado quatro dias depois, porque só a
+    # lavratura do protesto perguntava. Toda intimação passa por aqui — a da
+    # ficha, a do aviso entregue, a do edital, a digital e a do AR.
+    recusar_se_desistencia_pendente(bd, titulo_id, "INTIMACAO",
+                                    numero=tit["numero_titulo"])
     if tit["situacao"] not in ("APONTADO", "INTIMADO"):
         raise ProtestoError(
             f"O título {tit['numero_titulo']} está com situação "
@@ -1037,14 +1043,14 @@ def esperando_protesto(con, *, hoje: str,
             WHERE t.situacao = 'INTIMADO'
               AND NOT EXISTS (SELECT 1 FROM pt_atos d
                                WHERE d.titulo_id = t.id AND d.id > i.id)
+              -- A DESISTENCIA PENDENTE NAO ENTRA (T040, 02/12/2026): da
+              -- CRA (DP ou AD em aberto) ou registrada na ficha (balcao,
+              -- e-mail, CENPROT). A regua e `SQL_SEM_DESISTENCIA_PENDENTE`.
+              AND {SEM_DESISTENCIA}
               -- O SUSTADO NAO ENTRA NESTA FILA. O `NOT EXISTS` de cima ja o
               -- tiraria quando a ordem chega DEPOIS da intimacao — mas ela
               -- pode chegar antes, e ai o titulo continuaria aqui. Lei
               -- 9.492/1997, art. 17: sustado nao se protesta.
-              AND NOT EXISTS (
-                    SELECT 1 FROM pt_cra_pedidos p
-                     WHERE p.titulo_id = t.id AND p.tipo = 'DP'
-                       AND p.estado = 'PENDENTE')
               AND NOT EXISTS (
                     SELECT 1 FROM pt_atos s
                      WHERE s.titulo_id = t.id AND s.cancelado = 0
@@ -1055,7 +1061,8 @@ def esperando_protesto(con, *, hoje: str,
                                                AND r.tipo = 'REVOGACAO_SUSTACAO'
                                             ), 0))
             ORDER BY i.data_ato, t.id
-            LIMIT %s""", (int(limite),))
+            LIMIT %s""".replace("{SEM_DESISTENCIA}", SQL_SEM_DESISTENCIA_PENDENTE),
+        (int(limite),))
 
     saida = []
     for linha in linhas:
@@ -1114,8 +1121,11 @@ def sustacao_revogada(con, *, hoje: str,
             WHERE r.tipo = 'REVOGACAO_SUSTACAO'
               AND t.situacao NOT IN ('PROTESTADO','PAGO','CANCELADO',
                                      'DESISTIDO','RETIRADO','DEVOLVIDO')
+              -- a desistencia pendente tambem nao se protesta (T040)
+              AND {SEM_DESISTENCIA}
             ORDER BY r.data_ato, t.id
-            LIMIT %s""", (int(limite),))
+            LIMIT %s""".replace("{SEM_DESISTENCIA}", SQL_SEM_DESISTENCIA_PENDENTE),
+        (int(limite),))
 
     saida = []
     for linha in linhas:
@@ -1598,16 +1608,150 @@ def pago_no_protocolo(con, protocolo_id: int | None, itens: list[int]) -> bool:
     return banco(con).um(sql + " LIMIT 1", parametros) is not None
 
 
-def desistencia_aguardando_caixa(con, titulo_id: int) -> bool:
-    """A CRA já pediu a desistência e o caixa ainda não a efetivou? Só LÊ."""
+# ------------------------------------------ a desistência pendente (T040)
+#
+# OS TRÊS FUROS DE 02/12/2026. Até aqui só `lancar_protesto` olhava a
+# desistência, e só a da CRA (`desistencia_aguardando_caixa`, #373, que esta
+# régua substituiu): o título com DP aberto pôde ser INTIMADO (a
+# intimação não perguntava), e a desistência que chega pelo balcão, por
+# e-mail ou pela CENPROT não era vista por trava nenhuma até a escrevente
+# aplicá-la. A régua agora é UMA — `desistencia_pendente` —, e a lavratura,
+# a intimação (pessoal, por edital, digital, pelo AR), o aviso e as filas do
+# «a intimar» e do «a protestar» perguntam a ela.
+#
+# DE ONDE PODE VIR
+#   CRA     `pt_cra_pedidos` em aberto, tipo DP (a desistência) ou AD (o
+#           credor autorizou a desistência) — a mesma dupla que o gestor cobra
+#           em `gestor_protesto._cra_desistencia_sem_baixa`.
+#   o resto `pt_desistencias_recebidas`: o pedido que a escrevente registrou
+#           na ficha (balcão, e-mail, CENPROT, outro meio), PENDENTE
+#           (`protesto_desistencia_recebida`).
+# FECHA quando o título fica DESISTIDO — pelo fluxo de desistência que já
+# existe —, ou quando alguém registra por que ela não se aplica (TRATADO na
+# lista da CRA, RECUSADO na ficha).
+
+TIPOS_DA_CRA_QUE_SAO_DESISTENCIA = ("DP", "AD")
+# Os estados em aberto de `protesto_cra_pedidos.ESTADOS_ABERTOS`, escritos
+# aqui porque aquele módulo importa este.
+_ABERTOS_DA_CRA = ("PENDENTE", "AGUARDANDO_DEVEDOR")
+FRASE_NAO_SE_INTIMA = "tem desistência pendente; não se intima"
+FRASE_NAO_SE_PROTESTA = "tem desistência pendente; não se protesta"
+#: Os atos que a desistência pendente tira da ficha — o domínio os recusa.
+ATOS_QUE_A_DESISTENCIA_PENDENTE_BLOQUEIA = ("INTIMACAO", "PROTESTO")
+#: O nome de cada canal do pedido registrado na ficha.
+CANAIS_DA_DESISTENCIA = {"BALCAO": "no balcão", "EMAIL": "por e-mail",
+                         "CENPROT": "pela CENPROT", "OUTRO": "por outro meio"}
+
+#: O pedaço de SQL das filas: o título `t` SEM desistência pendente. As duas
+#: tabelas nascem com o esquema do Protesto (`pt_schema`).
+SQL_SEM_DESISTENCIA_PENDENTE = (
+    "NOT EXISTS (SELECT 1 FROM pt_cra_pedidos dp_ "
+    "WHERE dp_.titulo_id = t.id AND dp_.tipo IN ('DP', 'AD') "
+    "AND dp_.estado IN ('PENDENTE', 'AGUARDANDO_DEVEDOR')) "
+    "AND NOT EXISTS (SELECT 1 FROM pt_desistencias_recebidas dr_ "
+    "WHERE dr_.titulo_id = t.id AND dr_.estado = 'PENDENTE')")
+
+
+def _dia_br(iso: Any) -> str:
+    s = str(iso or "")[:10]
+    return f"{s[8:10]}/{s[5:7]}/{s[:4]}" if len(s) == 10 else "data não lida"
+
+
+def desistencias_pendentes(con, titulo_ids: Any = None) -> dict[int, dict]:
+    """As desistências pendentes, por título — de todos, ou dos `titulo_ids`.
+    Só LÊ. É a régua de `desistencia_pendente`, para as listas.
+
+    Cada título traz a mais antiga (`origem`, `tipo`, `tabela`, `pedido_id`,
+    `recebido_em`, `descricao`) e `todas`. Título já DESISTIDO não tem
+    pendência: o pedido se cumpriu pelo ato.
+    """
     bd = banco(con)
-    if not bd.tem_tabela("pt_cra_pedidos"):
-        return False
-    return bd.um(
-        """SELECT id FROM pt_cra_pedidos
-            WHERE titulo_id = %s AND tipo = 'DP' AND estado = 'PENDENTE'
-            LIMIT 1""",
-        (int(titulo_id),)) is not None
+    filtro, args = "", []
+    if titulo_ids is not None:
+        ids = sorted({int(i) for i in titulo_ids})
+        if not ids:
+            return {}
+        filtro = f" AND t.id IN ({','.join(['%s'] * len(ids))})"
+        args = ids
+    achadas: list[dict] = []
+    if bd.tem_tabela("pt_cra_pedidos"):
+        for p in bd.ler(
+                f"""SELECT p.id, p.tipo, p.titulo_id, p.recebido_em,
+                          c.nome_pedido AS arquivo
+                     FROM pt_cra_pedidos p
+                     JOIN pt_titulos t ON t.id = p.titulo_id
+                     LEFT JOIN pt_cra_consultas c ON c.id = p.consulta_id
+                    WHERE p.tipo IN (%s, %s) AND p.estado IN (%s, %s)
+                      AND t.situacao <> 'DESISTIDO'{filtro}
+                    ORDER BY p.recebido_em, p.id""",
+                (*TIPOS_DA_CRA_QUE_SAO_DESISTENCIA, *_ABERTOS_DA_CRA, *args)):
+            nome = ("desistência" if p["tipo"] == "DP"
+                    else "autorização de desistência")
+            achadas.append({
+                "titulo_id": int(p["titulo_id"]), "origem": "CRA",
+                "tipo": p["tipo"], "tabela": "pt_cra_pedidos",
+                "pedido_id": int(p["id"]), "recebido_em": p["recebido_em"],
+                "descricao": (f"{nome} da CRA ({p['tipo']}"
+                              + (f", arquivo {p['arquivo']}" if p["arquivo"]
+                                 else "")
+                              + f") recebida em {_dia_br(p['recebido_em'])}")})
+    if bd.tem_tabela("pt_desistencias_recebidas"):
+        for p in bd.ler(
+                f"""SELECT p.id, p.titulo_id, p.recebido_em, p.canal,
+                          p.quem_pediu
+                     FROM pt_desistencias_recebidas p
+                     JOIN pt_titulos t ON t.id = p.titulo_id
+                    WHERE p.estado = 'PENDENTE'
+                      AND t.situacao <> 'DESISTIDO'{filtro}
+                    ORDER BY p.recebido_em, p.id""", args):
+            como = CANAIS_DA_DESISTENCIA.get(str(p["canal"] or ""),
+                                             "por outro meio")
+            achadas.append({
+                "titulo_id": int(p["titulo_id"]), "origem": str(p["canal"]),
+                "tipo": "FICHA", "tabela": "pt_desistencias_recebidas",
+                "pedido_id": int(p["id"]), "recebido_em": p["recebido_em"],
+                "descricao": (f"pedido de desistência recebido {como} em "
+                              f"{_dia_br(p['recebido_em'])}, registrado na "
+                              f"ficha")})
+    saida: dict[int, dict] = {}
+    for d in sorted(achadas, key=lambda x: (str(x["recebido_em"] or ""),
+                                            x["tabela"], x["pedido_id"])):
+        if d["titulo_id"] in saida:
+            saida[d["titulo_id"]]["todas"].append(d)
+        else:
+            saida[d["titulo_id"]] = {**d, "todas": [d]}
+    return saida
+
+
+def desistencia_pendente(con, titulo_id: int) -> dict | None:
+    """O título tem desistência pendente, e de onde ela veio? Só LÊ.
+
+    A RÉGUA ÚNICA (T040, 02/12/2026): a lavratura do protesto, a intimação,
+    o aviso, o edital, o AR, a Intimação Digital e as filas perguntam aqui —
+    duas réguas para a mesma pergunta divergiriam no primeiro conserto.
+    Devolve None, ou a mais antiga (ver `desistencias_pendentes`).
+    """
+    return desistencias_pendentes(con, [int(titulo_id)]).get(int(titulo_id))
+
+
+def frase_da_desistencia_pendente(numero: Any, d: dict, ato: str) -> str:
+    """A recusa, com a frase do balcão e de onde veio. Só calcula."""
+    frase = (FRASE_NAO_SE_PROTESTA if ato == "PROTESTO"
+             else FRASE_NAO_SE_INTIMA)
+    outras = len(d.get("todas") or []) - 1
+    return (f"O título {numero} {frase} — {d['descricao']}"
+            + (f" (e mais {outras})" if outras > 0 else "")
+            + ". A desistência se aplica na ficha do título, com o caixa "
+              "aberto; se ela não cabe, registre ali o motivo.")
+
+
+def recusar_se_desistencia_pendente(con, titulo_id: int, ato: str, *,
+                                    numero: Any = None) -> None:
+    """Levanta `ProtestoError` se há desistência pendente. Só LÊ."""
+    d = desistencia_pendente(con, titulo_id)
+    if d:
+        raise ProtestoError(frase_da_desistencia_pendente(
+            numero if numero is not None else titulo_id, d, ato))
 
 
 def lancar_protesto(con, titulo_id: int, *, sv: dict,
@@ -1655,11 +1799,9 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
-    if desistencia_aguardando_caixa(con, titulo_id):
-        raise ProtestoError(
-            f"O título {tit['numero_titulo']} tem desistência da CRA aguardando "
-            f"o pagamento no caixa. Não se protesta. Efetive a desistência na "
-            f"ficha, com o caixa aberto.")
+    # QUALQUER DESISTÊNCIA PENDENTE, DA CRA OU REGISTRADA NA FICHA (T040).
+    recusar_se_desistencia_pendente(con, titulo_id, "PROTESTO",
+                                    numero=tit["numero_titulo"])
     # Art. 17, § 1o: sustado so se protesta com autorizacao judicial.
     _recusar_se_sustado(con, titulo_id, "o protesto")
     if tit["situacao"] != "INTIMADO":
@@ -1854,6 +1996,15 @@ def lancar_desistencia(con, titulo_id: int, *,
          origem, agora, usuario))[0]["id"])
     bd.escrever("UPDATE pt_titulos SET situacao='DESISTIDO' WHERE id=%s",
                (titulo_id,))
+    # O PEDIDO REGISTRADO NA FICHA SE CUMPRE COM ESTE ATO (T040): fica
+    # APLICADO, com o ato ao lado. O da CRA fecha pela situação, na leitura.
+    if bd.tem_tabela("pt_desistencias_recebidas"):
+        bd.escrever(
+            """UPDATE pt_desistencias_recebidas
+                  SET estado = 'APLICADO', ato_id = %s, tratado_em = %s,
+                      tratado_por = %s
+                WHERE titulo_id = %s AND estado = 'PENDENTE'""",
+            (ato_id, agora, usuario, int(titulo_id)))
     return {"ato_id": ato_id, "titulo_id": titulo_id, "motivo": razao}
 
 

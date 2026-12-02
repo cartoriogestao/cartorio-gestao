@@ -1457,7 +1457,10 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          # a e-Intimação do RI pelo ONR, só leitura (A005, 27/11/2026)
                          "onr_intimacoes",
                          # o envio automático ao SIRC: só inclusão, nasce no piloto (A025, 30/11/2026)
-                         "sirc_envio_auto")
+                         "sirc_envio_auto",
+                         # as desistências da CRA várias vezes por dia útil, sem
+                         # esperar o clique; nasce sem «pode agir» (T040, 02/12/2026)
+                         "protesto_desistencia_rotina")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

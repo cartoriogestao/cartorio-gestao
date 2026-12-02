@@ -1,0 +1,81 @@
+{#
+  A DESISTÊNCIA PENDENTE E O PEDIDO QUE NÃO VEM PELA CRA (T040, 02/12/2026).
+
+  `desistencia_pendente` é a régua única (`protesto.desistencia_pendente`): a
+  da CRA (DP ou AD em aberto) ou a registrada aqui. Enquanto ela existe, o
+  título não se intima nem se protesta — a ficha tira esses atos, e o domínio
+  os recusa.
+
+  `desistencias_recebidas` (`protesto_desistencia_recebida.do_titulo`) são os
+  pedidos que chegaram pelo balcão, por e-mail ou pela CENPROT. Registrar não
+  lavra nada: a desistência se aplica no formulário «Desistência» desta ficha,
+  com o caixa aberto, e o pedido fica APLICADO; ou se recusa, com o motivo.
+#}
+{% if desistencia_pendente %}
+<div class="notice danger" data-desistencia-pendente="{{ desistencia_pendente.origem }}">
+  <strong>Este título tem desistência pendente; não se intima nem se protesta.</strong>
+  {{ desistencia_pendente.descricao }}{% if desistencia_pendente.todas | length > 1 %}
+  (e mais {{ desistencia_pendente.todas | length - 1 }}){% endif %}.
+  Aplique a desistência no formulário «Desistência» desta ficha, com o caixa aberto;
+  se ela não cabe, registre o motivo{% if desistencia_pendente.origem == 'CRA' %} em
+  <a href="{{ url_for('protesto_cra_pedidos') }}">Pedidos da CRA</a>{% else %} logo abaixo{% endif %}.
+</div>
+{% endif %}
+
+{% if desistencias_recebidas and (desistencias_recebidas.pendentes or desistencias_recebidas.historico or cabe_registrar_desistencia) %}
+<section class="panel" id="desistencia-recebida" data-desistencia-recebida>
+  <div class="panel-head">
+    <span>Pedido de desistência recebido fora da CRA</span>
+    <small>balcão, e-mail ou CENPROT · trava a intimação e o protesto até ser aplicado ou recusado</small>
+  </div>
+
+  {% for p in desistencias_recebidas.pendentes %}
+  <div class="notice warning" data-desistencia-recebida-pendente="{{ p.id }}" style="margin:14px">
+    <p><strong>PENDENTE</strong> — chegou {{ p.canal_rotulo }} em {{ p.recebido_em }}, de
+      {{ p.quem_pediu }}{% if p.observacao %} ({{ p.observacao }}){% endif %}. Registrado por
+      {{ p.registrado_por or '—' }} em {{ (p.registrado_em or '')[:16] | replace('T', ' ') }}.</p>
+    {% if p.anexos %}<p>Papel:
+      {% for a in p.anexos %}<a href="{{ url_for('attachment_view', attachment_id=a.id) }}" target="_blank" rel="noopener">{{ a.original_name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+    <form method="post" action="{{ url_for('protesto_desistencia_recebida_recusar', pedido_id=p.id) }}" class="grid2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label style="grid-column:1/-1">Não se aplica? Registre por quê
+        <small>(pelo menos {{ minimo_da_recusa }} letras; fica com o pedido e na auditoria, e o título volta a poder ser intimado e protestado)</small>
+        <textarea name="motivo" rows="2" required></textarea></label>
+      <div class="actions"><button class="button" type="submit">Recusar o pedido</button></div>
+    </form>
+  </div>
+  {% endfor %}
+
+  {% if cabe_registrar_desistencia and not desistencias_recebidas.pendentes %}
+  <form method="post" action="{{ url_for('protesto_desistencia_recebida', titulo_id=titulo.id) }}"
+        enctype="multipart/form-data" class="grid2" style="margin:14px" data-registrar-desistencia>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Chegou em <input type="date" name="recebido_em" required></label>
+    <label>Como chegou
+      <select name="canal" required>
+        {% for codigo, rotulo in canais_da_desistencia.items() %}<option value="{{ codigo }}">{{ rotulo }}</option>{% endfor %}
+      </select></label>
+    <label style="grid-column:1/-1">De quem (o credor ou quem o representa)
+      <input type="text" name="quem_pediu" maxlength="300" required></label>
+    <label style="grid-column:1/-1">Observação <small>(opcional)</small>
+      <textarea name="observacao" rows="2"></textarea></label>
+    <label style="grid-column:1/-1">O papel do pedido <small>(opcional: o e-mail, o requerimento, a tela da CENPROT)</small>
+      <input type="file" name="anexo"></label>
+    <div class="actions"><button class="button" type="submit">Registrar o pedido de desistência</button></div>
+  </form>
+  {% endif %}
+
+  {% if desistencias_recebidas.historico %}
+  <details style="margin:14px">
+    <summary>Pedidos já resolvidos ({{ desistencias_recebidas.historico | length }})</summary>
+    <ul>
+    {% for p in desistencias_recebidas.historico %}
+      <li data-desistencia-recebida-resolvida="{{ p.estado }}">{{ p.estado }} — chegou {{ p.canal_rotulo }} em
+        {{ p.recebido_em }}{% if p.ato_id %} (ato {{ p.ato_id }}){% endif %}{% if p.motivo %}: {{ p.motivo }}{% endif %}
+        <small>({{ p.tratado_por or '—' }}, {{ (p.tratado_em or '')[:16] | replace('T', ' ') }})</small></li>
+    {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}

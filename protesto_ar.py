@@ -177,6 +177,10 @@ def _porque_nao(bd: Any, aviso: dict, titulo: dict | None) -> str:
     # parar (Lei 9.492/1997, art. 17) — a mesma régua da Resolve.
     if PT.sustacao_em_vigor(bd, int(titulo["id"])):
         return "o título está sustado por ordem judicial"
+    # A DESISTÊNCIA PENDENTE TAMBÉM (T040, 02/12/2026): a carta é a intimação
+    # a caminho — a régua é `protesto.desistencia_pendente`.
+    if PT.desistencia_pendente(bd, int(titulo["id"])):
+        return f"o título {PT.FRASE_NAO_SE_INTIMA}"
     try:
         CAPI.conferir_destinatario(_destinatario(aviso))
     except CAPI.CorreiosError as erro:

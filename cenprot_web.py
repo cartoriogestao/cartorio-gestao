@@ -323,11 +323,18 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             flash(str(erro), "danger")
             return redirect(url_for("protesto_pendencias",
                                     especie=especie, ambiente=ambiente))
+        recusadas = r.get("recusadas") or []
         audit("cenprot_enviar", "cn_pendencias", None,
               {"especie": especie, "ambiente": ambiente,
-               "enviadas": r["enviadas"]})
-        flash(f"Subiram {r['enviadas']} à CENPROT ({ambiente.lower()}). A "
-              f"resposta dela ficou gravada em cada uma.", "success")
+               "enviadas": r["enviadas"], "recusadas": recusadas})
+        if r["enviadas"]:
+            flash(f"Subiram {r['enviadas']} à CENPROT ({ambiente.lower()}). A "
+                  f"resposta dela ficou gravada em cada uma.", "success")
+        if recusadas:
+            flash(f"A CENPROT recusou {len(recusadas)} (pendência "
+                  f"{', '.join(str(i) for i in recusadas)}). Elas continuam "
+                  f"decididas, com a resposta da Central gravada: abra cada "
+                  f"uma, decida de novo ou dispense com o motivo.", "danger")
         return redirect(url_for("protesto_pendencias",
                                 especie=especie, ambiente=ambiente))
 

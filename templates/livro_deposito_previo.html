@@ -14,6 +14,9 @@
     <label>Ano <input type="number" name="ano" value="{{ ano }}" min="2000" max="2100"></label>
     <button class="button" type="submit">Filtrar</button>
   </form>
+  {% set periodo = {'ano': ano} if ano else {} %}
+  <p><a class="button" href="{{ url_for('livro_deposito_previo_relatorio', **periodo) }}">Imprimir, relatório e planilha</a>
+     <a class="button" href="{{ url_for('livro_deposito_previo_pendencias', **periodo) }}">Pendências a conferir</a></p>
   <p>Depositado R$ {{ reais(livro.total_depositado) }} · convertido em emolumentos R$ {{ reais(livro.total_convertido) }} ·
      devolvido R$ {{ reais(livro.total_devolvido) }} · saldo R$ {{ reais(livro.saldo) }}
      {% if livro.com_falta %}<span class="badge warning">{{ livro.com_falta }} depósito(s) com falta para o art. 198</span>{% endif %}</p>

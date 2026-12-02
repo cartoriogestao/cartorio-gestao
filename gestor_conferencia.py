@@ -932,14 +932,15 @@ PASTA_DO_RECIBO = "mac"
 NOME_DO_RECIBO = "RECIBO_DO_BACKUP.json"
 
 
-def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
-    """Os dias do último `banco` e do último `completo` nos recibos, e o que falhou.
+def ler_recibos_do_backup(pastas) -> tuple[list[tuple[Path, dict]], list[str]]:
+    """Os recibos do Mac que existem nas `pastas`, já lidos, e os que não se leram.
 
-    Recibo ilegível não derruba a regra nem conta como backup: vira frase no
-    detalhe. Dia adiante de hoje é relógio errado, e não backup em dia.
+    É a leitura única do recibo: a regra BACKUP daqui e o `CASA_BACKUP` da
+    central de automação (02/12/2026) leem por ela. Campo que o Mac passe a
+    gravar e quem lê não conhece não atrapalha: cada um pega só o que usa.
     """
     import json
-    dias: dict[str, date] = {}
+    recibos: list[tuple[Path, dict]] = []
     problemas: list[str] = []
     for pasta in pastas:
         arquivo = Path(pasta) / PASTA_DO_RECIBO / NOME_DO_RECIBO
@@ -950,8 +951,42 @@ def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
         except (OSError, ValueError) as erro:
             problemas.append(f"o recibo {arquivo} não se leu ({type(erro).__name__})")
             continue
+        if not isinstance(recibo, dict):
+            problemas.append(f"o recibo {arquivo} não tem o formato de recibo")
+            continue
+        recibos.append((arquivo, recibo))
+    return recibos, problemas
+
+
+def pastas_do_backup(con, pasta_dados: Path) -> list[Path]:
+    """Onde o sistema grava o backup e onde o Mac deixa o recibo.
+
+    A PASTA DO BACKUP SAIU DE PERTO DO BANCO em 11/10/2026 (ordem do
+    oficial): procurar só em `<dados>/backups` acusaria «nenhum backup» na
+    manhã seguinte. Vale a `settings.backup_dir` e, por garantia, também a
+    pasta antiga.
+    """
+    import pasta_das_copias
+    try:
+        configurada = (banco(con).um("SELECT value FROM settings WHERE key='backup_dir'")
+                       or {"value": ""})["value"] or ""
+    except sqlite3.Error:
+        configurada = ""
+    return sorted({pasta_das_copias.pasta_de_backups(Path(pasta_dados), configurada),
+                   Path(pasta_dados) / "backups"})
+
+
+def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
+    """Os dias do último `banco` e do último `completo` nos recibos, e o que falhou.
+
+    Recibo ilegível não derruba a regra nem conta como backup: vira frase no
+    detalhe. Dia adiante de hoje é relógio errado, e não backup em dia.
+    """
+    dias: dict[str, date] = {}
+    recibos, problemas = ler_recibos_do_backup(pastas)
+    for arquivo, recibo in recibos:
         for tipo in ("banco", "completo"):
-            item = recibo.get(tipo) if isinstance(recibo, dict) else None
+            item = recibo.get(tipo)
             if not isinstance(item, dict):
                 continue
             try:
@@ -970,19 +1005,8 @@ def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
 def regra_backup(con, hoje: date, pasta_dados: Path | None = None) -> list[dict]:
     if pasta_dados is None:
         return []
-    # A PASTA DO BACKUP SAIU DE PERTO DO BANCO em 11/10/2026 (ordem do
-    # oficial): procurar só em `<dados>/backups` acusaria «nenhum backup» na
-    # manhã seguinte. Procura onde o sistema grava — `settings.backup_dir` — e,
-    # por garantia, também na pasta antiga.
-    import pasta_das_copias
-    try:
-        configurada = (banco(con).um("SELECT value FROM settings WHERE key='backup_dir'")
-                       or {"value": ""})["value"] or ""
-    except sqlite3.Error:
-        configurada = ""
-    pastas = {pasta_das_copias.pasta_de_backups(Path(pasta_dados), configurada),
-              Path(pasta_dados) / "backups"}
-    do_recibo, problemas = _dias_do_recibo(sorted(pastas), hoje)
+    pastas = pastas_do_backup(con, Path(pasta_dados))
+    do_recibo, problemas = _dias_do_recibo(pastas, hoje)
 
     def dia_do_mais_novo(*padroes: str, recibo: tuple[str, ...] = ()):
         achados = [p for pasta in pastas if pasta.is_dir()

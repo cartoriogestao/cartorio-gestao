@@ -38,6 +38,7 @@ from __future__ import annotations
 # POSTGRESQL NATIVO DESDE O PILOTO DE 16/10/2026: o SQL deste módulo é o do
 # PostgreSQL e vai pelo `bd_nativo`, sem tradução. O `con` que as funções
 # recebem continua sendo o da rota.
+import logging
 import re
 from datetime import date
 
@@ -152,6 +153,7 @@ def abrir(con, *, data_abertura: str, agora: str,
          str(documento_descricao or "").strip() or None,
          agora, criado_por))
     feito = {"protocolo_id": int(novo[0]["id"]), "numero": numero}
+    _chave_de_acompanhamento(bd, feito["protocolo_id"])
     # Ponte com a prenotacao do RI, quando o balcao (ou a OP de titulo) ja
     # apontou qual e. Sem escolha humana aqui, a coluna fica vazia — o lavrar
     # nao adivinha.
@@ -163,6 +165,26 @@ def abrir(con, *, data_abertura: str, agora: str,
             "ri_matricula_id": ligacao["ri_matricula_id"],
         })
     return feito
+
+
+def _chave_de_acompanhamento(bd: Banco, protocolo_id: int) -> None:
+    """A chave de segurança do protocolo nasce com ele (02/12/2026). ESCREVE.
+
+    É o código de acompanhamento (`acompanhamento_cliente`): sorteado, guardado só
+    em hash e cifra, impresso no recibo e no protocolo de recepção. Até aqui nascia
+    na primeira impressão, e 84% dos protocolos desde outubro não o tinham — o
+    cliente não tinha como se identificar pelo WhatsApp. Falha aqui (o cofre sem
+    chave, por exemplo) não impede a abertura: a impressão tenta de novo."""
+    try:
+        import acompanhamento_cliente as AC
+        with bd.ponto_de_retorno("chave_do_protocolo"):
+            p = bd.um("SELECT * FROM cx_protocolos WHERE id=%s", (int(protocolo_id),))
+            if p and AC.elegivel(dict(p)):
+                AC.codigo_do_protocolo(bd, int(protocolo_id))
+    except Exception:                               # noqa: BLE001
+        logging.getLogger("cartorio.caixa_protocolo").warning(
+            "a chave de acompanhamento do protocolo %s não nasceu na abertura",
+            protocolo_id, exc_info=True)
 
 
 def _protocolo(con, protocolo_id: int) -> dict:

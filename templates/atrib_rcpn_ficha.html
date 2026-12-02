@@ -517,8 +517,50 @@
           <option value="repro">Cópia reprográfica (imagem do assento)</option>
         </select>
       </label>
-      <label style="display:block;margin-top:10px">Autorização judicial <small>(só para assento com
-        reconhecimento de filiação — Lei 8.560/1992, art. 6º, § 2º: juízo, processo e data)</small>
+      {# RC011 (02/12/2026): todo inteiro teor exige o requerimento escrito
+         e assinado, recebido antes de emitir (CNN, art. 117; regra da casa
+         também no óbito). O painel «Requerimento escrito» logo abaixo gera
+         o papel e registra o recebido. #}
+      <div class="card {% if not (requerimentos_it|selectattr('certidao_id','none')|rejectattr('cancelado_em')|list) %}warning{% endif %}"
+           style="margin:10px 0" id="requerimento-it-na-emissao">
+        {% set req_abertos = requerimentos_it|selectattr('certidao_id','none')|rejectattr('cancelado_em')|list %}
+        <p style="margin:0"><strong>Requerimento escrito</strong> —
+          <small>{{ fundamento_requerimento_it }}.</small></p>
+        {% if req_abertos %}
+        <label style="margin-top:6px">Requerimento que esta certidão atende
+          <select name="requerimento_id">
+            {% for r in req_abertos %}
+            <option value="{{ r.id }}">n. {{ r.id }} — {{ r.requerente_nome }} ({{ r.forma|lower }}, recebido por {{ r.recebido_por }} em {{ r.recebido_em }})</option>
+            {% endfor %}
+          </select></label>
+        {% else %}
+        <p class="small" style="margin:6px 0 0">Nenhum requerimento assinado recebido para este assento:
+          <strong>o inteiro teor não será emitido</strong>. Gere o requerimento no painel abaixo,
+          colha a assinatura e registre o recebimento.</p>
+        {% endif %}
+      </div>
+      {% if reservas_it %}
+      <div class="card warning" style="margin:10px 0" id="reservas-it">
+        <p style="margin:0"><strong>Matéria que a norma reserva ao juiz</strong> —
+          <small>o sistema avisa e não emite sem autorização judicial; quem decide é o oficial.</small></p>
+        <ul class="small" style="margin:6px 0 0">
+          {% for r in reservas_it %}
+          <li><strong>{{ r.rotulo }}</strong> <em>(achado pelo {{ r.como }}; confira no livro)</em>:
+            {{ r.fundamento }}</li>
+          {% endfor %}
+        </ul>
+        {% if reservas_it|selectattr('pessoa_pode')|list|length == reservas_it|length %}
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px">
+          <input type="checkbox" name="pedido_da_pessoa" value="1" style="width:auto">
+          <span>O requerimento é da <strong>própria pessoa registrada</strong> (ou do representante
+            legal), conferida a identidade — a norma acima permite o inteiro teor sem juiz nesse caso.</span>
+        </label>
+        {% endif %}
+      </div>
+      {% endif %}
+      <label style="display:block;margin-top:10px">Autorização judicial <small>(para matéria reservada
+        ao juiz — reconhecimento de filiação, legitimação, adoção, gênero, proteção, sexo ignorado:
+        juízo, processo e data)</small>
         <input name="autorizacao_judicial" value=""></label>
       <div id="bloco-texto" style="margin-top:10px">
         <label>Teor completo do registro <small>(cole do livro — não se inventa)</small>
@@ -674,6 +716,109 @@
       {% endif %}
     </div>
   </form>
+
+  {# ------------------------------------------------------------------ #}
+  {# O REQUERIMENTO ESCRITO DO INTEIRO TEOR — RC011, 02/12/2026 (decisão do
+     titular; CNN, art. 117). Fora do formulário de emissão: aquele emite o
+     papel com selo e folha; estes só geram o requerimento para assinar e
+     registram o que voltou assinado. #}
+  <section class="panel" id="painel-requerimento-it" style="margin:0 14px 14px">
+    <div class="panel-head"><span>Requerimento escrito do inteiro teor</span>
+      <small>{{ fundamento_requerimento_it }}</small></div>
+    <div style="padding:10px 14px">
+      <p class="small" style="margin:0 0 8px">Toda certidão de inteiro teor do Registro Civil sai
+        <strong>só depois</strong> do requerimento escrito e assinado, com o motivo do pedido.
+        O papel vem com a serventia, o assento (livro, folha, termo, matrícula e data) e, se informados,
+        o nome e o CPF do requerente; motivo, vínculo, finalidade, documento, endereço, telefone, data e
+        assinatura saem <strong>em branco</strong>, para o requerente preencher à mão.
+        A assinatura é reconhecida, feita na presença do preposto ou digital (CNN, art. 117, caput e § 1º).</p>
+      <details class="small" style="margin:0 0 10px" id="ajuda-requerimento-it">
+        <summary>Fundamento (ajuda)</summary>
+        <ul>
+          <li><strong>CNN (Provimento CNJ 149/2023), art. 117:</strong> «A emissão de certidão em inteiro teor
+            sempre depende de requerimento escrito com firma reconhecida do requerente ou com assinatura digital
+            nos padrões ICP-Brasil, no padrão do sistema gov.br ou com assinatura confrontada com o documento de
+            identidade original.» § 1º: dispensa a firma quando assinado na presença do oficial ou de preposto.
+            § 3º: o requerimento contém a identificação do requerente, o motivo do inteiro teor, o grau de
+            parentesco com o registrado, se houver, e se ele é falecido.</li>
+          <li><strong>CNN, art. 114:</strong> o próprio interessado, o representante legal e o mandatário com
+            poderes especiais obtêm o inteiro teor sem autorização do juiz; o terceiro, quando a certidão tiver
+            dado sensível, só com autorização do juízo (§ 1º); falecido o titular, os parentes em linha reta (§ 2º).</li>
+          <li><strong>CNN, art. 118:</strong> a certidão de óbito não depende de requerimento. <strong>Regra da
+            casa</strong> (decisão do titular, 02/12/2026): o requerimento é exigido também no óbito.</li>
+          <li><strong>Reservados ao juiz:</strong> Lei 6.015/1973, arts. 18, 45, 57, § 7º, e 95, parágrafo único;
+            Lei 8.560/1992, art. 6º, § 2º; CNN, arts. 116, 511-C, § 3º, e 519; Código de Normas do TJMA, art. 242.
+            O aviso aparece no bloco do inteiro teor quando o assento tem essa matéria.</li>
+          <li>Texto completo em <code>docs/RCPN_REQUERIMENTO_INTEIRO_TEOR.md</code> (a Ajuda do sistema também o acha).</li>
+        </ul>
+      </details>
+      <form method="post" class="grid2" target="_blank" id="form-requerimento-it-gerar"
+            action="{{ url_for('rcpn_requerimento_inteiro_teor', assento_id=assento.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Nome do requerente <small>(opcional: em branco sai linha)</small>
+          <input name="requerente_nome" autocomplete="off"></label>
+        <label>CPF do requerente <small>(opcional)</small>
+          <input name="requerente_cpf" autocomplete="off" inputmode="numeric"></label>
+        <label>Formato
+          <select name="formato"><option value="pdf">PDF</option><option value="odt">ODT (editável)</option></select></label>
+        <div class="actions" style="align-self:end">
+          <button class="button" type="submit">Gerar requerimento para assinar</button></div>
+      </form>
+      <form method="post" class="grid2" enctype="multipart/form-data" id="form-requerimento-it-recebido"
+            style="margin-top:12px;border-top:1px solid #e5e5e5;padding-top:10px"
+            action="{{ url_for('rcpn_requerimento_inteiro_teor_recebido', assento_id=assento.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p style="grid-column:1/-1;margin:0"><strong>Registrar o requerimento assinado</strong></p>
+        <label>Como chegou
+          <select name="forma" required>
+            <option value="DIGITALIZADO">Digitalizado (anexar o arquivo)</option>
+            <option value="PAPEL">Recebido em papel</option>
+          </select></label>
+        <label>Arquivo digitalizado <small>(se digitalizado)</small>
+          <input type="file" name="requerimento_assinado" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.tif,.tiff"></label>
+        <label>Nome do requerente <span class="danger">*</span> <small>(como está no requerimento)</small>
+          <input name="requerente_nome" required autocomplete="off"></label>
+        <label>CPF do requerente <small>(opcional)</small>
+          <input name="requerente_cpf" autocomplete="off" inputmode="numeric"></label>
+        <label>Recebido por <small>(se em papel; em branco = quem está logado)</small>
+          <input name="recebido_por" autocomplete="off"></label>
+        <label>Recebido em <small>(se em papel; em branco = agora)</small>
+          <input name="recebido_em" type="datetime-local"></label>
+        <label style="grid-column:1/-1">Observação <small>(opcional: onde o papel foi arquivado, firma reconhecida…)</small>
+          <input name="observacao"></label>
+        <div class="actions" style="grid-column:1/-1">
+          <button class="button primary" type="submit">Registrar requerimento recebido</button></div>
+      </form>
+      {% if requerimentos_it %}
+      <table class="table" style="margin-top:10px">
+        <thead><tr><th>Nº</th><th>Requerente</th><th>Como</th><th>Recebido</th><th>Situação</th></tr></thead>
+        <tbody>
+        {% for r in requerimentos_it %}
+        <tr{% if r.cancelado_em %} style="opacity:.55"{% endif %}>
+          <td>{{ r.id }}</td>
+          <td>{{ r.requerente_nome }}</td>
+          <td><small>{{ r.forma|lower }}{% if r.anexo_id %} ·
+            <a href="{{ url_for('attachment_view', attachment_id=r.anexo_id) }}" target="_blank">ver</a>{% endif %}</small></td>
+          <td><small>{{ r.recebido_por }} em {{ r.recebido_em }}</small></td>
+          <td><small>{% if r.cancelado_em %}cancelado ({{ r.cancelado_motivo }})
+            {% elif r.certidao_id %}usado na <a href="{{ url_for('rcpn_certidao', certidao_id=r.certidao_id) }}">certidão</a>
+            {% else %}aguardando a emissão
+              {% if user and user.role in ('ADMIN', 'MANAGER') %}
+              <form method="post" style="display:inline"
+                    action="{{ url_for('rcpn_requerimento_inteiro_teor_cancelar', requerimento_id=r.id) }}"
+                    onsubmit="var m=prompt('Motivo do cancelamento?');if(!m)return false;this.motivo.value=m;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="motivo" value="">
+                <button class="button" type="submit">cancelar</button></form>
+              {% endif %}
+            {% endif %}</small></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+    </div>
+  </section>
 
   {# O SELO DA CERTIDÃO ELETRÔNICA DA CRC — 22/10/2026: o número vai na
      Central ANTES de subir o arquivo de importação; até aqui as escreventes

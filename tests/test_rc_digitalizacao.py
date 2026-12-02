@@ -80,6 +80,17 @@ def _corte(casa, valor=CORTE):
     con.close()
 
 
+def _requerimento_recebido(casa, aid: int) -> int:
+    """O requerimento escrito e assinado que todo inteiro teor exige (RC011,
+    CNN art. 117): registrado como recebido em papel."""
+    import rc_requerimento_inteiro_teor as RCRIT
+    with casa["db"].transaction() as con:
+        return RCRIT.registrar_recebimento(
+            con, aid, forma="PAPEL", requerente_nome="O PRÓPRIO",
+            recebido_por="CARLA EXEMPLO", recebido_em="2026-10-08T09:00:00",
+            agora="2026-10-08T09:00:00", usuario="teste")
+
+
 def _assento(casa, *, origem="MANUAL", criado_em="2026-10-05T10:00:00",
              especie="NASCIMENTO", situacao="ATIVO", numero=19600,
              com_registro=True, teor=None) -> int:
@@ -328,6 +339,7 @@ def test_a_ficha_emite_a_reprografica_da_digitalizacao(cg_casa_logada, tmp_path)
         PP.receber_remessa(con, fornecedor="TESTE", codigo_de="7000001",
                            codigo_ate="7000003", agora="2026-10-08T09:00:00")
     con.close()
+    _requerimento_recebido(casa, aid)
 
     ficha = casa["c"].get(f"/rcpn/{aid}").get_data(as_text=True)
     r = casa["c"].post(f"/rcpn/{aid}/certidao", data={
@@ -364,6 +376,7 @@ def test_a_ficha_emite_a_reprografica_da_digitalizacao(cg_casa_logada, tmp_path)
 def test_sem_termo_digitalizado_a_reprografica_e_recusada(cg_casa_logada):
     casa = cg_casa_logada
     aid = _assento(casa)
+    _requerimento_recebido(casa, aid)
     ficha = casa["c"].get(f"/rcpn/{aid}").get_data(as_text=True)
     assert "Emitir reprográfica da digitalização" not in ficha
     r = casa["c"].post(f"/rcpn/{aid}/certidao", data={

@@ -19,15 +19,25 @@ A FORMA `A_RECEBER_CRA`
     a desistência lavrada. Balcão, cancelamento, pagamento, certidão e todo o
     resto recusam, no servidor (`conferir`), com a frase do que fazer.
 
-O QUE FICA COM O TITULAR — e por isso não está codificado aqui
-    - em que mês a receita entra no carnê-leão, no Livro Diário e no ISS: os
-      relatórios fiscais leem o lançamento pela data dele, como qualquer
-      outro, e a baixa não cria lançamento novo;
-    - o repasse dos fundos (FERC, FADEP, FEMP, FERRFIS) só depois do
-      recebimento (CNN art. 370, § 2º): o selo sai na lavratura, e o fundo
-      que o Tribunal cobra pelo selo não passa por este módulo. A lista mostra
-      os fundos de cada recebível para a conferência;
-    - como o dinheiro sai do banco e chega à casa.
+O QUE O TITULAR DECIDIU («Aprovo as 5», 02/12/2026)
+    - A RECEITA É DO MÊS DA DESISTÊNCIA (o acatamento), mesmo sem o dinheiro:
+      CNN art. 190, caput e § 2º; CN-MA art. 203, V. Os relatórios fiscais
+      leem o lançamento pela data dele, como qualquer outro, e a baixa não
+      cria lançamento novo.
+    - OS FUNDOS (FERJ, FERC, FADEP, FEMP, FERRFIS) SÓ SE REPASSAM DEPOIS DO
+      RECEBIMENTO (CNN art. 370, § 2º): o selo coberto pelo «a receber» fica
+      fora do repasse até a baixa e entra no período dela (`selos_a_receber`,
+      lido pelo Livro Diário, pelo gestor financeiro e pela conferência da
+      guia do Portal do Selo). Lançamento estornado antes da baixa não tem
+      baixa, e por isso nunca entra no repasse.
+    - A RECEITA LANÇADA É A CUSTA DO RETORNO, item por item
+      (`itens_da_retirada`, `cobrar_a_retirada`): os mesmos itens e a mesma
+      tabela da posição 467, e a soma conferida contra
+      `protesto_retorno._custa_da_retirada`. O lançado e o retorno não
+      divergem: se divergirem, nada se lança.
+    - O estorno devolve o devido em qualquer forma; o aviso de 30 dias é só
+      aviso.
+    Fora daqui: como o dinheiro sai do banco e chega à casa.
 
 A BAIXA
     Quando o dinheiro chega, o oficial ou o gerente registram a data, a forma
@@ -237,6 +247,197 @@ def lancamento_que_cobre_o_selo(con, *, ato_id: int,
     return None
 
 
+# --------------------------------- a cobrança: a mesma custa do retorno
+
+def _ato_para_o_retorno(con, ato_id: Any) -> dict:
+    """O ato com o que `protesto_retorno._custa_da_retirada` lê. Só LÊ."""
+    a = banco(con).um(
+        """SELECT a.id, a.titulo_id, a.tipo, a.data_ato, t.valor_centavos,
+                  t.numero_titulo, t.protocolo
+             FROM pt_atos a JOIN pt_titulos t ON t.id = a.titulo_id
+            WHERE a.id = %s""", (int(ato_id),))
+    if not a:
+        raise AReceberError(f"O ato {ato_id} não existe.")
+    return dict(a)
+
+
+def _faixa_da_retirada(con, vigencia: int, valor_centavos: int) -> tuple | None:
+    """(código, total) da faixa 17.4 em que o valor do título cai. Só LÊ.
+
+    A mesma leitura de `protesto_cenprot._faixas` (a primeira banda que
+    contém o valor, na ordem do banco), com o código que ela não devolve.
+    """
+    import protesto_cenprot as CENP
+
+    def centavos(texto) -> int:
+        return round(float(str(texto).replace(".", "").replace(",", ".")) * 100)
+
+    for r in banco(con).ler(
+            """SELECT codigo_tj, de, ate, total FROM cx_faixas
+                WHERE vigencia = %s AND codigo_tj ILIKE %s ORDER BY id""",
+            (vigencia, CENP.FAIXA_DA_RETIRADA + ".%")):
+        if centavos(r["de"]) <= valor_centavos <= centavos(r["ate"]):
+            return str(r["codigo_tj"]).strip(), centavos(r["total"])
+    return None
+
+
+def itens_da_retirada(con, *, ato_id: Any) -> list[dict]:
+    """A custa que o retorno leva na posição 467, item por item. Só LÊ.
+
+    A MESMA FONTE DO RETORNO: os itens fixos e a folha de `protesto_cenprot`,
+    as folhas de `protesto_retorno.FOLHAS_DA_RETIRADA_NO_RETORNO`, a faixa
+    17.4 pelo valor do título, tudo pela tabela do DIA DO ATO. Nenhum valor
+    se escreve aqui. A soma se confere contra `_custa_da_retirada`: se não
+    bater, recusa — o lançado e o retorno nunca divergem.
+    """
+    import custas
+    import protesto_cenprot as CENP
+    import protesto_retorno as PR
+    bd = banco(con)
+    a = _ato_para_o_retorno(con, ato_id)
+    try:
+        custa = int(PR._custa_da_retirada(con, a))
+    except PR.RetornoError as erro:
+        raise AReceberError(str(erro)) from erro
+    try:
+        vigencia = int(custas.vigencia_do_dia(con, a["data_ato"])["codigo"])
+    except custas.CustasError as erro:
+        raise AReceberError(str(erro)) from erro
+    valor = int(a["valor_centavos"] or 0)
+    faixa = _faixa_da_retirada(con, vigencia, valor)
+    if not faixa:
+        raise AReceberError(
+            f"O valor do título não cai em nenhuma faixa do item "
+            f"{CENP.FAIXA_DA_RETIRADA} da tabela {vigencia}.")
+    pedidos = [(c, 1, None) for c in CENP.ITENS_FIXOS_DA_RETIRADA]
+    pedidos.append((CENP.ITEM_POR_FOLHA, PR.FOLHAS_DA_RETIRADA_NO_RETORNO, None))
+    pedidos.append((faixa[0], 1, faixa[1]))
+    itens = []
+    for codigo_tj, quantidade, preco_da_faixa in pedidos:
+        servico = bd.um(
+            """SELECT s.codigo, s.descricao FROM cx_servicos s
+                 JOIN cx_servico_valores v ON v.servico = s.codigo
+                WHERE v.vigencia = %s AND s.codigo_tj = %s
+                ORDER BY v.id LIMIT 1""", (vigencia, codigo_tj))
+        unitario = (preco_da_faixa if preco_da_faixa is not None
+                    else CENP._preco_do_item(con, codigo_tj, vigencia))
+        if not servico or unitario is None:
+            raise AReceberError(
+                f"O item {codigo_tj} da custa do retorno não está na tabela "
+                f"{vigencia} do caixa. Confira a tabela em Administrativo → "
+                f"Caixa antes de lançar.")
+        itens.append({"codigo_tj": codigo_tj, "servico": int(servico["codigo"]),
+                      "descricao": servico["descricao"], "quantidade": quantidade,
+                      "total_centavos": unitario * quantidade})
+    soma = sum(i["total_centavos"] for i in itens)
+    if soma != custa:
+        raise AReceberError(
+            f"A soma dos itens (R$ {soma // 100},{soma % 100:02d}) não bate com a "
+            f"custa que o retorno leva (R$ {custa // 100},{custa % 100:02d}). "
+            f"Nada foi lançado: confira a tabela de emolumentos.")
+    return itens
+
+
+def cobrar_a_retirada(con, *, ato_id: Any, caixa_id: int, agora: str,
+                      hoje: str, hora: str, pagador: str | None = None,
+                      usuario: str | None = None) -> dict:
+    """Lança no caixa, «a receber pela CRA», a custa do retorno. ESCREVE.
+
+    Um lançamento por item de `itens_da_retirada`, todos com a chave da
+    desistência, pela tabela do dia dela. O que o caixa calcular tem de dar
+    o que o retorno leva, item por item; se não der, nada fica (a transação
+    é de quem chama). O devido a posteriori do título que é desses itens
+    (protocolização, intimação, arquivamento, folhas) fecha pelo lançamento
+    do mesmo item — a retirada o paga —, e volta a PENDENTE no estorno.
+    """
+    import ato_selado as AS
+    a = _ato_para_o_retorno(con, ato_id)
+    itens = itens_da_retirada(con, ato_id=ato_id)
+    lancados = []
+    for it in itens:
+        try:
+            r = AS.cobrar(con, tabela="pt_atos", ato_id=int(ato_id),
+                          servico=it["servico"], quantidade=it["quantidade"],
+                          agora=agora, hoje=hoje, hora=hora, caixa_id=caixa_id,
+                          pagador=pagador, forma_pagamento=FORMA,
+                          descricao=(f"Desistência pela CRA — {it['codigo_tj']} "
+                                     f"(custa do retorno)"),
+                          data_do_ato=a["data_ato"], usuario_id=None)
+        except AS.AtoError as erro:
+            raise AReceberError(str(erro)) from erro
+        if int(r["total_centavos"]) != it["total_centavos"]:
+            raise AReceberError(
+                f"O caixa calculou o item {it['codigo_tj']} em R$ "
+                f"{int(r['total_centavos']) // 100},{int(r['total_centavos']) % 100:02d}, "
+                f"e o retorno leva R$ {it['total_centavos'] // 100},"
+                f"{it['total_centavos'] % 100:02d}. Nada foi lançado: confira a "
+                f"tabela de emolumentos.")
+        lancados.append({**it, "lancamento_id": int(r["lancamento_id"])})
+    fechados = _fechar_os_devidos(con, titulo_id=a["titulo_id"], ato_id=int(ato_id),
+                                  lancados=lancados, data_da_tabela=a["data_ato"],
+                                  agora=agora, usuario=usuario)
+    return {"itens": lancados, "devidos_fechados": fechados,
+            "total_centavos": sum(i["total_centavos"] for i in lancados)}
+
+
+def _fechar_os_devidos(con, *, titulo_id: int, ato_id: int, lancados: list[dict],
+                       data_da_tabela: Any, agora: str, usuario: str | None) -> int:
+    """O devido a posteriori que a retirada paga fecha pelo item dela. ESCREVE."""
+    import caixa_protocolo as CXP
+    bd = banco(con)
+    if not bd.tem_tabela("pt_emolumentos_diferidos"):
+        return 0
+    por_codigo = {i["codigo_tj"]: i["lancamento_id"] for i in lancados}
+    por_faixa = {CXP.subitem_da_faixa(i["codigo_tj"]): i["lancamento_id"]
+                 for i in lancados if CXP.subitem_da_faixa(i["codigo_tj"])}
+    fechados = 0
+    for d in bd.ler(
+            """SELECT d.id, s.codigo_tj FROM pt_emolumentos_diferidos d
+                 LEFT JOIN cx_servicos s ON s.codigo = d.servico
+                WHERE d.titulo_id = %s AND d.situacao = 'PENDENTE'
+                ORDER BY d.id""", (int(titulo_id),)):
+        codigo = str(d["codigo_tj"] or "").strip()
+        lid = por_codigo.get(codigo) or por_faixa.get(CXP.subitem_da_faixa(codigo))
+        if not lid:
+            continue
+        fechados += len(bd.escrever(
+            """UPDATE pt_emolumentos_diferidos
+                  SET situacao = 'COBRADO', cobrado_no_ato_id = %s,
+                      lancamento_id = %s, data_da_tabela = %s,
+                      cobrado_em = %s, cobrado_por = %s
+                WHERE id = %s AND situacao = 'PENDENTE' RETURNING id""",
+            (ato_id, lid, str(data_da_tabela or "")[:10] or None, agora, usuario,
+             int(d["id"]))) or [])
+    return fechados
+
+
+# ------------------------------------------- os fundos só depois da baixa
+
+def selos_a_receber(con) -> dict[int, str | None]:
+    """`sd_selos.id` → o dia da baixa (ou None) do selo pago a receber. Só LÊ.
+
+    O selo do ato coberto pelo «a receber pela CRA» (`cx_selo_coberturas`):
+    os fundos dele só se repassam depois do recebimento (CNN art. 370,
+    § 2º). Quem soma o repasse tira estes selos do mês do uso e os põe no
+    dia da baixa; sem baixa — também o do lançamento estornado antes dela —,
+    ficam fora.
+    """
+    bd = banco(con)
+    if not (bd.tem_tabela("sd_selos") and bd.tem_tabela("cx_selo_coberturas")):
+        return {}
+    tem_baixa = bd.tem_tabela("pt_cra_recebimentos")
+    linhas = bd.ler(
+        f"""SELECT DISTINCT s.id,
+                   {"r.recebido_em" if tem_baixa else "NULL"} AS recebido_em
+              FROM sd_selos s
+              JOIN cx_selo_coberturas c
+                ON c.tabela = s.tabela AND c.ato_id = s.ato_id AND c.forma = %s
+              {"LEFT JOIN pt_cra_recebimentos r ON r.ato_id = s.ato_id" if tem_baixa else ""}
+             WHERE s.tabela = 'pt_atos'""", (FORMA,))
+    return {int(x["id"]): (str(x["recebido_em"])[:10] if x["recebido_em"] else None)
+            for x in linhas}
+
+
 # ------------------------------------------------------------ a lista
 
 def _custa_no_retorno(con, retorno_id: Any, protocolo: Any) -> int | None:
@@ -354,8 +555,8 @@ def registrar_recebimento(con, *, ato_id: Any, recebido_em: Any, forma: Any,
     """O dinheiro da CRA chegou: data, forma real e comprovante. ESCREVE.
 
     Não lança no caixa: o lançamento do recebível já está lá, desde a
-    desistência. O valor, quando não vem, é a custa que o retorno levou; sem
-    retorno, o valor lançado.
+    desistência. O valor, quando não vem, é o lançado — que é a custa do
+    retorno (`cobrar_a_retirada`); diferente, só com observação.
     """
     bd = banco(con)
     try:
@@ -393,11 +594,19 @@ def registrar_recebimento(con, *, ato_id: Any, recebido_em: Any, forma: Any,
         raise AReceberError(
             "Identifique o comprovante (o número da transferência, a linha do "
             "extrato ou o documento guardado).")
-    padrao = (item["custa_no_retorno"] if item["custa_no_retorno"] is not None
-              else item["valor_centavos"])
-    valor_centavos = _centavos(valor) if str(valor or "").strip() else padrao
+    # A BAIXA CONFERE O LANÇADO (decisão do titular, 02/12/2026): o lançado
+    # é a custa do retorno, item por item. Valor diferente só com o porquê.
+    valor_centavos = (_centavos(valor) if str(valor or "").strip()
+                      else item["valor_centavos"])
     if valor_centavos <= 0:
         raise AReceberError("O valor recebido tem de ser maior que zero.")
+    if (valor_centavos != item["valor_centavos"]
+            and not str(observacao or "").strip()):
+        lancado = item["valor_centavos"]
+        raise AReceberError(
+            f"O valor recebido não confere com o lançado (R$ {lancado // 100},"
+            f"{lancado % 100:02d}). Se a CRA pagou outro valor, diga o porquê "
+            f"na observação.")
     novo = bd.escrever(
         """INSERT INTO pt_cra_recebimentos(ato_id, titulo_id, valor_centavos,
                valor_lancado_centavos, recebido_em, forma_pagamento,

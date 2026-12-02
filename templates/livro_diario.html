@@ -139,6 +139,8 @@
     {% endfor %}
   </table></div>
   {% endif %}
+  {% for x in d.fundos_da_baixa or [] %}<p class="small">Fundos que entram na baixa do «a receber pela CRA»
+     (CNN art. 370, § 2º): selo {{ x.selo }} de {{ x.uso }} —{% for f, nome in fundos %} {{ nome }} {{ em_reais(x.fundos.get(f)) }}{% endfor %}</p>{% endfor %}
   {% for x in d.despesas %}<p class="small">Despesa: {{ x.descricao }} ({{ x.documento }}) — R$ {{ em_reais(x.valor) }}</p>{% endfor %}
   <p class="small">Receita do dia R$ {{ em_reais(d.receita_dia) }} · despesa do dia R$ {{ em_reais(d.despesa_dia) }} ·
      acumulado: receita R$ {{ em_reais(d.receita_acumulada) }}, despesa R$ {{ em_reais(d.despesa_acumulada) }} ·

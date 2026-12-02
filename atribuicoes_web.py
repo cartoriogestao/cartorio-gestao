@@ -822,6 +822,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return ja_pago + (f" A posteriori: R$ {reais(r['total_centavos'])} cobrado(s) pela "
                 f"tabela de {cobranca['data_da_tabela']}.")
 
+    def _cobrar_a_retirada_da_cra(con, ato_id: int) -> str:
+        """Lança, «a receber pela CRA», a custa do retorno da desistência.
+        ESCREVE. Sem caixa aberto não se lança, como em `_cobrar_se_pedido`."""
+        caixa = _caixa_aberto(con)
+        if not caixa:
+            raise AS.AtoError(
+                "Você não tem caixa aberto, e sem caixa o valor a receber pela "
+                "CRA não aparece na conferência do dia. Abra o caixa em "
+                "Administrativo → Caixa e lance o ato de novo.")
+        try:
+            r = PAR.cobrar_a_retirada(
+                con, ato_id=ato_id, caixa_id=int(caixa["id"]), agora=agora(),
+                hoje=hoje(), hora=agora()[11:16],
+                pagador=_campo("pagador") or None, usuario=usuario_nome())
+        except PAR.AReceberError as erro:
+            raise AS.AtoError(str(erro)) from None
+        from caixa_schema import reais
+        return (f" A receber pela CRA: R$ {reais(r['total_centavos'])}, a custa do "
+                f"retorno, em {len(r['itens'])} item(ns).")
+
     def _fraudes_de(con, pessoas: list[dict]) -> list[dict]:
         """A lista de atenção, conferida sobre as partes do ato. Só LÊ.
 
@@ -3974,13 +3994,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 if cobranca and cobranca["diferir"]:
                     aviso += _diferir_se_pedido(con, titulo_id, r["ato_id"], ato)
                 else:
-                    aviso += _cobrar_se_pedido(
-                        con, "pt_atos", r["ato_id"], ato,
-                        data_do_ato=(cobranca or {}).get("data_da_tabela"))
+                    # A DESISTÊNCIA «A RECEBER PELA CRA» (T041) lança a custa do
+                    # retorno, item por item, e fecha com ela o devido que a
+                    # retirada paga: os itens marcados e o «a posteriori» de
+                    # sempre não entram, para não cobrar duas vezes.
+                    a_receber_cra = (ato == "DESISTENCIA" and (
+                        _campo("forma_pagamento") or "").upper() == PAR.FORMA)
+                    if a_receber_cra:
+                        aviso += _cobrar_a_retirada_da_cra(con, r["ato_id"])
+                    else:
+                        aviso += _cobrar_se_pedido(
+                            con, "pt_atos", r["ato_id"], ato,
+                            data_do_ato=(cobranca or {}).get("data_da_tabela"))
                     # Desistência e cancelamento cobram o que ficou devido
                     # sempre: o checkbox não dispensa o caixa.
                     cobra_o_devido = (
-                        cobranca and cobranca["cobra_diferidos"]
+                        not a_receber_cra
+                        and cobranca and cobranca["cobra_diferidos"]
                         and (ato in PT.ATOS_SO_DEPOIS_DO_CAIXA
                              or request.form.get("cobrar_diferidos")))
                     if cobra_o_devido:

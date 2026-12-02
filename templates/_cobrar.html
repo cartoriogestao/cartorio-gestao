@@ -233,7 +233,8 @@
         {% if a_receber_cra %}<option value="A_RECEBER_CRA"{% if forma_escolhida == 'A_RECEBER_CRA' %} selected{% endif %}>A receber pela CRA (desistência do banco)</option>{% endif %}
       </select></label>
     {% if a_receber_cra %}<p style="grid-column:1/-1"><small>«A receber pela CRA» não é dinheiro
-      na gaveta: o lançamento fica na lista <a href="{{ url_for('protesto_cra_a_receber') }}">a receber
+      na gaveta. Com ela, o sistema lança sozinho a custa que o retorno leva, item por item (os
+      itens marcados acima não contam), e o lançamento fica na lista <a href="{{ url_for('protesto_cra_a_receber') }}">a receber
       da CRA</a> até o banco pagar pelo retorno.</small></p>{% endif %}
     <p style="grid-column:1/-1"><small>Vai para o caixa
       <strong>{{ caixa.id }}</strong>, aberto em {{ caixa.data }}. O recibo se emite

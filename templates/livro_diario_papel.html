@@ -53,6 +53,14 @@
   {% endfor %}
 </table>
 {% endif %}
+{% if d.fundos_da_baixa %}
+<table>
+  <tr><th>Fundos na baixa do «a receber pela CRA» (CNN art. 370, § 2º)</th><th>Uso do selo</th>
+      {% for f, nome in fundos %}<th class="n">{{ nome }}</th>{% endfor %}</tr>
+  {% for x in d.fundos_da_baixa %}<tr><td>{{ x.selo }}</td><td>{{ x.uso }}</td>
+      {% for f, nome in fundos %}<td class="n">{{ em_reais(x.fundos.get(f)) }}</td>{% endfor %}</tr>{% endfor %}
+</table>
+{% endif %}
 {% if d.despesas %}
 <table>
   <tr><th>Despesa</th><th>Documento</th><th class="n">Valor</th></tr>

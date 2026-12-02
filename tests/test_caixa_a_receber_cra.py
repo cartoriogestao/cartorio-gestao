@@ -10,9 +10,12 @@ lavrar não há retorno. Os testes provam:
     no depósito ela é recusada no SERVIDOR, com a frase do que fazer;
   * o caixa não a conta como dinheiro (espécie, entradas, fechamento sozinho);
   * a desistência lavra, o selo sai coberto e o retorno leva a MESMA custa da
-    posição 467 de sempre;
-  * a baixa registra data, forma real e comprovante, sem lançar no caixa;
+    posição 467 de sempre — e o lançado é essa custa, item por item;
+  * a baixa registra data, forma real e comprovante, sem lançar no caixa, e
+    confere com o lançado;
   * o estorno do lançamento devolve o devido a posteriori a PENDENTE;
+  * os fundos do selo pago a receber só entram no repasse no mês da baixa
+    (CNN art. 370, § 2º); os das outras formas não mudam;
   * o gestor do Protesto avisa o recebível parado há mais de 30 dias;
   * a baixa é do oficial e do gerente, e sem CSRF nada se grava.
 
@@ -252,16 +255,37 @@ def _desistida_pela_cra(s, n=40) -> tuple[int, int]:
     return tid, int(ato["id"])
 
 
+#: A custa do retorno do ensaio, item por item: 75,89 + 35,85 = 111,74.
+ITENS_DO_RETORNO = {"17.7": 1196, "17.2": 1068, "17.10.1": 2625, "17.9": 2700,
+                    "17.4.4": 3585}
+
+
+def _lancados(s, ato) -> dict[str, dict]:
+    """Os lançamentos da desistência, pelo código do item."""
+    saida = {}
+    for lan in _ler(s, "SELECT * FROM cx_lancamentos WHERE origem_chave LIKE %s "
+                       "ORDER BY id", (f"pt_atos:{ato}:%",)):
+        servico = int(lan["origem_chave"].split(":")[2].split("#")[0])
+        cod = _um(s, "SELECT codigo_tj FROM cx_servicos WHERE codigo=%s", (servico,))
+        saida[cod["codigo_tj"]] = dict(lan)
+    return saida
+
+
 def test_a_desistencia_da_cra_lavra_sela_e_o_retorno_leva_a_custa_de_sempre(s):
     tid, ato = _desistida_pela_cra(s)
     assert _um(s, "SELECT situacao FROM pt_titulos WHERE id=%s", (tid,))["situacao"] == "DESISTIDO"
-    lan = _um(s, "SELECT * FROM cx_lancamentos WHERE origem_chave LIKE %s",
-              (f"pt_atos:{ato}:%",))
-    assert lan["forma_pagamento"] == "A_RECEBER_CRA" and lan["valor"] == "35,85"
+    # O LANÇADO É A CUSTA DO RETORNO, item por item, e não só a faixa.
+    lancados = _lancados(s, ato)
+    assert {k: CS.centavos(v["valor"]) for k, v in lancados.items()} == ITENS_DO_RETORNO
+    assert {v["forma_pagamento"] for v in lancados.values()} == {"A_RECEBER_CRA"}
+    with s["db"].connect() as con:
+        itens = PAR.itens_da_retirada(con, ato_id=ato)
+    assert {i["codigo_tj"]: i["total_centavos"] for i in itens} == ITENS_DO_RETORNO
+    assert {i["codigo_tj"]: i["quantidade"] for i in itens}["17.9"] == PR.FOLHAS_DA_RETIRADA_NO_RETORNO
     # o selo coberto pelo recebível, e não pela falta dele
     cob = _um(s, "SELECT * FROM cx_selo_coberturas WHERE tabela='pt_atos' AND ato_id=%s", (ato,))
     assert cob and cob["forma"] == AS.FORMA_A_RECEBER_CRA
-    assert int(cob["lancamento_id"]) == int(lan["id"])
+    assert int(cob["lancamento_id"]) in {int(v["id"]) for v in lancados.values()}
     # a trava do caixa do domínio passa com o lançamento do ato
     with s["db"].connect() as con:
         assert PT.tem_pagamento_no_caixa(con, ato)
@@ -289,13 +313,13 @@ def test_a_desistencia_da_cra_lavra_sela_e_o_retorno_leva_a_custa_de_sempre(s):
         item = PAR.recebiveis(con, hoje=_hoje())["abertos"]
     assert r is not None
     assert len(item) == 1 and item[0]["ato_id"] == ato
-    assert item[0]["valor_centavos"] == 3585
-    assert item[0]["custa_no_retorno"] == 11174
+    # o lançado e o retorno não divergem
+    assert item[0]["valor_centavos"] == item[0]["custa_no_retorno"] == int(CUSTA_467)
     # a lista e o caixa mostram o recebível
     lista = _texto(s["c"].get("/protesto/a-receber-cra").get_data(as_text=True))
     assert "ENSAIO/40" in lista and "111,74" in lista
     caixa = _texto(s["c"].get("/caixa").get_data(as_text=True))
-    assert "35,85" in caixa
+    assert "111,74" in caixa
 
 
 # ------------------------------------------------------------- 4. a baixa
@@ -327,7 +351,7 @@ def test_a_baixa_registra_data_forma_e_comprovante_sem_lancar_no_caixa(s):
     assert "Baixa registrada" in txt
     b = _um(s, "SELECT * FROM pt_cra_recebimentos WHERE ato_id=%s", (ato,))
     assert b["recebido_em"] == _hoje() and b["forma_pagamento"] == "TRANSFERENCIA"
-    assert b["valor_lancado_centavos"] == 3585
+    assert b["valor_lancado_centavos"] == b["valor_centavos"] == int(CUSTA_467)
     assert b["registrado_por"] == "MARIO EXEMPLO DOS SANTOS"
     assert len(_ler(s, "SELECT id FROM cx_lancamentos")) == antes
     with s["db"].connect() as con:
@@ -346,46 +370,171 @@ def test_a_baixa_registra_data_forma_e_comprovante_sem_lancar_no_caixa(s):
     assert not _um(s, "SELECT estornado FROM cx_lancamentos WHERE id=%s", (lan["id"],))["estornado"]
 
 
-def test_a_baixa_sem_valor_usa_a_custa_que_o_retorno_levou(s):
+def test_a_baixa_casa_com_o_lancado_que_e_a_custa_do_retorno(s):
     _tid, ato = _desistida_pela_cra(s)
     with s["db"].transaction() as con:
         PR.gerar(con, apresentante_codigo="001", dia=_hoje(),
                  agora=_hoje() + "T11:30:00", tipos=("SDTBFORTP",))
+    with s["db"].connect() as con:
+        item = PAR.recebiveis(con, hoje=_hoje())["abertos"][0]
+    assert item["custa_no_retorno"] == item["valor_centavos"] == int(CUSTA_467)
+    # valor diferente do lançado só com o porquê
+    txt = _texto(_baixa(s, ato, valor="100,00").get_data(as_text=True))
+    assert "não confere com o lançado" in txt
+    assert not _ler(s, "SELECT id FROM pt_cra_recebimentos")
     _baixa(s, ato)
-    assert _um(s, "SELECT valor_centavos FROM pt_cra_recebimentos")["valor_centavos"] == 11174
+    assert _um(s, "SELECT valor_centavos FROM pt_cra_recebimentos")["valor_centavos"] == int(CUSTA_467)
 
 
 # ------------------------------------------- 5. o estorno devolve o devido
 
 
-def test_o_estorno_devolve_o_devido_a_pendente(s):
-    _tid, ato = _desistida_pela_cra(s)
-    lan = _um(s, "SELECT id FROM cx_lancamentos WHERE forma_pagamento='A_RECEBER_CRA'")
+def _estornar(s, lancamento_id, motivo="Lançado no título errado."):
+    tela = s["c"].get("/caixa").get_data(as_text=True)
+    return s["c"].post("/caixa", data={"csrf_token": _token(tela), "acao": "estornar",
+                                       "lancamento_id": str(lancamento_id),
+                                       "motivo": motivo}, follow_redirects=True)
+
+
+def test_a_retirada_fecha_o_devido_e_o_estorno_devolve_todos_os_itens(s):
+    """O devido a posteriori da protocolização e da intimação é da custa da
+    retirada: a desistência «a receber» o fecha pelo lançamento do mesmo item
+    (sem cobrar duas vezes), e o estorno de cada item o devolve a PENDENTE."""
+    tid = _titulo(s, 60)
     with s["db"].transaction() as con:
         bd = nativo(con)
-        apont = bd.um("SELECT id, titulo_id FROM pt_atos WHERE tipo='APONTAMENTO'")
+        apont = bd.um("SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='APONTAMENTO'", (tid,))
+        for servico in (9707, 9702):
+            bd.escrever(
+                """INSERT INTO pt_emolumentos_diferidos(titulo_id, ato_id, tipo_ato, servico,
+                       data_do_ato, situacao, criado_em)
+                   VALUES (%s,%s,'APONTAMENTO',%s,%s,'PENDENTE',%s)""",
+                (tid, apont["id"], servico, _hoje(), _hoje() + "T09:00:00"))
+    txt = _lancar(s, tid)
+    ato = _um(s, "SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='DESISTENCIA' "
+                 "AND COALESCE(cancelado,0)=0", (tid,))
+    assert ato, txt[:2000]
+    ato = int(ato["id"])
+    lancados = _lancados(s, ato)
+    assert sum(CS.centavos(v["valor"]) for v in lancados.values()) == int(CUSTA_467)
+    # nenhum lançamento a mais pelo devido: só os da desistência
+    assert len(_ler(s, "SELECT id FROM cx_lancamentos")) == len(ITENS_DO_RETORNO)
+    devidos = {d["servico"]: d for d in _ler(s, "SELECT * FROM pt_emolumentos_diferidos")}
+    assert {d["situacao"] for d in devidos.values()} == {"COBRADO"}
+    assert int(devidos[9707]["lancamento_id"]) == int(lancados["17.7"]["id"])
+    assert int(devidos[9702]["lancamento_id"]) == int(lancados["17.2"]["id"])
+    assert {int(d["cobrado_no_ato_id"]) for d in devidos.values()} == {ato}
+
+    for lan in lancados.values():
+        _estornar(s, lan["id"])
+    assert all(x["estornado"] for x in _ler(
+        s, "SELECT estornado FROM cx_lancamentos WHERE forma_pagamento='A_RECEBER_CRA'"))
+    for d in _ler(s, "SELECT * FROM pt_emolumentos_diferidos"):
+        assert d["situacao"] == "PENDENTE"
+        assert d["lancamento_id"] is None and d["cobrado_no_ato_id"] is None
+    # e o recebível sai da lista: o lançamento estornado não é dívida da CRA
+    with s["db"].connect() as con:
+        assert PAR.recebiveis(con, hoje=_hoje())["abertos"] == []
+    logs = _ler(s, "SELECT details FROM audit_logs WHERE action='CAIXA_ESTORNO'")
+    assert sum('"devidos_devolvidos": 1' in str(x["details"]) for x in logs) == 2
+
+
+def test_o_estorno_de_outra_forma_tambem_devolve_o_devido(s):
+    """Decisão do titular (02/12/2026): o estorno devolve o devido que o
+    lançamento fechou, em qualquer forma de pagamento."""
+    tid = _titulo(s, 61, origem="MANUAL", dp=False)
+    with s["db"].transaction() as con:
+        bd = nativo(con)
+        apont = bd.um("SELECT id FROM pt_atos WHERE titulo_id=%s", (tid,))
+        caixa = bd.um("SELECT id FROM cx_caixas")["id"]
+        lan = AS.cobrar(con, tabela="pt_atos", ato_id=apont["id"], servico=9707,
+                        agora=_hoje() + "T10:00:00", hoje=_hoje(), hora="10:00",
+                        caixa_id=caixa, forma_pagamento="DINHEIRO")["lancamento_id"]
         bd.escrever(
             """INSERT INTO pt_emolumentos_diferidos(titulo_id, ato_id, tipo_ato, servico,
                    data_do_ato, situacao, cobrado_no_ato_id, lancamento_id,
                    data_da_tabela, cobrado_em, cobrado_por, criado_em)
                VALUES (%s,%s,'APONTAMENTO',9707,%s,'COBRADO',%s,%s,%s,%s,'MARIO',%s)""",
-            (apont["titulo_id"], apont["id"], _hoje(), ato, lan["id"], _hoje(),
+            (tid, apont["id"], _hoje(), apont["id"], lan, _hoje(),
              _hoje() + "T10:00:00", _hoje() + "T09:00:00"))
-    tela = s["c"].get("/caixa").get_data(as_text=True)
-    s["c"].post("/caixa", data={"csrf_token": _token(tela), "acao": "estornar",
-                                "lancamento_id": str(lan["id"]),
-                                "motivo": "Lançado no título errado."},
-                follow_redirects=True)
-    assert _um(s, "SELECT estornado FROM cx_lancamentos WHERE id=%s", (lan["id"],))["estornado"]
+    _estornar(s, lan)
     d = _um(s, "SELECT * FROM pt_emolumentos_diferidos")
-    assert d["situacao"] == "PENDENTE"
-    assert d["lancamento_id"] is None and d["cobrado_no_ato_id"] is None
-    # e o recebível sai da lista: o lançamento estornado não é dívida da CRA
+    assert d["situacao"] == "PENDENTE" and d["lancamento_id"] is None
+
+
+# ------------------------------- os fundos só no repasse depois da baixa
+
+
+def _selo(s, numero, *, ato_id, usado_em):
+    """O selo do ato, com fundos que se leem (Emol 100,00 + fundos = 111,74)."""
+    texto = (f"Poder Judiciário – TJMA. Selo: {numero}, 20/11/2026 10:00:00, Ato: 17.4.4, "
+             "Total R$ 111,74 Emol R$ 100,00 FERC R$ 3,00 FADEP R$ 4,00 FEMP R$ 2,00 "
+             "FERRFIS R$ 2,74 Consulte em https://selo.exemplo.invalid")
+    with s["db"].transaction() as con:
+        bd = nativo(con)
+        bd.escrever("DELETE FROM sd_selos WHERE tabela='pt_atos' AND ato_id=%s", (ato_id,))
+        bd.escrever(
+            """INSERT INTO sd_selos (numero, texto, atribuicao, referencia, ambiente,
+                   obtido_em, usado_em, tabela, ato_id)
+               VALUES (%s,%s,'PROTESTO',%s,'PRODUCAO',%s,%s,'pt_atos',%s)""",
+            (numero, texto, f"pt_atos {ato_id}", usado_em, usado_em, ato_id))
+
+
+def _fundos(s, comp):
+    import despesas_portal_selo as DPS
+    import gestor_financeiro as GF
+    import livro_diario as LD
+    ano, mes = (int(x) for x in comp.split("-"))
+    ultimo = (date(ano + mes // 12, mes % 12 + 1, 1) - timedelta(days=1)).isoformat()
     with s["db"].connect() as con:
-        assert PAR.recebiveis(con, hoje=_hoje())["abertos"] == []
-    log = _um(s, "SELECT details FROM audit_logs WHERE action='CAIXA_ESTORNO' "
-                 "ORDER BY id DESC LIMIT 1")
-    assert '"devidos_devolvidos": 1' in str(log["details"])
+        livro = LD.apurar(con, comp)
+        return {"livro": livro["fundos"]["FERC"],
+                "receita": livro["receita_bruta"],
+                "gestor": GF.apurar_mes(con, ano, mes)["selos"]["fundos"]["FERC"],
+                "guia": DPS.esperado_dos_selos(con, {"inicio": f"{comp}-01",
+                                                     "fim": ultimo, "fundo": "FERC"})}
+
+
+def _dois_selos(s):
+    """O selo da desistência «a receber» e o de outra desistência (sem o
+    recebível), os dois usados no mês passado."""
+    _tid, ato = _desistida_pela_cra(s)
+    outro = _titulo(s, 70, dp=False)
+    with s["db"].transaction() as con:
+        PT.lancar_desistencia(con, outro, motivo="Credor desistiu.",
+                              agora=_hoje() + "T11:00:00")
+    ato_outro = int(_um(s, "SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='DESISTENCIA'",
+                        (outro,))["id"])
+    passado = (date.today().replace(day=1) - timedelta(days=1))
+    _selo(s, "SELOAR000000000000000001", ato_id=ato, usado_em=f"{passado}T10:00:00")
+    _selo(s, "SELOOUT00000000000000001", ato_id=ato_outro, usado_em=f"{passado}T10:00:00")
+    return ato, passado.isoformat()[:7], _hoje()[:7]
+
+
+def test_os_fundos_do_a_receber_so_entram_no_repasse_no_mes_da_baixa(s):
+    ato, passado, este = _dois_selos(s)
+    # antes da baixa: só o fundo do outro, no mês do uso; a receita dos dois
+    assert _fundos(s, passado) == {"livro": 300, "receita": 20000, "gestor": 3.0, "guia": 300}
+    assert _fundos(s, este)["livro"] == 0 and _fundos(s, este)["gestor"] == 0.0
+    # a baixa, hoje: o fundo entra no mês da baixa, e o do outro não se move
+    assert "Baixa registrada" in _texto(_baixa(s, ato).get_data(as_text=True))
+    assert _fundos(s, passado) == {"livro": 300, "receita": 20000, "gestor": 3.0, "guia": 300}
+    agora = _fundos(s, este)
+    assert agora["livro"] == 300 and agora["gestor"] == 3.0 and agora["guia"] == 300
+    assert agora["receita"] == 0          # a receita ficou no mês do ato
+    import livro_diario as LD
+    with s["db"].connect() as con:
+        dia = next(d for d in LD.apurar(con, este)["dias"] if d["dia"] == _hoje())
+    assert [x["selo"] for x in dia["fundos_da_baixa"]] == ["SELOAR000000000000000001"]
+
+
+def test_o_estorno_antes_da_baixa_nao_gera_repasse(s):
+    ato, passado, este = _dois_selos(s)
+    for lan in _lancados(s, ato).values():
+        _estornar(s, lan["id"])
+    assert _fundos(s, passado)["livro"] == 300
+    assert _fundos(s, este)["livro"] == 0
+    assert "não tem valor a receber" in _texto(_baixa(s, ato).get_data(as_text=True))
 
 
 # ---------------------------------------------- 6. o aviso de 30 dias

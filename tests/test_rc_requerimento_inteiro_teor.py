@@ -443,7 +443,7 @@ def test_a_requisicao_judicial_sem_numero_do_processo_nao_se_registra(casa):
     db = casa["db"]
     aid = _assento(db)
     c = _entrar(casa["app"], "carla")
-    r = _receber_em_papel(c, aid, tipo="REQUISICAO_JUDICIAL",
+    r = _receber_em_papel(c, aid, tipo_documento="REQUISICAO_JUDICIAL",
                           requerente_nome=JUIZO, requerente_cpf="")
     assert "número do processo" in _avisos(r.get_data(as_text=True))
     assert not _um(db, "SELECT 1 AS x FROM rc_requerimentos_inteiro_teor "
@@ -458,7 +458,7 @@ def test_a_requisicao_judicial_substitui_o_requerimento(
     aid = _assento(db)
     anexo = _anexo_do_termo(db, tmp_path, aid)
     c = _entrar(casa["app"], "carla")
-    r = _receber_em_papel(c, aid, tipo="REQUISICAO_JUDICIAL",
+    r = _receber_em_papel(c, aid, tipo_documento="REQUISICAO_JUDICIAL",
                           requerente_nome=JUIZO, processo=PROCESSO)
     assert "Requisição judicial n." in _avisos(r.get_data(as_text=True))
     req = _um(db, "SELECT * FROM rc_requerimentos_inteiro_teor WHERE assento_id=%s",
@@ -497,7 +497,7 @@ def test_a_requisicao_judicial_vale_como_a_ordem_do_juiz_na_materia_reservada(
     assert _certidoes(db, aid) == 0
     assert "reserva este caso ao juiz" in _avisos(r.get_data(as_text=True))
 
-    _receber_em_papel(c, aid, tipo="REQUISICAO_JUDICIAL",
+    _receber_em_papel(c, aid, tipo_documento="REQUISICAO_JUDICIAL",
                       requerente_nome=JUIZO, processo=PROCESSO)
     req_juizo = _um(db, "SELECT id FROM rc_requerimentos_inteiro_teor "
                     "WHERE assento_id=%s AND tipo='REQUISICAO_JUDICIAL'", (aid,))["id"]

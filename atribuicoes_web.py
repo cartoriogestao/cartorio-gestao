@@ -9730,6 +9730,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         from storage import safe_component, save_upload
         volta = url_for("rcpn_assento", assento_id=assento_id)
         forma = (_campo("forma") or "").upper()
+        # `tipo_documento`, e não `tipo`: na ficha, `name="tipo"` é dos
+        # lançamentos (averbar/anotar/retificar) e não se mistura.
+        tipo = (_campo("tipo_documento") or "REQUERIMENTO").upper()
         anexo_id = None
         arquivo = request.files.get("requerimento_assinado")
         if forma == "DIGITALIZADO" and arquivo and arquivo.filename:
@@ -9739,14 +9742,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             anexo_id = db.add_attachment(
                 "rc_requerimento_it", assento_id, info, session.get("user_id"),
                 "Requisição judicial de certidão de inteiro teor"
-                if (_campo("tipo") or "").upper() == "REQUISICAO_JUDICIAL"
+                if tipo == "REQUISICAO_JUDICIAL"
                 else "Requerimento assinado de certidão de inteiro teor")
         if forma == "DIGITALIZADO":
             recebido_por, recebido_em = usuario_nome(), agora()
         else:
             recebido_por = _campo("recebido_por") or usuario_nome()
             recebido_em = _campo("recebido_em") or agora()
-        tipo = (_campo("tipo") or "REQUERIMENTO").upper()
         try:
             with db.transaction() as con:
                 rid = RCRIT.registrar_recebimento(

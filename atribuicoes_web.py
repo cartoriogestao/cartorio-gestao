@@ -9762,7 +9762,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                    usuario=usuario_nome())
         except RCRIT.RequerimentoError as erro:
             flash(str(erro), "danger")
-            return redirect(request.referrer or url_for("rcpn_assentos"))
+            # Volta à ficha do assento do requerimento — nunca ao `referrer`,
+            # que vem do navegador (CodeQL, redirecionamento aberto).
+            with db.connect() as con:
+                aid = banco(con).valor(
+                    "SELECT assento_id FROM rc_requerimentos_inteiro_teor "
+                    "WHERE id = %s", (int(requerimento_id),))
+            return redirect(url_for("rcpn_assento", assento_id=aid) if aid
+                            else url_for("rcpn_assentos"))
         audit("RCPN_REQUERIMENTO_IT_CANCELADO", "rc_requerimentos_inteiro_teor",
               requerimento_id, {"assento_id": r["assento_id"],
                                 "motivo": _campo("motivo")})

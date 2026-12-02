@@ -453,3 +453,10 @@ def test_o_gestor_cancela_o_requerimento_lancado_por_engano(casa):
            data={"csrf_token": _token(ficha), "motivo": "assento errado"})
     with db.connect() as con:
         assert RCRIT.disponiveis(con, aid) == []
+    # O segundo cancelamento é recusado e volta à ficha do assento — nunca ao
+    # endereço que o navegador mandou no Referer (redirecionamento aberto).
+    r = g.post(f"/rcpn/requerimento-inteiro-teor/{req['id']}/cancelar",
+               data={"csrf_token": _token(ficha), "motivo": "de novo"},
+               headers={"Referer": "https://site-exemplo.invalid/fora"})
+    assert r.status_code == 302
+    assert r.headers["Location"].endswith(f"/rcpn/{aid}")

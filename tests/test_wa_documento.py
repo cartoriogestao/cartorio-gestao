@@ -26,7 +26,7 @@ from bd_nativo import banco  # noqa: E402
 from test_wa_atendente import AGORA, Graph, _cfg, _entrada, _rodar, _um, casa  # noqa: E402,F401
 from test_wa_escrevente_conversa import Roteiro, _ligar  # noqa: E402
 
-SELO = "CERTID123456ABCDEFGH12345678"
+SELO = "CERTID000000ABCDEFGH12345678"
 
 
 def _vazio(**mais):
@@ -41,7 +41,7 @@ def _buscar(db, **mais):
 def test_a_leitura_fica_so_com_os_numeros():
     lido = DOC.limpar({"tipo": "escritura", "nome": "BEATRIZ EXEMPLO", "cpf": "000",
                        "livro": "12-a", "folha": "fls. 034", "data_do_ato": "2019-03-01",
-                       "selo": "certid123456abcdefgh12345678", "deste_cartorio": "sim"})
+                       "selo": "certid000000abcdefgh12345678", "deste_cartorio": "sim"})
     assert set(lido) == set(DOC.CAMPOS)
     assert lido["livro"] == "12-A" and lido["folha"] == "034"
     assert lido["selo"] == SELO and lido["deste_cartorio"] is None
@@ -68,14 +68,14 @@ def test_selo_do_protesto_nao_se_consulta(casa):
     db = casa["db"]
     with db.transaction() as con:
         banco(con).escrever("""INSERT INTO sd_selos (numero, atribuicao, obtido_em)
-                               VALUES ('PROTIT123456ABCDEFGH12345678', 'PROTESTO',
+                               VALUES ('PROTIT000000ABCDEFGH12345678', 'PROTESTO',
                                        '2026-10-01')""")
-    achado = _buscar(db, selo="PROTIT123456ABCDEFGH12345678")
+    achado = _buscar(db, selo="PROTIT000000ABCDEFGH12345678")
     assert achado.get("protesto") and "sigilo" in DOC.descrever(_vazio(), achado)
 
 
 def test_nao_achado_nao_afirma_que_nao_existe(casa):
-    achado = _buscar(casa["db"], selo="CERTID999999ZZZZZZZZ99999999")
+    achado = _buscar(casa["db"], selo="CERTID000000ZZZZZZZZ99999999")
     assert achado["achou"] is False
     assert "Não afirme que não existe" in DOC.descrever(_vazio(), achado)
 

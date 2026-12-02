@@ -40,6 +40,8 @@ TELA = {
     "ENVIOS": ("Administrativo → Envios às Centrais", "/administrativo/gestor/envios"),
     "LEITURAS": ("Administrativo → Leitura dos textos (IA)", "/administrativo/gestor/leituras"),
     "CAIXA": ("Caixa", "/caixa"),
+    "PROTESTO_CRA_A_RECEBER": ("Protesto → Pedidos da CRA → A receber pela CRA",
+                               "/protesto/a-receber-cra"),
     "CAIXAS_VISTO": ("Administrativo → Caixas para o visto", "/administrativo/gestor/caixas"),
     "SELOS": ("Relatórios → Selos", "/relatorios/selos"),
     "CNIB": ("Registro de Imóveis → CNIB", "/registro-imoveis/cnib"),
@@ -266,6 +268,16 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "Os selos usados no mês não batem com as entradas do caixa no mês.",
         ["Compare em Relatórios → Selos e no Caixa do mês; explique a diferença "
          "(depósito em outro dia, ato gratuito, cobrança esquecida)."]),
+    "PROTESTO_CRA_A_RECEBER": (
+        "A desistência que o banco pediu pela CRA se lavrou sem pagamento no "
+        "balcão, na forma «a receber pela CRA»: o valor vai no arquivo de "
+        "retorno e o banco paga pela Central. Os itens abaixo esperam o dinheiro "
+        "há mais de 30 dias. Os fundos só se repassam depois do recebimento "
+        "(CNN art. 370, § 2º).",
+        ["Abra Protesto → Pedidos da CRA → A receber pela CRA.",
+         "Confira no extrato se o repasse da Central chegou.",
+         "Se chegou, registre a baixa com a data, a forma e o comprovante. Se "
+         "não chegou, cobre a Central."]),
     "REPASSE_DE_TERCEIRO": (
         "O cliente pagou aqui a certidão que outro cartório emite (materialização "
         "pedida pela CRC), e o lançamento desse valor foi desfeito no caixa com o "

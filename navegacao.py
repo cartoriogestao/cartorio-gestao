@@ -682,6 +682,7 @@ PAI: dict[str, tuple[str, str]] = {
     "protesto_avisos_lote": ("PROTESTO", "Dia da CRA"),
     "protesto_desistencia": ("PROTESTO", "Dia da CRA"),
     "protesto_desistencia_conferir": ("PROTESTO", "Dia da CRA"),
+    "protesto_cra_a_receber": ("PROTESTO", "Dia da CRA"),
     "protesto_resolve_pdfs_do_lote": ("PROTESTO", "Dia da CENPROT"),
     "protesto_remessa": ("PROTESTO", "Dia da CRA"),
     "protesto_retornos_protocolos": ("PROTESTO", "Dia da CRA"),

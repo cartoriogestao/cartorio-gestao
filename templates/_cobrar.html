@@ -44,7 +44,7 @@
 {# `form` É O QUE JÁ FOI ESCOLHIDO NESTA TELA — 31/10/2026: a recusa do servidor ou o rascunho reaberto. O
    formulário, com `.get` e `.getlist`. Sem ele, o quadro sai como sempre saiu. O protocolo escolhido aqui só
    volta marcado na caixa: `protocolo_escolhido` é outra coisa, porque traz a lista dos itens dele. #}
-{% macro quadro(r, caixa, protocolos=None, protocolo_escolhido=None, itens_do_protocolo=None, reload_url=None, cobrar_itens=True, form=None, diferido=False) %}
+{% macro quadro(r, caixa, protocolos=None, protocolo_escolhido=None, itens_do_protocolo=None, reload_url=None, cobrar_itens=True, form=None, diferido=False, a_receber_cra=False) %}
 {# **O PROTOCOLO E OS ITENS A SELAR VÊM PRIMEIRO, E NÃO DEPENDEM DE CAIXA
    NEM DE RECEITA MEDIDA** — correção de 11/09/2026: estava dentro de
    `{% if caixa %}` dentro de `{% if r and r.itens %}`, e por isso, num ato
@@ -229,7 +229,12 @@
         <option value="DEPOSITO_PREVIO"{% if forma_escolhida == 'DEPOSITO_PREVIO' %} selected{% endif %}>Depósito prévio</option>
         <option value="PG_ONR"{% if forma_escolhida == 'PG_ONR' %} selected{% endif %}>PG feito pela ONR</option>
         <option value="PG_CRC"{% if forma_escolhida == 'PG_CRC' %} selected{% endif %}>PG feito pela CRC</option>
+        {# T041: só na desistência pedida pelo banco pela CRA (DP); o servidor confere. #}
+        {% if a_receber_cra %}<option value="A_RECEBER_CRA"{% if forma_escolhida == 'A_RECEBER_CRA' %} selected{% endif %}>A receber pela CRA (desistência do banco)</option>{% endif %}
       </select></label>
+    {% if a_receber_cra %}<p style="grid-column:1/-1"><small>«A receber pela CRA» não é dinheiro
+      na gaveta: o lançamento fica na lista <a href="{{ url_for('protesto_cra_a_receber') }}">a receber
+      da CRA</a> até o banco pagar pelo retorno.</small></p>{% endif %}
     <p style="grid-column:1/-1"><small>Vai para o caixa
       <strong>{{ caixa.id }}</strong>, aberto em {{ caixa.data }}. O recibo se emite
       depois, na linha do ato.</small></p>

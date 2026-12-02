@@ -156,6 +156,8 @@ DESTINO: dict[str, tuple[str, str]] = {
     "REPASSE_DE_TERCEIRO": (TI_ADMIN, "saldo de repasse da CRC: recarregar é decisão do oficial"),
     "PLD_COAF": (TI_ADMIN, _DECIDE + " (sigiloso)"),
     "RTDPJ_SEM_PAGAMENTO": (TI_ADMIN, "cobrança e dinheiro da casa: administrador"),
+    "PROTESTO_CRA_A_RECEBER": (TI_ADMIN, "dinheiro que a CRA deve à casa: o oficial ou o "
+                               "gerente cobram a Central e dão a baixa"),
     # ---- o que já passou do prazo e não tem ato a praticar: controle
     "PROTESTO_FORA_DO_TRIDUO": (TI_ADMIN, _CONTROLE),
     "PROTESTO_INTIMACAO_TARDIA": (TI_ADMIN, _CONTROLE),

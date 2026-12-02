@@ -56,6 +56,7 @@ from bd_nativo import banco
 import acervo_eo_vivo as EO_VIVO
 import importar_padrao as IMPP
 import ato_selado as AS
+import protesto_a_receber_cra as PAR
 # O SELO DE BUSCA QUE VAI JUNTO COM A CERTIDÃO — pedido do oficial,
 # 15/10/2026. As faixas e o envelope moram num lugar só para as atribuições.
 import buscas as BU
@@ -3722,6 +3723,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if SR.lancamento_vedado_ao_robo(ato):
             abort(403)
         voltar = redirect(url_for("protesto_titulo", titulo_id=titulo_id))
+        # O «A RECEBER PELA CRA» SÓ NA DESISTÊNCIA (T041, 02/12/2026): a forma
+        # existe para lavrar a desistência que o banco pediu pela CRA sem
+        # pagamento prévio no caixa. No pagamento, no cancelamento ou em
+        # qualquer outro ato ela é recusada aqui, antes de abrir a transação;
+        # o resto (origem CRA, pedido DP) o domínio confere ao cobrar.
+        if (_campo("forma_pagamento") or "").upper() == PAR.FORMA and ato != "DESISTENCIA":
+            flash(PAR.FRASE_DO_QUE_FAZER, "danger")
+            return voltar
         # A CENPROT CONFERIDA ANTES DO ATO — 29/10/2026, ordem do oficial
         # depois do 350574/1 (pago na Central por Liquidação no portal e
         # protestado aqui no dia seguinte). No PROTESTO a Central é consultada
@@ -4700,6 +4709,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # OS PEDIDOS DA CRA (29/10/2026): desistência, cancelamento e
             # autorização que vieram da Central e ainda esperam a casa.
             pedidos_cra = PCP.do_titulo(_c, titulo_id)
+            # O «A RECEBER PELA CRA» (T041): a opção só aparece na desistência
+            # de título da CRA com pedido DP do banco.
+            a_receber_cra = PAR.pode_usar(_c, titulo_id)
             # A AVERBAÇÃO DE RETIFICAÇÃO (29/10/2026) — Lei 9.492/1997, art. 25:
             # os atos com texto lavrado, o registro que diz um credor diferente
             # do cadastro (ou nenhum), e as averbações já lavradas de cada ato.
@@ -4805,6 +4817,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                falimentar_por_edital=falimentar_por_edital,
                                dobrados=dobrados,
                                prova=prova, pedidos_cra=pedidos_cra,
+                               a_receber_cra=a_receber_cra,
                                edital_comprovante=edital_comprovante,
                                preparo_protesto=preparo_protesto,
                                dados_protesto=(request.form if request.method == "POST"

@@ -2790,6 +2790,14 @@ def cobrar(con: sqlite3.Connection, *, tabela: str, ato_id: int,
         raise AtoError(
             f"{tabela!r} não é tabela de ato. As que são: "
             f"{', '.join(sorted(TABELAS_DE_ATO))}.")
+    # O «A RECEBER PELA CRA» SÓ NA DESISTÊNCIA DA CRA (T041): conferido aqui,
+    # no servidor, para toda tela que cobra ato — e não só na ficha.
+    if str(forma_pagamento or "").strip().upper() == FORMA_A_RECEBER_CRA:
+        import protesto_a_receber_cra as PAR
+        motivo = PAR.motivo_da_recusa(con, tabela=tabela, ato_id=ato_id)
+        if motivo:
+            raise AtoError(motivo)
+        forma_pagamento = FORMA_A_RECEBER_CRA
     conta = calcular_custas(con, servico=servico, data=data_do_ato,
                             quantidade=quantidade, base=base,
                             gratuidade_codigo=gratuidade_codigo,
@@ -4210,6 +4218,13 @@ CAMINHO_MATERIALIZACAO = "/selo/civil/certidao/materializacao"
 #   do manual e NÃO medição: em 25/10/2026 a tabela `onr_cert_pedidos` da
 #   produção estava vazia, e nenhum pedido pago foi visto passar de 11 a 1.
 FORMA_CENTRAL_ONR = "CENTRAL_ONR"
+# A DESISTÊNCIA DO BANCO PELA CRA (T041, 02/12/2026). O banco não paga antes
+# (CNN art. 370): a custa vai no arquivo de retorno, e o caixa guarda o
+# lançamento «a receber pela CRA» (`caixa_schema.FORMA_A_RECEBER_CRA`). É ele
+# que cobre o selo da desistência — SÓ dela, só do título da CRA com pedido DP,
+# e só pelo lançamento vivo do mesmo item (`protesto_a_receber_cra.
+# lancamento_que_cobre_o_selo`). É diferimento legal, como o DIFERIDO.
+FORMA_A_RECEBER_CRA = "A_RECEBER_CRA"
 STATUS_ONR_PAGO = frozenset({"1", "2", "13", "em aberto", "processando",
                              "pendente de resposta"})
 JANELA_DO_STATUS_ONR_EM_MINUTOS = 15
@@ -4258,7 +4273,8 @@ def envelope_da_certidao_eletronica_crc(*, nome_parte: Any, documento: Any,
 #: trava desligada deixam o selo sair, mas NÃO fecham a pendência.
 FORMAS_QUE_COBREM = frozenset({FORMA_ITEM_PAGO, FORMA_DEPOSITO,
                                FORMA_DIFERIDO, FORMA_LANCAMENTO,
-                               FORMA_CENTRAL_CRC, FORMA_CENTRAL_ONR})
+                               FORMA_CENTRAL_CRC, FORMA_CENTRAL_ONR,
+                               FORMA_A_RECEBER_CRA})
 
 #: A cobertura enquanto o selo está sendo pedido, e depois que ele saiu.
 RESERVADA = "RESERVADA"
@@ -5366,6 +5382,18 @@ def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
     devido = _devido_do_proprio_ato(bd, tabela, ato_id, codigo)
     if devido:
         return _gravar_cobertura(bd, forma=FORMA_DIFERIDO, **gravar)
+    # 1c. O A RECEBER PELA CRA (T041, 02/12/2026). A desistência do banco pela
+    # CRA não tem protocolo do balcão, e o passo 2 pede protocolo: sem isto o
+    # selo da desistência lavrada com o recebível não achava cobertura e o ato
+    # se desfazia. Só a DESISTÊNCIA do título da CRA com DP, pelo lançamento
+    # vivo do mesmo item — ver `protesto_a_receber_cra`.
+    if tabela == "pt_atos":
+        import protesto_a_receber_cra as PAR
+        a_receber = PAR.lancamento_que_cobre_o_selo(bd, ato_id=ato_id,
+                                                    codigo=codigo)
+        if a_receber:
+            return _gravar_cobertura(bd, forma=FORMA_A_RECEBER_CRA,
+                                     lancamento=a_receber, **gravar)
     # 2. o lançamento do próprio ato
     lanc = _lancamento_do_ato(bd, tabela, ato_id)
     if lanc:

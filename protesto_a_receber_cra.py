@@ -1,0 +1,468 @@
+"""A RECEBER PELA CRA — a desistência do banco lavrada sem pagamento prévio (T041).
+
+O NÓ (pedido do titular, 02/12/2026)
+    Desde o #373 a desistência só se lavra e se sela com o emolumento no caixa
+    (`protesto.ATOS_SO_DEPOIS_DO_CAIXA`). Mas o banco que desiste pela CRA não
+    paga antes: o valor se cobra PELO ARQUIVO DE RETORNO, na ocorrência «3»,
+    posições 467–476 (`protesto_retorno._custa_da_retirada`; CNN art. 370).
+    Sem lavrar não há retorno, e sem retorno o banco não paga.
+
+A FORMA `A_RECEBER_CRA`
+    Um lançamento no caixa que NÃO é dinheiro na gaveta: é o que a CRA deve à
+    casa por aquela desistência. Ele cumpre a trava do caixa da desistência —
+    o lançamento existe, com a chave do ato — e cobre o selo dela
+    (`ato_selado.FORMA_A_RECEBER_CRA`). A conta da custa NÃO muda: o retorno
+    leva na posição 467 o mesmo valor de sempre.
+
+    SÓ CABE num caso: título que veio da CRA (`origem = 'CRA'`), com pedido de
+    desistência dela (DP em `pt_cra_pedidos`, ou o ato vindo do arquivo DP) e
+    a desistência lavrada. Balcão, cancelamento, pagamento, certidão e todo o
+    resto recusam, no servidor (`conferir`), com a frase do que fazer.
+
+O QUE FICA COM O TITULAR — e por isso não está codificado aqui
+    - em que mês a receita entra no carnê-leão, no Livro Diário e no ISS: os
+      relatórios fiscais leem o lançamento pela data dele, como qualquer
+      outro, e a baixa não cria lançamento novo;
+    - o repasse dos fundos (FERC, FADEP, FEMP, FERRFIS) só depois do
+      recebimento (CNN art. 370, § 2º): o selo sai na lavratura, e o fundo
+      que o Tribunal cobra pelo selo não passa por este módulo. A lista mostra
+      os fundos de cada recebível para a conferência;
+    - como o dinheiro sai do banco e chega à casa.
+
+A BAIXA
+    Quando o dinheiro chega, o oficial ou o gerente registram a data, a forma
+    real e o comprovante (`registrar_recebimento`). A baixa não mexe no caixa
+    do dia: o recebível é a linha que mostra o que entrou e quando.
+
+O ESTORNO
+    O lançamento que fechou um devido (`pt_emolumentos_diferidos`) devolve o
+    devido a PENDENTE quando é estornado (`devolver_o_devido`). Recebível com
+    baixa não se estorna: o dinheiro já entrou.
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+from bd_nativo import banco
+
+FORMA = "A_RECEBER_CRA"
+ROTULO = "A receber pela CRA (desistência do banco)"
+
+#: Quantos dias o recebível espera antes de virar aviso no gestor do Protesto.
+DIAS_PARA_O_AVISO = 30
+
+#: As formas em que o dinheiro da CRA pode chegar à casa. A de verdade, e não
+#: a do recebível: é ela que a baixa registra.
+FORMAS_DA_BAIXA = {
+    "TRANSFERENCIA": "Transferência bancária",
+    "PIX": "PIX",
+    "DEPOSITO": "Depósito bancário",
+    "BOLETO": "Boleto",
+    "DINHEIRO": "Dinheiro",
+}
+
+#: O comprovante diz alguma coisa a quem ler daqui a um ano: «ok» não serve.
+MINIMO_DO_COMPROVANTE = 6
+
+#: Quem registra que o dinheiro chegou: quem confere o caixa.
+QUEM_DA_BAIXA = ("ADMIN", "MANAGER")
+
+FUNDOS = ("emolumentos", "ferc", "fadep", "femp", "ferrfis")
+
+FRASE_DO_QUE_FAZER = (
+    "«A receber pela CRA» só serve para a desistência pedida pelo banco pela "
+    "CRA (DP), lançada na ficha do título que veio da CRA. Escolha a forma em "
+    "que o dinheiro entrou de verdade.")
+
+
+class AReceberError(ValueError):
+    """Impedimento do recebível da CRA, com a frase pronta para o balcão."""
+
+
+# ------------------------------------------------------------ miúdos
+
+def _centavos(valor: Any) -> int:
+    from caixa_schema import centavos
+    return centavos(valor)
+
+
+def _dia(valor: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(valor or "")[:10])
+    except ValueError:
+        return None
+
+
+def _br(valor: Any) -> str:
+    d = _dia(valor)
+    return d.strftime("%d/%m/%Y") if d else "—"
+
+
+def _ato_da_chave(chave: Any) -> int | None:
+    """`pt_atos:<ato>:<serviço>[#n]` → o ato. Outra tabela, None."""
+    partes = str(chave or "").split(":")
+    if len(partes) < 3 or partes[0] != "pt_atos":
+        return None
+    try:
+        return int(partes[1])
+    except ValueError:
+        return None
+
+
+def _servico_da_chave(chave: Any) -> int | None:
+    partes = str(chave or "").split(":")
+    if len(partes) < 3:
+        return None
+    try:
+        return int(partes[2].split("#")[0])
+    except ValueError:
+        return None
+
+
+def tem_pedido_dp(con, titulo_id: int) -> bool:
+    """A CRA pediu a desistência deste título? Só LÊ.
+
+    O pedido DP do clique do dia (`pt_cra_pedidos`), ou a desistência que veio
+    do arquivo DP e já está no ato (`pt_atos.desistencia_id`). A autorização
+    de desistência (AD) não conta: quem paga ali é o devedor.
+    """
+    bd = banco(con)
+    if bd.tem_tabela("pt_cra_pedidos") and bd.um(
+            """SELECT id FROM pt_cra_pedidos
+                WHERE titulo_id = %s AND tipo = 'DP' LIMIT 1""",
+            (int(titulo_id),)):
+        return True
+    return bd.um(
+        """SELECT id FROM pt_atos
+            WHERE titulo_id = %s AND tipo = 'DESISTENCIA'
+              AND desistencia_id IS NOT NULL AND COALESCE(cancelado, 0) = 0
+            LIMIT 1""", (int(titulo_id),)) is not None
+
+
+def pode_usar(con, titulo_id: int) -> bool:
+    """A ficha oferece a forma na desistência deste título? Só LÊ.
+
+    Educação da tela: quem decide é `conferir`, no servidor.
+    """
+    tit = banco(con).um("SELECT origem, situacao FROM pt_titulos WHERE id = %s",
+                        (int(titulo_id),))
+    return bool(tit and str(tit["origem"] or "").upper() == "CRA"
+                and tit["situacao"] in ("RECEBIDO", "APONTADO", "INTIMADO")
+                and tem_pedido_dp(con, titulo_id))
+
+
+def _desistencia_viva(con, titulo_id: int) -> dict | None:
+    return banco(con).um(
+        """SELECT * FROM pt_atos
+            WHERE titulo_id = %s AND tipo = 'DESISTENCIA'
+              AND COALESCE(cancelado, 0) = 0
+            ORDER BY id DESC LIMIT 1""", (int(titulo_id),))
+
+
+def motivo_da_recusa(con, *, tabela: Any, ato_id: Any) -> str | None:
+    """Por que a forma NÃO cabe nesta cobrança, ou None se cabe. Só LÊ.
+
+    Cabe na cobrança de um ato do título da CRA cuja desistência pedida pela
+    CRA (DP) está lavrada — o item da própria desistência e o devido dos atos
+    anteriores que ela cobra (`protesto_posteriori.cobrar_pendentes`).
+    """
+    if str(tabela or "") != "pt_atos" or ato_id is None:
+        return f"Esta cobrança não é de ato do Protesto. {FRASE_DO_QUE_FAZER}"
+    linha = banco(con).um(
+        """SELECT a.id, a.tipo, a.titulo_id, COALESCE(a.cancelado, 0) AS cancelado,
+                  t.origem, t.situacao, t.numero_titulo
+             FROM pt_atos a JOIN pt_titulos t ON t.id = a.titulo_id
+            WHERE a.id = %s""", (int(ato_id),))
+    if not linha:
+        return f"O ato {ato_id} não existe. {FRASE_DO_QUE_FAZER}"
+    numero = linha["numero_titulo"] or linha["titulo_id"]
+    if str(linha["origem"] or "").upper() != "CRA":
+        return (f"O título {numero} não veio pela CRA (origem "
+                f"{linha['origem'] or 'não informada'}): quem paga é quem está "
+                f"no balcão. {FRASE_DO_QUE_FAZER}")
+    if linha["situacao"] != "DESISTIDO" or not _desistencia_viva(con, linha["titulo_id"]):
+        return (f"O título {numero} está {str(linha['situacao']).lower()}, e a "
+                f"forma só vale na desistência — não no cancelamento, no "
+                f"pagamento ou em outro ato. {FRASE_DO_QUE_FAZER}")
+    if not tem_pedido_dp(con, linha["titulo_id"]):
+        return (f"O título {numero} não tem pedido de desistência da CRA (DP). "
+                f"{FRASE_DO_QUE_FAZER}")
+    return None
+
+
+def conferir(con, *, tabela: Any, ato_id: Any) -> None:
+    """Recusa a forma fora da desistência da CRA. Só LÊ."""
+    motivo = motivo_da_recusa(con, tabela=tabela, ato_id=ato_id)
+    if motivo:
+        raise AReceberError(motivo)
+
+
+# ------------------------------------------------------------ o selo
+
+def lancamento_que_cobre_o_selo(con, *, ato_id: int,
+                                codigo: str | None) -> dict | None:
+    """O lançamento «a receber pela CRA» que paga o selo da desistência. Só LÊ.
+
+    Só a DESISTÊNCIA viva do título da CRA com DP, e só o lançamento do
+    PRÓPRIO ato, vivo, do mesmo item do envelope (a faixa conta: 17.4.4 paga o
+    17.4). Sem código no envelope, só se o ato tem um lançamento só.
+    """
+    import caixa_protocolo as CXP
+    bd = banco(con)
+    if not bd.tem_tabela("cx_lancamentos"):
+        return None
+    ato = bd.um("SELECT tipo, COALESCE(cancelado, 0) AS cancelado FROM pt_atos "
+                "WHERE id = %s", (int(ato_id),))
+    if not ato or ato["tipo"] != "DESISTENCIA" or ato["cancelado"]:
+        return None
+    if motivo_da_recusa(con, tabela="pt_atos", ato_id=ato_id):
+        return None
+    linhas = bd.ler(
+        """SELECT * FROM cx_lancamentos
+            WHERE origem = 'ATO' AND origem_chave LIKE %s
+              AND forma_pagamento = %s AND sentido = 'ENTRADA'
+              AND COALESCE(estornado, 0) = 0 AND COALESCE(excluido, 0) = 0
+            ORDER BY id""", (f"pt_atos:{int(ato_id)}:%", FORMA))
+    if not codigo:
+        return linhas[0] if len(linhas) == 1 else None
+    for linha in linhas:
+        servico = _servico_da_chave(linha["origem_chave"])
+        if servico is None:
+            continue
+        cod = str(bd.valor("SELECT codigo_tj FROM cx_servicos WHERE codigo = %s",
+                           (servico,)) or "").strip()
+        if cod == codigo or CXP.subitem_da_faixa(cod) == codigo:
+            return linha
+    return None
+
+
+# ------------------------------------------------------------ a lista
+
+def _custa_no_retorno(con, retorno_id: Any, protocolo: Any) -> int | None:
+    """Os centavos da posição 467 da linha do título no retorno gravado. Só LÊ."""
+    if not retorno_id:
+        return None
+    linha = banco(con).um("SELECT conteudo FROM pt_retornos WHERE id = %s",
+                          (int(retorno_id),))
+    alvo = str(protocolo or "").strip().lstrip("0")
+    for registro in str((linha or {}).get("conteudo") or "").replace("\r", "").split("\n"):
+        if len(registro) < 476 or registro[:1] != "1" or registro[457] != "3":
+            continue
+        if registro[447:457].strip().lstrip("0") == alvo:
+            try:
+                return int(registro[466:476])
+            except ValueError:
+                return None
+    return None
+
+
+def _lancamentos_abertos(con) -> list[dict]:
+    bd = banco(con)
+    if not bd.tem_tabela("cx_lancamentos"):
+        return []
+    return bd.ler(
+        """SELECT * FROM cx_lancamentos
+            WHERE forma_pagamento = %s AND origem = 'ATO' AND sentido = 'ENTRADA'
+              AND COALESCE(estornado, 0) = 0 AND COALESCE(excluido, 0) = 0
+            ORDER BY id""", (FORMA,))
+
+
+def recebiveis(con, *, hoje: Any) -> dict:
+    """O que a CRA deve à casa, título por título. Só LÊ.
+
+    Devolve `{"abertos", "recebidos", "sem_desistencia"}`. Cada recebível traz
+    o título, o protocolo, o apresentante, o valor lançado (com os fundos), a
+    data, a desistência, o retorno que levou o valor e a custa que ele levou
+    na posição 467, e a baixa quando houver. `sem_desistencia` é o lançamento
+    cuja desistência não ficou de pé (o selo não saiu e o ato se desfez): ele
+    se estorna no caixa.
+    """
+    bd = banco(con)
+    dia_de_hoje = _dia(hoje) or date.today()
+    por_titulo: dict[int, dict] = {}
+    sem_desistencia: list[dict] = []
+    for lan in _lancamentos_abertos(con):
+        ato_id = _ato_da_chave(lan["origem_chave"])
+        ato = (bd.um("SELECT titulo_id FROM pt_atos WHERE id = %s", (ato_id,))
+               if ato_id else None)
+        if not ato:
+            sem_desistencia.append({"lancamento": lan, "titulo": None})
+            continue
+        tid = int(ato["titulo_id"])
+        grupo = por_titulo.setdefault(tid, {"lancamentos": []})
+        grupo["lancamentos"].append(lan)
+    abertos, recebidos = [], []
+    for tid, grupo in sorted(por_titulo.items()):
+        tit = bd.um(
+            """SELECT id, numero_titulo, protocolo, apresentante_codigo,
+                      apresentante_nome, situacao, valor_centavos
+                 FROM pt_titulos WHERE id = %s""", (tid,))
+        desistencia = _desistencia_viva(con, tid)
+        if not desistencia:
+            sem_desistencia.extend({"lancamento": lan, "titulo": tit}
+                                   for lan in grupo["lancamentos"])
+            continue
+        lancs = grupo["lancamentos"]
+        fundos = {f: sum(_centavos(l.get(f)) for l in lancs) for f in FUNDOS}
+        datas = sorted(str(l["data"] or "")[:10] for l in lancs)
+        retorno = (bd.um("""SELECT id, nome_arquivo, gerado_em, cra_enviado_em
+                              FROM pt_retornos WHERE id = %s""",
+                         (int(desistencia["retorno_id"]),))
+                   if desistencia.get("retorno_id") else None)
+        baixa = (bd.um("SELECT * FROM pt_cra_recebimentos WHERE ato_id = %s",
+                       (int(desistencia["id"]),))
+                 if bd.tem_tabela("pt_cra_recebimentos") else None)
+        primeiro = _dia(datas[0]) if datas else None
+        item = {
+            "titulo_id": tid,
+            "numero_titulo": (tit or {}).get("numero_titulo"),
+            "protocolo": (tit or {}).get("protocolo"),
+            "apresentante": " — ".join(x for x in (
+                str((tit or {}).get("apresentante_codigo") or "").strip(),
+                str((tit or {}).get("apresentante_nome") or "").strip()) if x),
+            "ato_id": int(desistencia["id"]),
+            "data_desistencia": str(desistencia["data_ato"] or "")[:10],
+            "data": datas[0] if datas else "",
+            "data_br": _br(datas[0] if datas else None),
+            "lancamentos": [int(l["id"]) for l in lancs],
+            "valor_centavos": sum(_centavos(l["valor"]) for l in lancs),
+            "fundos": fundos,
+            "retorno": dict(retorno) if retorno else None,
+            "custa_no_retorno": (_custa_no_retorno(con, retorno["id"],
+                                                   (tit or {}).get("protocolo"))
+                                 if retorno else None),
+            "dias": (dia_de_hoje - primeiro).days if primeiro else 0,
+            "baixa": dict(baixa) if baixa else None,
+        }
+        (recebidos if baixa else abertos).append(item)
+    return {"abertos": abertos, "recebidos": recebidos,
+            "sem_desistencia": sem_desistencia}
+
+
+def vencidos(con, *, hoje: Any, dias: int = DIAS_PARA_O_AVISO) -> list[dict]:
+    """Os recebíveis abertos há MAIS de `dias` dias. Só LÊ."""
+    return [r for r in recebiveis(con, hoje=hoje)["abertos"] if r["dias"] > dias]
+
+
+# ------------------------------------------------------------ a baixa
+
+def registrar_recebimento(con, *, ato_id: Any, recebido_em: Any, forma: Any,
+                          comprovante: Any, valor: Any = None,
+                          observacao: Any = None, hoje: Any, agora: str,
+                          usuario: str | None) -> dict:
+    """O dinheiro da CRA chegou: data, forma real e comprovante. ESCREVE.
+
+    Não lança no caixa: o lançamento do recebível já está lá, desde a
+    desistência. O valor, quando não vem, é a custa que o retorno levou; sem
+    retorno, o valor lançado.
+    """
+    bd = banco(con)
+    try:
+        ato_id = int(ato_id)
+    except (TypeError, ValueError):
+        raise AReceberError("Escolha o recebível.") from None
+    bd.travar(f"pt_cra_recebimentos:{ato_id}")
+    item = next((r for r in recebiveis(con, hoje=hoje)["abertos"]
+                 if r["ato_id"] == ato_id), None)
+    if not item:
+        ja = bd.um("SELECT recebido_em FROM pt_cra_recebimentos WHERE ato_id = %s",
+                   (ato_id,))
+        if ja:
+            raise AReceberError(
+                f"Este recebível já tem baixa (recebido em {_br(ja['recebido_em'])}).")
+        raise AReceberError(
+            "Este ato não tem valor a receber pela CRA em aberto (ou o "
+            "lançamento foi estornado).")
+    dia = _dia(recebido_em)
+    if not dia:
+        raise AReceberError("Informe a data em que o dinheiro chegou.")
+    if dia > (_dia(hoje) or date.today()):
+        raise AReceberError("A data do recebimento não pode ser depois de hoje.")
+    if item["data_desistencia"] and dia < _dia(item["data_desistencia"]):
+        raise AReceberError(
+            f"A data do recebimento é anterior à desistência "
+            f"({_br(item['data_desistencia'])}).")
+    forma = str(forma or "").strip().upper()
+    if forma not in FORMAS_DA_BAIXA:
+        raise AReceberError(
+            "Diga a forma em que o dinheiro chegou: "
+            + ", ".join(FORMAS_DA_BAIXA.values()) + ".")
+    texto = str(comprovante or "").strip()
+    if len(texto) < MINIMO_DO_COMPROVANTE:
+        raise AReceberError(
+            "Identifique o comprovante (o número da transferência, a linha do "
+            "extrato ou o documento guardado).")
+    padrao = (item["custa_no_retorno"] if item["custa_no_retorno"] is not None
+              else item["valor_centavos"])
+    valor_centavos = _centavos(valor) if str(valor or "").strip() else padrao
+    if valor_centavos <= 0:
+        raise AReceberError("O valor recebido tem de ser maior que zero.")
+    novo = bd.escrever(
+        """INSERT INTO pt_cra_recebimentos(ato_id, titulo_id, valor_centavos,
+               valor_lancado_centavos, recebido_em, forma_pagamento,
+               comprovante, observacao, registrado_em, registrado_por)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (ato_id) DO NOTHING RETURNING id""",
+        (ato_id, item["titulo_id"], valor_centavos, item["valor_centavos"],
+         dia.isoformat(), forma, texto,
+         (str(observacao or "").strip() or None), agora, usuario))
+    if not novo:
+        raise AReceberError("Este recebível já tem baixa.")
+    return {"id": int(novo[0]["id"]), "ato_id": ato_id,
+            "titulo_id": item["titulo_id"], "numero_titulo": item["numero_titulo"],
+            "valor_centavos": valor_centavos,
+            "valor_lancado_centavos": item["valor_centavos"],
+            "recebido_em": dia.isoformat(), "forma": forma}
+
+
+# ------------------------------------------------------------ o estorno
+
+def recusa_do_estorno(con, lancamento: dict) -> str | None:
+    """O recebível já tem baixa? Então o lançamento dele não se estorna. Só LÊ."""
+    if str(lancamento.get("forma_pagamento") or "") != FORMA:
+        return None
+    bd = banco(con)
+    if not bd.tem_tabela("pt_cra_recebimentos"):
+        return None
+    ato_id = _ato_da_chave(lancamento.get("origem_chave"))
+    ato = (bd.um("SELECT titulo_id FROM pt_atos WHERE id = %s", (ato_id,))
+           if ato_id else None)
+    if not ato:
+        return None
+    baixa = bd.um(
+        """SELECT r.recebido_em FROM pt_cra_recebimentos r
+             JOIN pt_atos a ON a.id = r.ato_id
+            WHERE a.titulo_id = %s AND COALESCE(a.cancelado, 0) = 0
+            LIMIT 1""", (int(ato["titulo_id"]),))
+    if not baixa:
+        return None
+    return (f"Este lançamento é de um valor a receber pela CRA que já chegou "
+            f"(baixa de {_br(baixa['recebido_em'])}). O dinheiro entrou: o "
+            f"estorno não cabe. Fale com o oficial.")
+
+
+def devolver_o_devido(con, lancamento_id: int) -> int:
+    """O lançamento estornado devolve o devido que ele fechou. ESCREVE.
+
+    O devido (`pt_emolumentos_diferidos`) que este lançamento deu por COBRADO
+    volta a PENDENTE: o dinheiro (ou o recebível) que o fechava saiu do caixa,
+    e o título volta a dever o que devia. Devolve quantos voltaram.
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("pt_emolumentos_diferidos"):
+        return 0
+    voltaram = bd.escrever(
+        """UPDATE pt_emolumentos_diferidos
+              SET situacao = 'PENDENTE', cobrado_no_ato_id = NULL,
+                  lancamento_id = NULL, data_da_tabela = NULL,
+                  cobrado_em = NULL, cobrado_por = NULL
+            WHERE lancamento_id = %s AND situacao = 'COBRADO'
+           RETURNING id""", (int(lancamento_id),))
+    return len(voltaram or [])
+
+
+def prazo_do_aviso(item: dict) -> date | None:
+    """O dia em que o recebível passa a aviso. Só calcula."""
+    d = _dia(item.get("data"))
+    return d + timedelta(days=DIAS_PARA_O_AVISO) if d else None

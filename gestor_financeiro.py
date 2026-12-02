@@ -264,6 +264,7 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
             nome = {"PIX": "PIX", "DINHEIRO": "Dinheiro", "GRATUITO": "Marcado gratuito",
                     "PG_ONR": "PG feito pela ONR",
                     "PG_CRC": "PG feito pela CRC",
+                    "A_RECEBER_CRA": "A receber pela CRA (desistência do banco)",
                     "": "Forma não informada"}.get(forma, forma.title())
             r["entrou"][nome] = r["entrou"].get(nome, 0.0) + valor
     r["depositos_no_mes"] = int(bd.valor(

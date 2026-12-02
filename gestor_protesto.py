@@ -139,6 +139,9 @@ REGRAS_SEM_TAREFA = frozenset({
     # A pasta legada que não se acha não é tarefa de escrevente: o dia da CRA
     # se mede no banco, e a pasta é configuração (do titular).
     "PROTESTO_PASTA_CRA",
+    # O «A RECEBER PELA CRA» PARADO (T041, 02/12/2026): é aviso ao oficial e
+    # ao gerente, que cobram a Central e dão a baixa — não é ato de escrevente.
+    "PROTESTO_CRA_A_RECEBER",
 })
 
 ROTULOS = {
@@ -162,6 +165,7 @@ ROTULOS = {
     "PROTESTO_PASTA_CRA": "Protesto — pasta dos arquivos da CRA inacessível",
     "PROTESTO_CRA": "Protesto — o fluxo da CRA não foi medido",
     "PROTESTO_ATO_SEM_SELO": "Protesto — atos lavrados sem selo",
+    "PROTESTO_CRA_A_RECEBER": "Protesto — desistências da CRA a receber há mais de 30 dias",
 }
 
 #: A VIRADA DO PROTESTO: o fluxo da CRA se mede no banco a partir dela. É a de
@@ -827,6 +831,33 @@ def _atos_sem_selo(con, hoje: date) -> list[dict]:
     return saida
 
 
+# ------------------------------------- o «a receber pela CRA» parado (T041)
+
+def _cra_a_receber_vencido(con, hoje: date) -> list[dict]:
+    """A desistência do banco lavrada com a forma «a receber pela CRA» cujo
+    dinheiro não chegou em `protesto_a_receber_cra.DIAS_PARA_O_AVISO` dias.
+    Um aviso por recebível. SÓ LÊ."""
+    if not (_tem_tabela(con, "pt_atos") and _tem_tabela(con, "cx_lancamentos")):
+        return []
+    import protesto_a_receber_cra as PAR
+    saida = []
+    for r in PAR.vencidos(con, hoje=hoje):
+        retorno = (f"no retorno {r['retorno']['nome_arquivo']}"
+                   if r["retorno"] else "ainda sem retorno gerado")
+        saida.append(GC._achado(
+            f"PT_A_RECEBER:{r['ato_id']}", "PROTESTO_CRA_A_RECEBER", "ATENCAO", SETOR,
+            f"Desistência da CRA a receber há {r['dias']} dias — "
+            f"{_rotulo_do_titulo(r)}",
+            f"Lançada em {r['data_br']} na forma «a receber pela CRA», "
+            f"R$ {r['valor_centavos'] // 100},{r['valor_centavos'] % 100:02d}, "
+            f"{retorno}. O dinheiro não chegou em {PAR.DIAS_PARA_O_AVISO} dias: "
+            "confira o repasse da Central e, se chegou, registre a baixa em "
+            "Protesto → Pedidos da CRA → A receber pela CRA. Os fundos só se "
+            "repassam depois do recebimento.",
+            PAR.prazo_do_aviso(r), "CNN art. 370, § 2º"))
+    return saida
+
+
 # ----------------------------------------------- 2. os atos lavrados aqui
 
 def _atos(con) -> dict[int, list[dict]]:
@@ -1126,7 +1157,9 @@ def conferir(con, hoje: date, *, pasta_cra: Path | None = None) -> list[dict]:
             ("PROTESTO_ATO_SEM_SELO", lambda: _atos_sem_selo(con, hoje),
              ("PROTESTO_ATO_SEM_SELO",)),
             ("PROTESTO_MODELO_DO_TERMO", lambda: _modelo_do_termo(con),
-             ("PROTESTO_MODELO_DO_TERMO",))):
+             ("PROTESTO_MODELO_DO_TERMO",)),
+            ("PROTESTO_CRA_A_RECEBER", lambda: _cra_a_receber_vencido(con, hoje),
+             ("PROTESTO_CRA_A_RECEBER",))):
         try:
             achados.extend(parte())
         except Exception as erro:                       # noqa: BLE001

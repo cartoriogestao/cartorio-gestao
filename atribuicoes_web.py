@@ -184,6 +184,9 @@ import rc_certidao_quadro as RCQ
 import rc_certidao_odt as RCODT
 import modelos_moldes as MOLDES_ODT
 import rc_certidao_inteiro_teor as RCIT
+# O REQUERIMENTO ESCRITO DO INTEIRO TEOR (RC011, decisão do titular de
+# 02/12/2026; CNN, art. 117): gerar, receber e exigir antes de emitir.
+import rc_requerimento_inteiro_teor as RCRIT
 # O TERMO ASSINADO DIGITALIZADO (problema #121): a certidão reprográfica que
 # sai dele, página a página.
 import rc_digitalizacao as RCDIGI
@@ -6368,6 +6371,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 con, assento_id)
             import rc_paternidade as RP
             termo_paternidade = RP.do_assento(con, assento_id)
+            # O REQUERIMENTO DO INTEIRO TEOR E A MATÉRIA RESERVADA AO JUIZ
+            # (RC011): a ficha mostra antes de o escrevente tentar emitir.
+            requerimentos_it = RCRIT.do_assento(con, assento_id)
+            reservas_it = RCRIT.reservas_do_assento(con, assento_id)
+            requerimento_exigido_it = RCRIT.exige_requerimento(
+                assento["especie"])
         # Os tres blocos que a inspecao cobra, cada um no seu lugar.
         blocos = {t: [a for a in atos if a["tipo"] == t]
                   for t in ("REGISTRO", "AVERBACAO", "ANOTACAO", "RETIFICACAO")}
@@ -6413,6 +6422,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                folha_sugerida=(folha_sugerida_pp["codigo"]
                                               if folha_sugerida_pp else None),
                                folha_da_1a_via=folha_da_1a_via,
+                               requerimentos_it=requerimentos_it,
+                               reservas_it=reservas_it,
+                               fundamento_requerimento_it=RCRIT.FUNDAMENTO_CURTO,
+                               requerimento_exigido_it=requerimento_exigido_it,
+                               fundamento_obito_it=RCRIT.FUNDAMENTO_OBITO,
             gratuidades=_gratuidades_da_certidao())
 
     def _tardio_sugerido(especie) -> str:
@@ -9618,6 +9632,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             folha_sugerida=(folha_sugerida_pp["codigo"]
                            if folha_sugerida_pp else None),
             folha_da_1a_via=folha_da_1a_via,
+            # O QUE O FORMULÁRIO DA FICHA MANDOU E A EMISSÃO EXIGE (RC011):
+            # a prévia passa adiante, sem pedir de novo.
+            levar_adiante={k: _campo(k) for k in (
+                "requerimento_id", "autorizacao_judicial", "pedido_da_pessoa",
+                "requerente", "finalidade") if _campo(k)},
             gratuidades=_gratuidades_da_certidao())
 
     def _folha_da_1a_via(con, assento_id: int, especie=None) -> dict | None:
@@ -9651,6 +9670,133 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         bruto = digitada or escolhida
         return _PP.resolver_codigo(bruto)
 
+    # ------------------------------------------------------------------
+    # O REQUERIMENTO ESCRITO DO INTEIRO TEOR — RC011, 02/12/2026.
+    #
+    # «Toda certidão de inteiro teor do Registro Civil passa a exigir
+    # requerimento escrito, com os motivos do pedido» — o titular. A norma
+    # diz o mesmo (CNN, art. 117), salvo o óbito (CNN, art. 118), e a casa
+    # segue a norma: o óbito é a exceção. Três passos, três rotas: o papel para o
+    # requerente assinar (só calcula), o recebido (escreve) e o cancelamento
+    # do recebido por engano (escreve). A emissão, abaixo, exige o recebido.
+    # ------------------------------------------------------------------
+
+    @app.route("/rcpn/<int:assento_id>/inteiro-teor/requerimento",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_requerimento_inteiro_teor(assento_id: int):
+        """O requerimento para imprimir e assinar, em PDF (ou ODT). Não grava ato.
+
+        Vem preenchido com o que é certo (serventia, assento, livro, folha,
+        termo, data do registro e, se o balcão digitou, nome e CPF do
+        requerente); o resto sai em branco, com linha. POST, e não GET: o nome
+        e o CPF do requerente não vão no endereço.
+        """
+        import impressao_pdf as PDFIMP
+        volta = url_for("rcpn_assento", assento_id=assento_id)
+        with db.connect() as con, TEXTOS.lendo_da_casa(con):
+            assento = banco(con).um("SELECT * FROM rc_assentos WHERE id=%s",
+                                    (assento_id,))
+            if not assento:
+                flash("Assento não encontrado.", "danger")
+                return redirect(url_for("rcpn_assentos"))
+            lugar = RCE.lugar_do_assento(con, assento_id)
+            valores = RCRIT.claros(
+                assento=dict(assento), lugar=lugar, sv=sv(),
+                requerente_nome=_campo("requerente_nome"),
+                requerente_cpf=_campo("requerente_cpf"))
+            texto = RCRIT.texto(valores)
+        arquivo = RCRIT.odt(texto, titulo=f"Requerimento de inteiro teor - "
+                                          f"assento {assento['numero'] or assento_id}")
+        try:
+            conteudo, tipo, nome, entrega = PDFIMP.papel_para_baixar(
+                arquivo, nome=f"requerimento-inteiro-teor-{assento_id}",
+                formato=_campo("formato") or None, get_setting=db.get_setting)
+        except PDFIMP.PdfError as erro:
+            flash(f"O PDF do requerimento não saiu: {erro} Peça em ODT.",
+                  "danger")
+            return redirect(volta)
+        audit("RCPN_REQUERIMENTO_IT_GERADO", "rc_assentos", assento_id,
+              {"com_nome": bool(_campo("requerente_nome")),
+               "com_cpf": bool(_campo("requerente_cpf")), "formato": tipo})
+        return Response(conteudo, mimetype=tipo, headers={
+            "Content-Disposition": f'{entrega}; filename="{nome}"'})
+
+    @app.route("/rcpn/<int:assento_id>/inteiro-teor/requerimento/recebido",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_requerimento_inteiro_teor_recebido(assento_id: int):
+        """Registra o requerimento ASSINADO: digitalizado ou em papel. ESCREVE.
+
+        Digitalizado: o arquivo vira anexo (`rc_requerimento_it`), e quem
+        recebeu é quem está logado, agora. Em papel: quem recebeu e quando são
+        do formulário — o papel pode ter chegado antes de alguém lançar.
+        """
+        from storage import safe_component, save_upload
+        volta = url_for("rcpn_assento", assento_id=assento_id)
+        forma = (_campo("forma") or "").upper()
+        anexo_id = None
+        arquivo = request.files.get("requerimento_assinado")
+        if forma == "DIGITALIZADO" and arquivo and arquivo.filename:
+            destino = (pasta_dos_arquivos() / "RCPN" / "REQUERIMENTOS_INTEIRO_TEOR"
+                       / safe_component(str(assento_id)))
+            info = save_upload(arquivo, destino)
+            anexo_id = db.add_attachment(
+                "rc_requerimento_it", assento_id, info, session.get("user_id"),
+                "Requerimento assinado de certidão de inteiro teor")
+        if forma == "DIGITALIZADO":
+            recebido_por, recebido_em = usuario_nome(), agora()
+        else:
+            recebido_por = _campo("recebido_por") or usuario_nome()
+            recebido_em = _campo("recebido_em") or agora()
+        try:
+            with db.transaction() as con:
+                rid = RCRIT.registrar_recebimento(
+                    con, assento_id, forma=forma,
+                    requerente_nome=_campo("requerente_nome"),
+                    requerente_cpf=_campo("requerente_cpf"),
+                    anexo_id=anexo_id, recebido_por=recebido_por,
+                    recebido_em=recebido_em,
+                    observacao=_campo("observacao"),
+                    agora=agora(), usuario=usuario_nome())
+        except RCRIT.RequerimentoError as erro:
+            flash(str(erro), "danger")
+            return redirect(volta)
+        audit("RCPN_REQUERIMENTO_IT_RECEBIDO", "rc_requerimentos_inteiro_teor",
+              rid, {"assento_id": assento_id, "forma": forma,
+                    "anexo_id": anexo_id, "recebido_por": recebido_por,
+                    "recebido_em": recebido_em})
+        flash(f"Requerimento n. {rid} registrado ({forma.lower()}, recebido por "
+              f"{recebido_por} em {recebido_em}). O inteiro teor já pode ser "
+              "emitido.", "success")
+        return redirect(volta)
+
+    @app.route("/rcpn/requerimento-inteiro-teor/<int:requerimento_id>/cancelar",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def rcpn_requerimento_inteiro_teor_cancelar(requerimento_id: int):
+        """Cancela o requerimento lançado por engano, se ainda não usado. ESCREVE."""
+        try:
+            with db.transaction() as con:
+                r = RCRIT.cancelar(con, requerimento_id,
+                                   motivo=_campo("motivo"), agora=agora(),
+                                   usuario=usuario_nome())
+        except RCRIT.RequerimentoError as erro:
+            flash(str(erro), "danger")
+            # Volta à ficha do assento do requerimento — nunca ao `referrer`,
+            # que vem do navegador (CodeQL, redirecionamento aberto).
+            with db.connect() as con:
+                aid = banco(con).valor(
+                    "SELECT assento_id FROM rc_requerimentos_inteiro_teor "
+                    "WHERE id = %s", (int(requerimento_id),))
+            return redirect(url_for("rcpn_assento", assento_id=aid) if aid
+                            else url_for("rcpn_assentos"))
+        audit("RCPN_REQUERIMENTO_IT_CANCELADO", "rc_requerimentos_inteiro_teor",
+              requerimento_id, {"assento_id": r["assento_id"],
+                                "motivo": _campo("motivo")})
+        flash(f"Requerimento n. {requerimento_id} cancelado.", "success")
+        return redirect(url_for("rcpn_assento", assento_id=r["assento_id"]))
+
     @app.route("/rcpn/<int:assento_id>/certidao", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
 
@@ -9671,29 +9817,54 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 _campo("modo_inteiro") or _campo("modalidade") or "texto")
         else:
             modo = RCIT.RESUMO
-        # O INTEIRO TEOR DE ASSENTO COM RECONHECIMENTO DE FILIAÇÃO SÓ POR AUTORIZAÇÃO JUDICIAL — «São
-        # ressalvadas autorizações ou requisições judiciais de certidões de inteiro teor, mediante decisão
-        # fundamentada» (Lei 8.560/1992, art. 6º, § 2º). Ensaio de atos, item 1 (decisão do oficial,
-        # 02/11/2026): ele saía para qualquer pedido. A autorização vai à finalidade da certidão.
+        # O BOTÃO «EMITIR REPROGRÁFICA DA DIGITALIZAÇÃO» (problema #121) é
+        # inteiro teor mesmo com o seletor em «Resumo»: o modo se decide AQUI,
+        # antes das travas do inteiro teor, e não depois delas (RC011).
+        usar_digi = (_campo("usar_digitalizacao") or "").strip() == "1"
+        if usar_digi:
+            modo = RCIT.INTEIRO_REPRO
+        # O INTEIRO TEOR DE ASSENTO COM MATÉRIA RESERVADA AO JUIZ SÓ POR AUTORIZAÇÃO JUDICIAL. Começou com o
+        # reconhecimento de filiação — «São ressalvadas autorizações ou requisições judiciais de certidões de
+        # inteiro teor, mediante decisão fundamentada» (Lei 8.560/1992, art. 6º, § 2º; ensaio de atos, item 1,
+        # decisão do oficial de 02/11/2026). Na RC011 (02/12/2026) entraram a legitimação (LRP, art. 45), a
+        # adoção (LRP, art. 95; CNN, art. 511-C, § 3º), o gênero (CNN, art. 519), a proteção (LRP, art. 57,
+        # § 7º) e o sexo ignorado (CN-TJMA, art. 242): ver `RCRIT.RESERVAS`. O sistema avisa e não emite; não
+        # decide o mérito. A autorização vai à finalidade da certidão.
+        #
+        # E O REQUERIMENTO ESCRITO (RC011): o inteiro teor só sai com um requerimento assinado recebido —
+        # digitalizado ou em papel —, deste assento e ainda não usado (CNN, art. 117). O ÓBITO É A EXCEÇÃO,
+        # como na norma (CNN, art. 118; decisão do titular de 02/12/2026): ver `RCRIT.exige_requerimento`.
         autorizacao = (_campo("autorizacao_judicial") or "").strip()
+        requerimento = None
         if modo != RCIT.RESUMO:
+            por_que = ""
             with db.connect() as con:
-                sigilosa = RC.tem_averbacao_sigilosa(con, assento_id)
-            if sigilosa and not autorizacao:
-                flash("Este assento tem reconhecimento de filiação averbado: a certidão de inteiro teor só "
-                      "sai por autorização ou requisição judicial (Lei 8.560/1992, art. 6º, § 2º). Informe "
-                      "a decisão (juízo, processo e data) no campo da autorização judicial, ou emita em "
-                      "breve relato.", "danger")
+                reservas = RCRIT.reservas_do_assento(con, assento_id)
+                recusa = RCRIT.recusa_por_reserva(
+                    reservas, autorizacao_judicial=autorizacao,
+                    pedido_da_pessoa=_campo("pedido_da_pessoa") == "1")
+                if recusa:
+                    por_que = "reservado ao juiz"
+                else:
+                    try:
+                        requerimento = RCRIT.escolher_para_emitir(
+                            con, assento_id, _campo("requerimento_id"),
+                            especie=_especie_do_assento(assento_id))
+                    except RCRIT.RequerimentoError as erro:
+                        recusa, por_que = str(erro), "requerimento"
+            if recusa:
+                audit("RCPN_INTEIRO_TEOR_RECUSADO", "rc_assentos", assento_id,
+                      {"por_que": por_que,
+                       "reservas": [r["chave"] for r in reservas]})
+                flash(recusa, "danger")
                 return redirect(volta)
         img_path = None
         # O BOTÃO «EMITIR REPROGRÁFICA DA DIGITALIZAÇÃO» (problema #121): o
         # inteiro teor por cópia reprográfica sai do termo digitalizado
         # oficial, congelado pelo sha256 — e não da imagem enviada na hora.
         # Folha de segurança, gratuidade e selo seguem o caminho de sempre.
-        usar_digi = (_campo("usar_digitalizacao") or "").strip() == "1"
         digi_congelada = None
         if usar_digi:
-            modo = RCIT.INTEIRO_REPRO
             try:
                 digi_congelada = RCDIGI.congelar_para_certidao(db, assento_id)
             except RCDIGI.DigitalizacaoError as erro:
@@ -9799,7 +9970,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     requerente=_campo("requerente") or None,
                     finalidade=("; ".join(x for x in (
                         _campo("finalidade"),
-                        f"por autorização judicial: {autorizacao}" if autorizacao else "") if x)
+                        f"por autorização judicial: {autorizacao}" if autorizacao else "",
+                        "pedido da própria pessoa registrada" if (
+                            modo != RCIT.RESUMO and _campo("pedido_da_pessoa") == "1") else "",
+                        f"requerimento escrito n. {requerimento['id']}" if requerimento else "") if x)
                         or None),
                     usuario=usuario_nome(),
                     modalidade=modo,
@@ -9816,6 +9990,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 if digi_congelada:
                     RCDIGI.marcar_certidao(con, r["certidao_id"],
                                            digi_congelada["sha256"])
+                if requerimento:
+                    RCRIT.vincular_certidao(con, requerimento["id"],
+                                            r["certidao_id"], agora=agora())
                 esp = _especie_do_assento(assento_id)
                 primeira = RCE.eh_primeira_certidao_do_registro(
                     con, assento_id, certidao_id=r["certidao_id"], especie=esp)
@@ -9861,7 +10038,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                                r["certidao_id"], "CERTIDAO",
                                                busca=busca)
         except (RCE.CertidaoRCPNError, AS.AtoError, RCIT.InteiroTeorError,
-                PP.PapelError) as erro:
+                PP.PapelError, RCRIT.RequerimentoError) as erro:
             flash(str(erro), "danger")
             return redirect(volta)
         esp = _especie_do_assento(assento_id)
@@ -9910,6 +10087,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         WHERE id=%s""",
                     (agora(), usuario_nome(),
                      f"Selo não emitido: {motivo_selo}", r["certidao_id"]))
+                # O requerimento volta a servir: a certidão não saiu (RC011).
+                if requerimento:
+                    RCRIT.liberar_da_certidao(con, r["certidao_id"])
             audit("RCPN_CERTIDAO_NAO_EMITIDA_SELO_FALHOU",
                   "rc_certidoes", r["certidao_id"],
                   {"numero": r["numero"], "ano": r["ano"],
@@ -9927,7 +10107,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                # selo: é onde a correição acha por que não se cobrou.
                **({"busca": busca} if busca else {}),
                **({"digitalizacao_sha256": digi_congelada["sha256"]}
-                  if digi_congelada else {})})
+                  if digi_congelada else {}),
+               # O REQUERIMENTO QUE AUTORIZOU O INTEIRO TEOR (RC011): qual,
+               # como chegou, quem recebeu e quando.
+               **({"requerimento": {
+                   k: requerimento.get(k) for k in (
+                       "id", "forma", "anexo_id", "recebido_por",
+                       "recebido_em", "requerente_nome")}}
+                  if requerimento else {}),
+               **({"autorizacao_judicial": autorizacao}
+                  if autorizacao and modo != RCIT.RESUMO else {}),
+               **({"pedido_da_pessoa": True}
+                  if modo != RCIT.RESUMO and _campo("pedido_da_pessoa") == "1"
+                  else {})})
         flash(f"Certidão n. {r['numero']}/{r['ano']} emitida.{aviso}",
               "success")
         return redirect(url_for("rcpn_certidao",

@@ -5826,7 +5826,8 @@ def test_os_papeis_novos_do_civil_tem_conferidor_e_nao_herdam_o_rodape_dos_termo
     """O encerramento e o rodapé comuns do civil são os dos TERMOS: herdados por
     um edital ou uma certidão, sairiam no papel errado. E todo papel novo tem
     o conferidor de claros, que aprova o próprio padrão."""
-    assert set(TEXTOS.CLAROS_FECHADOS) == set(OURO_C.PAPEIS_NOVOS)
+    # (+ o requerimento do inteiro teor, RC011: `PAPEIS_DO_RC011`, no fim.)
+    assert set(TEXTOS.CLAROS_FECHADOS) == set(OURO_C.PAPEIS_NOVOS) | PAPEIS_DO_RC011
     conferidores = casa["app"].extensions["conferidores_de_modelo"]
     for chave in OURO_C.PAPEIS_NOVOS:
         assert MOD.POR_CHAVE[chave].get("elementos_comuns") is False, chave
@@ -5938,3 +5939,37 @@ def test_o_convite_da_pesquisa_esta_no_catalogo_e_a_tela_o_confere(casa):
         assert set(MOD.POR_CHAVE[chave]["campos"]) == set(ENVIO.CLAROS)
         # O nome antigo responde o mesmo texto que o papel imprime.
         assert ENVIO.MODELO_CONVITE_PESQUISA == MOD.padrao_de(chave)
+
+
+# ------------------------------- 02/12/2026 — o requerimento do inteiro teor (RC011)
+#
+# **O CATÁLOGO GANHOU 1 PAPEL**: o requerimento escrito da certidão de inteiro
+# teor do Registro Civil, que o requerente imprime e assina («toda certidão de
+# inteiro teor do RCPN passa a exigir requerimento escrito, com os motivos do
+# pedido» — o titular; CNN, art. 117). Em chaves, como os demais papéis do civil;
+# o que a casa não sabe sai como linha, e não como claro. Nenhum papel antigo
+# mudou de texto.
+PAPEIS_DO_RC011 = {"RC_REQUERIMENTO_INTEIRO_TEOR"}
+NOVOS_NO_CATALOGO_RC011 = 1
+
+
+def test_o_requerimento_do_inteiro_teor_esta_no_catalogo(casa):
+    import rc_requerimento_inteiro_teor as RCRIT
+    import rc_textos as TEXTOS
+    assert len(PAPEIS_DO_RC011) == NOVOS_NO_CATALOGO_RC011
+    assert PAPEIS_DO_RC011 <= set(MOD.POR_CHAVE)
+    for chave in PAPEIS_DO_RC011:
+        assert MOD.formato_de(chave) == MOD.CHAVES
+        assert MOD.POR_CHAVE[chave]["elementos_comuns"] is False
+        assert MOD.POR_CHAVE[chave]["atribuicao"] == "Registro Civil das Pessoas Naturais"
+        assert chave in TEXTOS.CLAROS_FECHADOS
+        assert TEXTOS.conferir_claros(chave, MOD.padrao_de(chave)) == ""
+        assert TEXTOS.conferir_claros(chave, "{motivo}")
+        assert casa["app"].extensions["conferidores_de_modelo"][chave](
+            MOD.padrao_de(chave)) == ""
+        # Os claros do padrão são exatamente os que o módulo preenche.
+        claros = RCRIT.claros(assento={}, lugar={}, sv={})
+        assert set(MOD.POR_CHAVE[chave]["campos"]) == set(claros)
+        assert set(TEXTOS.claros_de(MOD.padrao_de(chave))) == set(claros)
+        # O nome antigo responde o mesmo texto que o papel imprime.
+        assert RCRIT.MODELO_REQUERIMENTO == MOD.padrao_de(chave)

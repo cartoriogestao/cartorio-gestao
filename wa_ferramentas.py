@@ -5,7 +5,7 @@ escrevente responsável», «recebe documentos e dá protocolo (criando tarefa)
 quando o cliente expressamente requerer» e «prepara encaminhamentos no sistema,
 deixando para o escrevente revisar e finalizar».
 
-SÃO TRÊS, E NENHUMA LAVRA
+SÃO QUATRO, E NENHUMA LAVRA
     `abrir_pedido`     grava ou completa o pedido (`wa_pedido`) e a tarefa do
                        escrevente do setor; com `protocolo`, devolve o número do
                        protocolo de atendimento. Não abre protocolo do Caixa,
@@ -14,9 +14,12 @@ SÃO TRÊS, E NENHUMA LAVRA
                        o item da lista que o oficial aprovou. O número sai do
                        cálculo de custas, e nunca do modelo.
     `consultar_norma`  os artigos da base normativa da casa, com a citação.
+    `pedir_urgencia`   (02/12/2026) aviso URGENTE ao responsável de um protocolo
+                       já identificado nesta conversa (`wa_andamento`).
 
 O QUE A FERRAMENTA ALCANÇA É SÓ ESTA CONVERSA
-    Nenhuma recebe número de conversa, de cliente ou de protocolo por argumento:
+    Nenhuma recebe número de conversa ou de cliente por argumento; o número de
+    protocolo de `pedir_urgencia` só vale se estiver em `Contexto.protocolos`:
     o alcance vem do `Contexto`, montado por quem atende. O pior que um texto
     malicioso consegue é abrir pedido nesta conversa — que uma pessoa lê.
 
@@ -55,6 +58,7 @@ ARTIGOS = 3
 ABRIR_PEDIDO = "abrir_pedido"
 CONSULTAR_VALOR = "consultar_valor"
 CONSULTAR_NORMA = "consultar_norma"
+PEDIR_URGENCIA = "pedir_urgencia"
 
 
 def definicoes() -> list[dict]:
@@ -114,6 +118,24 @@ def definicoes() -> list[dict]:
              },
              "required": ["item"],
          }},
+        {"nome": PEDIR_URGENCIA,
+         "descricao": (
+             "Avisa como URGENTE o escrevente responsável por um protocolo do Caixa. Só "
+             "para protocolo que o ESTADO mostra como identificado nesta conversa (pelo "
+             "telefone cadastrado ou pelo número com a chave do recibo). Use quando a "
+             "pessoa pede pressa; pergunte o motivo antes, se ela não disse. Não promete "
+             "prazo. Um aviso por protocolo por dia."),
+         "schema": {
+             "type": "object",
+             "properties": {
+                 "protocolo": {"type": "string",
+                               "description": "O número do protocolo, como está no ESTADO."},
+                 "motivo": {"type": "string",
+                            "description": "Por que é urgente, nas palavras da pessoa, "
+                                           "sem dado pessoal."},
+             },
+             "required": ["protocolo"],
+         }},
         {"nome": CONSULTAR_NORMA,
          "descricao": (
              "Busca na base normativa da casa (Lei de Registros Públicos, Lei dos "
@@ -145,6 +167,8 @@ class Contexto:
     arquivos: int = 0              # quantos arquivos ela mandou neste atendimento
     rotina: dict = field(default_factory=dict)
     abertos: list[dict] = field(default_factory=list)   # o que ESTA resposta abriu
+    protocolos: list[str] = field(default_factory=list)  # identificados nesta conversa
+    urgencias: list[str] = field(default_factory=list)  # pedidas nesta resposta
     valores: list[str] = field(default_factory=list)    # as estimativas desta resposta
 
 
@@ -419,7 +443,47 @@ def consultar_norma(ctx: Contexto, args: dict) -> tuple[str, bool]:
     return (achado, False)
 
 
+# ------------------------------------------------------------- pedir_urgencia
+
+
+def pedir_urgencia(ctx: Contexto, args: dict) -> tuple[str, bool]:
+    numero = _texto(args.get("protocolo"), 40)
+    if numero not in ctx.protocolos:
+        return ("Esse protocolo não está identificado nesta conversa: urgência só para "
+                "protocolo do ESTADO (telefone cadastrado ou número com a chave do recibo). "
+                "Diga à pessoa como se identificar.", True)
+    motivo = _sem_dado(_texto(args.get("motivo"), 300))
+    if ctx.ensaio:
+        ctx.urgencias.append(numero)
+        return (f"(ensaio) A urgência do protocolo {numero} seria avisada. Nada foi "
+                "gravado.", False)
+    import wa_andamento as ANDAMENTO
+    try:
+        with ctx.db.transaction() as con:
+            r = ANDAMENTO.pedir_urgencia(con, numero, motivo=motivo,
+                                         conversa_id=int(ctx.conversa["id"]), agora=ctx.agora)
+            if r.get("ok") and not r.get("repetido"):
+                FILA.registrar_evento(con, int(ctx.conversa["id"]), FILA.EV_PEDIDO,
+                                      quando=ctx.agora, por=POR,
+                                      nota=f"Urgência pedida no protocolo {numero}")
+    except Exception:                               # noqa: BLE001
+        LOG.exception("a urgência do protocolo %s não foi avisada", numero)
+        return ("O aviso de urgência não pôde sair agora. Abra o pedido ao escrevente "
+                "com abrir_pedido, marcado urgente.", True)
+    if not r.get("ok"):
+        return ("Não há quem receba a urgência deste protocolo. Abra o pedido ao "
+                "escrevente com abrir_pedido, marcado urgente.", True)
+    ctx.urgencias.append(numero)
+    quem = r.get("nome") or "o escrevente responsável"
+    if r.get("repetido"):
+        return (f"A urgência do protocolo {numero} já foi avisada hoje a {quem}. Diga isso "
+                "à pessoa, sem prometer prazo.", False)
+    return (f"Urgência do protocolo {numero} avisada a {quem}, como aviso urgente na tela. "
+            "Diga isso à pessoa, sem prometer prazo: quem decide é o escrevente.", False)
+
+
 EXECUTORES: dict[str, Callable[[Contexto, dict], tuple[str, bool]]] = {
+    PEDIR_URGENCIA: pedir_urgencia,
     ABRIR_PEDIDO: abrir_pedido,
     CONSULTAR_VALOR: consultar_valor,
     CONSULTAR_NORMA: consultar_norma,

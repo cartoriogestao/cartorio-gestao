@@ -93,7 +93,7 @@ def test_o_protocolo_existe_mas_o_andamento_pede_a_chave(casa):
     db = casa["db"]
     with db.transaction() as con:
         feito = CP.abrir(con, data_abertura=AGORA[:10], agora=AGORA, atribuicao="RI",
-                         interessado="BEATRIZ EXEMPLO", telefone="(99) 98888-7777")
+                         interessado="BEATRIZ EXEMPLO", telefone="(00) 98888-7777")
     achado = _buscar(db, tipo="recibo_protocolo", protocolo=feito["numero"])
     linha = DOC.descrever(_vazio(tipo="recibo_protocolo"), achado)
     assert achado["achou"] is True and "chave do recibo" in linha
@@ -112,7 +112,7 @@ def _foto(db, pasta, cid_meta):
     Image.new("RGB", (40, 40), "white").save(arquivo, "JPEG")
     dados = arquivo.read_bytes()
     cid = _entrada(db, "", meta_id=cid_meta, msg={
-        "from": "5599900000001", "id": cid_meta, "type": "image",
+        "from": "5500900000001", "id": cid_meta, "type": "image",
         "image": {"id": "midia-1", "mime_type": "image/jpeg"}})
     with db.transaction() as con:
         banco(con).escrever(
@@ -164,3 +164,11 @@ def test_ligado_a_ia_sabe_se_o_ato_esta_no_sistema(casa):
     assert "10/05/2001" in sistema and "BEATRIZ" not in sistema
     assert _um(db, "SELECT valor FROM wa_config WHERE chave=%s",
                (SCH.CHAVE_IA_LER_DOCUMENTO,))["valor"] == "1"
+
+
+def test_a_tela_diz_quantas_paginas_sobem_sem_mascara():
+    """O oficial liga a leitura sabendo o que sai da casa: o texto acompanha o código."""
+    tela = (RAIZ / "templates" / "whatsapp_atendente.html").read_text("utf-8")
+    por_extenso = {1: "uma página", 2: "duas páginas", 3: "três páginas"}
+    assert f"Até {por_extenso[DOC.PAGINAS]} de cada arquivo" in tela
+    assert {1: "um arquivo", 2: "dois arquivos"}[DOC.ARQUIVOS] in tela

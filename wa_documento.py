@@ -6,7 +6,8 @@
 O QUE ACONTECE
     1. Chega foto ou PDF na conversa e o interruptor «Ler o documento que o cliente
        manda» está ligado (`wa_schema.CHAVE_IA_LER_DOCUMENTO`; nasce DESLIGADO).
-    2. A primeira página (no máximo `PAGINAS`) sobe ao modelo de leitura das Notas e
+    2. As primeiras `PAGINAS` páginas de cada arquivo (até `ARQUIVOS` por mensagem)
+       sobem sem máscara ao modelo de leitura das Notas e
        do Registro Civil (`leitura_ia`, Anthropic), que devolve SÓ os identificadores
        impressos: o tipo do documento, o selo, a matrícula da certidão do registro
        civil, livro, folha, termo, a matrícula do imóvel, o número do protocolo, a

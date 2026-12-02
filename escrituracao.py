@@ -295,8 +295,12 @@ def texto_termo_inutilizacao(serie: str, numero_livro: Any, rotulo: str,
 
 def texto_encerramento_diario(serie: str, dia_extenso: str, quantidade: int,
                               primeiro: int | None, ultimo: int | None,
-                              sv: dict, pendentes: str = "") -> str:
+                              sv: dict, pendentes: str = "",
+                              ressalva: str = "") -> str:
     """O termo de encerramento do dia, no livro de protocolo.
+
+    `ressalva` é a do termo elaborado depois do dia (encerramento automático,
+    01/12/2026): vai no fim, e o termo não finge que foi escrito no dia.
 
     A inspecao de 12/08/2026 cobrou isto de Protesto e de RCPJ. Dia sem
     movimento tambem se encerra: o silencio tem de estar escrito, senao nao se
@@ -307,7 +311,13 @@ def texto_encerramento_diario(serie: str, dia_extenso: str, quantidade: int,
         raise LivroError(
             f"A série {s.codigo} ({s.nome}) não é de livro diário — ela se "
             f"encerra quando enche, não no fim do dia.")
-    if quantidade and primeiro and ultimo:
+    if quantidade and primeiro and ultimo and s.codigo == SERIE_DO_PROTESTO:
+        # O protocolo do Protesto é AAMMDDNNNN, e títulos do mesmo devedor
+        # dividem um número: conta-se o título e dizem-se os protocolos.
+        corpo = (
+            f"Foram protocolizados {com_algarismos(quantidade)} títulos ou "
+            f"documentos, sob os protocolos n. {primeiro} a n. {ultimo}.")
+    elif quantidade and primeiro and ultimo:
         corpo = (
             f"Foram protocolados {com_algarismos(quantidade)} títulos ou "
             f"documentos, sob os n. {com_algarismos(primeiro)} a "
@@ -322,7 +332,8 @@ def texto_encerramento_diario(serie: str, dia_extenso: str, quantidade: int,
         f"ENCERRAMENTO DO DIA. Encerra-se a escrituração do {s.nome} em "
         f"{dia_extenso}. {corpo} "
         f"{sv.get('ri_cidade', '')}-{sv.get('ri_uf', '')}, {dia_extenso}. "
-        f"{sv.get('serventia_titular', '')} — {sv.get('serventia_titulo', '')}.")
+        f"{sv.get('serventia_titular', '')} — {sv.get('serventia_titulo', '')}."
+        + (f" {ressalva}" if ressalva else ""))
 
 
 # ---------------------------------------------------------------- os livros
@@ -787,9 +798,62 @@ def encerrar_livro(con, livro_id: int, *, sv: dict,
     return teor
 
 
+# O MOVIMENTO DO DIA VEM DE ONDE O PROTOCOLO NASCE (01/12/2026). O termo contava
+# só o `nu_livros`, e o Protesto nunca abriu Livro de Protocolo no núcleo: com 27
+# apontamentos no dia, o termo diria «não houve movimento». No Protesto a linha do
+# livro é o apontamento (`protesto_livros`); no RCPJ e no RTD, o título.
+SERIE_DO_PROTESTO = "PT_PROTOCOLO"
+ATRIBUICAO_DO_TITULO = {"PJ_PROTOCOLO": 3, "TD_PROTOCOLO": 4}
+
+
+def _movimento_fora_do_nucleo(bd, serie: str, dia: str) -> tuple[int, int | None, int | None]:
+    """(quantos, primeiro, último) do dia na tabela da especialidade. SÓ LÊ."""
+    if serie == SERIE_DO_PROTESTO and bd.tem_tabela("pt_atos"):
+        linhas = bd.ler(
+            """SELECT t.protocolo AS numero FROM pt_atos a
+                 JOIN pt_titulos t ON t.id = a.titulo_id
+                WHERE a.tipo = 'APONTAMENTO' AND a.cancelado = 0
+                  AND substr(a.data_ato, 1, 10) = %s ORDER BY a.id""", (dia,))
+    elif serie in ATRIBUICAO_DO_TITULO and bd.tem_tabela("rg_titulos"):
+        linhas = bd.ler(
+            """SELECT numero FROM rg_titulos
+                WHERE atribuicao = %s AND substr(data_apresentacao, 1, 10) = %s
+                ORDER BY id""", (ATRIBUICAO_DO_TITULO[serie], dia))
+    else:
+        return 0, None, None
+    numeros = [int(str(r["numero"])) for r in linhas
+               if str(r["numero"] or "").strip().isdigit()]
+    if len(numeros) != len(linhas):
+        # Termo com faixa errada é pior que termo nenhum.
+        raise LivroError(
+            f"Há protocolo de {dia} em {serie_de(serie).nome} sem número que se "
+            f"leia. Corrija-o antes de encerrar o dia.")
+    return len(linhas), min(numeros, default=None), max(numeros, default=None)
+
+
+def dias_com_movimento(con, serie: str, de: str, ate: str) -> set[str]:
+    """Os dias com protocolo no intervalo, do núcleo e da especialidade. SÓ LÊ."""
+    bd = banco(con)
+    dias = {r["dia"] for r in bd.ler(
+        """SELECT DISTINCT dia FROM nu_livros
+            WHERE serie=%s AND dia BETWEEN %s AND %s""", (serie, de, ate))}
+    if serie == SERIE_DO_PROTESTO and bd.tem_tabela("pt_atos"):
+        dias |= {r["dia"] for r in bd.ler(
+            """SELECT DISTINCT substr(data_ato, 1, 10) AS dia FROM pt_atos
+                WHERE tipo = 'APONTAMENTO' AND cancelado = 0
+                  AND substr(data_ato, 1, 10) BETWEEN %s AND %s""", (de, ate))}
+    elif serie in ATRIBUICAO_DO_TITULO and bd.tem_tabela("rg_titulos"):
+        dias |= {r["dia"] for r in bd.ler(
+            """SELECT DISTINCT substr(data_apresentacao, 1, 10) AS dia FROM rg_titulos
+                WHERE atribuicao = %s
+                  AND substr(data_apresentacao, 1, 10) BETWEEN %s AND %s""",
+            (ATRIBUICAO_DO_TITULO[serie], de, ate))}
+    return dias
+
+
 def encerrar_o_dia(con, serie: str, dia: str, *, sv: dict,
                    agora: str, dia_extenso: str,
-                   usuario: str | None = None) -> dict:
+                   usuario: str | None = None, ressalva: str = "") -> dict:
     """Encerra o dia no livro diario — protocolo de Protesto, RCPJ e RTD.
 
     Dia sem movimento tambem se encerra: o termo diz "nao houve movimento", e
@@ -829,12 +893,12 @@ def encerrar_o_dia(con, serie: str, dia: str, *, sv: dict,
             "SELECT COUNT(*) n FROM nu_lugares WHERE livro_id=%s AND inicio=1",
             (livro_id,)))
     else:
-        primeiro = ultimo = None
-        quantos = 0
+        quantos, primeiro, ultimo = _movimento_fora_do_nucleo(bd, serie, dia)
     import rg_livros as RGL
     teor = texto_encerramento_diario(serie, dia_extenso, quantos, primeiro,
                                      ultimo, sv,
-                                     pendentes=RGL.frase_dos_pendentes(con, serie, dia))
+                                     pendentes=RGL.frase_dos_pendentes(con, serie, dia),
+                                     ressalva=ressalva)
     bd.escrever(
         """INSERT INTO nu_encerramentos_diarios(serie, dia, livro_id, primeiro,
                ultimo, quantidade, teor, encerrado_em, encerrado_por)

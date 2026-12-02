@@ -15,6 +15,7 @@ O QUE ESTES TESTES PROVAM
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
@@ -889,6 +890,147 @@ def test_cra_que_nao_mede_os_prazos_e_erro(casa, tmp_path, monkeypatch):
     monkeypatch.setattr(PRT, "_cobrar_retorno", quebra)
     r = PROC.verificar_cra(_ctx(casa["db"], tmp_path))
     assert r["situacao"] == SCH.ERRO and "coluna errada" in r["relato"]
+
+
+# ---------------------------- PR012: remessa baixada × recebida
+
+
+def _copia_da_cra(tmp_path, quando, bruto=None):
+    """A cópia que «Trazer e conferir» guarda antes de ler — com a hora do download."""
+    import protesto_cra_imagens as PCIMG
+    from test_protesto_cra_xml import _arquivo_xml
+    bruto = _arquivo_xml() if bruto is None else bruto
+    token = PCIMG.guardar_xml(tmp_path / "arquivos", bruto)
+    arquivo = tmp_path / "arquivos" / "Protesto" / "RemessasCRA" / f"{token}.xml"
+    os.utime(arquivo, (quando.timestamp(), quando.timestamp()))
+    return bruto
+
+
+def _receber_a_copia(db, bruto, quando):
+    import protesto_remessa as PRM
+    with db.transaction() as con:
+        PRM.receber_xml(con, bruto, ambiente="PRODUCAO", agora=quando, data_extenso="hoje",
+                        sv={"livro_apontamento": "1", "folha_apontamento": "1"},
+                        apontar=False, confirmar=False, usuario="teste")
+
+
+def _auditar_download(db, quando, acao="cra_baixar_e_conferir", **detalhe):
+    with db.transaction() as con:
+        banco(con).escrever(
+            "INSERT INTO audit_logs(ts, action, details) VALUES (%s, %s, %s)",
+            (quando, acao, json.dumps({"o_que": "pendentes", "tamanho": 1194, **detalhe})))
+
+
+def _ctx_cra(db, tmp_path, agora):
+    return PROC.Contexto(db=db, agora=agora, pasta_dados=tmp_path, raiz=RAIZ,
+                         processo={"codigo": "T", "parametros": {"testar_conexao": False}})
+
+
+def test_cra_de_30_11_baixada_e_nao_recebida_nao_fica_verde(casa, tmp_path, monkeypatch):
+    """30/11/2026: baixada às 13:12, o OK das 14:10 foi falso; entrou às 16:45."""
+    db = casa["db"]
+    _com_credencial(monkeypatch)
+    _remessa_baixada(db, "2026-11-30T13:12:18")
+    bruto = _copia_da_cra(tmp_path, datetime(2026, 11, 30, 13, 12))
+    r = PROC.verificar_cra(_ctx_cra(db, tmp_path, datetime(2026, 11, 30, 14, 10)))
+    assert r["situacao"] == SCH.AVISO
+    assert "NÃO RECEBIDA" in r["relato"] and "há 58 min" in r["relato"]
+    [m] = [a for a in r["achados"] if "remessas_nao_recebidas" in a]
+    [copia] = m["remessas_nao_recebidas"]
+    assert (copia["minutos"], copia["lotes"], copia["titulos"]) == (58, 1, 1)
+    _receber_a_copia(db, bruto, "2026-11-30T14:11:00")
+    r = PROC.verificar_cra(_ctx_cra(db, tmp_path, datetime(2026, 11, 30, 14, 12)))
+    assert "NÃO RECEBIDA" not in r["relato"] and "remessas_nao_recebidas" not in str(r["achados"])
+
+
+def test_cra_de_05_11_continua_cobrada_nos_dias_seguintes(casa, tmp_path, monkeypatch):
+    """05/11/2026: consulta «sem remessa» depois do download e nos dias seguintes
+    não apaga a que ficou por receber — nem em dia sem expediente."""
+    db = casa["db"]
+    _com_credencial(monkeypatch)
+    _copia_da_cra(tmp_path, datetime(2026, 11, 5, 13, 16))
+    _auditar_download(db, "2026-11-05T13:16:28")
+    _auditar_download(db, "2026-11-06T12:39:05", resultado="SEM_REMESSA")
+    _remessa_baixada(db, "2026-11-06T12:39:05")
+    r = PROC.verificar_cra(_ctx_cra(db, tmp_path, datetime(2026, 11, 6, 14, 10)))
+    assert r["situacao"] == SCH.AVISO and "há 1 dia" in r["relato"]
+    sabado = PROC.verificar_cra(_ctx_cra(db, tmp_path, datetime(2026, 11, 7, 14, 10)))
+    assert sabado["situacao"] == SCH.AVISO and "por receber" in sabado["relato"]
+    assert PROC.verificar_cra(_ctx_cra(db, tmp_path, datetime(2026, 11, 10, 11, 30)))[
+        "situacao"] == SCH.AVISO
+
+
+def test_cra_recebida_fica_verde_e_diz_o_que_conferiu(casa, tmp_path, monkeypatch):
+    db = casa["db"]
+    _com_credencial(monkeypatch)
+    _remessa_baixada(db)
+    bruto = _copia_da_cra(tmp_path, datetime(2026, 10, 26, 8, 30))
+    _receber_a_copia(db, bruto, "2026-10-26T08:35:00")
+    with db.transaction() as con:        # o apontamento e o envio não são assunto deste teste
+        banco(con).escrever("UPDATE pt_titulos SET situacao='PROTOCOLIZADO'")
+    r = PROC.verificar_cra(_ctx(db, tmp_path, {"testar_conexao": False}))
+    assert r["situacao"] == SCH.OK and "1 cópia(s) conferida(s)" in r["relato"]
+
+
+def test_cra_o_mesmo_lote_em_duas_copias_conta_uma_vez(casa, tmp_path):
+    import protesto_cra_recebidas as CREC
+    bruto = _copia_da_cra(tmp_path, datetime(2026, 10, 26, 8, 0))
+    _copia_da_cra(tmp_path, datetime(2026, 10, 26, 8, 20), bruto + b"\n")
+    with casa["db"].connect() as con:
+        m = CREC.medir(con, tmp_path / "arquivos", agora=SEG)
+    assert m["copias"] == 2 and len(m["nao_recebidas"]) == 1
+
+
+def test_cra_copia_ilegivel_avisa_e_relatorio_nao(casa, tmp_path):
+    import protesto_cra_recebidas as CREC
+    _copia_da_cra(tmp_path, datetime(2026, 10, 26, 8, 0), b"<?xml version=\"1.0\"?><remessa><hd")
+    _copia_da_cra(tmp_path, datetime(2026, 10, 26, 8, 1),
+                  b"<?xml version=\"1.0\"?><relatorio><codigo>0003</codigo></relatorio>")
+    with casa["db"].connect() as con:
+        m = CREC.medir(con, tmp_path / "arquivos", agora=SEG)
+    assert [x["ilegivel"] for x in m["nao_recebidas"]] == ["RemessaXmlError"]
+    assert "não abriu" in CREC.frase(m)
+
+
+def test_cra_baixada_sem_copia_avisa_ate_o_arquivo_entrar(casa, tmp_path):
+    """O download da tela da API vai para o computador de quem clicou."""
+    import protesto_cra_recebidas as CREC
+    db = casa["db"]
+    _auditar_download(db, "2026-10-26T08:00:00", "cra_baixar")
+    _auditar_download(db, "2026-10-26T08:01:00", "cra_baixar", o_que="desistencias")
+    with db.connect() as con:
+        m = CREC.medir(con, tmp_path / "arquivos", agora=SEG)
+    assert len(m["sem_copia"]) == 1 and "sem cópia" in CREC.frase(m)
+    bruto = _copia_da_cra(tmp_path, datetime(2026, 10, 26, 8, 5))
+    _receber_a_copia(db, bruto, "2026-10-26T08:06:00")
+    with db.connect() as con:
+        assert CREC.frase(CREC.medir(con, tmp_path / "arquivos", agora=SEG)) == ""
+
+
+def test_cra_sem_a_pasta_das_copias_e_com_download_nao_mediu(casa, tmp_path, monkeypatch):
+    """Pasta errada não é «tudo recebido»."""
+    db = casa["db"]
+    _com_credencial(monkeypatch)
+    _remessa_baixada(db)
+    _auditar_download(db, "2026-10-26T08:30:00")
+    r = PROC.verificar_cra(_ctx(db, tmp_path, {"testar_conexao": False}))
+    assert r["situacao"] == SCH.ERRO and "RemessasCRA" in r["relato"]
+
+
+def test_cra_a_medida_das_remessas_so_le(casa, tmp_path, monkeypatch):
+    import cra21_api as CRA
+    import protesto_cra_recebidas as CREC
+
+    def nunca(*a, **k):
+        raise AssertionError("falou com a CRA")
+    monkeypatch.setattr(CRA, "chamar", nunca)
+    _copia_da_cra(tmp_path, datetime(2026, 10, 26, 8, 0))
+    db = casa["db"]
+    with db.connect() as con:
+        CREC.medir(con, tmp_path / "arquivos", agora=SEG)
+        assert banco(con).valor("SELECT COUNT(*) FROM pt_remessas") == 0
+        assert banco(con).valor("SELECT COUNT(*) FROM pt_titulos") == 0
+    assert len(list((tmp_path / "arquivos" / "Protesto" / "RemessasCRA").iterdir())) == 1
 
 
 def test_o_sirc_vazio_esta_em_dia(casa, tmp_path):

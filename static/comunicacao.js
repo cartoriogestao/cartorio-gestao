@@ -146,6 +146,14 @@
       else if (e.data.cm === "fechar") { fechar(); }
     });
 
+    /* Há texto que a pessoa começou na gaveta («o que foi feito»)? Recarregar o perderia. */
+    function escrevendoNoQuadro() {
+      try {
+        return Array.prototype.some.call(quadro.contentDocument.querySelectorAll("textarea"),
+          function (c) { return c.value.trim() && c.value !== c.defaultValue; });
+      } catch (err) { return false; }
+    }
+
     /* A insistência: os botões vão por trás, e a tela não recarrega. */
     document.addEventListener("submit", function (e) {
       var f = e.target;
@@ -157,7 +165,7 @@
         if (!j.ok && j.erro) { window.alert(j.erro); }
         versao = null;
         atualizar();
-        if (quadro && quadro.getAttribute("src")) {
+        if (quadro && quadro.getAttribute("src") && !escrevendoNoQuadro()) {
           try { quadro.contentWindow.location.reload(); } catch (err) { /* nada */ }
         }
       }).catch(function () { if (b) { b.disabled = false; } });
@@ -177,7 +185,11 @@
     }
 
     function contarVisto() {
-      var novos = idsNaTela().filter(function (k) { return !vistosEnviados[k]; });
+      var naTela = idsNaTela();
+      Object.keys(vistosEnviados).forEach(function (k) {        // saiu da tela: se voltar, conta de novo
+        if (naTela.indexOf(k) < 0) { delete vistosEnviados[k]; }
+      });
+      var novos = naTela.filter(function (k) { return !vistosEnviados[k]; });
       if (!novos.length) { return; }
       novos.forEach(function (k) { vistosEnviados[k] = true; });
       postar("/comunicacao/avisos/visto", { ids: novos.map(function (k) { return k.split(":")[0]; }) })
@@ -206,17 +218,28 @@
       }
     }
 
+    /* «Fazendo há…» anda sem redesenhar: o botão em foco fica onde está. */
+    function andarOTempo(html) {
+      var molde = document.createElement("div");
+      molde.innerHTML = html;
+      document.querySelectorAll("[data-cm-insistencia] [data-cm-ha]").forEach(function (el) {
+        var novo = molde.querySelector('[data-cm-ha="' + el.getAttribute("data-cm-ha") + '"]');
+        if (novo) { el.textContent = novo.textContent; }
+      });
+    }
+
     function mostrarContagem(j) {
-      var n = (j.nao_lidas || 0) + (j.esperando || 0);
+      var n = (j.nao_lidas || 0) + (j.esperando || 0) + (j.conferir || 0);
       if (conta) {
         conta.textContent = String(n);
         conta.hidden = !n;
-        conta.setAttribute("aria-label", (j.esperando || 0) + " aviso(s) esperando você e " +
+        conta.setAttribute("aria-label", (j.esperando || 0) + " aviso(s) esperando você, " + (j.conferir || 0) + " a conferir e " +
           (j.nao_lidas || 0) + " mensagem(ns) não lida(s)");
       }
       if (botao) {
-        botao.classList.toggle("cm-com-aviso", !!j.esperando);
-        botao.classList.toggle("cm-com-mensagem", !j.esperando && !!j.nao_lidas);
+        var ambar = !!(j.esperando || j.conferir);
+        botao.classList.toggle("cm-com-aviso", ambar);
+        botao.classList.toggle("cm-com-mensagem", !ambar && !!j.nao_lidas);
       }
       document.title = (n ? "(" + n + ") " : "") + tituloBase;
     }
@@ -258,6 +281,7 @@
       buscar("/comunicacao/estado.json").then(function (j) {
         mostrarContagem(j);
         if (j.versao !== versao) { semPular(function () { redesenhar(j.html); }); versao = j.versao; }
+        else { andarOTempo(j.html); }
         contarVisto();
         avisoDeMensagem(j.ultima);
       }).catch(function () { /* sem rede: tenta na próxima */ })
@@ -570,12 +594,50 @@
         var b = f.querySelector("button");
         if (b) { b.disabled = true; }
         postar(f.action, new FormData(f)).then(function (j) {
-          if (!j.ok && j.erro) { window.alert(j.erro); }
+          if (!j.ok) {                          // recusado, ou a sessão caiu: a tela fica como está
+            window.alert(j.erro || "Não foi possível. Tente de novo.");
+            if (b) { b.disabled = false; }
+            return;
+          }
+          esquecerFeito(f.querySelector('textarea[name="feito_texto"]'));
           avisarMoldura({ cm: "atualizar" });
           window.location.reload();
         }).catch(function () { if (b) { b.disabled = false; } });
       }
     });
+
+    /* O QUE FOI FEITO, COMEÇADO E NÃO ENVIADO: trocar de aba, abrir outro aviso ou a gaveta recarregar
+       não o perde. Fica na memória da tela de trabalho (a moldura), e não guardado no navegador; na
+       tela cheia, sem moldura, o navegador pergunta antes de sair. */
+    function memoria() {
+      try {
+        if (!EMBUTIDO || window.parent === window) { return null; }
+        return (window.parent.cmFeitos = window.parent.cmFeitos || {});
+      } catch (e) { return null; }
+    }
+    function avisoDe(campoFeito) {
+      var d = campoFeito && campoFeito.closest("[data-cm-aviso-detalhe]");
+      return d ? d.getAttribute("data-cm-aviso-detalhe") : "";
+    }
+    function esquecerFeito(campoFeito) {
+      var m = memoria();
+      if (campoFeito && m) { delete m[avisoDe(campoFeito)]; }
+      if (campoFeito) { campoFeito.value = campoFeito.defaultValue; }
+    }
+    var feitos = app.querySelectorAll('textarea[name="feito_texto"]');
+    feitos.forEach(function (c) {
+      var m = memoria();
+      if (m && m[avisoDe(c)] && !c.value) { c.value = m[avisoDe(c)]; }
+      c.addEventListener("input", function () { if (m) { m[avisoDe(c)] = c.value; } });
+    });
+    if (feitos.length && !memoria()) {
+      window.addEventListener("beforeunload", function (e) {
+        if (Array.prototype.some.call(feitos, function (c) { return c.value.trim() && c.value !== c.defaultValue; })) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      });
+    }
 
     /* avisos abertos na gaveta contam como vistos */
     app.querySelectorAll("[data-cm-aviso-detalhe]").forEach(function (d) {

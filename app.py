@@ -3349,6 +3349,9 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         # Checklist do dia e em «Minha rotina» — e, em «Minha rotina», só para
         # quem responde pelo item (`DONO_DO_ANEXO`).
         "GE_ROTINA_FEITO": ("gestor_checklist", "rotina_minha"),
+        # O PDF DA BAIXA DA BARRA FIXA (01/12/2026): abre na lista de quem
+        # marcou pago, que é só do ADMIN.
+        "NU_AVISO_BAIXA": ("nu_avisos_admin_lista",),
     }
     app.extensions["tela_do_anexo"] = TELA_DO_ANEXO
 

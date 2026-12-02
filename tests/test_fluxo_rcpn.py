@@ -1304,6 +1304,43 @@ def test_a_retificacao_sem_item_marcado_sela_so_o_14_10(balcao):
         assert item["usado_em"] is None, livre
 
 
+@pytest.mark.parametrize("tipo, codigo, rota, campo, extra", [
+    ("RETIFICACAO", "14.10", "retificar", "retificacao",
+     {"fundamento": "LRP art. 110, erro de grafia"}),
+    ("ANOTACAO", "14.7", "anotar", "anotacao", {}),
+], ids=["retificacao", "anotacao"])
+def test_o_teor_longo_sai_cortado_no_selo_e_inteiro_no_assento(
+        balcao, tipo, codigo, rota, campo, extra):
+    """26/11/2026: o Tribunal recusou a retificação longa («entre 1 e 500») e
+    o lançamento foi desfeito. O corte é só do envelope: o assento e a
+    certidão levam o teor inteiro."""
+    assento, _ato, _ = _lavrar(balcao, "NASCIMENTO", _form_nascimento(),
+                               folha=FOLHAS[0])
+    _emitir(balcao, assento["id"], folha_seguranca=FOLHAS[0])
+    p = _abrir_protocolo(balcao, interessado="BEATRIZ EXEMPLO DE SOUZA",
+                         codigos=(codigo, "14.5.1"))
+    fim = "FECHO DO TEOR DE TESTE."
+    teor = ("Lançamento de teste à margem do assento do registrado PEDRO "
+            "EXEMPLO DOS SANTOS. " * 12) + fim
+    assert len(teor) > 500
+    r = _post(balcao, f"/rcpn/{assento['id']}/{rota}",
+              f"/rcpn/{assento['id']}/lancar", tipo=tipo, teor=teor,
+              **extra, **_do_protocolo(p, codigo))
+    lanc = _um(balcao, "SELECT * FROM rc_atos WHERE assento_id = %s AND tipo = %s "
+                       "ORDER BY id DESC LIMIT 1", (assento["id"], tipo))
+    assert lanc and (lanc["selo"] or "").strip(), _avisos(r.get_data(as_text=True))
+    pedido = _pedidos_de_selo(balcao)[-1]
+    assert pedido["caminho"].endswith(f"/selo/civil/nascimento/{campo}")
+    assert 1 <= len(pedido[campo]) <= 500, len(pedido[campo])
+    assert teor.startswith(pedido[campo][:-3])
+    assert pedido["dadosSelo"]["isento"] is False, pedido
+    assert teor in lanc["teor"]
+    cert, html_c = _emitir(balcao, assento["id"], folha_seguranca=FOLHAS[3],
+                           protocolo=p, itens=("14.5.1",))
+    assert cert["selo"], _avisos(html_c)
+    _contem(cert["teor"], "a 2ª via depois do lançamento longo", fim)
+
+
 def test_a_anotacao_sem_o_14_7_no_protocolo_nao_leva_o_item_de_outro_ato(balcao):
     """P006 (23/11/2026): a anotação num protocolo sem 14.7 reservava o 14.10
     da retificação. Sem o item do ato, o selo não é pedido, o ato não fica, e

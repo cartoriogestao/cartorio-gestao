@@ -122,7 +122,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     app.jinja_env.globals.update(
         cm_hora=_cm_hora, cm_tamanho=CM.tamanho_legivel, cm_primeiro_nome=CM.primeiro_nome,
         CM_URGENCIA=CA.NOME_DA_URGENCIA, CM_SITUACAO=CA.ROTULO_DA_SITUACAO,
-        CM_GRAU=CA.NOME_DO_GRAU)
+        CM_GRAU=CA.NOME_DO_GRAU, CM_EVENTO=CA.NOME_DO_EVENTO)
 
     # ------------------------------------------------ o que toda tela recebe
 
@@ -131,7 +131,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             ins = CA.insistencia(con, uid, agora=agora())
             nao_lidas = CM.total_nao_lidas(con, uid)
             ultima = CM.ultima_nao_lida(con, uid)
-        return {"insistencia": ins, "nao_lidas": nao_lidas, "ultima": ultima,
+            conferir = CA.a_conferir(con, uid, usuario_papel(), agora=agora())
+        return {"insistencia": ins, "nao_lidas": nao_lidas, "ultima": ultima, "conferir": conferir,
                 "pode_avisar": usuario_papel() in CA.CRIAM, "agora": agora()}
 
     @app.context_processor
@@ -165,6 +166,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 "primeira_nova": None, "tem_anteriores": False,
                 "aba": aba, "agora": hoje, "embutido": _embutido(),
                 "pode_avisar": papel in CA.CRIAM, "pode_acompanhar": papel in CA.ACOMPANHAM,
+                "a_conferir": CA.a_conferir(con, uid, papel, agora=hoje)["n"],
                 "nomes_de_atribuicao": CM.nomes_de_atribuicao(),
                 "papel": papel, "eu": uid,
             }
@@ -462,9 +464,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         html = _pedaco("_comunicacao_insistencia.html", cm=estado)
         return jsonify(
             ok=True, nao_lidas=estado["nao_lidas"], esperando=ins["esperando"], grau=ins["grau"],
+            conferir=estado["conferir"]["n"],
             ids=ins["ids"], html=html,
             versao=f"{ins['grau']}:{ins['ids']}:{(ins['cartao'] or {}).get('id')}:"
-                   f"{(ins['faixa'] or {}).get('id')}:{ins['cartoes']}:{ins['faixas']}",
+                   f"{(ins['faixa'] or {}).get('id')}:{ins['cartoes']}:{ins['faixas']}:"
+                   f"{(ins['cartao'] or {}).get('situacao')}:{(ins['cartao'] or {}).get('devolvido_em')}:"
+                   f"{estado['conferir']['n']}:{estado['conferir']['faixa']}:{estado['conferir']['aviso_id']}:"
+                   f"{(ins['faixa'] or {}).get('situacao')}:{(ins['faixa'] or {}).get('sobe_em')}",
             ultima=None if not ultima else {
                 "id": ultima["id"], "autor": ultima["autor"],
                 "onde": ultima["nome"] if ultima["tipo"] == CM.GRUPO else "",
@@ -505,7 +511,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     @login_required
     def comunicacao_aviso_feito(aviso_id: int):
         return _acao_do_aviso(aviso_id, lambda con, uid: CA.marcar(
-            con, aviso_id, uid, CA.FEITO, agora=agora(), ip=_ip()))
+            con, aviso_id, uid, CA.FEITO, agora=agora(), texto=request.form.get("feito_texto"), ip=_ip()))
+
+    @app.route("/comunicacao/avisos/<int:aviso_id>/ainda", methods=["POST"])
+    @login_required
+    def comunicacao_aviso_ainda(aviso_id: int):
+        return _acao_do_aviso(aviso_id, lambda con, uid: CA.ainda_fazendo(
+            con, aviso_id, uid, agora=agora(), ip=_ip()))
 
     @app.route("/comunicacao/avisos/<int:aviso_id>/recolher", methods=["POST"])
     @login_required
@@ -535,13 +547,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     def comunicacao_aviso_detalhe(aviso_id: int):
         with db.connect() as con:
             d = CA.detalhe(con, aviso_id, agora=agora())
+            falta = CA.o_que_falta(con, aviso_id)["frase"]
         if not d:
             abort(404)
         papel = usuario_papel()
         pode_encerrar = (not d["aviso"]["encerrado_em"] and papel in CA.CRIAM
                          and (papel == "ADMIN" or int(d["aviso"]["criado_por"]) == int(usuario_id())))
         return render_template("comunicacao_aviso_detalhe.html", item=d["aviso"], destinos=d["destinos"],
-                               eventos=d["eventos"], pode_encerrar=pode_encerrar)
+                               eventos=d["eventos"], pode_encerrar=pode_encerrar,
+                               pode_conferir=pode_encerrar, eu=int(usuario_id()), falta=falta)
 
     @app.route("/comunicacao/avisos/novo", methods=["GET", "POST"])
     @login_required
@@ -558,7 +572,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                    texto=request.form.get("texto", ""),
                                    urgencia=request.form.get("urgencia", CA.NORMAL),
                                    destino_tipo=destino_tipo, destino_ref=ref, por=uid,
-                                   papel=usuario_papel(), agora=agora(), ip=_ip())
+                                   papel=usuario_papel(), agora=agora(),
+                                   tipo=request.form.get("tipo", CA.TAREFA), ip=_ip())
             except CM.ComunicacaoErro as erro:
                 flash(erro.mensagem, "error")
             except PermissionError:
@@ -570,8 +585,39 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             pessoas = CM.pessoas(con, exceto=uid)
             grupos = CM.grupos(con)
         return render_template("comunicacao_aviso_novo.html", pessoas=pessoas, grupos=grupos,
-                               urgencias=CA.ROTULO_DA_URGENCIA, form=request.form,
+                               urgencias=CA.ROTULO_DA_URGENCIA, tipos=CA.ROTULO_DO_TIPO, form=request.form,
                                nomes_de_atribuicao=CM.nomes_de_atribuicao())
+
+    def _de_quem_mandou(aviso_id: int, faz, recado: str):
+        try:
+            with db.transaction() as con:
+                faz(con)
+        except CM.SemAcesso:
+            abort(404)
+        except PermissionError:
+            abort(403)
+        except CM.ComunicacaoErro as erro:
+            flash(erro.mensagem, "error")
+        else:
+            flash(recado, "success")
+        return redirect(url_for("comunicacao_aviso_detalhe", aviso_id=aviso_id))
+
+    @app.route("/comunicacao/avisos/<int:aviso_id>/conferir", methods=["POST"])
+    @login_required
+    @roles_required(*CA.CRIAM)
+    def comunicacao_aviso_conferir(aviso_id: int):
+        return _de_quem_mandou(aviso_id, lambda con: CA.conferir(
+            con, aviso_id, request.form.getlist("pessoa"), por=usuario_id(), papel=usuario_papel(),
+            agora=agora(), ip=_ip()), "Conferido.")
+
+    @app.route("/comunicacao/avisos/<int:aviso_id>/devolver/<int:pessoa_id>", methods=["POST"])
+    @login_required
+    @roles_required(*CA.CRIAM)
+    def comunicacao_aviso_devolver(aviso_id: int, pessoa_id: int):
+        return _de_quem_mandou(aviso_id, lambda con: CA.devolver(
+            con, aviso_id, pessoa_id, request.form.get("motivo", ""), por=usuario_id(),
+            papel=usuario_papel(), agora=agora(), ip=_ip()),
+            "Devolvido. O aviso volta agora à tela da pessoa, com o motivo.")
 
     @app.route("/comunicacao/avisos/<int:aviso_id>/encerrar", methods=["POST"])
     @login_required
@@ -585,6 +631,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             abort(404)
         except PermissionError:
             abort(403)
+        except CM.ComunicacaoErro as erro:
+            flash(erro.mensagem, "error")
+            return redirect(url_for("comunicacao_aviso_detalhe", aviso_id=aviso_id))
         flash("Aviso encerrado. Ele sai da tela de todos; o histórico fica.", "success")
         return redirect(url_for("comunicacao_aviso_detalhe", aviso_id=aviso_id))
 

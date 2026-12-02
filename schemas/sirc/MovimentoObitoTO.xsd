@@ -1,0 +1,534 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema version="1.0" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="movimentoObitoTO" type="movimentoObitoTO"/>
+  <xs:complexType name="movimentoObitoTO">
+    <xs:sequence>
+      <xs:element name="versaoLayoutObito" type="versaoLayoutObito" />
+      <xs:element name="registroObitoInclusao" type="registroObito" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="registroObitoExclusao" type="registroObito" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="registroObitoAlteracao" type="registroObito" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="versaoLayoutObito">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="5.0"/>
+ </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="registroObito">
+    <xs:complexContent>
+      <xs:extension base="registroObitoAbstrato">
+        <xs:sequence/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="registroObitoAbstrato" abstract="true">
+    <xs:complexContent>
+      <xs:extension base="registroCivil">
+        <xs:sequence>
+          <xs:element name="bairro" type="string100" minOccurs="0"/>
+          <xs:element name="bairroObito" type="string100" minOccurs="0"/>
+          <xs:element name="beneficiosPrevidenciarios" type="beneficioPrevidenciarioObito" nillable="true"
+minOccurs="0" maxOccurs="unbounded"/>
+          <xs:element name="beneficiosPrevidenciariosIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="causaMorteConhecida" type="string1024" minOccurs="0"/>
+          <xs:element name="causaMorteConhecidaIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="codigoIBGEMunicipioLogradouro" type="xs:int" minOccurs="0"/>
+          <xs:element name="textoLivreMunicipioLogradouro" type="string100" minOccurs="0"/>
+          <xs:element name="codigoIBGEMunicipioLogradouroIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="codigoIBGEMunicipioLogradouroObito" type="xs:int" minOccurs="0"/>
+          <xs:element name="textoLivreMunicipioLogradouroObito" type="string100" minOccurs="0"/>
+          <xs:element name="codigoIBGEMunicipioLogradouroObitoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="codigoIBGEMunicipioNaturalidade" type="xs:int" minOccurs="0"/>
+          <xs:element name="codigoIBGEUFLogradouro" type="xs:int" minOccurs="0"/>
+          <xs:element name="codigoIBGEUFLogradouroIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="codigoIBGEUFLogradouroObito" type="xs:int" minOccurs="0"/>
+          <xs:element name="codigoIBGEUFLogradouroObitoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="codigoIBGEUFNaturalidade" type="xs:int" minOccurs="0"/>
+          <xs:element name="codigoIBGEUFNaturalidadeIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="codigoOcupacaoSDC" type="xs:int" minOccurs="0"/>
+          <xs:element name="complementoLogradouro" type="string100" minOccurs="0"/>
+          <xs:element name="complementoLogradouroObito" type="string100" minOccurs="0"/>
+          <xs:element name="corPele" type="corPele" minOccurs="0"/>
+          <xs:element name="corPeleIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="dataNascimentoFalecido" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="dataNascimentoFalecidoIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="dataObito" type="data" minOccurs="0"/>
+          <xs:element name="dataObitoIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="declaracaoObito" type="string9" minOccurs="0"/>
+          <xs:element name="declaracaoObitoIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="documentosDeclarante" type="documentoRegistroObito" nillable="true" minOccurs="0"
+maxOccurs="unbounded"/>
+          <xs:element name="documentosFalecido" type="documentoRegistroObito" nillable="true" minOccurs="0"
+maxOccurs="unbounded"/>
+          <xs:element name="cpfFalecidoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="documentosFalecidoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="domicilioEstrangeiroFalecido" type="string500" minOccurs="0"/>
+          <xs:element name="domicilioEstrangeiroFalecidoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="eleitor" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="enderecoLocalObitoEstrangeiro" type="string500" minOccurs="0"/>
+          <xs:element name="enderecoLocalObitoEstrangeiroIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="estadoCivil" type="estadoCivil" minOccurs="0"/>
+          <xs:element name="estadoCivilIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="filiacoesObito" type="filiacaoObito" minOccurs="2" maxOccurs="unbounded" />
+          <xs:element name="horaObito" type="hora" minOccurs="0"/>
+          <xs:element name="horaObitoIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="idade" type="idadeFalecido" minOccurs="0"/>
+          <xs:element name="impressosSegurancaObito" type="impressoSeguranca" nillable="true" minOccurs="0"
+maxOccurs="unbounded"/>
+          <xs:element name="logradouro" type="string255" minOccurs="0"/>
+          <xs:element name="logradouroIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="logradouroObito" type="string100" minOccurs="0"/>
+          <xs:element name="logradouroObitoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="lugarFalecimento" type="string500" minOccurs="0"/>
+          <xs:element name="lugarSepultamentoCemiterio" type="string255" minOccurs="0"/>
+          <xs:element name="lugarSepultamentoCemiterioIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="municipioNaturalidadeIgnoradoDuplo" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="nacionalidade" type="xs:int" minOccurs="0"/>
+          <xs:element name="nacionalidadeIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="nome" type="string100" minOccurs="0"/>
+          <xs:element name="nomeEspecial" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="nomeAtestantePrimario" type="string100" minOccurs="0"/>
+          <xs:element name="nomeDeclarante" type="string100" minOccurs="0"/>
+          <xs:element name="nomeDeclaranteEspecial" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="nomeDeclaranteIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="nomeIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="nomeLocalObito" type="string255" minOccurs="0"/>
+          <xs:element name="nomeLocalObitoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="numeroLogradouro" type="string20" minOccurs="0"/>
+          <xs:element name="numeroLogradouroIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="numeroLogradouroObito" type="string20" minOccurs="0"/>
+          <xs:element name="numeroLogradouroObitoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="paisFalecimento" type="xs:int" minOccurs="0"/>
+          <xs:element name="paisNascimento" type="xs:int" minOccurs="0"/>
+          <xs:element name="paisNascimentoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="sexo" type="sexo" minOccurs="0"/>
+          <xs:element name="sexoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="genero" type="string100" minOccurs="0" />
+          <xs:element name="textoLivreMunicipioNaturalidade" type="string100" minOccurs="0"/>
+          <xs:element name="tipoLocalObito" type="tipoLocalObito" minOccurs="0"/>
+          <xs:element name="tipoLocalObitoIgnorado" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="tipoMorte" type="tipoMorte" minOccurs="0"/>
+          <xs:element name="tipoMorteIgnorado" type="xs:boolean" minOccurs="0"/>
+       <xs:element name="averbacoesObito" type="averbacaoObito" minOccurs="0" maxOccurs="unbounded"/>
+       <xs:element name="anotacoesObito" type="anotacaoObito" minOccurs="0" maxOccurs="unbounded"/>
+       <xs:element name="retificacoesObito" type="retificacaoObito" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:element name="filiacaoNomesIguais" type="xs:boolean" minOccurs="0"/>
+        </xs:sequence>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="filiacaoObito">
+   <xs:sequence>
+      <xs:element name="codigoIBGEMunicipioNaturalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFNaturalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFNaturalidadeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="codigoOcupacaoSDC" type="xs:int" minOccurs="0"/>
+      <xs:element name="dataNascimento" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataNascimentoIgnorada" type="xs:boolean" minOccurs="0" />
+      <xs:element name="documentos" type="documento" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="cpfIgnorado" type="xs:boolean" minOccurs="0" />
+      <xs:element name="documentosIgnorado" type="xs:boolean" minOccurs="0" />
+      <xs:element name="municipioNaturalidadeIgnoradoDuplo" type="xs:boolean" minOccurs="0" />
+      <xs:element name="nacionalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="nacionalidadeIgnorada" type="xs:boolean" minOccurs="0" />
+      <xs:element name="nome" type="string100" minOccurs="0" />
+      <xs:element name="nomeEspecial" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="nomeIgnorado" type="xs:boolean" minOccurs="0" />
+      <xs:element name="paisNascimento" type="xs:int" minOccurs="0"/>
+      <xs:element name="paisNascimentoIgnorado" type="xs:boolean" minOccurs="0" />
+      <xs:element name="sexo" type="sexo" minOccurs="0"/>
+      <xs:element name="sexoIgnorado" type="xs:boolean" minOccurs="0" />
+      <xs:element name="genero" type="string100" minOccurs="0" />
+      <xs:element name="textoLivreMunicipioNaturalidade" type="string100" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="registroCivil" abstract="true">
+    <xs:sequence>
+      <xs:element name="acervo">
+       <xs:simpleType>
+        <xs:restriction base="xs:byte">
+            <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="99"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="anoRegistro">
+       <xs:simpleType>
+        <xs:restriction base="xs:short">
+         <xs:minInclusive value="0"/>
+         <xs:maxInclusive value="9999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="cnsConsuladoRegistro" minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="999999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="codServentia">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="999999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+       <xs:element name="cpfEnvioParaCER"  minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:string">
+         <xs:pattern value="[0-9]{11}"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+   <xs:element name="dataEnvioParaCER" type="xs:dateTime"  minOccurs="0"/>
+      <xs:element name="dataRegistro" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataSentencaJudicial" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataTransitoJulgadoJudicial" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dvMatricula">
+       <xs:simpleType>
+        <xs:restriction base="xs:string">
+         <xs:pattern value="[0-9]{2}|XX"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="folha">
+       <xs:simpleType>
+        <xs:restriction base="xs:short">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="indicadorMatriculaRepetida" minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="1"/>
+          <xs:maxInclusive value="999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="informacoesConsulado" type="string200" minOccurs="0"/>
+      <xs:element name="justificativaAusenciaCamposObrigatorios" minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:string">
+         <xs:minLength value="10"/>
+         <xs:maxLength value="4000"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="justificativasAusenciaCamposObrigatorios" type="justificativasObito" nillable="true"
+minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="nomeJuizJudicial" type="string100" minOccurs="0"/>
+      <xs:element name="nomeJuizadoJudicial" type="string100" minOccurs="0"/>
+      <xs:element name="numeroLivro">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="99999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="numeroProcessoJudicial" type="string30" minOccurs="0"/>
+      <xs:element name="observacoes" type="string4000" minOccurs="0"/>
+      <xs:element name="orgaoEmissorExterior" type="string200" minOccurs="0"/>
+      <xs:element name="registroJudicial" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="termo">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="9999999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="tipoLivro">
+       <xs:simpleType>
+        <xs:restriction base="xs:byte">
+         <xs:minInclusive value="1"/>
+          <xs:maxInclusive value="9"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="tipoServico">
+       <xs:simpleType>
+        <xs:restriction base="xs:byte">
+         <xs:minInclusive value="1"/>
+          <xs:maxInclusive value="99"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="beneficioPrevidenciarioObito">
+    <xs:complexContent>
+      <xs:extension base="beneficioPrevidenciario">
+        <xs:sequence/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="beneficioPrevidenciario" abstract="true">
+    <xs:sequence>
+      <xs:element name="numeroBeneficio" type="string10" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="documentoRegistroObito">
+    <xs:complexContent>
+      <xs:extension base="documento">
+        <xs:sequence/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="documento">
+    <xs:sequence>
+      <xs:element name="dataEmissao" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="descricao" type="string100" minOccurs="0"/>
+      <xs:element name="dono" type="donoDocumento"/>
+      <xs:element name="numero" type="string32"/>
+      <xs:element name="numeroSerie" type="string5" minOccurs="0"/>
+      <xs:element name="orgaoEmissao" type="xs:int" minOccurs="0"/>
+      <xs:element name="tipo" type="tipoDocumento"/>
+      <xs:element name="ufEmissao" type="xs:int" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="data">
+   <xs:restriction base="xs:string">
+    <xs:pattern value="(((0[1-9]|[1-2][0-9]|30)/(04|06|09|11))|((0[1-9]|[1-2][0-9]|3[0-1])/(01|03|05|07|08|10|12))|(0[1-9]|[1-2][0-9])/02)/[0-9]{4}"/>
+   </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="hora">
+   <xs:restriction base="xs:string">
+    <xs:pattern value="([0-1][0-9]|2[0-3]):[0-5][0-9]"/>
+   </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="idadeFalecido">
+ <xs:restriction base="xs:int">
+  <xs:totalDigits value="3"/>
+  <xs:minInclusive value="0"/>
+ </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="impressoSeguranca">
+    <xs:sequence>
+      <xs:element name="dataUtilizacao" type="xs:dateTime"/>
+      <xs:element name="numeroSerie" type="numeroSerie"/>
+      <xs:element name="segundaVia" type="xs:boolean" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="corPele">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="BRANCA"/>
+      <xs:enumeration value="PRETA"/>
+      <xs:enumeration value="AMARELA"/>
+      <xs:enumeration value="PARDA"/>
+      <xs:enumeration value="INDIGENA"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="donoDocumento">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="DECLARANTE"/>
+      <xs:enumeration value="FALECIDO"/>
+      <xs:enumeration value="FILIACAO_OBITO"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="tipoDocumento">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="CPF"/>
+      <xs:enumeration value="RG"/>
+      <xs:enumeration value="NIT"/>
+      <xs:enumeration value="RIC"/>
+      <xs:enumeration value="RNE"/>
+      <xs:enumeration value="TITULO_DE_ELEITOR"/>
+      <xs:enumeration value="PASSAPORTE"/>
+      <xs:enumeration value="CNH"/>
+      <xs:enumeration value="CTPS"/>
+      <xs:enumeration value="CARTEIRA_DE_MARITIMO"/>
+      <xs:enumeration value="DOC_ESTRANGEIRO"/>
+      <xs:enumeration value="CERT_DE_NASCIMENTO"/>
+      <xs:enumeration value="CERT_DE_CASAMENTO"/>
+      <xs:enumeration value="CERT_DE_RESERVISTA"/>
+      <xs:enumeration value="NAO_IDENTIFICADO"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="estadoCivil">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="SOLTEIRO"/>
+      <xs:enumeration value="CASADO"/>
+      <xs:enumeration value="VIUVO"/>
+      <xs:enumeration value="DIVORCIADO"/>
+      <xs:enumeration value="SEPARADO"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="sexo">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="MASCULINO"/>
+      <xs:enumeration value="FEMININO"/>
+      <xs:enumeration value="NAO_BINARIO"/>
+      <xs:enumeration value="OUTROS"/>
+      <xs:enumeration value="NAO_DECLARADO"/>
+      <xs:enumeration value="IGNORADO"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="tipoLocalObito">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="HOSPITAL"/>
+      <xs:enumeration value="OUTROS_SERVICOS_SAUDE"/>
+      <xs:enumeration value="DOMICILIO"/>
+      <xs:enumeration value="VIA_PUBLICA"/>
+      <xs:enumeration value="OUTROS"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="tipoMorte">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="NATURAL"/>
+      <xs:enumeration value="VIOLENTA"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="justificativasObito">
+    <xs:sequence>
+      <xs:element name="codigoJustificativa" type="codigoJustificativa"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="codigoJustificativa">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="RFB_INDISPONIVEL"/>
+      <xs:enumeration value="CPF_REGISTRADO_NAO_APRESENTADO"/>
+      <xs:enumeration value="CPF_REGISTRADO_INEXISTENTE"/>
+      <xs:enumeration value="REGISTRADO_NAO_IDENTIFICADO"/>
+      <xs:enumeration value="SEXO_REGISTRADO_INDEFINIDO"/>
+      <xs:enumeration value="DATA_NASCIMENTO_REGISTRADO_INCOMPLETA"/>
+      <xs:enumeration value="DATA_NASCIMENTO_REGISTRADO_DESCONHECIDA"/>
+      <xs:enumeration value="MUNICIPIO_REGISTRADO_DESCONHECIDO"/>
+      <xs:enumeration value="CPF_FILIACAO_NAO_APRESENTADO"/>
+      <xs:enumeration value="CPF_FILIACAO_INEXISTENTE"/>
+      <xs:enumeration value="FILIACAO_DESCONHECIDA"/>
+      <xs:enumeration value="UMA_FILIACAO_NAO_INFORMADA"/>
+      <xs:enumeration value="DATA_NASCIMENTO_FILIACAO_DESCONHECIDA"/>
+      <xs:enumeration value="MUNICIPIO_FILIACAO_DESCONHECIDO"/>
+      <xs:enumeration value="OUTROS"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="averbacaoObito">
+      <xs:sequence>
+          <xs:element name="dataAverbacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="motivoAverbacao" type="motivoAverbacaoObito" minOccurs="0"/>
+          <xs:element name="dataMotivoAverbacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="processoJudicial" type="string30" minOccurs="0"/>
+          <xs:element name="dataSentencaJudicial" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="dadosComplementares" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="motivoAverbacaoObito">
+      <xs:restriction base="xs:string">
+          <xs:enumeration value="CANCELAMENTO"/>
+          <xs:enumeration value="ALTERACAO_LOCAL_SEPULTAMENTO"/>
+          <xs:enumeration value="CREMACAO"/>
+          <xs:enumeration value="DOACAO_CADAVER"/>
+          <xs:enumeration value="OUTROS"/>
+          <xs:enumeration value="ANOTACAO_CPF"/>
+      </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="anotacaoObito">
+      <xs:sequence>
+          <xs:element name="dataAnotacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="motivoAnotacao" type="motivoAnotacaoObito" minOccurs="0"/>
+          <xs:element name="matricula" type="string32" minOccurs="0"/>
+          <xs:element name="dadosComplementares" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="motivoAnotacaoObito">
+      <xs:restriction base="xs:string">
+          <xs:enumeration value="NASCIMENTO"/>
+          <xs:enumeration value="CASAMENTO"/>
+          <xs:enumeration value="OUTROS"/>
+      </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="retificacaoObito">
+      <xs:sequence>
+          <xs:element name="dataRetificacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="processoJudicial" type="string30" minOccurs="0"/>
+          <xs:element name="dataSentencaJudicial" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="dadosComplementares" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="string5">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="5"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string9">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="9"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string10">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="10"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string11">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="11"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string20">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="20"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string30">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="30"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string32">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="32"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string100">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="100"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string200">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="200"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string255">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="255"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string500">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="500"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string1000">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="1000"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string2000">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="2000"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string1024">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="1024"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string4000">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="4000"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="numeroSerie">
+    <xs:restriction base="xs:string">
+  <xs:pattern value="[a-zA-Z]{2}[0-9]{9}"/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>

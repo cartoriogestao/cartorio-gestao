@@ -140,16 +140,32 @@ def tem_pedido_dp(con, titulo_id: int) -> bool:
             LIMIT 1""", (int(titulo_id),)) is not None
 
 
+def tem_dp_pendente(con, titulo_id: int) -> bool:
+    """Há pedido DP da CRA ainda pendente neste título? Só LÊ.
+
+    Pela régua única da desistência pendente (`protesto.desistencia_pendente`,
+    T040): antes de lavrar, «há pedido» é «há pedido pendente». Depois de
+    lavrar o pedido já não está pendente, e quem responde é `tem_pedido_dp`.
+    """
+    import protesto as PT
+    d = PT.desistencia_pendente(con, titulo_id)
+    return bool(d and any(x.get("tabela") == "pt_cra_pedidos"
+                          and x.get("tipo") == "DP"
+                          for x in (d.get("todas") or [d])))
+
+
 def pode_usar(con, titulo_id: int) -> bool:
     """A ficha oferece a forma na desistência deste título? Só LÊ.
 
-    Educação da tela: quem decide é `conferir`, no servidor.
+    Educação da tela: quem decide é `conferir`, no servidor. «Há pedido»,
+    antes de lavrar, é a régua da desistência pendente (nota do #652, aplicada
+    na mesclagem com o #647).
     """
     tit = banco(con).um("SELECT origem, situacao FROM pt_titulos WHERE id = %s",
                         (int(titulo_id),))
     return bool(tit and str(tit["origem"] or "").upper() == "CRA"
                 and tit["situacao"] in ("RECEBIDO", "APONTADO", "INTIMADO")
-                and tem_pedido_dp(con, titulo_id))
+                and tem_dp_pendente(con, titulo_id))
 
 
 def _desistencia_viva(con, titulo_id: int) -> dict | None:

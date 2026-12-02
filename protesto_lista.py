@@ -345,6 +345,16 @@ def proximo_passo(con: sqlite3.Connection, linha: Mapping[str, Any], *,
                           f"À disposição do Juízo."),
                 "acao": "Ver a ordem na ficha"}
 
+    # A DESISTÊNCIA PENDENTE VEM LOGO DEPOIS DA ORDEM (T040, 02/12/2026): da
+    # CRA ou registrada na ficha, ela tira o título do «a intimar» e do «a
+    # protestar» — a régua é `protesto.desistencia_pendente`.
+    desistencia = PT.desistencia_pendente(con, tid)
+    if desistencia:
+        return {"passo": "desistencia",
+                "texto": (f"Tem desistência pendente; não se intima nem se "
+                          f"protesta — {desistencia['descricao']}."),
+                "acao": "Aplicar ou recusar na ficha"}
+
     if tid in revogados:
         dias = revogados[tid]
         return {"passo": "protestar",

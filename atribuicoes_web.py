@@ -139,6 +139,9 @@ import protesto_desistencia as DS
 # OS PEDIDOS DA CRA NO CLIQUE DO DIA (29/10/2026): desistência, cancelamento e
 # autorização, trazidos no mesmo clique da remessa.
 import protesto_cra_pedidos as PCP
+# O PEDIDO DE DESISTÊNCIA QUE NÃO VEM PELA CRA (T040, 02/12/2026): balcão,
+# e-mail, CENPROT — registrado na ficha, trava até ser aplicado ou recusado.
+import protesto_desistencia_recebida as DSR
 import protesto_imagens as PIMG
 import protesto_instrumento as PI
 import protesto_remessa as PRM
@@ -4712,6 +4715,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # O «A RECEBER PELA CRA» (T041): a opção só aparece na desistência
             # de título da CRA com pedido DP do banco.
             a_receber_cra = PAR.pode_usar(_c, titulo_id)
+            # A DESISTÊNCIA PENDENTE, VENHA DE ONDE VIER (T040, 02/12/2026):
+            # a da CRA e a registrada aqui. Ela tira da ficha a intimação, o
+            # aviso e o protesto — e o domínio os recusa de qualquer jeito.
+            desistencia_pendente = PT.desistencia_pendente(_c, titulo_id)
+            desistencias_recebidas = DSR.do_titulo(_c, titulo_id)
             # A AVERBAÇÃO DE RETIFICAÇÃO (29/10/2026) — Lei 9.492/1997, art. 25:
             # os atos com texto lavrado, o registro que diz um credor diferente
             # do cadastro (ou nenhum), e as averbações já lavradas de cada ato.
@@ -4766,6 +4774,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         elif situacao == "PROTESTADO":
             cabem.append("EFEITO_SUSPENSIVO")
 
+        # COM DESISTÊNCIA PENDENTE NÃO SE INTIMA NEM SE PROTESTA (T040). A
+        # tela tira por educação; o domínio recusa por dever.
+        if desistencia_pendente:
+            cabem = [x for x in cabem
+                     if x not in PT.ATOS_QUE_A_DESISTENCIA_PENDENTE_BLOQUEIA]
+
         # AS FASES SÓ SE CALCULAM NO LAYOUT NOVO: quem está no antigo não paga por elas.
         def abas_da_ficha(admin: bool = False) -> dict:
             return PFASES.fases_do_titulo(
@@ -4803,7 +4817,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                protocolos=protocolos,
                                avisos=avisos, fraudes=fraudes,
                                cabe_aviso=(situacao in
-                                           AV.SITUACOES_QUE_ACEITAM_AVISO),
+                                           AV.SITUACOES_QUE_ACEITAM_AVISO
+                                           and not desistencia_pendente),
+                               desistencia_pendente=desistencia_pendente,
+                               desistencias_recebidas=desistencias_recebidas,
+                               cabe_registrar_desistencia=(
+                                   situacao in DSR.SITUACOES_QUE_ACEITAM),
+                               canais_da_desistencia=DSR.CANAIS,
+                               minimo_da_recusa=DSR.MINIMO_DE_LETRAS,
                                cobranca_no_aviso=cobranca_no_aviso,
                                motivos_aviso=AV.motivos_para_escolher(),
                                entregadores=AV.ENTREGADORES,
@@ -4826,6 +4847,86 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                     if preparo_protesto else request.form)),
                                minimo_do_motivo_cra=PCP.MINIMO_DE_LETRAS,
                                quem_encerra_o_grave=PCP.QUEM_ENCERRA_O_GRAVE)
+
+    @app.route("/protesto/<int:titulo_id>/desistencia-recebida",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_desistencia_recebida(titulo_id: int):
+        """Registra na ficha o pedido de desistência que NÃO veio pela CRA —
+        balcão, e-mail, CENPROT. ESCREVE (T040, 02/12/2026).
+
+        Ele não lavra nada: fica PENDENTE e trava a intimação, o aviso, o
+        edital e o protesto do título até a desistência ser aplicada (o ato
+        DESISTENCIA desta mesma ficha, com o caixa) ou recusada com motivo. O
+        papel do pedido, se houver, vai como anexo — depois do registro, numa
+        gravação própria: o anexo que falhar não desfaz o pedido.
+        """
+        voltar = redirect(url_for("protesto_titulo", titulo_id=titulo_id)
+                          + "#desistencia-recebida")
+        try:
+            with db.transaction() as con:
+                r = DSR.registrar(
+                    con, titulo_id, recebido_em=_campo("recebido_em"),
+                    quem_pediu=_campo("quem_pediu"), canal=_campo("canal"),
+                    observacao=_campo("observacao") or None, agora=agora(),
+                    usuario=usuario_nome())
+        except (DSR.DesistenciaRecebidaError, PT.ProtestoError) as erro:
+            flash(str(erro), "danger")
+            return voltar
+        anexo_id = None
+        arquivo = request.files.get("anexo")
+        if arquivo and arquivo.filename:
+            from storage import save_upload
+            try:
+                info = save_upload(arquivo, pasta_dos_arquivos() / "Protesto"
+                                   / "Desistencias" / str(int(titulo_id)))
+                anexo_id = db.add_attachment(
+                    DSR.ENTIDADE_DO_ANEXO, int(r["pedido_id"]), info,
+                    usuario_id_do_sistema(),
+                    "Pedido de desistência recebido fora da CRA")
+            except OSError as erro:
+                flash(f"O pedido foi registrado, mas o anexo não foi gravado: "
+                      f"{erro}. Anexe de novo pela ficha.", "warning")
+        # `audit` abre transação própria: FORA do `with`. O nome de quem
+        # pediu fica na linha do pedido, e não na auditoria.
+        audit("PROTESTO_DESISTENCIA_RECEBIDA", "pt_desistencias_recebidas",
+              r["pedido_id"], {"titulo_id": int(titulo_id),
+                               "recebido_em": r["recebido_em"],
+                               "canal": r["canal"], "anexo": anexo_id})
+        flash(f"Pedido de desistência registrado. O título "
+              f"{r['numero_titulo']} não se intima nem se protesta até a "
+              f"desistência ser aplicada ou recusada.", "success")
+        return voltar
+
+    @app.route("/protesto/desistencia-recebida/<int:pedido_id>/recusar",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_desistencia_recebida_recusar(pedido_id: int):
+        """Registra por que o pedido de desistência da ficha não se aplica.
+        ESCREVE. O título volta a poder ser intimado e protestado."""
+        try:
+            with db.transaction() as con:
+                r = DSR.recusar(con, pedido_id, motivo=_campo("motivo"),
+                                agora=agora(), usuario=usuario_nome())
+        except DSR.DesistenciaRecebidaError as erro:
+            flash(str(erro), "danger")
+            with db.connect() as con:
+                linha = banco(con).um(
+                    "SELECT titulo_id FROM pt_desistencias_recebidas "
+                    "WHERE id = %s", (int(pedido_id),))
+            if linha:
+                return redirect(url_for("protesto_titulo",
+                                        titulo_id=int(linha["titulo_id"]))
+                                + "#desistencia-recebida")
+            return redirect(url_for("protesto_titulos"))
+        audit("PROTESTO_DESISTENCIA_RECUSADA", "pt_desistencias_recebidas",
+              pedido_id, {"titulo_id": int(r["titulo_id"]),
+                          "motivo": r["motivo"]})
+        flash("Registrado: o pedido de desistência foi recusado, com o seu "
+              "motivo.", "success")
+        return redirect(url_for("protesto_titulo",
+                                titulo_id=int(r["titulo_id"]))
+                        + "#desistencia-recebida")
 
     @app.route("/protesto/<int:titulo_id>/ordem/<int:ato_id>/marcar",
                methods=["POST"])

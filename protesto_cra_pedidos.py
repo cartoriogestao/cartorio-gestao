@@ -374,7 +374,9 @@ def receber_desistencias(con, bruto: str, *, consulta_id: int,
     NÃO LAVRA. A desistência e o selo só se efetivam na ficha, depois do
     pagamento no caixa. O arquivo fica guardado e cada título que cabe vira
     pendência. Título já protestado continua grave. Enquanto a pendência
-    existe, `lancar_protesto` recusa.
+    existe, a régua `protesto.desistencia_pendente` a vê: a intimação, o
+    aviso, o edital e o protesto recusam, e as filas não mostram o título
+    (T040).
     """
     visto = DS.conferir(con, bruto)
     nome = visto.get("nome_arquivo") or nome_arquivo
@@ -679,6 +681,30 @@ def trazer_do_dia(transacao: Callable[[], AbstractContextManager],
     """
     return [_uma(transacao, trazer, c, dia=dia, agora=agora, usuario=usuario,
                  pasta_reserva=pasta_reserva) for c in CONSULTAS]
+
+
+def trazer_desistencias(transacao: Callable[[], AbstractContextManager],
+                        trazer: Callable[[str, str, bool], str], *, dia: Any,
+                        agora: str, usuario: str | None = None,
+                        pasta_reserva: Any = None) -> dict:
+    """SÓ a consulta DP, pelo MESMO caminho do clique. NUNCA estoura.
+
+    É a rotina das desistências (`protesto_desistencia_rotina`, T040): a
+    mesma linha de `CONSULTAS`, o mesmo `_uma` — uma chamada, o bruto gravado
+    antes de ler, a falha incerta registrada e não repetida —, sem trazer CP
+    e AC, que não travam a intimação nem o protesto.
+    """
+    dp = next(c for c in CONSULTAS if c["tipo"] == "DP")
+    return _uma(transacao, trazer, dp, dia=dia, agora=agora, usuario=usuario,
+                pasta_reserva=pasta_reserva)
+
+
+def consultas_dp_que_pedem_acao(con) -> list[dict]:
+    """As consultas de DESISTÊNCIA ainda sem tratamento que pedem ação: a
+    falha incerta (não se sabe se a CRA marcou o arquivo como baixado) e o
+    arquivo que veio e não se leu. Enquanto houver uma, a rotina não chama a
+    CRA de novo. Só LÊ."""
+    return [c for c in _consultas_abertas(con) if c.get("tipo") == "DP"]
 
 
 # ------------------------------------------------------------- ler

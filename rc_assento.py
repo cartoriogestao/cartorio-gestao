@@ -1390,6 +1390,12 @@ def conferir_requisitos_legais(especie: Any, assento: dict | None = None,
         if not _texto_preenchido(assento.get("numero_do"),
                                  aceita_ignorado=False):
             faltas.append("Declaração de Óbito (número da DO)")
+        # O LUGAR DO SEPULTAMENTO (LRP, art. 80, 8º) — D5 do compliance,
+        # 01/12/2026. O gestor só acusava depois de lavrado. Quem não sabe
+        # declara ignorado; o vazio não é declaração.
+        if not _texto_preenchido(assento.get("local_sepultamento")):
+            faltas.append("lugar do sepultamento ou da cremação — preencha ou "
+                          "declare ignorado")
 
     if not faltas:
         return
@@ -1494,6 +1500,7 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
              "local_fato_endereco": (termo_dados or {}).get("local_fato_endereco"),
              "regime_bens": regime_bens,
              "numero_do": (ibge or {}).get("numero_do"),
+             "local_sepultamento": (termo_dados or {}).get("local_sepultamento"),
              # O LIVRO E confere o título com os campos dele (13/10/2026).
              **{k: v for k, v in (termo_dados or {}).items()
                 if k.startswith("livro_e_")
@@ -1776,6 +1783,66 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
            "matricula_porque_nao": matricula_porque_nao,
            "avisos_da_conferencia": avisos_da_conferencia,
            "lavratura_forcada": lavratura_forcada, **lugar}
+
+
+def conferir_termo_do_modelo(con: Any, assento_id: int, *, agora: str,
+                             usuario: str | None = None,
+                             forcar_motivo: str | None = None) -> list[dict]:
+    """Recusa o termo que o MODELO escreveu com lacuna («apresentando ____»).
+
+    `lavrar_assento` confere o termo digitado, mas quem deixa o campo do teor
+    em branco recebe o termo do modelo DEPOIS da conferência — e a lacuna
+    entrava no livro (achado N2 do compliance, 23/11/2026; D12). Chama-se
+    depois de `rc_termo.congelar`, ainda na transação da lavratura: a recusa
+    desfaz tudo, e nada fica pela metade.
+
+    A saída de emergência é a mesma da lavratura (`forcar_motivo`): com o
+    motivo que basta e o nome de quem força, entra e fica gravado em
+    `rc_lavraturas_forcadas`. Devolve os problemas forçados (vazio se não há).
+    """
+    import rc_conferencia_dados as CONF
+    bd = banco(con)
+    problemas = [p for p in CONF.conferir_assento(con, assento_id)
+                 if p["codigo"] == "MARCA_DE_RASCUNHO"]
+    if not problemas:
+        return []
+    # A RELAÇÃO DOS DOCUMENTOS é o claro que o casamento sem habilitação desta
+    # casa deixa em branco («apresentando ____»): a tela abre esse campo.
+    especie = bd.valor("SELECT especie FROM rc_assentos WHERE id = %s",
+                       (assento_id,))
+    if especie in ESPECIES_DE_CASAMENTO:
+        problemas = [dict(p, campo="documentos_apresentados") for p in problemas]
+
+    def _recusa(extra: str = "") -> ConferenciaError:
+        partes = [CONF.mensagem_de_recusa(problemas)]
+        if extra:
+            partes.append(extra)
+        return ConferenciaError(" ".join(partes), problemas)
+
+    if forcar_motivo is None:
+        raise _recusa()
+    falta = CONF.motivo_insuficiente(forcar_motivo)
+    if not falta and not (usuario or "").strip():
+        falta = "Lavrar por cima da trava exige o nome de quem força."
+    if falta:
+        raise _recusa(falta)
+    # UMA LINHA POR ASSENTO: se a conferência da lavratura já foi forçada, as
+    # travas do termo se somam às dela.
+    ja = bd.um("SELECT travas_json FROM rc_lavraturas_forcadas "
+               "WHERE assento_id = %s", (assento_id,))
+    if ja:
+        travas = json.loads(ja["travas_json"] or "[]") + problemas
+        bd.escrever("UPDATE rc_lavraturas_forcadas SET travas_json = %s "
+                    "WHERE assento_id = %s",
+                    (json.dumps(travas, ensure_ascii=False), assento_id))
+    else:
+        bd.escrever(
+            """INSERT INTO rc_lavraturas_forcadas
+                   (assento_id, forcado_em, forcado_por, motivo, travas_json)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (assento_id, agora, usuario.strip(), forcar_motivo.strip(),
+             json.dumps(problemas, ensure_ascii=False)))
+    return problemas
 
 
 #: A trava do termo lavrado (`corrigir_informacoes`). Configuração ganha do

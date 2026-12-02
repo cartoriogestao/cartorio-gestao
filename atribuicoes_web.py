@@ -5597,6 +5597,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         _ponto_de_retorno(con, "ROLLBACK TO termo_pelo_modelo")
                         _ponto_de_retorno(con, "RELEASE termo_pelo_modelo")
                         termo_pelo_modelo = str(erro_termo)
+                    if termo_pelo_modelo == "ok":
+                        # O TERMO SÓ EXISTE AGORA, e a conferência de
+                        # `lavrar_assento` já passou: a lacuna do modelo
+                        # recusa aqui, e a transação desfaz tudo (D12).
+                        forcados = RC.conferir_termo_do_modelo(
+                            con, r["assento_id"], agora=agora(),
+                            usuario=usuario_nome(),
+                            forcar_motivo=forcar_motivo)
+                        if forcados:
+                            r["lavratura_forcada"] = True
+                            r["avisos_da_conferencia"] = (
+                                list(r.get("avisos_da_conferencia") or [])
+                                + forcados)
                 aviso = _selar_se_pedido(con, "rc_atos", r["ato_id"], "RCPN")
                 cob_msg = _cobrar_se_pedido(con, "rc_atos", r["ato_id"],
                                            "REGISTRO")

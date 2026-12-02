@@ -67,6 +67,8 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
+from bd_nativo import banco
+
 import wa_balcao as WA
 import wa_schema as SCH
 
@@ -157,8 +159,29 @@ class TelefoneInvalido(ValueError):
 
 
 def ligado(con: Any) -> bool:
-    """O interruptor «modelos aprovados pela Meta». Nasce desligado. Só lê."""
+    """O interruptor GERAL «modelos aprovados pela Meta». Nasce desligado. Só lê.
+
+    É ele que solta o aviso automático de andamento e o convite da pesquisa: o
+    modelo ligado um a um (`aprovado`) não os solta."""
     return WA.ler_config(con, SCH.CHAVE_MODELOS_APROVADOS) == "1"
+
+
+def aprovados_um_a_um(con: Any) -> set[str]:
+    """Os modelos marcados como aprovados um a um (02/12/2026). Só lê."""
+    gravado = WA.ler_config(con, SCH.CHAVE_MODELOS_UM_A_UM)
+    return {q for q in (p.strip().upper() for p in str(gravado or "").split(","))
+            if q in MODELOS}
+
+
+def aprovado(con: Any, qual: str) -> bool:
+    """Este modelo pode sair? O interruptor geral liga todos; a marca um a um,
+    só o marcado. Só lê.
+
+    Pedido do titular em 02/12/2026: «configure os modelos do whatsapp para
+    permitir reabrir uma conversa». O interruptor geral soltaria junto o aviso
+    automático de andamento e a pesquisa — mensagem a cliente que ninguém pediu
+    hoje. A marca um a um liga só o «retomar» do balcão."""
+    return ligado(con) or str(qual or "").strip().upper() in aprovados_um_a_um(con)
 
 
 def _spec(qual: str) -> dict[str, Any]:
@@ -209,12 +232,14 @@ def nome_no_modelo(con: Any, serventia: Mapping[str, Any] | None = None) -> str:
     return " ".join(gravado.split()) or derivar_nome_no_modelo(serventia)
 
 
-def falta_para_enviar(con: Any, serventia: Mapping[str, Any] | None = None) -> str:
+def falta_para_enviar(con: Any, serventia: Mapping[str, Any] | None = None,
+                      qual: str | None = None) -> str:
     """O que impede o envio por modelo, ou ``""``. Só lê.
 
     Desligado vem primeiro: com o interruptor desligado, quem chama mantém o
-    comportamento de antes (a frase dele)."""
-    if not ligado(con):
+    comportamento de antes (a frase dele). Com `qual`, vale a marca um a um
+    daquele modelo (`aprovado`)."""
+    if not (aprovado(con, qual) if qual else ligado(con)):
         return DESLIGADO
     if not WA.pode_enviar_meta(con):
         return SEM_CREDENCIAL
@@ -353,8 +378,8 @@ def montar_envio_modelo(con: Any, para: str, qual: str, variaveis: Sequence[Any]
     passa antes por `telefone_e164`; o `wa_id` da conversa já vem assim da Meta.
     Recusa (`ModeloRecusado`) com o interruptor desligado, sem credencial, ou
     quando a conferência não passa — e em nenhum desses casos fala com a rede."""
-    if not ligado(con):
-        raise ModeloRecusado("Os modelos da Meta ainda não foram marcados como aprovados "
+    if not aprovado(con, qual):
+        raise ModeloRecusado("Este modelo da Meta ainda não está entre os aprovados "
                              "(WhatsApp → configuração). Nada foi enviado.")
     nome = nome_do_modelo(con, qual)
     conferidas = conferir(qual, variaveis, nome)
@@ -427,6 +452,26 @@ def fora_da_janela(mensagens: Iterable[Mapping[str, Any]], agora: Any) -> bool:
     return ultima is None or agora_dt - ultima > timedelta(hours=JANELA_HORAS)
 
 
+#: A recusa ANTES da rede, com o código da Meta: a tela e o balão já sabem que
+#: 131047 é «passaram as 24 horas» e oferecem o modelo de retomar.
+FORA_DA_JANELA = ("Não enviado: passaram 24 horas da última mensagem do cliente, e a Meta "
+                  "não entrega texto livre (código 131047). O texto ficou guardado como "
+                  "rascunho.")
+
+
+def conversa_fora_da_janela(con: Any, conversa_id: int, agora: Any) -> bool:
+    """A conversa está fora da janela de 24 h? Lê só a última entrada. Só lê.
+
+    02/12/2026: o balcão mandava o texto mesmo assim; a Meta aceitava o pedido e
+    recusava depois, pelo aviso de entrega (131047), e o escrevente via só «não
+    entregue» — três mensagens perdidas no mesmo dia."""
+    linha = banco(con).um(
+        """SELECT criado_em FROM wa_mensagem WHERE conversa_id=%s AND direcao=%s
+            ORDER BY criado_em DESC LIMIT 1""", (int(conversa_id), WA.DIR_IN))
+    return fora_da_janela([{"direcao": WA.DIR_IN, "criado_em": linha["criado_em"]}]
+                          if linha else [], agora)
+
+
 # ------------------------------------------------------------------ a tela
 
 
@@ -436,6 +481,7 @@ def config_para_tela(con: Any, serventia: Mapping[str, Any] | None = None) -> di
     derivado = derivar_nome_no_modelo(serventia)
     efetivo = nome_no_modelo(con, serventia)
     linhas = []
+    um_a_um = aprovados_um_a_um(con)
     for qual in ORDEM:
         spec = MODELOS[qual]
         gravado = WA.ler_config(con, spec["chave"])
@@ -443,13 +489,17 @@ def config_para_tela(con: Any, serventia: Mapping[str, Any] | None = None) -> di
             {NUMERO: "2026.10.123", DATA: "05/11/2026",
              LINK: "https://exemplo.invalid/r/CODIGO"}[t] for t in spec["variaveis"][1:]]
         linhas.append({"qual": qual, "campo": spec["chave"], "rotulo": spec["rotulo"],
+                       "campo_aprovado": f"aprovado_{qual}",
+                       "aprovado": qual in um_a_um,
                        "gravado": gravado, "padrao": spec["padrao"],
                        "nome": gravado or spec["padrao"],
                        "variaveis": [NOME_DA_VARIAVEL[t] for t in spec["variaveis"]],
                        "exemplo": texto_local(qual, exemplo)})
     return {"ligado": ligado(con), "nome_no_modelo": gravado_nome,
             "nome_derivado": derivado, "nome_efetivo": efetivo, "modelos": linhas,
-            "falta": falta_para_enviar(con, serventia), "idioma": IDIOMA}
+            "falta": falta_para_enviar(con, serventia),
+            "retomar": aprovado(con, RETOMAR),
+            "falta_retomar": falta_para_enviar(con, serventia, RETOMAR), "idioma": IDIOMA}
 
 
 def gravar_tela(con: Any, form: Mapping[str, Any]) -> None:
@@ -473,3 +523,5 @@ def gravar_tela(con: Any, form: Mapping[str, Any]) -> None:
     WA.gravar_config(con, SCH.CHAVE_NOME_NO_MODELO, complemento)
     WA.gravar_config(con, SCH.CHAVE_MODELOS_APROVADOS,
                      "1" if str(form.get(SCH.CHAVE_MODELOS_APROVADOS) or "") == "1" else "")
+    WA.gravar_config(con, SCH.CHAVE_MODELOS_UM_A_UM,
+                     ",".join(q for q in ORDEM if str(form.get(f"aprovado_{q}") or "") == "1"))

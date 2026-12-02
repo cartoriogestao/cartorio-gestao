@@ -485,3 +485,121 @@ def test_a_recusa_da_meta_por_janela_aponta_o_modelo(cg_casa_logada, monkeypatch
     html = c.get(f"/whatsapp/{cid}").get_data(as_text=True)     # os avisos da tela
     assert "131047" in html and "Use «Reabrir com o modelo»" in html
     assert _saidas(db, cid) == []
+
+
+# ------------------------------------------------- um a um e o envio fora da janela
+# 02/12/2026: o titular quis reabrir a conversa sem ligar, junto, o aviso automático e a
+# pesquisa; e o balcão mandava texto fora da janela, que a Meta recusava depois (131047).
+
+
+def _so_o_retomar(db, monkeypatch):
+    _token_falso(monkeypatch)
+    _gravar(db, **{SCH.CHAVE_MODELOS_UM_A_UM: "RETOMAR", SCH.CHAVE_PHONE: PHONE_ID,
+                   SCH.CHAVE_NOME_NO_MODELO: "de Exemplo"})
+
+
+def test_o_retomar_um_a_um_nao_liga_os_outros(cg_casa, monkeypatch):
+    db = cg_casa["db"]
+    _so_o_retomar(db, monkeypatch)
+    with db.connect() as con:
+        assert WM.ligado(con) is False                   # o geral continua desligado
+        assert WM.aprovado(con, WM.RETOMAR) is True
+        assert WM.aprovado(con, WM.PRONTO) is False
+        assert WM.falta_para_enviar(con, None, WM.RETOMAR) == ""
+        assert WM.falta_para_enviar(con) == WM.DESLIGADO  # aviso e pesquisa: como antes
+        assert AA.motivo_do_whatsapp(con) == AA.SEM_MODELO_DA_META
+        with pytest.raises(WM.ModeloRecusado):
+            WM.montar_envio_modelo(con, WA_ID, WM.PRONTO, ["de Exemplo", "2026.10.1"])
+        assert WM.montar_envio_modelo(con, WA_ID, WM.RETOMAR, ["de Exemplo"])["modelo"]
+
+
+def test_a_tela_marca_so_o_retomar(cg_casa_logada):
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    csrf, html = _csrf(c, "/whatsapp/config")
+    assert 'name="aprovado_RETOMAR"' in html
+    r = c.post("/whatsapp/config", data=_form(csrf, **{
+        "aprovado_RETOMAR": "1", SCH.CHAVE_NOME_NO_MODELO: "de Exemplo"}))
+    assert r.status_code in (302, 303)
+    with db.connect() as con:
+        assert WM.ligado(con) is False
+        assert WM.aprovados_um_a_um(con) == {"RETOMAR"}
+    _, html = _csrf(c, "/whatsapp/config")
+    caixa = re.search(r'<input[^>]*name="aprovado_RETOMAR"[^>]*>', html)
+    assert "checked" in caixa.group(0)
+    assert "checked" not in re.search(r'<input[^>]*name="aprovado_PRONTO"[^>]*>', html).group(0)
+
+
+def test_so_o_retomar_marcado_o_balcao_reabre(cg_casa_logada, monkeypatch):
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    _so_o_retomar(db, monkeypatch)
+    graph = Graph()
+    monkeypatch.setattr(WA, "_http_post_json", graph)
+    cid = _conversa(db, "2026-10-01T09:00:00")
+    csrf, html = _csrf(c, f"/whatsapp/{cid}")
+    assert "Reabrir com o modelo</button>" in html
+    c.post(f"/whatsapp/{cid}/reabrir", data={"csrf_token": csrf})
+    (pedido,) = graph.pedidos
+    assert pedido["payload"]["template"]["name"] == "cartorio_retomar_atendimento"
+
+
+def test_fora_da_janela_o_texto_nao_vai_a_meta_e_fica_no_rascunho(cg_casa_logada, monkeypatch):
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    _so_o_retomar(db, monkeypatch)
+    graph = Graph()
+    monkeypatch.setattr(WA, "_http_post_json", graph)
+    cid = _conversa(db, "2026-10-01T09:00:00")
+    csrf, _ = _csrf(c, f"/whatsapp/{cid}")
+    r = c.post(f"/whatsapp/{cid}/enviar", data={"csrf_token": csrf, "rascunho": "Boa tarde!"})
+    assert r.status_code == 302
+    assert graph.pedidos == [] and _saidas(db, cid) == []
+    with db.connect() as con:
+        assert WA.conversa(con, cid)["rascunho"] == "Boa tarde!"
+    html = c.get(f"/whatsapp/{cid}").get_data(as_text=True)
+    assert "131047" in html and "Use «Reabrir com o modelo»" in html
+
+
+def test_fora_da_janela_sem_o_retomar_a_tela_diz_o_que_falta(cg_casa_logada, monkeypatch):
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    _token_falso(monkeypatch)
+    _gravar(db, **{SCH.CHAVE_PHONE: PHONE_ID, SCH.CHAVE_NOME_NO_MODELO: "de Exemplo"})
+    monkeypatch.setattr(WA, "_http_post_json", Graph())
+    cid = _conversa(db, "2026-10-01T09:00:00")
+    csrf, html = _csrf(c, f"/whatsapp/{cid}")
+    assert "O modelo de retomar" in html and "não liga o aviso" in html
+    c.post(f"/whatsapp/{cid}/enviar", data={"csrf_token": csrf, "rascunho": "Oi"})
+    html = c.get(f"/whatsapp/{cid}").get_data(as_text=True)
+    assert "O modelo de retomar ainda não pode sair" in html
+    assert _saidas(db, cid) == []
+
+
+def test_fora_da_janela_o_envio_em_json_aponta_o_modelo_e_guarda_o_texto(cg_casa_logada,
+                                                                         monkeypatch):
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    _so_o_retomar(db, monkeypatch)
+    graph = Graph()
+    monkeypatch.setattr(WA, "_http_post_json", graph)
+    cid = _conversa(db, "2026-10-01T09:00:00")
+    with db.transaction() as con:
+        WA.salvar_rascunho(con, cid, "Primeiro texto.")
+    csrf, _ = _csrf(c, f"/whatsapp/{cid}")
+    r = c.post(f"/whatsapp/{cid}/enviar", headers={"Accept": "application/json"},
+               data={"csrf_token": csrf, "rascunho": "Sua certidão está pronta.",
+                     "envio_token": "tok-janela-1"})
+    assert r.status_code == 422
+    corpo = r.get_json()
+    assert corpo["reabrir"] is True and corpo["definitivo"] is True
+    assert graph.pedidos == [] and _saidas(db, cid) == []
+    with db.connect() as con:
+        assert WA.conversa(con, cid)["rascunho"] == "Primeiro texto.\n\nSua certidão está pronta."
+
+
+def test_dentro_da_janela_o_envio_segue_como_antes(cg_casa_logada, monkeypatch):
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    _so_o_retomar(db, monkeypatch)
+    graph = Graph()
+    monkeypatch.setattr(WA, "_http_post_json", graph)
+    cid = _conversa(db, db.now())
+    csrf, _ = _csrf(c, f"/whatsapp/{cid}")
+    c.post(f"/whatsapp/{cid}/enviar", data={"csrf_token": csrf, "rascunho": "Pronto."})
+    (pedido,) = graph.pedidos
+    assert pedido["payload"]["type"] == "text"

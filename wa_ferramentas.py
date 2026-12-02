@@ -45,6 +45,7 @@ import wa_horario as HORARIO
 import wa_oficio as OFICIO
 import wa_pedido as PEDIDO
 import wa_schema as WA
+import wa_valores as VALORES
 import wa_vocabulario as VOCAB
 
 LOG = logging.getLogger("cartorio.wa_ferramentas")
@@ -104,19 +105,24 @@ def definicoes() -> list[dict]:
          }},
         {"nome": CONSULTAR_VALOR,
          "descricao": (
-             "Calcula a estimativa de um ato pela tabela de emolumentos da casa. `item` é o "
-             "número da LISTA DE VALORES. Item marcado «pelo valor do negócio» precisa de "
-             "`valor_do_negocio`, em reais: pergunte ao cliente antes, se ele não disse. "
-             "Compra de imóvel soma dois itens: a escritura e o registro. Nunca escreva "
-             "valor em dinheiro que não tenha saído desta ferramenta nesta conversa."),
+             "Calcula a estimativa de um ato pela tabela de emolumentos, do jeito que o "
+             "cartório cobra aquele ato (todos os itens dele: prenotação, folhas, dois "
+             "selos da certidão de ônus etc.). `ato` é a chave da lista ATOS COM "
+             "ESTIMATIVA; `item`, o número da LISTA DE VALORES, só quando o ato não está "
+             "naquela lista. Ato que pede o valor do negócio precisa de `valor_do_negocio`, "
+             "em reais: pergunte ao cliente antes, se ele não disse. `quantidade` são "
+             "assinaturas, páginas ou destinatários; `folhas`, as da certidão. Nunca "
+             "escreva valor em dinheiro que não tenha saído desta ferramenta nesta "
+             "conversa."),
          "schema": {
              "type": "object",
              "properties": {
+                 "ato": {"type": "string", "enum": [a.chave for a in VALORES.ATOS]},
                  "item": {"type": "integer"},
                  "valor_do_negocio": {"type": "number"},
                  "quantidade": {"type": "integer", "minimum": 1, "maximum": 50},
+                 "folhas": {"type": "integer", "minimum": 1, "maximum": 50},
              },
-             "required": ["item"],
          }},
         {"nome": PEDIR_URGENCIA,
          "descricao": (
@@ -362,7 +368,7 @@ def valores_para_o_modelo(valores: list[dict]) -> str:
     for v in valores:
         faixa = " (pelo valor do negócio)" if tabela_de_faixa(v["codigo_tj"]) else ""
         linhas.append(f"{v['id']} | {v['nome']}{faixa}")
-    return "\n".join(linhas) or "(vazia — nenhum valor aprovado: encaminhe a pergunta de preço)"
+    return "\n".join(linhas) or "(vazia — use os ATOS COM ESTIMATIVA)"
 
 
 def estimar(con: Any, item: dict, *, hoje: str, valor_do_negocio: Any = None,
@@ -405,11 +411,21 @@ def estimar(con: Any, item: dict, *, hoje: str, valor_do_negocio: Any = None,
 
 
 def consultar_valor(ctx: Contexto, args: dict) -> tuple[str, bool]:
+    if args.get("ato"):
+        with ctx.db.connect() as con:
+            texto, porque = VALORES.estimar(
+                con, str(args.get("ato")), hoje=ctx.agora,
+                valor_do_negocio=args.get("valor_do_negocio"),
+                quantidade=args.get("quantidade") or 1, folhas=args.get("folhas") or 1)
+        if not texto:
+            return (f"Não deu para estimar: {porque}.", True)
+        ctx.valores.append(texto)
+        return (texto, False)
     item = next((v for v in ctx.cfg.get("valores") or []
                  if str(v["id"]) == str(args.get("item"))), None)
     if not item:
-        return ("Esse item não está na LISTA DE VALORES. Sem item que sirva, não informe "
-                "valor: encaminhe a pergunta ao escrevente.", True)
+        return ("Esse ato não está nos ATOS COM ESTIMATIVA nem na LISTA DE VALORES. Sem "
+                "ato que sirva, não informe valor: encaminhe a pergunta ao escrevente.", True)
     with ctx.db.connect() as con:
         texto, porque = estimar(con, item, hoje=ctx.agora,
                                 valor_do_negocio=args.get("valor_do_negocio"),

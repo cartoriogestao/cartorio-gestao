@@ -157,8 +157,12 @@ IMÓVEL SEM ESCRITURA OU SEM REGISTRO
 """
 
 # A LISTA DE VALORES SUGERIDA (15/11/2026). Os códigos foram conferidos na
-# tabela de emolumentos importada da casa; os três últimos são atos de faixa — o
+# tabela de emolumentos importada da casa; os dois últimos são atos de faixa — o
 # valor depende do valor do negócio, e a IA só os estima quando o cliente o diz.
+# Desde 02/12/2026 a estimativa principal é `wa_valores` (todos os itens do ato,
+# como o sistema cobra); esta lista fica para o item avulso. O «17.4 |
+# Cancelamento de protesto» saiu: o 17.4 é a faixa da RETIRADA, e o cancelamento
+# é a conta da Central (`protesto_cenprot.precos_do_titulo`), que `wa_valores` faz.
 VALORES_SUGERIDOS = """\
 13.17.2 | Reconhecimento de firma (por assinatura)
 13.17.3 | Reconhecimento de firma em documento de veículo (por assinatura)
@@ -176,7 +180,6 @@ VALORES_SUGERIDOS = """\
 15.8 | Notificação extrajudicial (por destinatário, sem a diligência)
 13.1 | Escritura com valor declarado
 16.3 | Registro de imóvel com valor declarado
-17.4 | Cancelamento de protesto
 """
 
 _LEMBRETE = re.compile(r"^\s*\[[^\]\n]*\]\s*$", re.M)

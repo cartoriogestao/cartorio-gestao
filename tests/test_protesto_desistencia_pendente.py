@@ -70,7 +70,7 @@ def _dp(con, titulo_id, *, estado="PENDENTE", tipo="DP") -> int:
 def _da_ficha(con, titulo_id, *, canal="BALCAO") -> int:
     return DSR.registrar(con, titulo_id, recebido_em=HOJE,
                          quem_pediu="LOJA CENTRAL LTDA", canal=canal,
-                         agora=AGORA, usuario="carla")["pedido_id"]
+                         agora=AGORA, usuario="escrevente.teste")["pedido_id"]
 
 
 def _intimar(con, tid):
@@ -121,7 +121,7 @@ def test_a_intimacao_recusa_com_dp_da_cra_e_volta_depois_de_tratado(con):
     assert con.execute("SELECT COUNT(*) FROM pt_atos WHERE tipo='INTIMACAO'"
                        ).fetchone()[0] == 0
     PCP.tratar_pedido(con, pedido, motivo="Credor confirmou que não desiste",
-                      agora=AGORA, usuario="carla", papel="USER")
+                      agora=AGORA, usuario="escrevente.teste", papel="USER")
     assert _intimar(con, tid)["ato_id"]
 
 
@@ -132,7 +132,7 @@ def test_a_intimacao_recusa_com_pedido_da_ficha_e_volta_depois_de_recusado(con):
         _intimar(con, tid)
     assert "no balcão" in str(erro.value)
     DSR.recusar(con, pedido, motivo="Pedido de quem não é o credor do título",
-                agora=AGORA, usuario="carla")
+                agora=AGORA, usuario="escrevente.teste")
     assert _intimar(con, tid)["ato_id"]
 
 
@@ -222,7 +222,7 @@ def test_o_protesto_recusa_com_pedido_da_ficha_e_volta_depois_de_recusado(con):
         _protestar(con, tid)
     assert PT.esperando_protesto(con, hoje=HOJE) == []
     DSR.recusar(con, pedido, motivo="O e-mail não veio do credor do título",
-                agora=AGORA, usuario="carla")
+                agora=AGORA, usuario="escrevente.teste")
     assert [x["id"] for x in PT.esperando_protesto(con, hoje=HOJE)] == [tid]
     assert _protestar(con, tid)["ato_id"]
 
@@ -231,7 +231,7 @@ def test_a_desistencia_aplicada_fecha_o_pedido_da_ficha_com_o_ato(con):
     tid = titulo(con, numero="D-22/1")
     pedido = _da_ficha(con, tid)
     r = PT.lancar_desistencia(con, tid, motivo="Pedido do credor no balcão",
-                              agora=AGORA, usuario="carla")
+                              agora=AGORA, usuario="escrevente.teste")
     linha = con.execute("SELECT estado, ato_id FROM pt_desistencias_recebidas "
                         "WHERE id=?", (pedido,)).fetchone()
     assert (linha[0], int(linha[1])) == ("APLICADO", r["ato_id"])
@@ -385,7 +385,7 @@ def test_a_rotina_com_pode_agir_traz_o_dp_e_avisa_o_protesto(con, tmp_path,
     # ... e, tratada a desistência, a tarefa fecha sozinha.
     pedido = con.execute("SELECT id FROM pt_cra_pedidos").fetchone()[0]
     PCP.tratar_pedido(con, pedido, motivo="Credor voltou atrás por escrito",
-                      agora=AGORA, usuario="carla", papel="USER")
+                      agora=AGORA, usuario="escrevente.teste", papel="USER")
     con.commit()
     r3 = ROT.rodar(_ctx(con, tmp_path, pode_agir=False, estado=r["estado"]))
     assert con.execute("SELECT status FROM tasks").fetchone()[0] == "CONCLUIDA"
@@ -425,7 +425,7 @@ def test_depois_de_falha_incerta_a_rotina_nao_chama_de_novo(con, tmp_path,
     # Conferido no portal e registrado, a rotina volta a consultar.
     cid = con.execute("SELECT id FROM pt_cra_consultas").fetchone()[0]
     PCP.tratar_consulta(con, cid, motivo="Conferido no portal da CRA: nada "
-                        "marcado como baixado", agora=AGORA, usuario="carla")
+                        "marcado como baixado", agora=AGORA, usuario="escrevente.teste")
     con.commit()
     r3 = ROT.rodar(_ctx(con, tmp_path, pode_agir=True))
     assert len(chamadas) == 2 and r3["situacao"] == "OK"

@@ -911,7 +911,7 @@ def atender(db: Any, conversa: dict, pegas: list[dict], cfg: dict, *, agora: str
     if cfg.get("ler_documento") and nova["arquivos"] and not ensaio:
         import wa_documento as DOCUMENTO
         documentos = DOCUMENTO.do_atendimento(db, pegas, pasta_de_dados=pasta_de_dados,
-                                              conversar=conversar or PROV.conversar,
+                                              conversar=conversar,
                                               serventia=serventia)
     estado_agora = estado(db, conversa, agora=agora, rotina=rotina, arquivos=nova["arquivos"],
                           identificacao=identificacao, ensaio=ensaio,

@@ -117,6 +117,10 @@ CHAMADAS_POR_DIA = {
     # correção); mil e duzentas por dia cobrem as mesmas quatrocentas respostas do
     # atendente. Passado o teto, o recado vai ao escrevente, sem resposta da IA.
     "wa_escrevente": 1200,
+    # A LEITURA DO DOCUMENTO DO WHATSAPP (02/12/2026): uma chamada por arquivo, com
+    # até duas páginas, e até dois arquivos por mensagem. Duzentas por dia são cem
+    # mensagens com documento; passado o teto, o escrevente confere.
+    "wa_documento": 200,
     # A TRANSCRIÇÃO: uma chamada por áudio.
     "wa_audio": 200,
     # A QUALIFICAÇÃO ASSISTIDA DO RI (26/10/2026): uma chamada ao Opus por
@@ -541,10 +545,41 @@ CATALOGO = CATALOGO + (
                           "regra; a resposta com número ou valor fora das fontes não "
                           "sai; cada resposta fica registrada (wa_ia_registro)",
         "nao_faz": "não lavra, não numera, não sela, não cobra, não qualifica, não "
-                   "abre protocolo do Caixa nem prenota, não lê o arquivo enviado, não "
+                   "abre protocolo do Caixa nem prenota, não lê o arquivo enviado (a "
+                   "leitura, quando ligada, é a do wa_documento), não "
                    "informa valor que não venha do cálculo da casa",
         "teto": ("ia_catalogo", "CHAMADAS_POR_DIA", "chamadas ao provedor por dia",
                  "wa_escrevente"),
+        "chave": CHAVE_FORA_DO_BANCO,
+    },
+    {
+        # 02/12/2026: o cliente manda a foto ou o PDF e pergunta se o ato existe.
+        "codigo": "wa_documento",
+        "nome": "Leitura do documento enviado no WhatsApp",
+        "modulo": "wa_documento",
+        "onde": "fila do WhatsApp, com «atendimento do escrevente» e o interruptor «ler "
+                "o documento que o cliente manda» (só o ADMIN liga, e nasce desligado)",
+        "finalidade": "ler, na foto ou no PDF que o cliente mandou, só os identificadores "
+                      "impressos (tipo do documento, selo, matrícula, livro, folha, termo, "
+                      "protocolo, data) e procurar o ato no sistema, para o escrevente dizer "
+                      "se ele está lá",
+        "inciso": "II",
+        "enquadramento": "triagem de documentos",
+        "dado": "até duas páginas de cada arquivo, inteiras, e até dois arquivos por "
+                "mensagem (wa_documento.PAGINAS e ARQUIVOS); volta só o tipo e os "
+                "números, e o que vier a mais (nome, CPF, endereço, valor) é descartado "
+                "por wa_documento.limpar",
+        "mascara": "não: a imagem sobe inteira, com a retenção padrão da API, de 30 dias "
+                   "(leitura_ia.RETENCAO_DIAS); por isso o interruptor nasce desligado e a "
+                   "tela diz o que sobe",
+        "mascarado": False,
+        "revisao_humana": "a resposta ao cliente diz só se o ato está no sistema, sem "
+                          "nomes; andamento de protocolo continua exigindo o telefone "
+                          "cadastrado ou a chave; o que não se leu vai ao escrevente",
+        "nao_faz": "não emite certidão, não confirma autenticidade, não informa nome nem "
+                   "conteúdo do ato, não procura protesto, não abre protocolo",
+        "teto": ("ia_catalogo", "CHAMADAS_POR_DIA", "chamadas ao provedor por dia",
+                 "wa_documento"),
         "chave": CHAVE_FORA_DO_BANCO,
     },
     {

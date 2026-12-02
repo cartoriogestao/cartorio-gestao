@@ -34,6 +34,8 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+import agente_provedores as PROV
+
 LOG = logging.getLogger("cartorio.wa_documento")
 
 PAGINAS = 2                 # páginas por arquivo; a certidão e o recibo cabem na primeira
@@ -138,17 +140,21 @@ def _json(texto: str) -> dict:
         return {}
 
 
-def ler(conversar: Callable, pasta: Any, imagens: list[str], *, modelo: str,
+def ler(conversar: Callable | None, pasta: Any, imagens: list[str], *, modelo: str,
         serventia: str = "", referencia: str = "") -> dict:
-    """Os identificadores do documento. **FALA COM A REDE.**"""
+    """Os identificadores do documento. **FALA COM A REDE.**
+
+    É aqui que o transporte é pego, com a finalidade `wa_documento` do catálogo de
+    IA (ia_catalogo): o relatório de uso a mostra à parte do escrevente."""
     import leitura_ia as LEITURA
+    conversar = conversar or PROV.conversar
     instrucao = INSTRUCAO + (f"\nEste cartório: {serventia}." if serventia else "")
     r = conversar(pasta, provedor=LEITURA.PROVEDOR, sistema=instrucao,
                   conversa=[{"tipo": "user", "texto": "Leia o documento.",
                              "imagens": [{"mime": "image/jpeg", "base64": b}
                                          for b in imagens]}],
                   ferramentas=[], modelo=modelo, maximo_de_saida=MAXIMO_DE_SAIDA,
-                  modulo="whatsapp", finalidade="leitura do documento do cliente",
+                  modulo="wa_documento", finalidade="wa_documento",
                   referencia=referencia, mascarado=False)
     if LEITURA.MARCA_DO_SIMULADOR in str((r or {}).get("texto") or ""):
         raise DocumentoErro("a IA deste ambiente é um simulador e não lê documento")
@@ -162,7 +168,8 @@ def ler(conversar: Callable, pasta: Any, imagens: list[str], *, modelo: str,
 
 
 def do_atendimento(db: Any, pegas: list[dict], *, pasta_de_dados: Any,
-                   conversar: Callable, serventia: str = "") -> list[str]:
+                   conversar: Callable | None = None,
+                   serventia: str = "") -> list[str]:
     """As linhas do ESTADO sobre os documentos das mensagens novas.
 
     **FALA COM A REDE** (a leitura) e SÓ LÊ o banco (a busca). Erro de um arquivo

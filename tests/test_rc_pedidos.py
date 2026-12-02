@@ -103,7 +103,8 @@ PESSOAS_DA_ESPECIE = {
 TERMO_DA_ESPECIE = {
     "NASCIMENTO": {"local_fato_nome": "Hospital Municipal"},
     "NATIMORTO": {"local_fato_nome": "Hospital Municipal"},
-    "OBITO": {"local_fato_nome": "Hospital Municipal"},
+    "OBITO": {"local_fato_nome": "Hospital Municipal",
+              "local_sepultamento": "Cemitério Municipal"},
     "CASAMENTO": {"local_fato_nome": "Sede da serventia"},
 }
 

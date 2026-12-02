@@ -33,6 +33,10 @@
 <div class="actions">
   <a class="button" href="{{ url_for('protesto_titulos') }}">&larr; Títulos</a>
   <a class="button" href="{{ url_for('protesto_remessas') }}">Remessa da CRA</a>
+  {% if sem_aviso and user is defined and user.role in ['ADMIN','MANAGER','USER'] %}
+  <a class="button primary" href="{{ url_for('protesto_avisos_emitir') }}">
+    Emitir e imprimir avisos em lote</a>
+  {% endif %}
   <a class="button primary" href="{{ url_for('protesto_avisos_lote') }}">
     Subir PDF com várias intimações entregues</a>
 </div>

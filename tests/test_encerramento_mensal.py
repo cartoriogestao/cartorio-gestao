@@ -115,8 +115,8 @@ def test_dia_util_sem_termo_impede_juntar_e_a_recusa_diz_quais(s):
     with pytest.raises(EM.EncerramentoMensalError) as erro:
         _gerar(con)
     texto = str(erro.value)
-    # dois livros, cada dia útil do mês
-    assert f"Faltam {2 * len(_uteis_do_mes())}" in texto
+    # cada livro, cada dia útil do mês
+    assert f"Faltam {len(SERIES) * len(_uteis_do_mes())}" in texto
     assert _uteis_do_mes()[0] in texto
     assert "Livro de Protocolo do RCPJ" in texto
 
@@ -139,8 +139,8 @@ def test_com_cada_dia_encerrado_nao_falta_nada(s):
 
 
 def test_nao_ha_encerramento_em_lote(s):
-    # Decisão do oficial, 23/10/2026: o encerramento é manual, todo dia. O
-    # módulo do mês só junta; não tem função nem rota que encerre dias.
+    # O módulo do mês só junta; não tem função nem rota que encerre dias. Quem
+    # encerra sozinho, desde 01/12/2026, é o `encerramento_automatico`.
     import ast
     arvore = ast.parse((RAIZ / "encerramento_mensal.py").read_text(encoding="utf-8"))
     chamadas = {n.func.attr for n in ast.walk(arvore)
@@ -155,7 +155,7 @@ def test_juntar_poe_o_mes_na_fila_de_assinatura(s):
     con = _con(s)
     with con:
         r = _gerar(con)
-    assert r["quantidade"] == 2 * len(_uteis_do_mes())
+    assert r["quantidade"] == len(SERIES) * len(_uteis_do_mes())
     m = EM.mensal(con, MES)
     assert m["assinado_em"] is None
     assert "TERMOS DE ENCERRAMENTO DIÁRIO — AGOSTO DE 2026" in m["html"]
@@ -229,8 +229,9 @@ def test_termo_novo_depois_de_juntar_obriga_a_juntar_de_novo(s):
 # ------------------------------------------------------------ a configuração
 
 
-def test_por_padrao_sao_os_protocolos_do_rcpj_e_do_rtd():
-    assert EM.series(lambda chave, padrao: "") == ("PJ_PROTOCOLO", "TD_PROTOCOLO")
+def test_por_padrao_sao_os_protocolos_do_rcpj_do_rtd_e_do_protesto():
+    assert EM.series(lambda chave, padrao: "") == ("PJ_PROTOCOLO", "TD_PROTOCOLO",
+                                                   "PT_PROTOCOLO")
     assert EM.series(lambda chave, padrao: "pt_protocolo") == ("PT_PROTOCOLO",)
 
 

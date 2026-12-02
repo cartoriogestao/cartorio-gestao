@@ -1376,6 +1376,7 @@ def test_assento_novo_vai_para_o_livro_da_especie_e_nao_para_o_escolhido(s):
                       pessoa_nome="MARIA DAS DORES",
                       local_fato_nome="Hospital Municipal",
                       numero_do="98765",
+                      local_sepultamento="Cemitério Municipal",
                       filiacao1_nome="IGNORADO", filiacao2_nome="IGNORADO",
                       declarante_nome="FULANO",
                       # relato #130: a CRC exige «deixou bens»

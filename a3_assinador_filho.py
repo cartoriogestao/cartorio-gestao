@@ -364,6 +364,27 @@ def _op_listar(modulo: Modulo) -> dict[str, Any]:
     return {"certificados": certs}
 
 
+def _sessao_do_certificado(modulo: Modulo, slots: list[int],
+                           thumbprint: str | None) -> int:
+    """A sessão aberta no slot que tem o certificado pedido, SEM login. Sem
+    thumbprint, o primeiro slot, como sempre foi."""
+    if not (thumbprint or "").strip():
+        return modulo.abrir_sessao(slots[0])
+    for slot in slots:
+        try:
+            sessao = modulo.abrir_sessao(slot)
+        except Pkcs11Error:
+            continue
+        try:
+            _escolher_cert(sessao, modulo, thumbprint)
+        except Pkcs11Error:
+            modulo.fechar_sessao(sessao)
+            continue
+        return sessao
+    raise Pkcs11Error(
+        "nenhum token conectado tem o certificado pedido — o PIN não foi enviado")
+
+
 def _op_assinar(modulo: Modulo, pin: str, dados: bytes,
                 thumbprint: str | None, *,
                 cades_anexado: bool | None = None) -> dict[str, Any]:
@@ -379,7 +400,10 @@ def _op_assinar(modulo: Modulo, pin: str, dados: bytes,
     if not slots:
         raise Pkcs11Error("nenhum token conectado nesta máquina")
 
-    sessao = modulo.abrir_sessao(slots[0])
+    # O SLOT SE ACHA PELO CERTIFICADO, ANTES DO LOGIN (01/12/2026, verificação do
+    # #611): com dois tokens, o login no primeiro gastava uma tentativa do PIN
+    # do token alheio. O certificado é público e se lê sem PIN.
+    sessao = _sessao_do_certificado(modulo, slots, thumbprint)
     try:
         try:
             modulo.login(sessao, pin)

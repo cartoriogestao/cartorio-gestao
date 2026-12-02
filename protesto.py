@@ -1044,7 +1044,7 @@ def esperando_protesto(con, *, hoje: str,
               AND NOT EXISTS (SELECT 1 FROM pt_atos d
                                WHERE d.titulo_id = t.id AND d.id > i.id)
               -- A DESISTENCIA PENDENTE NAO ENTRA (T040, 02/12/2026): da
-              -- CRA (DP ou AD em aberto) ou registrada na ficha (balcao,
+              -- CRA (DP em aberto; a AD nao trava) ou registrada na ficha (balcao,
               -- e-mail, CENPROT). A regua e `SQL_SEM_DESISTENCIA_PENDENTE`.
               AND {SEM_DESISTENCIA}
               -- O SUSTADO NAO ENTRA NESTA FILA. O `NOT EXISTS` de cima ja o
@@ -1620,9 +1620,13 @@ def pago_no_protocolo(con, protocolo_id: int | None, itens: list[int]) -> bool:
 # «a intimar» e do «a protestar» perguntam a ela.
 #
 # DE ONDE PODE VIR
-#   CRA     `pt_cra_pedidos` em aberto, tipo DP (a desistência) ou AD (o
-#           credor autorizou a desistência) — a mesma dupla que o gestor cobra
-#           em `gestor_protesto._cra_desistencia_sem_baixa`.
+#   CRA     `pt_cra_pedidos` em aberto, tipo DP (a desistência) — o mesmo que
+#           o gestor cobra em `gestor_protesto._cra_desistencia_sem_baixa`.
+#           A AD (o credor AUTORIZOU a desistência) NÃO TRAVA — decisão do
+#           titular, 02/12/2026: «Só o DP trava». Na AD a desistência depende
+#           de o devedor pagar as custas (Lei 9.492/1997, art. 16): sem o
+#           pagamento não houve desistência, e o título segue. Ela continua
+#           na ficha e em «Pedidos da CRA», e o gestor a mostra como aviso.
 #   o resto `pt_desistencias_recebidas`: o pedido que a escrevente registrou
 #           na ficha (balcão, e-mail, CENPROT, outro meio), PENDENTE
 #           (`protesto_desistencia_recebida`).
@@ -1630,7 +1634,7 @@ def pago_no_protocolo(con, protocolo_id: int | None, itens: list[int]) -> bool:
 # existe —, ou quando alguém registra por que ela não se aplica (TRATADO na
 # lista da CRA, RECUSADO na ficha).
 
-TIPOS_DA_CRA_QUE_SAO_DESISTENCIA = ("DP", "AD")
+TIPOS_DA_CRA_QUE_SAO_DESISTENCIA = ("DP",)
 # Os estados em aberto de `protesto_cra_pedidos.ESTADOS_ABERTOS`, escritos
 # aqui porque aquele módulo importa este.
 _ABERTOS_DA_CRA = ("PENDENTE", "AGUARDANDO_DEVEDOR")
@@ -1646,7 +1650,7 @@ CANAIS_DA_DESISTENCIA = {"BALCAO": "no balcão", "EMAIL": "por e-mail",
 #: tabelas nascem com o esquema do Protesto (`pt_schema`).
 SQL_SEM_DESISTENCIA_PENDENTE = (
     "NOT EXISTS (SELECT 1 FROM pt_cra_pedidos dp_ "
-    "WHERE dp_.titulo_id = t.id AND dp_.tipo IN ('DP', 'AD') "
+    "WHERE dp_.titulo_id = t.id AND dp_.tipo = 'DP' "
     "AND dp_.estado IN ('PENDENTE', 'AGUARDANDO_DEVEDOR')) "
     "AND NOT EXISTS (SELECT 1 FROM pt_desistencias_recebidas dr_ "
     "WHERE dr_.titulo_id = t.id AND dr_.estado = 'PENDENTE')")
@@ -1681,12 +1685,11 @@ def desistencias_pendentes(con, titulo_ids: Any = None) -> dict[int, dict]:
                      FROM pt_cra_pedidos p
                      JOIN pt_titulos t ON t.id = p.titulo_id
                      LEFT JOIN pt_cra_consultas c ON c.id = p.consulta_id
-                    WHERE p.tipo IN (%s, %s) AND p.estado IN (%s, %s)
+                    WHERE p.tipo = %s AND p.estado IN (%s, %s)
                       AND t.situacao <> 'DESISTIDO'{filtro}
                     ORDER BY p.recebido_em, p.id""",
                 (*TIPOS_DA_CRA_QUE_SAO_DESISTENCIA, *_ABERTOS_DA_CRA, *args)):
-            nome = ("desistência" if p["tipo"] == "DP"
-                    else "autorização de desistência")
+            nome = "desistência"
             achadas.append({
                 "titulo_id": int(p["titulo_id"]), "origem": "CRA",
                 "tipo": p["tipo"], "tabela": "pt_cra_pedidos",

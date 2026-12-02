@@ -4807,6 +4807,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                cabe_aviso=(situacao in
                                            AV.SITUACOES_QUE_ACEITAM_AVISO
                                            and not desistencia_pendente),
+                               situacoes_do_aviso=AV.SITUACOES_QUE_ACEITAM_AVISO,
                                desistencia_pendente=desistencia_pendente,
                                desistencias_recebidas=desistencias_recebidas,
                                cabe_registrar_desistencia=(
@@ -13081,6 +13082,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                   f"consultados: {erro}", "danger")
             return []
         for r in linhas:
+            # A VEZ ERA DE OUTRA CONSULTA (T040, ajustes de 02/12/2026): a
+            # rotina das desistências, ou outra aba, estava chamando a mesma
+            # operação, e este clique NÃO chamou. Não é `cra_baixar` — quem
+            # chamou é que registra a consulta, e o roteiro lê a dele.
+            if r["resultado"] == PCP.EM_ANDAMENTO:
+                flash(r["frase"], r["cor"])
+                continue
             detalhe = {"o_que": r["o_que"], "nome": r["nome"],
                        "tamanho": r["tamanho"], "resultado": r["resultado"],
                        "codigo": r["codigo"], "titulos": r["titulos"],

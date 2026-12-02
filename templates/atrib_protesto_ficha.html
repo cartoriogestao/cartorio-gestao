@@ -147,6 +147,12 @@
     <li>
       <strong>{{ p.tipo }}</strong>{% if p.aguardando_devedor %}
       <strong data-aguardando-devedor>· aguardando o devedor</strong>{% endif %} — {{ p.explicacao }}
+      {% if p.tipo == 'AD' %}{# «Só o DP trava» — o titular, 02/12/2026 #}
+      <div data-ad-nao-trava><small>A autorização de desistência <strong>não trava</strong>
+        o título: ele segue (intima, vai a edital e protesta) até o devedor pagar as
+        custas da desistência no caixa — sem o pagamento não houve desistência
+        (Lei 9.492/1997, art. 16).</small></div>
+      {% endif %}
       <small>(chegou em {{ (p.recebido_em or '')[:16] | replace('T', ' ') }};
         <a href="{{ url_for('protesto_cra_consulta_arquivo', consulta_id=p.consulta_id) }}">arquivo da CRA</a>)</small>
       {% if p.destaque == 'PROTESTADO' and user.role not in quem_encerra_o_grave %}
@@ -423,6 +429,18 @@
     {% endif %}
     <div class="actions"><button class="button">Emitir aviso</button></div>
   </form>
+  {# O MOTIVO CERTO (T040, ajustes de 02/12/2026): o título APONTADO com
+     desistência pendente não recebe aviso por causa da desistência — e a
+     ficha dizia «só se emite aviso de título apontado… está APONTADO». #}
+  {% elif desistencia_pendente and titulo.situacao in situacoes_do_aviso %}
+  <p style="padding:14px" data-aviso-barrado-pela-desistencia>
+    <small>
+      <strong>Este título tem desistência pendente; não se emite aviso</strong> — o
+      aviso é a intimação a caminho. {{ desistencia_pendente.descricao }}.
+      Aplique a desistência ou registre por que ela não cabe; o aviso volta
+      a poder ser emitido depois.
+    </small>
+  </p>
   {% else %}
   <p style="padding:14px">
     <small>

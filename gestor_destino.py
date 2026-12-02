@@ -161,6 +161,11 @@ DESTINO: dict[str, tuple[str, str]] = {
     "PROTESTO_INTIMACAO_TARDIA": (TI_ADMIN, _CONTROLE),
     "PROTESTO_PROTOCOLO_TARDIO": (TI_ADMIN, _CONTROLE),
     "PROTESTO_RETORNO_TARDIO": (TI_ADMIN, _CONTROLE),
+    # «Só o DP trava» (o titular, 02/12/2026): a AD aberta é aviso, sem ato a
+    # praticar até o devedor pagar as custas.
+    "PROTESTO_AUTORIZACAO_DE_DESISTENCIA": (
+        TI_ADMIN, "acompanhar: a desistência autorizada depende de o devedor pagar "
+                  "as custas (Lei 9.492/1997, art. 16); não trava o título"),
     "PROTESTO_FORA_DO_SISTEMA": (TI_ADMIN, "processo de trabalho fora do sistema: administrador"),
     # ---- COMPLIANCE: o débito passado
     "ONR_ACERVO_DECISAO": (COMPLIANCE, _PASSIVO),
@@ -201,6 +206,7 @@ DESTINO: dict[str, tuple[str, str]] = {
     "PROTESTO_ATO_SEM_SELO": (ESCREVENTE, _ATO),
     "PROTESTO_CERTIDAO_NEGATIVA_INDEVIDA": (ESCREVENTE, _ATO),
     "PROTESTO_DESISTENCIA_SEM_BAIXA": (ESCREVENTE, _ATO),
+    "PROTESTO_DESISTENCIA_DA_FICHA": (ESCREVENTE, _ATO),
     "PROTESTO_DOCUMENTO_DO_DEVEDOR": (ESCREVENTE, _ATO),
     "PROTESTO_EDITAL_SEM_DILIGENCIA": (ESCREVENTE, _ATO),
     "PROTESTO_INDEVIDO": (ESCREVENTE, "levantar o caso; o oficial decide cada um"),

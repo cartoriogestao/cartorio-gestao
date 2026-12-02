@@ -465,6 +465,21 @@ CREATE TABLE IF NOT EXISTS pt_desistencias_recebidas (
 CREATE INDEX IF NOT EXISTS ix_pt_desistencias_recebidas_titulo
     ON pt_desistencias_recebidas(titulo_id);
 
+-- A VEZ DE CHAMAR A CRA, POR OPERACAO (T040, ajustes de 02/12/2026). A rotina
+-- das desistencias e o clique do dia chamavam `Desistencia` ao mesmo tempo:
+-- duas chamadas numa operacao que escreve na CRA, e a segunda leitura ficava
+-- NAO_LIDO. Quem chama pega a vez aqui (`protesto_cra_pedidos.vez_de_chamar`)
+-- e a solta no fim. A rede fica FORA da transacao, por isso a vez e uma linha
+-- com prazo (o molde de `au_trava`), e nao uma trava de transacao: o dono que
+-- morreu no meio deixa a vez vencer sozinha (`vence_em`, no relogio do banco).
+CREATE TABLE IF NOT EXISTS pt_cra_vez (
+    operacao TEXT PRIMARY KEY,              -- Desistencia, Cancelamento, Autorizacao
+    dono TEXT,                              -- a marca de quem tem a vez agora
+    quem TEXT,                              -- quem pegou, para a frase da tela
+    desde TEXT,                             -- quando pegou (o relogio de quem pegou)
+    vence_em timestamptz                    -- o relogio do banco
+);
+
 -- O AVISO DE INTIMACAO — o papel que vai ate o devedor.
 --
 -- MEDIDO EM `tbBoletoApto` (1.618 linhas, `AVISO_DE_INTIMACAO_MEDIDO.md`):

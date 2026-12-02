@@ -181,7 +181,8 @@ def pendentes(con, limite: int = 200) -> list[dict]:
     """Os pedidos registrados na ficha que ainda travam o título. Só LÊ."""
     return [dict(r) for r in banco(con).ler(
         """SELECT p.id, p.titulo_id, p.recebido_em, p.canal, p.registrado_em,
-                  t.numero_titulo, t.protocolo, t.situacao
+                  t.numero_titulo, t.protocolo, t.situacao,
+                  t.apresentante_codigo
              FROM pt_desistencias_recebidas p
              JOIN pt_titulos t ON t.id = p.titulo_id
             WHERE p.estado = %s AND t.situacao <> 'DESISTIDO'

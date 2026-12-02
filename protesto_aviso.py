@@ -829,12 +829,20 @@ def esperando_entrega(con: sqlite3.Connection, limite: int = 200, *,
     Com `hoje`, deixa de fora o aviso de titulo APONTADO HA MAIS DE
     `ANTIGO_DIAS` — esse vai para «apontados antigos», porque aviso de 2022
     sem desfecho nao esta na rua: e pendencia velha a decidir (21/10/2026).
+
+    SEM DESISTENCIA PENDENTE (T040, ajustes de 02/12/2026): a entrega lavra a
+    intimacao, e `lancar_intimacao` a recusaria — a fila nao convida a
+    registrar o que o dominio vai recusar. A regua e a das outras filas
+    (`protesto.SQL_SEM_DESISTENCIA_PENDENTE`); o titulo aparece na lista do
+    protesto com o passo «desistencia».
     """
     bd = banco(con)
     linhas = [dict(r) for r in bd.ler(
-        """SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
+        f"""SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
              FROM pt_avisos a JOIN pt_titulos t ON t.id = a.titulo_id
-            WHERE a.situacao='EMITIDO' ORDER BY a.id LIMIT %s""",
+            WHERE a.situacao='EMITIDO'
+              AND {PT.SQL_SEM_DESISTENCIA_PENDENTE}
+            ORDER BY a.id LIMIT %s""",
         (int(limite),))]
     if hoje is None:
         return linhas

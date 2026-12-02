@@ -14,6 +14,12 @@ O QUE ELA FAZ, VÁRIAS VEZES POR DIA ÚTIL (09:00, 11:00, 13:30 e 16:00)
       - o bruto se GRAVA antes de qualquer leitura (`pt_cra_consultas`);
       - UMA chamada por rodada, e a rodada não se repete sozinha
         (`max_tentativas` 1, o padrão da central);
+      - UMA CHAMADA POR VEZ, TAMBÉM ENTRE A ROTINA E O CLIQUE (ajustes de
+        02/12/2026): a rotina pega a vez da operação `Desistencia`
+        (`protesto_cra_pedidos.vez_de_chamar`) ANTES de conferir as
+        consultas abertas, e só a solta depois de gravar o que veio. Se o
+        clique do dia (ou outra rodada) está com a vez, ela NÃO chama — é
+        AVISO, e o que a outra consulta trouxer ela vê na rodada seguinte;
       - NUNCA SE REPETE DEPOIS DE FALHA INCERTA: enquanto houver consulta de
         DP que falhou sem saber se a CRA marcou o arquivo como baixado (ou
         arquivo que veio e não se leu), a rotina NÃO chama a CRA — é ERRO, e
@@ -256,17 +262,26 @@ def _fechar_as_que_acabaram(ctx, pendentes: dict[int, dict]) -> list[int]:
 # ------------------------------------------------------------- a rodada
 
 
-def _consultar(ctx) -> tuple[dict | None, list[dict]]:
+def _consultar(ctx) -> tuple[dict | None, list[dict], dict | None]:
     """A chamada à CRA, se cabe. Devolve (a linha da consulta, as consultas
-    que impediram a chamada)."""
-    with ctx.db.connect() as con:
-        travadas = PCP.consultas_dp_que_pedem_acao(con)
-    if travadas:
-        return None, travadas
-    linha = PCP.trazer_desistencias(
-        _transacao(ctx), _porta(ctx), dia=ctx.agora.date(),
-        agora=ctx.agora.isoformat(timespec="seconds"), usuario=QUEM,
-        pasta_reserva=_pasta_dos_arquivos(ctx))
+    que impediram a chamada, a vez que era de outro).
+
+    A VEZ VEM PRIMEIRO: com ela na mão, a conferência das consultas abertas
+    e a chamada são uma coisa só — o clique não entra no meio. Sem banco para
+    pegar a vez, o erro sobe e a rodada é ERRO, sem chamar.
+    """
+    agora = ctx.agora.isoformat(timespec="seconds")
+    with PCP.vez_de_chamar(_transacao(ctx), "Desistencia", quem=QUEM,
+                           agora=agora) as vez:
+        if not vez["pegou"]:
+            return None, [], vez
+        with ctx.db.connect() as con:
+            travadas = PCP.consultas_dp_que_pedem_acao(con)
+        if travadas:
+            return None, travadas, None
+        linha = PCP.trazer_desistencias(
+            _transacao(ctx), _porta(ctx), dia=ctx.agora.date(), agora=agora,
+            usuario=QUEM, pasta_reserva=_pasta_dos_arquivos(ctx), vez=vez)
     detalhe = {"o_que": linha["o_que"], "nome": linha["nome"],
                "tamanho": linha["tamanho"], "resultado": linha["resultado"],
                "codigo": linha["codigo"], "titulos": linha["titulos"],
@@ -287,7 +302,7 @@ def _consultar(ctx) -> tuple[dict | None, list[dict]]:
                   "recusados": linha["recusados"],
                   "pendentes": linha["pendentes"], "graves": linha["graves"],
                   "de": f"rotina {CODIGO} (CRA pela API)"})
-    return linha, []
+    return linha, [], None
 
 
 def rodar(ctx) -> dict:
@@ -297,12 +312,12 @@ def rodar(ctx) -> dict:
     pode_agir = _pode_agir(ctx)
     util = _dia_util(ctx)
     acoes: list[dict] = []
-    linha, travadas, sem_credencial = None, [], False
+    linha, travadas, sem_credencial, vez_de_outro = None, [], False, None
     if pode_agir and util:
         if not _tem_credencial(ctx):
             sem_credencial = True
         else:
-            linha, travadas = _consultar(ctx)
+            linha, travadas, vez_de_outro = _consultar(ctx)
             if linha is not None:
                 acoes.append({"acao": "consultou as desistências da CRA",
                               "consulta": linha["consulta_id"],
@@ -370,6 +385,11 @@ def rodar(ctx) -> dict:
                   f"chama a CRA de novo enquanto isso não for conferido no "
                   f"portal e registrado em Protesto → Pedidos da CRA.",
                   erro="consulta de desistência pedindo conferência")
+    if vez_de_outro is not None:
+        return _r(SCH.AVISO,
+                  f"Desistências: a rotina não chamou a CRA agora — "
+                  f"{PCP.frase_da_vez_tomada(vez_de_outro)}. A rodada "
+                  f"seguinte vê o que ela trouxe.")
     if sem_credencial:
         return _r(SCH.AVISO,
                   "A credencial da CRA não está cadastrada — a rotina não tem "

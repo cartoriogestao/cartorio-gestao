@@ -1,9 +1,9 @@
 """O requerimento escrito da certidão de inteiro teor do Registro Civil (RC011).
 
-Decisão do titular, 02/12/2026: toda certidão de inteiro teor do RCPN exige
+Decisão do titular, 02/12/2026: a certidão de inteiro teor do RCPN exige
 requerimento escrito e motivado; o sistema entrega o requerimento pronto para
 imprimir e assinar, com o que é subjetivo ou desconhecido em branco. CNN
-(Prov. CNJ 149/2023), art. 117.
+(Prov. CNJ 149/2023), art. 117. O óbito é a exceção, como na norma (art. 118).
 
 Os dados são os fictícios da casa (`docs/AGENTES.md`).
 """
@@ -80,10 +80,11 @@ def _assento(db, *, especie: str = "NASCIMENTO") -> int:
     aid = _escrever(db, """
         INSERT INTO rc_assentos(serie, especie, numero, matricula, nome,
                data_ato, data_fato, dados_json, situacao, origem, criado_em)
-        VALUES ('RC_A',%s,19552,%s,%s,'2020-01-20','2020-01-15',
+        VALUES (%s,%s,19552,%s,%s,'2020-01-20','2020-01-15',
                 '{"strSexo": "Masculino"}','ATIVO','EOFICIO',
                 '2026-10-19T09:00:00') RETURNING id""",
-                    (especie, MATRICULA, NOME))[0]["id"]
+                    ({"OBITO": "RC_C"}.get(especie, "RC_A"), especie,
+                     MATRICULA, NOME))[0]["id"]
     _escrever(db, """
         INSERT INTO rc_atos(assento_id, tipo, folha, numero_ordem, rotulo,
                data_ato, origem, criado_em)
@@ -391,6 +392,47 @@ def test_materia_reservada_nao_sai_nem_com_requerimento_sem_o_juiz(
     assert _certidoes(db, aid) == 1, _avisos(r.get_data(as_text=True))
 
 
+# ------------------------------------------------------- o óbito é a exceção
+
+def test_so_o_obito_dispensa_o_requerimento():
+    assert not RCRIT.exige_requerimento("OBITO")
+    assert not RCRIT.exige_requerimento(" obito ")
+    for especie in ("NASCIMENTO", "CASAMENTO", "NATIMORTO", "", None):
+        assert RCRIT.exige_requerimento(especie), especie
+
+
+def test_o_inteiro_teor_de_obito_sai_sem_requerimento(
+        casa, tmp_path, _o_selador_desta_bancada):
+    """CNN, art. 118: «Não é necessário requerimento ou autorização judicial
+    para emissão de certidão de óbito em nenhuma de suas modalidades.» A casa
+    segue a norma (decisão do titular, 02/12/2026)."""
+    db = casa["db"]
+    aid = _assento(db, especie="OBITO")
+    anexo = _anexo_do_termo(db, tmp_path, aid)
+    c = _entrar(casa["app"], "carla")
+    ficha = c.get(f"/rcpn/{aid}").get_data(as_text=True)
+    assert "Não exigido no óbito" in ficha and "art. 118" in ficha
+    r = _emitir_inteiro_teor(c, aid, anexo, _folha(db))
+    assert _certidoes(db, aid) == 1, _avisos(r.get_data(as_text=True))
+    assert not _um(db, "SELECT 1 AS x FROM audit_logs WHERE action=%s",
+                   ("RCPN_INTEIRO_TEOR_RECUSADO",))
+
+
+def test_o_obito_nao_passa_pela_materia_reservada(casa):
+    """O art. 118 dispensa também a autorização judicial no óbito: a
+    averbação que noutro assento pediria o juiz não trava a certidão dele."""
+    db = casa["db"]
+    aid = _assento(db, especie="OBITO")
+    _averbar(db, aid, "Averbação de alteração de prenome e gênero (identidade autopercebida).")
+    with db.connect() as con:
+        assert RCRIT.reservas_do_assento(con, aid) == []
+        assert RCRIT.escolher_para_emitir(con, aid, especie="OBITO") is None
+    nasc = _assento(db)
+    _averbar(db, nasc, "Averbação de alteração de prenome e gênero (identidade autopercebida).")
+    with db.connect() as con:
+        assert [r["chave"] for r in RCRIT.reservas_do_assento(con, nasc)] == ["genero"]
+
+
 # ------------------------------------------------------------ o cancelamento
 
 def test_o_gestor_cancela_o_requerimento_lancado_por_engano(casa):
@@ -410,4 +452,4 @@ def test_o_gestor_cancela_o_requerimento_lancado_por_engano(casa):
     g.post(f"/rcpn/requerimento-inteiro-teor/{req['id']}/cancelar",
            data={"csrf_token": _token(ficha), "motivo": "assento errado"})
     with db.connect() as con:
-        assert RCRIT.pendentes(con, aid) == []
+        assert RCRIT.disponiveis(con, aid) == []

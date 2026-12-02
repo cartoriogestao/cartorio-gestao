@@ -81,7 +81,7 @@ def _corte(casa, valor=CORTE):
 
 
 def _requerimento_recebido(casa, aid: int) -> int:
-    """O requerimento escrito e assinado que todo inteiro teor exige (RC011,
+    """O requerimento escrito e assinado que o inteiro teor exige (RC011,
     CNN art. 117): registrado como recebido em papel."""
     import rc_requerimento_inteiro_teor as RCRIT
     with casa["db"].transaction() as con:

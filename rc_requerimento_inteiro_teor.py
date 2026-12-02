@@ -1,8 +1,8 @@
 """O requerimento escrito da certidão de inteiro teor do Registro Civil (RC011).
 
 A REGRA DA CASA (decisão do titular, 02/12/2026)
-    Toda certidão de inteiro teor do RCPN exige requerimento escrito, com os
-    motivos do pedido. O sistema entrega o requerimento pronto para o
+    A certidão de inteiro teor do RCPN exige requerimento escrito, com os
+    motivos do pedido — exceto a de óbito, como na norma (art. 118). O sistema entrega o requerimento pronto para o
     requerente imprimir e assinar; o que é subjetivo ou que a casa não sabe
     (motivo, vínculo, finalidade, endereço, documento, telefone, data e
     assinatura) sai em branco, com linha para preencher à mão.
@@ -16,9 +16,9 @@ O FUNDAMENTO (texto em `base_normativa/`)
       oficial ou preposto. § 3º: o requerimento contém a identificação do
       requerente, o motivo do inteiro teor, o grau de parentesco com o
       registrado, se houver, e se o registrado é falecido.
-    · CNN, art. 118: a certidão de ÓBITO não precisa de requerimento em
-      nenhuma modalidade. **A casa exige mesmo assim** (decisão do titular): a
-      diferença está no relatório da RC011 e na ajuda.
+    · CNN, art. 118: a certidão de ÓBITO não precisa de requerimento nem de
+      autorização judicial em nenhuma modalidade. **A casa segue a norma**
+      (decisão do titular, 02/12/2026): ver `exige_requerimento`.
     · CNN, art. 114: o próprio interessado, o representante legal e o
       mandatário com poderes especiais obtêm o inteiro teor sem juiz; o
       terceiro, quando a certidão tiver dado sensível, só com autorização do
@@ -58,7 +58,24 @@ FORMAS = ("DIGITALIZADO", "PAPEL")
 ANEXO = "rc_requerimento_it"
 
 FUNDAMENTO_CURTO = ("CNN (Provimento CNJ 149/2023), art. 117, caput e § 3º — "
-                    "regra da casa para toda certidão de inteiro teor do RCPN")
+                    "regra da casa para a certidão de inteiro teor do RCPN, "
+                    "exceto a de óbito (art. 118)")
+
+# O ÓBITO É A EXCEÇÃO (decisão do titular, 02/12/2026): a casa segue a norma —
+# «Não é necessário requerimento ou autorização judicial para emissão de
+# certidão de óbito em nenhuma de suas modalidades» (CNN, art. 118). Então o
+# óbito não pede o requerimento escrito nem passa pela matéria reservada ao
+# juiz. Se o escrevente escolher um requerimento recebido, ele ainda fica
+# amarrado à certidão; só não se exige.
+ESPECIES_SEM_REQUERIMENTO = frozenset({"OBITO"})
+FUNDAMENTO_OBITO = ("CNN (Provimento CNJ 149/2023), art. 118: a certidão de "
+                    "óbito não depende de requerimento nem de autorização "
+                    "judicial, em nenhuma modalidade")
+
+
+def exige_requerimento(especie: Any) -> bool:
+    """Se o inteiro teor desta espécie de assento pede o requerimento escrito."""
+    return str(especie or "").strip().upper() not in ESPECIES_SEM_REQUERIMENTO
 
 
 class RequerimentoError(ValueError):
@@ -200,9 +217,14 @@ def reservas_do_assento(con: Any, assento_id: int) -> list[dict]:
     """A matéria reservada ao juiz achada no assento. Só lê.
 
     Cada item: chave, rotulo, fundamento, pessoa_pode e `como` («natureza da
-    averbação» ou «teor da averbação/anotação»).
+    averbação» ou «teor da averbação/anotação»). No óbito, nenhuma: a norma
+    não pede autorização judicial ali (CNN, art. 118).
     """
     import rc_assento as RC
+    especie = banco(con).valor(
+        "SELECT especie FROM rc_assentos WHERE id = %s", (int(assento_id),))
+    if not exige_requerimento(especie):
+        return []
     margem = _teores_da_margem(con, assento_id)
     filiacao_sigilosa = RC.tem_averbacao_sigilosa(con, assento_id)
     sexo_ignorado = bool(banco(con).valor(
@@ -416,20 +438,22 @@ def do_assento(con: Any, assento_id: int) -> list[dict]:
         "ORDER BY id DESC", (int(assento_id),))
 
 
-def pendentes(con: Any, assento_id: int) -> list[dict]:
+def disponiveis(con: Any, assento_id: int) -> list[dict]:
     """Os recebidos que ainda não serviram a nenhuma certidão. Só lê."""
     return [r for r in do_assento(con, assento_id)
             if not r.get("certidao_id") and not r.get("cancelado_em")]
 
 
 def escolher_para_emitir(con: Any, assento_id: int,
-                         requerimento_id: Any = None) -> dict:
+                         requerimento_id: Any = None, *,
+                         especie: Any = None) -> dict | None:
     """O requerimento que autoriza este inteiro teor. Só lê; recusa se falta.
 
     Sem número escolhido, serve o único pendente; com dois ou mais, a tela
-    tem de dizer qual.
+    tem de dizer qual. No óbito (`especie`), que a norma dispensa, devolve
+    o escolhido se houver e, sem escolha, None — sem recusar.
     """
-    abertos = pendentes(con, assento_id)
+    abertos = disponiveis(con, assento_id)
     escolhido = str(requerimento_id or "").strip()
     if escolhido:
         for r in abertos:
@@ -438,6 +462,8 @@ def escolher_para_emitir(con: Any, assento_id: int,
         raise RequerimentoError(
             "O requerimento escolhido não é deste assento, já serviu a outra "
             "certidão ou foi cancelado. Escolha outro ou registre o recebimento.")
+    if not exige_requerimento(especie):
+        return None
     if not abertos:
         raise RequerimentoError(
             "Inteiro teor NÃO emitido: falta o requerimento escrito e assinado "

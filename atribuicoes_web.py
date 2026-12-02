@@ -6361,6 +6361,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # (RC011): a ficha mostra antes de o escrevente tentar emitir.
             requerimentos_it = RCRIT.do_assento(con, assento_id)
             reservas_it = RCRIT.reservas_do_assento(con, assento_id)
+            requerimento_exigido_it = RCRIT.exige_requerimento(
+                assento["especie"])
         # Os tres blocos que a inspecao cobra, cada um no seu lugar.
         blocos = {t: [a for a in atos if a["tipo"] == t]
                   for t in ("REGISTRO", "AVERBACAO", "ANOTACAO", "RETIFICACAO")}
@@ -6408,6 +6410,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                requerimentos_it=requerimentos_it,
                                reservas_it=reservas_it,
                                fundamento_requerimento_it=RCRIT.FUNDAMENTO_CURTO,
+                               requerimento_exigido_it=requerimento_exigido_it,
+                               fundamento_obito_it=RCRIT.FUNDAMENTO_OBITO,
             gratuidades=_gratuidades_da_certidao())
 
     def _tardio_sugerido(especie) -> str:
@@ -9650,8 +9654,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     #
     # «Toda certidão de inteiro teor do Registro Civil passa a exigir
     # requerimento escrito, com os motivos do pedido» — o titular. A norma
-    # diz o mesmo (CNN, art. 117), salvo o óbito (CNN, art. 118); a casa
-    # exige também no óbito. Três passos, três rotas: o papel para o
+    # diz o mesmo (CNN, art. 117), salvo o óbito (CNN, art. 118), e a casa
+    # segue a norma: o óbito é a exceção. Três passos, três rotas: o papel para o
     # requerente assinar (só calcula), o recebido (escreve) e o cancelamento
     # do recebido por engano (escreve). A emissão, abaixo, exige o recebido.
     # ------------------------------------------------------------------
@@ -9799,9 +9803,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # § 7º) e o sexo ignorado (CN-TJMA, art. 242): ver `RCRIT.RESERVAS`. O sistema avisa e não emite; não
         # decide o mérito. A autorização vai à finalidade da certidão.
         #
-        # E O REQUERIMENTO ESCRITO (RC011): todo inteiro teor só sai com um requerimento assinado recebido —
-        # digitalizado ou em papel —, deste assento e ainda não usado (CNN, art. 117; regra da casa também no
-        # óbito, que o art. 118 dispensa).
+        # E O REQUERIMENTO ESCRITO (RC011): o inteiro teor só sai com um requerimento assinado recebido —
+        # digitalizado ou em papel —, deste assento e ainda não usado (CNN, art. 117). O ÓBITO É A EXCEÇÃO,
+        # como na norma (CNN, art. 118; decisão do titular de 02/12/2026): ver `RCRIT.exige_requerimento`.
         autorizacao = (_campo("autorizacao_judicial") or "").strip()
         requerimento = None
         if modo != RCIT.RESUMO:
@@ -9816,7 +9820,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 else:
                     try:
                         requerimento = RCRIT.escolher_para_emitir(
-                            con, assento_id, _campo("requerimento_id"))
+                            con, assento_id, _campo("requerimento_id"),
+                            especie=_especie_do_assento(assento_id))
                     except RCRIT.RequerimentoError as erro:
                         recusa, por_que = str(erro), "requerimento"
             if recusa:

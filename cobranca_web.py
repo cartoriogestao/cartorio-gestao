@@ -143,13 +143,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                                        "cidade", "uf", "cep")},
                         mensagem=f.get("mensagem") or "",
                         dias_apos_vencimento=int(cfg["cobranca_dias_apos_vencimento"] or 0),
-                        forma_pedida=f.get("forma_maquina") or "")
+                        forma_pedida=f.get("forma_maquina") or "",
+                        repetir_motivo=f.get("repetir_motivo") or "",
+                        repetir_ciencia=f.get("repetir_ciencia") == "1")
+            except CB.CobrancaRepetida as erro:
+                # A tela volta com o motivo e a ciência para repetir de propósito.
+                flash(str(erro), "danger")
+                return render_template("cobranca_nova.html", f=f, cfg=cfg, a_pagar=a_pagar,
+                                       bancos=CB.BANCOS, reais=DP.reais, ufs=CB.UFS,
+                                       repetida=erro.outras, situacoes=CB.SITUACOES)
             except (CB.CobrancaError, ValueError) as erro:
                 flash(str(erro), "danger")
                 return render_template("cobranca_nova.html", f=f, cfg=cfg, a_pagar=a_pagar,
                                        bancos=CB.BANCOS, reais=DP.reais, ufs=CB.UFS)
-            audit("COBRANCA_CADASTRADA", "cb_cobrancas", novo,
-                  {"valor": f.get("valor"), "protocolo_id": protocolo_id or None})
+            detalhes = {"valor": f.get("valor"), "protocolo_id": protocolo_id or None}
+            if (f.get("repetir_motivo") or "").strip():
+                detalhes["repetir_motivo"] = f.get("repetir_motivo")
+            audit("COBRANCA_CADASTRADA", "cb_cobrancas", novo, detalhes)
             if cfg["cobranca_ligada"] != "1":
                 flash("Cobrança cadastrada. A emissão está desligada na configuração: ela "
                       "espera o oficial ligar.", "warning")

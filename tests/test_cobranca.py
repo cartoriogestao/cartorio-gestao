@@ -252,7 +252,7 @@ def test_abaixo_do_minimo_do_inter_e_vencimento_passado_sao_recusados(casa):
 
 
 def test_o_seu_numero_e_o_da_linha_e_nao_se_repete(casa):
-    a, b = _cadastrar(casa), _cadastrar(casa)
+    a, b = _cadastrar(casa, protocolo=False), _cadastrar(casa, protocolo=False)
     assert (_c(casa, a)["seu_numero"], _c(casa, b)["seu_numero"]) == (f"CG{a}", f"CG{b}")
     # A recusa vem do índice único: a transação inteira cai, e por isso o
     # `raises` fica POR FORA dela (no PostgreSQL a transação abortada não comita).
@@ -747,7 +747,7 @@ def test_o_cofre_trancado_avisa_no_balcao_e_preserva_o_pedido(casa, monkeypatch)
 
 def test_a_ficha_da_maquininha_atualiza_sozinha_e_a_do_boleto_nao(casa):
     pix = _na_maquina(casa)
-    boleto = _cadastrar(casa)
+    boleto = _cadastrar(casa, protocolo=False)
     with casa["db"].transaction() as con:
         banco(con).escrever(
             "UPDATE cb_cobrancas SET situacao = 'ABERTA', banco_id = 'boleto-1' WHERE id = %s",

@@ -299,6 +299,8 @@ def init_despesas_schema(con) -> None:
                          ("banco_recebedor_instituicao", "TEXT NOT NULL DEFAULT ''")):
         if not bd.tem_coluna("dp_despesas", coluna):
             bd.escrever(f"ALTER TABLE dp_despesas ADD COLUMN {coluna} {tipo}")
+    import despesas_extrato  # o débito do extrato reconhecido pelo oficial (02/12/2026)
+    despesas_extrato.init_schema(con)
 
 
 # ------------------------------------------------------------- auxiliares
@@ -1258,8 +1260,13 @@ def cancelar(con, despesa_id: int, *, agora: datetime, por: str, papel: str,
 
 
 def registrar_pago_fora(con, despesa_id: int, *, agora: datetime, hoje: str, por: str,
-                        papel: str, data_pagamento: Any) -> dict:
-    """A despesa paga sem o banco (dinheiro, outra conta). ESCREVE, e lança no Livro Diário."""
+                        papel: str, data_pagamento: Any, extrato_id: str | None = None) -> dict:
+    """A despesa paga sem o banco (dinheiro, outra conta). ESCREVE, e lança no Livro Diário.
+
+    Com `extrato_id` (02/12/2026, `despesas_extrato`), o pagamento foi um débito da conta
+    que a conferência do extrato não reconheceu (o Pix feito no aplicativo do banco): o
+    débito fica ligado à despesa, e a conferência não o avisa mais.
+    """
     import livro_diario as LD
     if papel != "ADMIN":
         raise DespesaError("Só o oficial (ADMIN) registra pagamento feito fora do banco.")
@@ -1268,6 +1275,11 @@ def registrar_pago_fora(con, despesa_id: int, *, agora: datetime, hoje: str, por
     if d["situacao"] not in (AGUARDANDO, AUTORIZADA, FALHOU):
         raise DespesaError("Esta despesa já foi ao banco ou foi encerrada.")
     dia = _data(data_pagamento, "A data do pagamento")
+    extrato_id = str(extrato_id or "").strip() or None
+    if extrato_id:
+        outra = bd.um("SELECT id FROM dp_despesas WHERE extrato_id = %s", (extrato_id,))
+        if outra:
+            raise DespesaError(f"Este débito do extrato já está na despesa {outra['id']}.")
     quando = _carimbo(agora)
     ld_id = None
     if d["natureza"] == DESPESA:
@@ -1280,8 +1292,11 @@ def registrar_pago_fora(con, despesa_id: int, *, agora: datetime, hoje: str, por
         except LD.DiarioError as erro:
             raise DespesaError(str(erro)) from erro
     bd.escrever("""UPDATE dp_despesas SET situacao = 'PAGA_FORA', paga_em = %s,
-                          ld_despesa_id = %s WHERE id = %s""", (dia, ld_id, int(despesa_id)))
-    _evento(bd, despesa_id, "PAGO_FORA", "ok", f"pago em {_br(dia)}", por, quando)
+                          ld_despesa_id = %s, extrato_id = %s WHERE id = %s""",
+                (dia, ld_id, extrato_id, int(despesa_id)))
+    _evento(bd, despesa_id, "PAGO_FORA", "ok",
+            f"pago em {_br(dia)}" + (" — débito do extrato, ligado pelo oficial" if extrato_id else ""),
+            por, quando)
     return despesa(bd, despesa_id)
 
 

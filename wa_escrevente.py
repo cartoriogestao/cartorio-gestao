@@ -195,6 +195,9 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "abra, e chame de novo para completar quando ela contar mais. Depois diga a ela, "
         "em palavras simples, que ficou encaminhado, para quem, e quando o cartório volta a "
         "atender, pelo que a ferramenta devolveu.",
+        "- O número do pedido («WA-…») é dito UMA vez, na resposta em que ele foi aberto. "
+        "Nas seguintes não o repita, a não ser que a pessoa pergunte. Agradecimento, "
+        "«ok» ou confirmação não completam o pedido: responda curto.",
         "- Se perguntarem do que já foi encaminhado, responda pelo ESTADO: o pedido, o "
         "setor, o responsável e se já foi atendido.",
         "- Recebe documento: quando chega arquivo, o ESTADO diz. Você não lê o arquivo, "
@@ -511,7 +514,7 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
                         + COBRANCA.espera_em_palavras(minutos)
                         + (" — já cobrado da equipe" if p.get("cobrado_em") else ""))
         desde = PEDIDO.aberto_desde(p)
-        linhas.append(f"- nº {p['id']}, {p['servico_nome']} ({p['setor_nome']}), aberto em "
+        linhas.append(f"- {p['numero']}, {p['servico_nome']} ({p['setor_nome']}), aberto em "
                       f"{_data(desde)} às {_hora(desde)}, responsável: "
                       f"{dono}, {situacao} — «{FERR._sem_dado(p.get('resumo') or '')}»")
         if p.get("protocolo_numero"):

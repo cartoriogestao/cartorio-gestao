@@ -1457,6 +1457,7 @@ def _sem_os_passos_do_vigia(monkeypatch, feitos=None):
                         lambda db, **k: feitos.append("avisos") or 0)
     monkeypatch.setattr(COBRANCA, "cobrar",
                         lambda db, **k: feitos.append("cobrados") or 0)
+    monkeypatch.setattr(COBRANCA, "encerrar_avisos_atendidos", lambda db, **k: 0)
     monkeypatch.setattr(ROTINA, "encerrar_paradas",
                         lambda db, **k: feitos.append("encerradas") or 0)
     return feitos

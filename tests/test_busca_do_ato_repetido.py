@@ -195,3 +195,15 @@ def test_a_faixa_do_credito_rural_se_acha_pelo_nome():
     número do item, que é justamente o que ele ainda não sabe."""
     rotulo = EMOL.TABELAS_FAIXA[9].lower()
     assert "crédito rural" in rotulo
+
+
+def test_a_faixa_do_17_4_e_a_da_retirada_e_nao_a_do_cancelamento():
+    """O 17.4 é «liquidação do título ou desistência» depois do apontamento — a
+    retirada, como o CENPROT e a desistência já o usam. Escrito «cancelamento», o
+    balcão escolhia esta faixa para cancelar um protesto, que é a do 17.1."""
+    import protesto_cenprot as PC
+    import protesto_posteriori as PP
+    rotulo = EMOL.TABELAS_FAIXA[2]
+    assert rotulo.startswith(PC.FAIXA_DA_RETIRADA + " —") and PP.FAIXA_DA_DESISTENCIA == "17.4"
+    assert "cancelamento" not in rotulo.lower()
+    assert "desistência" in rotulo and "liquidação" in rotulo

@@ -857,6 +857,35 @@ def _semear_corte_da_digitalizacao(con) -> None:
                  datetime.now().replace(microsecond=0).isoformat()))
 
 
+# ------------------------------- os nomes que a pessoa já teve, no dados_json
+#
+# A PESQUISA AMPLA (`rc_busca`, RC009 — 02/12/2026) acha o assento também
+# pelo nome após o casamento, pelo nome anterior a uma correção e pelos outros
+# nomes que a casa guardou DENTRO de `dados_json`. Essas chaves existem em
+# poucas dezenas de assentos, mas o `dados_json` inteiro passa de 80 MB, e
+# varrê-lo a cada pesquisa custava de 0,1 a 0,5 s.
+#
+# POR ISSO UM ÍNDICE PARCIAL, e não uma tabela de nomes: o próprio PostgreSQL o
+# mantém em qualquer gravação — pela tela, pela carga do acervo ou por correção
+# direta no banco —, e a busca lê só as linhas que o índice aponta. A consulta
+# precisa repetir o predicado AO PÉ DA LETRA (`NOMES_NO_DADOS_JSON_SQL`) para o
+# planejador usar o índice. SE A LISTA MUDAR, troque o sufixo `_vN` do nome do
+# índice: com o mesmo nome, o `IF NOT EXISTS` manteria o predicado velho.
+CHAVES_DE_NOME_NO_DADOS_JSON: tuple[str, ...] = (
+    "nome_pos_conjuge1", "nome_pos_conjuge2",
+    "strNomePosCasamentoConjuge1", "strNomePosCasamentoConjuge2",
+    "nome_pos_apos_divorcio",
+    "nome_original", "nome_original_no_registro",
+    "nome_anterior", "nome_anterior_importacao",
+    "nome_ant_conjuge1", "nome_ant_conjuge2",
+    "nome_apos_averbacao", "nome_apos_retificacao", "nome_atual",
+    "corrigido_nome", "correcao_nome", "correcao_prenome", "correcao_sobrenome",
+)
+NOMES_NO_DADOS_JSON_SQL = (
+    "dados_json ~ '\"(" + "|".join(CHAVES_DE_NOME_NO_DADOS_JSON) + ")\"'")
+INDICE_NOMES_NO_DADOS_JSON = "ix_rc_assentos_nomes_no_dados_v1"
+
+
 def init_rc_schema(con) -> None:
     """Cria as tabelas do RCPN. Idempotente. Chamar DEPOIS do núcleo."""
     bd = banco(con)
@@ -868,4 +897,6 @@ def init_rc_schema(con) -> None:
     for tabela, coluna, tipo in MIGRACOES:
         if not bd.tem_coluna(tabela, coluna):
             bd.escrever(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+    bd.escrever(f"CREATE INDEX IF NOT EXISTS {INDICE_NOMES_NO_DADOS_JSON} "
+                f"ON rc_assentos(id) WHERE {NOMES_NO_DADOS_JSON_SQL}")
     _semear_corte_da_digitalizacao(bd)

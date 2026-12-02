@@ -36,6 +36,38 @@ O LIVRO E A FOLHA SAEM DA REGRA DA CERTIDÃO, E NÃO DE UMA CÓPIA
 O NOME SE COMPARA NA FORMA DA CASA (`normalizar_nome` / `nome_da_casa()`)
     Sem acento e sem caixa — a lição da lista de fraudes, que deixou de achar
     metade das pessoas quando a normalização foi copiada em vez de importada.
+
+QUALQUER NOME QUE A PESSOA JÁ TEVE (RC009, 02/12/2026)
+    Pedido do titular: «preciso que a busca pegue tudo». A conferência de um
+    divórcio só achou o nascimento pelo nome de solteira, porque o de casada
+    morava só na anotação; outra achou um prenome trocado por correção direta
+    no banco. O campo livre e o campo «nome» passam a achar também por:
+      1. `rc_pessoas.nome_pos` — o nome após o casamento;
+      2. o teor das AVERBAÇÕES, ANOTAÇÕES e RETIFICAÇÕES (`rc_atos`);
+      3. os nomes guardados no `dados_json` e, só no campo livre, o teor do
+         próprio assento (que cita pais, testemunhas e quem assinou);
+      4. o nome que uma correção sobrescreveu, que só ficou na auditoria
+         (`audit_logs.details`: `nome_antes`, `de`, `nomes_antes`).
+    A linha diz POR ONDE achou («Averbação de 12/03/2019: …»): o nome no texto
+    de uma averbação pode ser de outra pessoa (o cônjuge), e o balcão precisa
+    ver de onde ele veio.
+
+    NO TEXTO, AS PALAVRAS VÊM NA ORDEM E PERTO UMA DA OUTRA. Nome em cadastro
+    se compara palavra por palavra, em qualquer ordem; no teor isso acharia
+    «maria» na filiação e «silva» na assinatura do escrevente. No texto, cada
+    palavra começa uma palavra do teor, na ordem digitada, com até
+    `FOLGA_NO_TEXTO` palavras no meio («maria silva» acha «MARIA DO SOCORRO DA
+    SILVA») e sem vírgula ou ponto entre elas.
+
+    CONSULTA DIRETA, SEM TABELA DE NOMES. Medido na réplica (02/12/2026, 22,5
+    mil assentos): o teor dos assentos (27 MB) se varre por expressão regular
+    com as variantes acentuadas em ~0,1 s, e o dos atos (2 MB) em ~0,01 s; a
+    auditoria filtrada pela ação, em ~0,01 s. Uma tabela de nomes precisaria
+    ser alimentada em cada caminho que grava — lavratura, averbação, anotação
+    da CRC, carga do acervo, correção — e as correções DIRETAS NO BANCO, que
+    são justamente o caso da RC008, passariam por fora dela. Só o `dados_json`
+    (80 MB) pedia ajuda: ganhou um índice parcial, que o próprio PostgreSQL
+    mantém (`rc_schema.INDICE_NOMES_NO_DADOS_JSON`).
 """
 from __future__ import annotations
 
@@ -44,9 +76,12 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
+import json
+
 import rc_certidao as CE
 from bd_nativo import banco
 from pt_schema import normalizar_nome
+from rc_schema import CHAVES_DE_NOME_NO_DADOS_JSON, NOMES_NO_DADOS_JSON_SQL
 
 # ------------------------------------------------------------ os papéis
 
@@ -314,7 +349,8 @@ def interpretar(q: Any) -> dict:
         e.append(f"o número {n} (termo, folha, livro ou ano)")
     if saida["palavras"]:
         e.append("nome com «" + " ".join(saida["palavras"]) + "» "
-                 "(registrado, pais, declarante ou qualquer pessoa do assento)")
+                 "(registrado, pais, declarante ou qualquer pessoa do assento, "
+                 "também nos nomes antigos e no texto das averbações)")
     return saida
 
 
@@ -349,6 +385,289 @@ def _titular_com(palavras: list[str]) -> tuple[str, list]:
     params: list[Any] = [_como(w) for w in palavras]
     existe, p2 = _pessoa_com(PAPEIS_TITULARES, palavras)
     return f"(({partes}) OR {existe})", params + p2
+
+
+# ------------------------------------------- os nomes que a pessoa JÁ TEVE
+
+#: Os atos cujo texto conta a troca de nome: divórcio, casamento anotado,
+#: reconhecimento de paternidade, retificação.
+TIPOS_DE_ATO_COM_NOME = ("AVERBACAO", "ANOTACAO", "RETIFICACAO")
+ROTULO_DO_ATO = {"AVERBACAO": "Averbação", "ANOTACAO": "Anotação",
+                 "RETIFICACAO": "Retificação"}
+
+#: Quantas palavras podem ficar entre duas palavras procuradas no TEXTO.
+#: Quatro cobrem «MARIA [do socorro dos santos] SILVA».
+FOLGA_NO_TEXTO = 4
+
+#: O peso de cada fonte na ordem «mais parecidos primeiro». O nome ATUAL do
+#: registrado vale 5 e o de outra pessoa do assento, 2 (ver `pesquisar`). O
+#: nome antigo é quase tão bom quanto o atual; o texto de uma averbação pode
+#: ser do cônjuge; o teor do assento cita todo mundo — até quem o lavrou.
+PESO_NOME_ANTIGO = 4
+PESO_TEXTO_DO_ATO = 1
+PESO_TEOR_DO_ASSENTO = 0
+
+#: O que cada chave do `dados_json` guarda, na frase da tela. As de correção
+#: (`de`/`para`/`em`) se leem à parte.
+ROTULO_DO_DADOS_JSON = {
+    "nome_pos_conjuge1": "Nome após o casamento",
+    "nome_pos_conjuge2": "Nome após o casamento",
+    "strNomePosCasamentoConjuge1": "Nome após o casamento",
+    "strNomePosCasamentoConjuge2": "Nome após o casamento",
+    "nome_pos_apos_divorcio": "Nome após o divórcio",
+    "nome_original": "Nome original",
+    "nome_original_no_registro": "Nome original do registro",
+    "nome_anterior": "Nome anterior",
+    "nome_anterior_importacao": "Nome anterior à importação",
+    "nome_ant_conjuge1": "Nome anterior do cônjuge",
+    "nome_ant_conjuge2": "Nome anterior do cônjuge",
+    "nome_apos_averbacao": "Nome após a averbação",
+    "nome_apos_retificacao": "Nome após a retificação",
+    "nome_atual": "Nome atual anotado",
+}
+CORRECOES_NO_DADOS_JSON = ("corrigido_nome", "correcao_nome",
+                           "correcao_prenome", "correcao_sobrenome")
+
+#: Ações da auditoria cujo `de` é um NOME (e o papel de quem é). As demais
+#: correções guardam `nome_antes` (e às vezes `papel`) ou `nomes_antes`.
+ACOES_COM_NOME_EM_DE = {
+    "RCPN_ASSENTO_CORRIGIDO_PRENOME": "",
+    "RCPN_ASSENTO_CORRIGIDO_SOBRENOME": "",
+    "RCPN_ASSENTO_CORRIGIDO_NOME_MAE": "MAE",
+}
+
+# Letras como o teor as escreve: a busca chega sem acento e sem caixa, o teor
+# não. Cada letra vira a classe das suas variantes — a mesma equivalência de
+# `nome_da_casa`, sem normalizar 27 MB de texto a cada pesquisa.
+_VARIANTES = {
+    "a": "aáàâãäAÁÀÂÃÄ", "e": "eéèêëEÉÈÊË", "i": "iíìîïIÍÌÎÏ",
+    "o": "oóòôõöOÓÒÔÕÖ", "u": "uúùûüUÚÙÛÜ", "c": "cçCÇ", "n": "nñNÑ",
+    "y": "yýÿYÝ",
+}
+_LETRA = "A-Za-z0-9À-ÖØ-öø-ÿ"
+_APOSTROFOS = "'’´`"
+
+
+def _classe(c: str) -> str:
+    if c in _VARIANTES:
+        return f"[{_VARIANTES[c]}]"
+    if c in _APOSTROFOS:
+        return f"[{_APOSTROFOS}]"
+    if c.isalpha():
+        return f"[{c}{c.upper()}]" if len(c.upper()) == 1 else c
+    if c.isdigit():
+        return c
+    return "\\" + c
+
+
+def padrao_no_texto(palavras: list[str]) -> str:
+    """A expressão que acha as palavras NUM TEXTO, na ordem e perto. Só calcula.
+
+    Serve ao PostgreSQL (`~`) e ao `re` do Python — a sintaxe usada é a comum
+    aos dois. Cada palavra começa uma palavra do texto (`ana` não acha
+    «semana»); entre uma e outra, até `FOLGA_NO_TEXTO` palavras, separadas só
+    por espaço: vírgula e ponto quebram a frase.
+    """
+    if not palavras:
+        raise ValueError("sem palavras não há o que procurar")
+    token = f"[{_LETRA}{_APOSTROFOS}-]+"
+    folga = f"(?:\\s+{token}){{0,{FOLGA_NO_TEXTO}}}?\\s+"
+    corpo = folga.join("".join(_classe(c) for c in w) for w in palavras)
+    return f"(?:^|[^{_LETRA}])" + corpo
+
+
+def _data_br(valor: Any) -> str:
+    """`2019-03-12...` -> `12/03/2019`; o resto como veio. Só calcula."""
+    t = str(valor or "").strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", t)
+    return f"{m.group(3)}/{m.group(2)}/{m.group(1)}" if m else t
+
+
+def _tem_todas(palavras: list[str], nome: Any) -> bool:
+    """Todas as palavras no nome, na forma da casa — como o ILIKE do banco."""
+    n = normalizar_nome(nome) or ""
+    return bool(n) and all(w in n for w in palavras)
+
+
+def _textos(valor: Any) -> list[str]:
+    """Os textos de um valor do JSON (string, ou strings dentro de objeto)."""
+    if isinstance(valor, str):
+        return [valor] if valor.strip() else []
+    if isinstance(valor, dict):
+        return [t for v in valor.values() for t in _textos(v)]
+    if isinstance(valor, list):
+        return [t for v in valor for t in _textos(v)]
+    return []
+
+
+def nomes_historicos(con: Any, palavras: list[str], *,
+                     so_titular: bool) -> dict[int, list[dict]]:
+    """Os assentos achados por um nome que NÃO é o atual. Só LÊ.
+
+    Devolve `{assento_id: [achado, ...]}`; cada achado tem `rotulo` (a frase
+    da tela), `peso`, `fonte` e, nos textos, `ato_id` — o trecho se corta só
+    para a página (`_juntar_trechos`).
+
+    `so_titular`: o campo «nome» é do registrado, dos nubentes e do falecido;
+    o nome antigo da MÃE não deve achar o filho por ele, e o teor do assento
+    (que cita pais, testemunhas e quem assinou) fica de fora. O texto das
+    averbações não diz de quem é o nome, e entra nos dois — com o rótulo.
+    """
+    achados: dict[int, list[dict]] = {}
+    if not palavras:
+        return achados
+    bd = banco(con)
+
+    def poe(aid: Any, fonte: str, peso: int, rotulo: str, **extra: Any) -> None:
+        achados.setdefault(int(aid), []).append(
+            {"fonte": fonte, "peso": peso, "rotulo": rotulo, **extra})
+
+    # 1. O NOME APÓS O CASAMENTO, de cada pessoa que o tem.
+    sql = ["SELECT assento_id, papel, nome_pos FROM rc_pessoas",
+           "WHERE nome_pos IS NOT NULL AND nome_pos <> ''"]
+    params: list[Any] = []
+    if so_titular:
+        sql.append("AND papel IN (" + ", ".join(["%s"] * len(PAPEIS_TITULARES))
+                   + ")")
+        params += list(PAPEIS_TITULARES)
+    for w in palavras:
+        sql.append("AND nome_da_casa(nome_pos) ILIKE %s")
+        params.append(_como(w))
+    for p in bd.ler(" ".join(sql), params):
+        quem = ROTULO_CURTO.get(p["papel"], str(p["papel"]).title())
+        poe(p["assento_id"], "nome_pos", PESO_NOME_ANTIGO,
+            f"Nome após o casamento ({quem}): {p['nome_pos']}")
+
+    # 2. OS NOMES GUARDADOS NO `dados_json` — só as linhas do índice parcial.
+    for linha in bd.ler(
+            f"SELECT id, dados_json FROM rc_assentos "
+            f"WHERE {NOMES_NO_DADOS_JSON_SQL}"):
+        try:
+            dados = json.loads(linha["dados_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(dados, dict):
+            continue
+        for chave in CHAVES_DE_NOME_NO_DADOS_JSON:
+            valor = dados.get(chave)
+            if chave in CORRECOES_NO_DADOS_JSON:
+                if not isinstance(valor, dict):
+                    continue
+                em = _data_br(valor.get("em"))
+                for nome in _textos(valor.get("de")):
+                    if _tem_todas(palavras, nome):
+                        quando = f" de {em}" if em else ""
+                        poe(linha["id"], "dados_json", PESO_NOME_ANTIGO,
+                            f"Nome anterior à correção{quando}: {nome}")
+                continue
+            for nome in _textos(valor):
+                if _tem_todas(palavras, nome):
+                    poe(linha["id"], "dados_json", PESO_NOME_ANTIGO,
+                        f"{ROTULO_DO_DADOS_JSON.get(chave, chave)}: {nome}")
+
+    # 3. O NOME QUE UMA CORREÇÃO SOBRESCREVEU — só ficou na auditoria.
+    if bd.tem_tabela("audit_logs"):
+        for a in bd.ler(
+                """SELECT entity_id, action, ts, details FROM audit_logs
+                    WHERE entity_type = 'rc_assentos'
+                      AND action LIKE %s AND entity_id IS NOT NULL
+                      AND (details LIKE %s OR details LIKE %s
+                           OR action = ANY(%s))""",
+                ("RCPN\\_ASSENTO\\_%", '%"nome\\_antes"%', '%"nomes\\_antes"%',
+                 list(ACOES_COM_NOME_EM_DE))):
+            for papel, nome in _nomes_antes_da_auditoria(a["action"],
+                                                         a["details"]):
+                if so_titular and papel and papel not in PAPEIS_TITULARES:
+                    continue
+                if not _tem_todas(palavras, nome):
+                    continue
+                de_quem = (f" ({ROTULO_CURTO.get(papel, papel.title())})"
+                           if papel and papel not in PAPEIS_TITULARES else "")
+                poe(a["entity_id"], "auditoria", PESO_NOME_ANTIGO,
+                    f"Nome anterior à correção de {_data_br(a['ts'])}"
+                    f"{de_quem}: {nome}")
+
+    # 4. O TEXTO DAS AVERBAÇÕES, ANOTAÇÕES E RETIFICAÇÕES.
+    padrao = padrao_no_texto(palavras)
+    for t in bd.ler(
+            """SELECT id, assento_id, tipo, data_ato FROM rc_atos
+                WHERE tipo = ANY(%s) AND teor ~ %s ORDER BY data_ato, id""",
+            (list(TIPOS_DE_ATO_COM_NOME), padrao)):
+        poe(t["assento_id"], "ato", PESO_TEXTO_DO_ATO,
+            f"{ROTULO_DO_ATO.get(t['tipo'], t['tipo'])} de "
+            f"{_data_br(t['data_ato'])}", ato_id=int(t["id"]), padrao=padrao)
+
+    # 5. O TEOR DO PRÓPRIO ASSENTO — só no campo livre. O teor cita todo
+    #    mundo: medido na réplica, «maria silva» no campo «nome» passava de
+    #    485 assentos a 3.959, quase todos pela mãe, pelas testemunhas e pelas
+    #    assinaturas. No campo livre («qualquer pessoa») elas são o que se
+    #    procura — a testemunha do acervo, por exemplo, nem sempre está em
+    #    `rc_pessoas`.
+    if so_titular:
+        return achados
+    for s in bd.ler("SELECT id FROM rc_assentos WHERE teor ~ %s", (padrao,)):
+        poe(s["id"], "teor", PESO_TEOR_DO_ASSENTO, "Teor do assento",
+            padrao=padrao)
+    return achados
+
+
+def nomes_sobrescritos(mudancas: dict | None) -> list[dict]:
+    """Os nomes que uma correção da ficha trocou, para a auditoria. Só calcula.
+
+    `rc_assento.corrigir_informacoes` sobrescreve `rc_assentos.nome` e
+    `rc_pessoas.nome`, e até a RC009 a auditoria da tela guardava só QUAIS
+    campos mudaram: o nome de antes se perdia, e a pesquisa não achava mais a
+    pessoa por ele. A rota grava esta lista em `nomes_antes`, e
+    `_nomes_antes_da_auditoria` a lê. Pessoa RETIRADA não entra: foi lançada
+    por engano, e o nome dela não é um nome que o assento teve.
+    """
+    saida: list[dict] = []
+    m = mudancas or {}
+    titular = m.get("nome")
+    if isinstance(titular, dict) and titular.get("de"):
+        saida.append({"papel": "", "de": titular["de"],
+                      "para": titular.get("para")})
+    for chave, valor in m.items():
+        if not str(chave).startswith("pessoa:") or not isinstance(valor, dict):
+            continue
+        if valor.get("removido"):
+            continue
+        nome = valor.get("nome")
+        if isinstance(nome, dict) and nome.get("de"):
+            papel = str(chave).split(":", 1)[1].split("#", 1)[0]
+            item = {"papel": papel, "de": nome["de"], "para": nome.get("para")}
+            if not any(x["de"] == item["de"] and x["para"] == item["para"]
+                       for x in saida):
+                saida.append(item)
+    return saida
+
+
+def _nomes_antes_da_auditoria(acao: str, details: Any) -> list[tuple[str, str]]:
+    """`[(papel, nome_anterior)]` de uma linha da auditoria. Só calcula.
+
+    Três jeitos de escrever, todos em uso: `nome_antes` (com `papel` quando
+    não é o titular), `de` nas ações de prenome/sobrenome/nome da mãe, e
+    `nomes_antes` — a lista que a tela de correção grava desde a RC009.
+    """
+    try:
+        d = json.loads(details or "{}")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(d, dict):
+        return []
+    saida: list[tuple[str, str]] = []
+    papel = str(d.get("papel") or "").strip().upper()
+    for nome in _textos(d.get("nome_antes")):
+        saida.append((papel, nome))
+    if acao in ACOES_COM_NOME_EM_DE:
+        for nome in _textos(d.get("de")):
+            saida.append((ACOES_COM_NOME_EM_DE[acao], nome))
+    for item in d.get("nomes_antes") or []:
+        if isinstance(item, dict):
+            for nome in _textos(item.get("de")):
+                saida.append((str(item.get("papel") or "").strip().upper(),
+                              nome))
+    return saida
 
 
 def ler_filtros(args: Any) -> dict:
@@ -416,8 +735,18 @@ def pesquisar(con: Any, filtros: dict, *, pagina: int = 1,
     pais_p = palavras_do_nome(f.get("pais"))
     decl_p = palavras_do_nome(f.get("declarante"))
     pessoa_p = palavras_do_nome(f.get("pessoa"))
+    # OS NOMES QUE A PESSOA JÁ TEVE (RC009): o assento que entra por eles
+    # entra pelo id, ao lado do nome atual — nunca no lugar dele.
+    hist_nome = nomes_historicos(con, nome_p, so_titular=True)
+    hist_livre = nomes_historicos(con, livre["palavras"], so_titular=False)
+    #: Cada grupo de palavras (campo «nome», campo livre): a condição do NOME
+    #: ATUAL e os ids achados por nome antigo. A condição vira coluna da
+    #: subconsulta — calculada UMA vez, ela filtra e diz à ordem se a linha
+    #: entrou pelo nome de hoje ou só pelo antigo.
+    grupos: list[tuple[str, list, list[int]]] = []
     if nome_p:
-        junta(_titular_com(nome_p))
+        atual, p_atual = _titular_com(nome_p)
+        grupos.append((atual, p_atual, sorted(hist_nome)))
     if pais_p:
         junta(_pessoa_com(PAPEIS_DOS_PAIS, pais_p))
     if decl_p:
@@ -426,11 +755,19 @@ def pesquisar(con: Any, filtros: dict, *, pagina: int = 1,
         junta(_pessoa_com(None, pessoa_p))
     # O CAMPO LIVRE É AMPLO: cada palavra pode estar em QUALQUER nome do
     # assento — «joao maria» acha o João filho da Maria. Quem quer as
-    # palavras numa pessoa só usa os campos separados.
-    for w in livre["palavras"]:
-        existe, p2 = _pessoa_com(None, [w])
-        onde.append(f"(nome_da_casa(s.nome) ILIKE %s OR {existe})")
-        params.extend([_como(w), *p2])
+    # palavras numa pessoa só usa os campos separados. Pelo nome ANTIGO, as
+    # palavras vêm todas da mesma fonte (o mesmo `nome_pos`, a mesma
+    # averbação): espalhadas, «maria» na filiação e «silva» na assinatura do
+    # teor achariam meio acervo.
+    if livre["palavras"]:
+        partes: list[str] = []
+        p_atual = []
+        for w in livre["palavras"]:
+            existe, p2 = _pessoa_com(None, [w])
+            partes.append(f"(nome_da_casa(s.nome) ILIKE %s OR {existe})")
+            p_atual.extend([_como(w), *p2])
+        atual = "(" + " AND ".join(partes) + ")"
+        grupos.append((atual, p_atual, sorted(hist_livre)))
     if matricula:
         onde.append("regexp_replace(COALESCE(s.matricula, ''), '[^0-9]', '', 'g')"
                     " LIKE %s")
@@ -443,14 +780,29 @@ def pesquisar(con: Any, filtros: dict, *, pagina: int = 1,
         params.append(f["situacao"])
 
     filtro = (" WHERE " + " AND ".join(onde)) if onde else ""
+    # O id vai como `bigint[]`: sem o tipo, a lista do Python chega como
+    # `numeric[]`, cada id se converte, e o `IN` deixa de usar hash — medido
+    # na réplica, 300 ms em vez de 120.
+    colunas = "".join(f", {a} AS atual_{i}" for i, (a, _, _) in enumerate(grupos))
+    fora = " AND ".join(
+        f"(s.atual_{i} OR s.id IN (SELECT unnest(%s::bigint[])))"
+        for i in range(len(grupos)))
+    por_nome_atual = (" AND ".join(f"s.atual_{i}" for i in range(len(grupos)))
+                      or "FALSE")
+    params = ([x for _, pa, _ in grupos for x in pa] + params
+              + [ids for _, _, ids in grupos])
     candidatos = banco(con).ler(
         f"""SELECT s.id, s.serie, s.especie, s.nome, s.numero, s.matricula,
                    s.livro_volume, s.data_ato, s.data_fato, s.situacao,
+                   {por_nome_atual} AS por_nome_atual,
                    r.assento_id AS r_assento, r.folha AS r_folha,
                    r.rotulo AS r_rotulo, r.numero_ordem AS r_numero_ordem,
                    r.livro_numero AS r_livro_numero,
                    r.livro_complemento AS r_livro_complemento
-              FROM rc_assentos s
+              FROM (SELECT s.id, s.serie, s.especie, s.nome, s.numero,
+                           s.matricula, s.livro_volume, s.data_ato,
+                           s.data_fato, s.situacao{colunas}
+                      FROM rc_assentos s {filtro} OFFSET 0) s
               LEFT JOIN LATERAL (
                    SELECT a.assento_id, a.folha, a.rotulo, a.numero_ordem,
                           l.numero AS livro_numero,
@@ -459,7 +811,7 @@ def pesquisar(con: Any, filtros: dict, *, pagina: int = 1,
                      LEFT JOIN nu_livros l ON l.id = a.livro_id
                     WHERE a.assento_id = s.id AND a.tipo = 'REGISTRO'
                     ORDER BY a.id LIMIT 1) r ON TRUE
-             {filtro}""", params or None)
+             {"WHERE " + fora if fora else ""}""", params or None)
 
     linhas: list[dict] = []
     for c in candidatos:
@@ -511,6 +863,12 @@ def pesquisar(con: Any, filtros: dict, *, pagina: int = 1,
         palavras_todas = livre["palavras"] + nome_p
         if palavras_todas and all(w in nome_norm for w in palavras_todas):
             pontos += 5           # o próprio registrado vem antes dos pais
+        elif c["por_nome_atual"]:
+            pontos += 2           # outra pessoa do assento, pelo nome de hoje
+        historico = _juntar_achados(hist_nome.get(c["id"]),
+                                    hist_livre.get(c["id"]))
+        if historico:
+            pontos += max(h["peso"] for h in historico)
         livro_ord = livro_comparavel(l_livro, letra) or ("", None)
         linhas.append({
             "id": c["id"], "especie": c["especie"],
@@ -520,7 +878,7 @@ def pesquisar(con: Any, filtros: dict, *, pagina: int = 1,
             "situacao": c["situacao"],
             "livro": l_livro or "", "folha": l_folha or "",
             "termo": l_termo or "",
-            "_pontos": pontos, "_motivos": motivos,
+            "_pontos": pontos, "_motivos": motivos, "_historico": historico,
             "_ordem_livro": (livro_ord[0] or "", livro_ord[1] or 0,
                              _inteiro(l_folha) or 0, _inteiro(l_termo) or 0),
         })
@@ -547,6 +905,7 @@ def pesquisar(con: Any, filtros: dict, *, pagina: int = 1,
     recorte = linhas[(pagina - 1) * por_pagina: pagina * por_pagina]
     _juntar_pessoas(con, recorte, livre["palavras"], nome_p, pais_p, decl_p,
                     pessoa_p)
+    _juntar_trechos(con, recorte)
     saida.update(linhas=recorte, total=total, pagina=pagina, paginas=paginas)
     return saida
 
@@ -587,3 +946,62 @@ def _juntar_pessoas(con: Any, linhas: list[dict], *listas: list[str]) -> None:
         r["achado_em"] = list(dict.fromkeys(achados))
         r.pop("_pontos", None)
         r.pop("_ordem_livro", None)
+
+
+def _juntar_achados(*listas: list[dict] | None) -> list[dict]:
+    """Os achados por nome antigo de um assento, sem repetir. Só calcula."""
+    vistos: dict[tuple, dict] = {}
+    for lista in listas:
+        for h in lista or ():
+            vistos.setdefault((h["rotulo"], h.get("ato_id")), h)
+    return list(vistos.values())
+
+
+def trecho(texto: Any, padrao: str, largura: int = 40) -> str:
+    """O pedaço do texto em volta do nome achado, para a tela. Só calcula."""
+    t = re.sub(r"<[^>]+>", " ", str(texto or ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    m = re.search(padrao, t)
+    if not m:
+        return ""
+    ini = m.start()
+    while ini < m.end() and not t[ini].isalnum():
+        ini += 1
+    a, b = max(0, ini - largura), min(len(t), m.end() + largura)
+    while a > 0 and t[a - 1] != " ":
+        a -= 1
+    while b < len(t) and t[b] != " ":
+        b += 1
+    return (("…" if a > 0 else "") + t[a:b].strip()
+            + ("…" if b < len(t) else ""))
+
+
+def _juntar_trechos(con: Any, linhas: list[dict]) -> None:
+    """O «achado em» dos nomes antigos, com o trecho do texto. Só LÊ.
+
+    Como as pessoas, só da página: o teor de onze mil assentos não precisa
+    sair do banco para mostrar cinquenta.
+    """
+    atos = {h["ato_id"] for r in linhas for h in r.get("_historico") or ()
+            if h.get("ato_id")}
+    teores = {int(r["id"]) for r in linhas for h in r.get("_historico") or ()
+              if h["fonte"] == "teor"}
+    bd = banco(con)
+    teor_do_ato = ({int(t["id"]): t["teor"] for t in bd.ler(
+        "SELECT id, teor FROM rc_atos WHERE id = ANY(%s)", (sorted(atos),))}
+        if atos else {})
+    teor_do_assento = ({int(t["id"]): t["teor"] for t in bd.ler(
+        "SELECT id, teor FROM rc_assentos WHERE id = ANY(%s)",
+        (sorted(teores),))} if teores else {})
+    for r in linhas:
+        frases = []
+        for h in sorted(r.pop("_historico", None) or (),
+                        key=lambda h: -h["peso"]):
+            texto = (teor_do_ato.get(h["ato_id"]) if h.get("ato_id")
+                     else teor_do_assento.get(int(r["id"]))
+                     if h["fonte"] == "teor" else None)
+            pedaco = trecho(texto, h["padrao"]) if h.get("padrao") else ""
+            frases.append(f"{h['rotulo']}: «{pedaco}»" if pedaco
+                          else h["rotulo"])
+        r["achado_em"] = list(dict.fromkeys([*r.get("achado_em", []),
+                                             *frases]))

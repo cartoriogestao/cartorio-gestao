@@ -132,6 +132,12 @@ yet accepting connections», «in recovery mode», milhares de erros), em PRs di
 depois da troca. O «uns 9 GB» medido no Mac era só o que a VM tinha residente, não o pico do
 contêiner. A memória para a IA vem da chave, que desliga a VM.
 
+Cada suíte grava em `medidas.txt` (e no log da rodada, logo antes do `codigo=`) o pico de memória
+do contêiner, a maior memória e o maior banco (`/tmp/pg`) em amostras de 30 s, e o banco no fim.
+O banco hoje vive no disco da VM (a camada gravável do contêiner), e não em memória: cada suíte
+deixa 5 a 6 GiB a mais no disco do Mac. Essas medidas decidem se ele cabe num `--tmpfs`, que
+conta dentro dos 16 GB do contêiner (PRJ-42, fase 5).
+
 Instalar (uma vez):
 
 ```bash
@@ -191,3 +197,5 @@ e, se quiser, apague o usuário: `sudo sysadminctl -deleteUser ci-runner`.
   agora ela desliga nas janelas da IA, com a suíte em andamento terminando antes. Um app na
   barra de menus muda a chave e a agenda. O teto chegou a cair para 12 GB (contêiner 10 GB) no
   mesmo dia e o PostgreSQL do contêiner morreu em três suítes seguidas: voltou a 18/16.
+- 02/12/2026: a suíte passou a medir o pico de memória do contêiner e o tamanho do banco
+  (`medidas.txt`), antes de levar o banco para a memória (PRJ-42, fase 5).

@@ -46,6 +46,10 @@
     <label>Lançamento do caixa sem a separação dos fundos: como os fundos são calculados
       <select name="carne_leao_fundos_forma">{% for k, v in formas_fundos.items() %}<option value="{{ k }}" {% if k == cfg.carne_leao_fundos_forma %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
     <label>Percentual dos fundos (%) <input name="carne_leao_fundos_percentual" value="{{ cfg.carne_leao_fundos_percentual }}" size="6"></label>
+    <label>Receita pelos selos do Livro Diário a partir do mês (vazio = pelo caixa, como sempre)
+      <input type="month" name="carne_leao_selo_desde" value="{{ cfg.get('carne_leao_selo_desde') or '' }}"></label>
+    <label>Quem confirmou a receita pelos selos (o contador, por escrito, ou a norma)
+      <input name="carne_leao_selo_fonte" value="{{ cfg.get('carne_leao_selo_fonte') or '' }}" size="60"></label>
     <button type="submit">Gravar</button>
   </form>
   <p class="small muted">Sem a fonte, o prazo não entra na agenda. O percentual dos fundos vale só para o lançamento que não

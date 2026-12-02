@@ -153,9 +153,11 @@ def test_o_endereco_do_aviso_NAO_muda_quando_o_cadastro_muda(con):
 
 def test_mais_de_um_aviso_no_mesmo_titulo_e_normal(con):
     # 255 dos 1.361 títulos do acervo têm mais de um aviso. Reemitir é rotina.
+    # O segundo IGUAL a um em aberto leva o motivo (01/12/2026).
     tid = titulo(con)
     AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
+    AV.emitir(con, tid, hoje=HOJE, agora=AGORA,
+              motivo_do_segundo="o devedor pediu outra via na recepção")
     avisos = AV.do_titulo(con, tid)
     assert len(avisos) == 2
     assert [a["numero"] for a in avisos] == [2, 1]      # do mais novo

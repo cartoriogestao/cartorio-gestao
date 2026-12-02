@@ -52,6 +52,9 @@
   {% if assento.situacao == 'ATIVO' and user.role in ['ADMIN','MANAGER','USER'] %}
   <a class="button" href="{{ url_for('rcpn_assento_editar', assento_id=assento.id) }}" title="Corrigir livro, número do termo e folha (e demais campos da ficha)">Alterar livro / termo / folha</a>
   {% endif %}
+  {% if assento.especie in ['OBITO', 'CASAMENTO'] and user.role in ['ADMIN','MANAGER'] %}
+  <a class="button" href="{{ url_for('rcpn_sirc_alteracao', assento_id=assento.id) }}" title="Monta e mostra o XML da alteração no SIRC, sem ato. Não envia.">SIRC: alteração sem ato</a>
+  {% endif %}
 </div>
 
 {% if habilitacao_vinculo and assento.especie in ['CASAMENTO', 'CASAMENTO_RELIGIOSO'] %}
@@ -264,6 +267,9 @@
 {% if abas and aba in ('anotacoes', 'retificacoes') %}<span class="cg-ancora" id="{{ aba }}"></span>{% endif %}
 <section class="panel" data-fase="{{ aba }}">
   <div class="panel-head"><span>{{ rotulo }}</span><small>{{ blocos[bloco] | length }}</small></div>
+  {% if bloco == 'REGISTRO' and autoria_declarada %}
+    <p style="padding:14px 14px 0"><small>Incluído pelo agente «{{ autoria_declarada.agente }}»; quem pediu{% if autoria_declarada.login %} ({{ autoria_declarada.login }}){% endif %} foi <strong>declarado pelo agente</strong>, e não provado.</small></p>
+  {% endif %}
   {% if not blocos[bloco] %}
     <p style="padding:14px"><small>{{ vazio }}</small></p>
   {% else %}
@@ -275,7 +281,7 @@
       <tr>
         <td>{{ a.data_ato }}</td>
         <td>{{ a.teor or '—' }}</td>
-        <td><small>{{ a.lavrou or a.criado_por or '—' }}</small></td>
+        <td><small>{{ a.lavrou or a.criado_por or '—' }}{% if a.declarado %}{% if autoria_declarada.login %} ({{ autoria_declarada.login }}){% endif %} <em>(declarado pelo agente)</em>{% endif %}</small></td>
         <td>{{ a.fundamento or '—' }}</td>
         <td><small>{{ a.selo or '—' }}</small>
           {# FICHA_FOLHA_SEGURANCA_20261009: a folha de seguranca do registro

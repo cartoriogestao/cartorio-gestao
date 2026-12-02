@@ -37,14 +37,57 @@ def test_envelope_da_anotacao_civil_chaves_e_codigo_14_7():
     assert env["dadosSelo"]["versaoTabelaDeCustas"] == "0120260101"
 
 
-def test_envelope_da_anotacao_civil_nao_recorta_teor_longo():
-    """Sem teto inventado: só a averbação mediu 1..500 em `alteracao`."""
-    teor = "Anoto assento de teste. " + ("X" * 600)
-    env = AS.envelope_da_anotacao_civil(
-        escrevente="MARIO", livro="A-1", folha="10", termo="1",
-        versao_tabela="0120260101", anotacao=teor)
-    assert env["anotacao"] == teor.strip()
-    assert len(env["anotacao"]) > AS.ALTERACAO_SELO_MAX
+# Um teor com acento em quase toda palavra: 500 caracteres passam de 500 bytes.
+_TEOR_LONGO = "Retificação: o genitor é José Antônio e não João. " * 20
+
+
+def _do_campo(campo, **extra):
+    funcao = {"anotacao": AS.envelope_da_anotacao_civil,
+              "retificacao": AS.envelope_da_retificacao_civil}[campo]
+    return funcao(escrevente="MARIO", livro="A-1", folha="10", termo="1",
+                  versao_tabela="0120260101", **extra)
+
+
+@pytest.mark.parametrize("campo", ["anotacao", "retificacao"])
+def test_o_teor_longo_vai_ao_selo_dentro_do_teto(campo):
+    """O Tribunal recusou `retificacao` fora de 1..500 (26/11/2026)."""
+    env = _do_campo(campo, **{campo: _TEOR_LONGO})
+    assert len(env[campo]) <= AS.ALTERACAO_SELO_MAX
+    assert env[campo].endswith("...")
+    # SÓ CORTA: nenhuma palavra que o escrevente não escreveu.
+    assert _TEOR_LONGO.startswith(env[campo][:-3])
+
+
+@pytest.mark.parametrize("campo", ["anotacao", "retificacao"])
+@pytest.mark.parametrize("tamanho, cortado", [(499, False), (500, False),
+                                              (501, True)])
+def test_o_corte_so_acontece_acima_de_500_caracteres(campo, tamanho, cortado):
+    teor = "É" * tamanho
+    env = _do_campo(campo, **{campo: teor})
+    assert len(env[campo]) == min(tamanho, AS.ALTERACAO_SELO_MAX)
+    assert (env[campo] != teor) is cortado
+
+
+@pytest.mark.parametrize("campo", ["anotacao", "retificacao"])
+def test_o_isento_vai_sempre_no_envelope(campo):
+    """`dadosSelo.isento` é booleano e vai no pago e no gratuito, como na
+    averbação; o gratuito leva também o motivo escrito."""
+    pago = _do_campo(campo, **{campo: "Teor de teste."})["dadosSelo"]
+    assert pago["isento"] is False
+    assert "isentoGratuito" not in pago
+    gratis = _do_campo(campo, isento=True, motivo_isencao="erro da serventia",
+                       **{campo: "Teor de teste."})["dadosSelo"]
+    assert gratis["isento"] is True
+    assert gratis["isentoGratuito"] == "GRATUITO"
+    assert gratis["motivoIsentoGratuito"] == "ERRO DA SERVENTIA"
+    assert AS.selo_e_gratuito({"dadosSelo": gratis})
+    assert not AS.selo_e_gratuito({"dadosSelo": pago})
+
+
+@pytest.mark.parametrize("campo", ["anotacao", "retificacao"])
+def test_o_gratuito_sem_motivo_continua_recusado(campo):
+    with pytest.raises(AS.AtoError, match="motivo escrito"):
+        _do_campo(campo, isento=True, **{campo: "Teor de teste."})
 
 
 def test_envelope_da_anotacao_civil_exige_teor():

@@ -118,6 +118,7 @@ import onr_acompanhamento as ACOMP  # o andamento no ONR (26/10/2026)
 import ri_pedidos as PED
 import ri_busca_acervo as BUSCA  # busca em texto livre no teor (26/10/2026)
 import ri_cancelamentos_sem_marca as RICANCEL
+import ri_encerramento_lavrado as RIENC  # o encerramento que nao fechou a ficha (RI015)
 import ri_situacao_juridica as SITJ  # o resumo da situacao juridica (26/10/2026)
 import ri_nota_devolutiva as RND
 import ri_rascunho as RASC
@@ -2280,6 +2281,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # ela, ou a soma longe de 100%. Fracao invalida gravada antes da
             # regra nao derruba a ficha: o aviso diz que ha o que conferir.
             aviso_fracoes=_aviso_das_fracoes(partes),
+            # RI015: o encerramento que está no livro e não fechou a ficha.
+            encerramentos_no_livro=RIENC.pendentes(m, atos),
             onus_da_origem=onus_da_origem,
             aviso_do_onus_da_origem=(_aviso_do_onus_da_origem(onus_da_origem)
                                      if onus_da_origem else ""),
@@ -7830,9 +7833,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             hash, não chama o selador.
 
         ÚLTIMO AV
-            A tela pré-seleciona o último AV e avisa se o escolhido não for
-            ele. A rota NÃO recusa AV anterior: o encerramento pode ser uma
-            AV mais antiga quando houve ato posterior por engano.
+            A tela pré-seleciona o ato que diz encerramento no título
+            (`ri_encerramento_lavrado`, RI015) ou, na falta dele, o último AV.
+            A rota NÃO recusa AV anterior: o encerramento pode ser uma AV mais
+            antiga quando houve ato posterior por engano.
         """
         import selo_robo as SR
         if SR.usuario_e_robo():
@@ -7879,6 +7883,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         data_ato = (str(ato["data_ato"] or "").strip()[:10]
                     or db.now()[:10])
         rotulo = f"AV-{int(ato['numero']):02d}"
+        # A FICHA DIZ POR QUE ATO FECHOU (RI015): quem lê o motivo acha a AV.
+        motivo_da_ficha = (f"{motivo.rstrip('. ')}. Encerrada pela {rotulo}, "
+                           f"de {fmt_date(data_ato)}, já lavrada.")
         selo_curto = (str(ato["selo_texto"] or "").strip() or None)
         estado_anterior = {
             "encerrada": int(m["encerrada"] or 0),
@@ -7888,7 +7895,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         with db.transaction() as con:
             _marcar_a_ficha_encerrada(
-                con, matricula_id, motivo=motivo,
+                con, matricula_id, motivo=motivo_da_ficha,
                 destino=destino, data_ato=data_ato)
 
         audit("RI_MATRICULA_ENCERRADA_PELO_ATO", "RI_MATRICULA", matricula_id,
@@ -7899,6 +7906,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         flash(f"Matrícula {m['numero']} marcada como encerrada com base na "
               f"{rotulo} já lavrada. Nenhum ato novo foi lavrado e nenhum "
               f"selo foi gerado.", "success")
+        # Avisa, não bloqueia (RI015): a ficha fecha de todo jeito, porque o ato
+        # já está no livro. Destino escrito por extenso (outro ofício) não se procura.
+        numero_destino = RIENC.numero_do_destino(destino)
+        if numero_destino and not q1(
+                """SELECT id FROM ri_matriculas
+                    WHERE LTRIM(REPLACE(CAST(numero AS TEXT), '.', ''), '0')=%s
+                    LIMIT 1""", (numero_destino,)):
+            flash(f"A matrícula de destino ainda não foi aberta: a {numero_destino} "
+                  f"não está no sistema. Confira o número ou abra a matrícula.",
+                  "warning")
         return redirect(url_for("ri_ficha", matricula_id=matricula_id))
 
     @app.route("/registro-imoveis/<int:matricula_id>/reabrir", methods=["POST"])

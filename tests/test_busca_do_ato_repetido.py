@@ -207,3 +207,6 @@ def test_a_faixa_do_17_4_e_a_da_retirada_e_nao_a_do_cancelamento():
     assert rotulo.startswith(PC.FAIXA_DA_RETIRADA + " —") and PP.FAIXA_DA_DESISTENCIA == "17.4"
     assert "cancelamento" not in rotulo.lower()
     assert "desistência" in rotulo and "liquidação" in rotulo
+    tela = (Path(__file__).resolve().parent.parent / "templates"
+            / "whatsapp_atendente.html").read_text("utf-8")
+    assert "17.4</code> cancelamento" not in tela

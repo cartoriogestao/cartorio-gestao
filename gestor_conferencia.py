@@ -1015,6 +1015,17 @@ def regra_backup(con, hoje: date, pasta_dados: Path | None = None) -> list[dict]
         return [_achado("BACKUP:completo", "BACKUP", "CRITICO", "TI",
                         "Nenhum backup encontrado", onde + " " + remedio, None, fundamento)]
     saida = []
+    for arquivo, replica in _replica_do_recibo(sorted(pastas)):
+        ate = str(replica.get("dados_ate") or "")[:16].replace("T", " ")
+        saida.append(_achado(
+            "BACKUP:replica_atrasada", "BACKUP", "CRITICO", "TI",
+            "O último backup do Mac saiu de uma réplica atrasada"
+            + (f" (dados até {ate})" if ate else ""),
+            f"O recibo {arquivo} diz que a réplica não estava em dia quando o backup saiu: "
+            f"{replica.get('frase') or 'sem detalhe'}. O pacote tem a data de hoje e o "
+            "dado de antes do atraso. Pôr a réplica em dia (sincronia.log da reserva) e "
+            "rodar o backup do Mac de novo.",
+            None, fundamento))
     if completo is None or (hoje - completo).days > BACKUP_COMPLETO_DIAS_TOLERADOS:
         saida.append(_achado(
             "BACKUP:completo", "BACKUP", "CRITICO", "TI",
@@ -1029,6 +1040,33 @@ def regra_backup(con, hoje: date, pasta_dados: Path | None = None) -> list[dict]
             f"Último backup do banco é de {do_dia:%d/%m/%Y}",
             "O pacote do banco sai todo dia, às 18h. " + onde + " " + remedio,
             None, fundamento))
+    return saida
+
+
+def _replica_do_recibo(pastas) -> list[tuple[Path, dict]]:
+    """Os recibos cujo bloco `replica` diz que o backup saiu de réplica ATRASADA.
+
+    O BACKUP DO MAC SAI DA RÉPLICA (C003, 02/12/2026): com a reserva horas sem
+    dados, o pacote do dia sai com data de hoje e conteúdo velho. O `backup_mac.py`
+    mede a réplica pelo critério da tela da reserva (#470) e grava
+    `replica_atrasada` (a mesma língua do `CASA_BACKUP`, #642) e o bloco `replica`;
+    recibo sem o bloco é o de antes e não acusa nada."""
+    import json
+    saida = []
+    for pasta in pastas:
+        arquivo = Path(pasta) / PASTA_DO_RECIBO / NOME_DO_RECIBO
+        if not arquivo.is_file():
+            continue
+        try:
+            recibo = json.loads(arquivo.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue                       # o ilegível já vira frase em `_dias_do_recibo`
+        if not isinstance(recibo, dict):
+            continue
+        replica = recibo.get("replica") if isinstance(recibo.get("replica"), dict) else {}
+        if (recibo.get("replica_atrasada") is True or replica.get("atrasada") is True
+                or replica.get("em_dia") is False):
+            saida.append((arquivo, replica))
     return saida
 
 

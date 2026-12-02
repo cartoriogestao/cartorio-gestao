@@ -151,6 +151,24 @@ def test_sem_chave_nao_le_e_diz_por_que(con, monkeypatch, tmp_path):
     assert "sem_chave" in GL.ler_pendentes(con, tmp_path, conversar=_Provedor("{}"))
 
 
+def test_sem_chave_deixa_uma_linha_de_erro_que_o_compliance_le(con, monkeypatch, tmp_path):
+    """C003, 02/12/2026: voltar calado deixava a leitura parada sem rastro."""
+    import agente_provedores as AP
+    import compliance as CP
+    monkeypatch.setattr(AP, "tem_chave", lambda pasta, prov=None: False)
+    assert GL.ler_pendentes(con, tmp_path, conversar=_Provedor("{}"))["registrado"] is False
+    assert con.execute("SELECT count(*) FROM ge_leituras").fetchone()[0] == 0   # nada à espera
+    _r(con)
+    _r(con)
+    r = GL.ler_pendentes(con, tmp_path, conversar=_Provedor("{}"))
+    assert r["registrado"] is True and r["lidos"] == 0
+    linhas = con.execute("SELECT erro FROM ge_leituras").fetchall()
+    assert len(linhas) == 1 and linhas[0][0].startswith(GL.ERRO_SEM_CHAVE + ":")
+    GL.ler_pendentes(con, tmp_path, conversar=_Provedor("{}"))     # a rodada seguinte não empilha
+    assert con.execute("SELECT count(*) FROM ge_leituras").fetchone()[0] == 1
+    assert CP.ERRO_SEM_CHAVE == GL.ERRO_SEM_CHAVE
+
+
 def test_teto_do_dia(con, com_chave, tmp_path):
     for _ in range(3):
         _r(con)

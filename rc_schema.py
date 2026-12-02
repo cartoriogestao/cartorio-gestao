@@ -885,6 +885,17 @@ NOMES_NO_DADOS_JSON_SQL = (
     "dados_json ~ '\"(" + "|".join(CHAVES_DE_NOME_NO_DADOS_JSON) + ")\"'")
 INDICE_NOMES_NO_DADOS_JSON = "ix_rc_assentos_nomes_no_dados_v1"
 
+# O TEOR COM FRASE DE TROCA DE NOME («passará a assinar-se …»), que a busca lê
+# também no campo «nome» (RC009, ver `rc_busca.padrao_depois_da_troca`).
+# Varrer os 27 MB de teor com a frase inteira custava ~0,27 s por pesquisa;
+# com o verbo do nome no índice parcial (538 de 22,5 mil assentos na réplica,
+# 02/12/2026), a frase só se confere nessas linhas. Mesma regra do índice
+# acima: o predicado se repete ao pé da letra e, se a lista mudar, troca-se
+# o sufixo `_vN`.
+VERBOS_DO_NOME: tuple[str, ...] = ("assinar", "usar", "chamar", "adotar")
+TEOR_COM_VERBO_DO_NOME_SQL = "teor ~* '(" + "|".join(VERBOS_DO_NOME) + ")'"
+INDICE_TEOR_COM_VERBO_DO_NOME = "ix_rc_assentos_teor_verbo_do_nome_v1"
+
 
 def init_rc_schema(con) -> None:
     """Cria as tabelas do RCPN. Idempotente. Chamar DEPOIS do núcleo."""
@@ -899,4 +910,6 @@ def init_rc_schema(con) -> None:
             bd.escrever(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
     bd.escrever(f"CREATE INDEX IF NOT EXISTS {INDICE_NOMES_NO_DADOS_JSON} "
                 f"ON rc_assentos(id) WHERE {NOMES_NO_DADOS_JSON_SQL}")
+    bd.escrever(f"CREATE INDEX IF NOT EXISTS {INDICE_TEOR_COM_VERBO_DO_NOME} "
+                f"ON rc_assentos(id) WHERE {TEOR_COM_VERBO_DO_NOME_SQL}")
     _semear_corte_da_digitalizacao(bd)

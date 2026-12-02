@@ -9,7 +9,8 @@ achava (a palavra procurada não está em nome atual nenhum) e que a de agora
 acha, dizendo POR ONDE achou.
     1. `rc_pessoas.nome_pos` — o nome após o casamento;
     2. o texto das averbações, anotações e retificações (`rc_atos.teor`);
-    3. os nomes do `dados_json` e o teor do assento (este, só no campo livre);
+    3. os nomes do `dados_json` e o teor do assento (este, só no campo livre,
+       salvo o nome depois de «passará a assinar-se …», que vale nos dois);
     4. o nome que a correção sobrescreveu (`audit_logs.details`) — inclusive
        o que a tela de correção passa a guardar.
 
@@ -270,6 +271,61 @@ def test_fonte_3_o_teor_do_assento_so_no_campo_livre(con):
     # No campo do registrado, o teor (que cita testemunhas e pais) não entra.
     r = B.pesquisar(con, B.ler_filtros({"nome": "teodoro furtado"}))
     assert r["total"] == 0
+
+
+def test_fonte_3_o_nome_de_casada_que_so_esta_no_teor_do_casamento(con):
+    """«O buscador tem que ser capaz de localizar todos os nomes, inclusive
+    de casada» (titular, 02/12/2026): o nome de casada que só está na frase
+    do termo de casamento acha também pelo campo «nome»."""
+    aid = _acervo(con, "OTAVIO EXEMPLO e LUCIA EXEMPLO RAMOS",
+                  especie="CASAMENTO", serie="RC_B", livro="B-2")
+    _pessoa(con, aid, "NUBENTE1", "OTAVIO EXEMPLO")
+    _pessoa(con, aid, "NUBENTE2", "LUCIA EXEMPLO RAMOS", 2)
+    con.execute(
+        "UPDATE rc_assentos SET teor = ? WHERE id = ?",
+        ("Aos dez dias, OTAVIO EXEMPLO e LUCIA EXEMPLO RAMOS, que passará "
+         "assinar-se LUCIA EXEMPLO RAMOS QUEIROZ. Foram testemunhas TEODORO "
+         "EXEMPLO FURTADO e outra. O declarante não sabendo escrever "
+         "assinará a seu rogo GERVASIO EXEMPLO PRADO.", aid))
+    assert _velha_nao_achava(con, {"nome": "lucia queiroz"})
+    for filtros in ({"nome": "lucia queiroz"}, {"q": "lucia queiroz"}):
+        r = B.pesquisar(con, B.ler_filtros(filtros))
+        assert _ids(r) == [aid], filtros
+        achado = _achado(r, aid)
+        assert "Teor do assento: nome após o casamento — «" in achado
+        assert "LUCIA EXEMPLO RAMOS QUEIROZ" in achado
+    # O resto do teor continua fora do campo «nome»: a testemunha e quem
+    # assinou a rogo — «assinará» sem o verbo da troca não é troca de nome.
+    for nome in ("teodoro furtado", "gervasio prado"):
+        assert B.pesquisar(con, B.ler_filtros({"nome": nome}))["total"] == 0
+        assert _ids(B.pesquisar(con, B.ler_filtros({"q": nome}))) == [aid]
+    # A frase só se confere nas linhas do índice parcial do verbo do nome.
+    from rc_schema import (INDICE_TEOR_COM_VERBO_DO_NOME,
+                           TEOR_COM_VERBO_DO_NOME_SQL)
+    con.execute("SET enable_seqscan = off")
+    plano = " ".join(str(tuple(x)[0]) for x in con.execute(
+        f"EXPLAIN SELECT id, especie FROM rc_assentos "
+        f"WHERE {TEOR_COM_VERBO_DO_NOME_SQL} AND teor ~ 'x'").fetchall())
+    assert INDICE_TEOR_COM_VERBO_DO_NOME in plano
+
+
+def test_fonte_3_a_anotacao_escrita_no_teor_do_nascimento(con):
+    """No livro antigo a anotação do casamento vem no próprio teor do
+    nascimento, e não em `rc_atos`: o nome de casada acha pelo campo «nome»
+    do mesmo jeito (o da anotação em `rc_atos` é o da fonte 2)."""
+    aid = _acervo(con, "ROSANA EXEMPLO DIAS")
+    _pessoa(con, aid, "REGISTRADO", "ROSANA EXEMPLO DIAS")
+    con.execute(
+        "UPDATE rc_assentos SET teor = ? WHERE id = ?",
+        ("Nasceu ROSANA EXEMPLO DIAS, filha de MARTA EXEMPLO. Anotação: "
+         "casou-se no Livro B-4 e passou a assinar-se ROSANA DIAS VILELA.",
+         aid))
+    assert _velha_nao_achava(con, {"nome": "rosana vilela"})
+    r = B.pesquisar(con, B.ler_filtros({"nome": "rosana vilela"}))
+    assert _ids(r) == [aid]
+    achado = _achado(r, aid)
+    assert "Teor do assento: troca de nome — «" in achado
+    assert "passou a assinar-se ROSANA DIAS VILELA.»" in achado
 
 
 def test_fonte_4_o_nome_que_a_correcao_sobrescreveu(con):

@@ -45,7 +45,9 @@ QUALQUER NOME QUE A PESSOA JÁ TEVE (RC009, 02/12/2026)
       1. `rc_pessoas.nome_pos` — o nome após o casamento;
       2. o teor das AVERBAÇÕES, ANOTAÇÕES e RETIFICAÇÕES (`rc_atos`);
       3. os nomes guardados no `dados_json` e, só no campo livre, o teor do
-         próprio assento (que cita pais, testemunhas e quem assinou);
+         próprio assento (que cita pais, testemunhas e quem assinou) — salvo
+         o nome que vem depois de uma frase de troca de nome («passará a
+         assinar-se …»), que vale também no campo «nome»;
       4. o nome que uma correção sobrescreveu, que só ficou na auditoria
          (`audit_logs.details`: `nome_antes`, `de`, `nomes_antes`).
     A linha diz POR ONDE achou («Averbação de 12/03/2019: …»): o nome no texto
@@ -70,7 +72,10 @@ QUALQUER NOME QUE A PESSOA JÁ TEVE (RC009, 02/12/2026)
     mantém (`rc_schema.INDICE_NOMES_NO_DADOS_JSON`; 0,2 s -> 0,3 ms).
     A pesquisa inteira, medida na réplica: nome no campo livre de 0,1-0,2 s
     para 0,25-0,4 s (o teor dos assentos é a maior parte); no campo «nome»,
-    de 0,07 para 0,1 s; livro, folha, número e filiação, sem mudança.
+    de 0,07 para 0,12 s; livro, folha, número e filiação, sem mudança. A
+    frase de troca de nome no teor (campo «nome») custa ~0,015 s pelo índice
+    parcial do verbo do nome (`rc_schema.INDICE_TEOR_COM_VERBO_DO_NOME`); sem
+    ele, varrer o teor com a frase custava ~0,27 s.
 """
 from __future__ import annotations
 
@@ -84,7 +89,8 @@ import json
 import rc_certidao as CE
 from bd_nativo import banco
 from pt_schema import normalizar_nome
-from rc_schema import CHAVES_DE_NOME_NO_DADOS_JSON, NOMES_NO_DADOS_JSON_SQL
+from rc_schema import (CHAVES_DE_NOME_NO_DADOS_JSON, NOMES_NO_DADOS_JSON_SQL,
+                       TEOR_COM_VERBO_DO_NOME_SQL, VERBOS_DO_NOME)
 
 # ------------------------------------------------------------ os papéis
 
@@ -412,6 +418,24 @@ PESO_NOME_ANTIGO = 4
 PESO_TEXTO_DO_ATO = 1
 PESO_TEOR_DO_ASSENTO = 0
 
+#: AS FRASES DO TEOR QUE TROCAM O NOME. O teor do casamento traz o nome de
+#: casada só nelas («a contraente passará a assinar-se …», «passa a
+#: assinar-se», «passará assinar-se», «continuará a assinar o mesmo nome»), e
+#: o nome que vem depois é do nubente — por isso entram também no campo
+#: «nome», onde o resto do teor (pais, testemunhas, quem assinou) fica de
+#: fora. Um verbo de mudança, até 3 palavras, e o verbo do nome; «assinará a
+#: seu rogo», do nascimento, não tem o primeiro e fica de fora. Medido na
+#: réplica (02/12/2026).
+VERBOS_DA_TROCA = (
+    "passa", "passara", "passou", "passando", "passarao", "passaram",
+    "continua", "continuara", "continuou", "continuaram", "continuarao",
+    "permanece", "permanecera", "voltara", "voltou", "volta")
+#: Os verbos do nome (`VERBOS_DO_NOME`) moram em `rc_schema`, com o índice.
+#: Até onde o nome procurado pode estar depois da frase: o nome inteiro de
+#: quem muda («… assinar-se: JOANA DA SILVA SOUSA BRAGA») cabe, sem passar
+#: de ponto ou ponto e vírgula.
+FOLGA_DEPOIS_DA_FRASE = 60
+
 #: O que cada chave do `dados_json` guarda, na frase da tela. As de correção
 #: (`de`/`para`/`em`) se leem à parte.
 ROTULO_DO_DADOS_JSON = {
@@ -484,6 +508,23 @@ def padrao_no_texto(palavras: list[str]) -> str:
     folga = f"(?:\\s+{token}){{0,{FOLGA_NO_TEXTO}}}?\\s+"
     corpo = folga.join("".join(_classe(c) for c in w) for w in palavras)
     return f"(?:^|[^{_LETRA}])" + corpo
+
+
+def padrao_depois_da_troca(palavras: list[str]) -> str:
+    """A expressão que acha o nome logo DEPOIS de uma frase de troca de nome.
+
+    Só calcula; vale no PostgreSQL e no `re`, como `padrao_no_texto`.
+    """
+    token = f"[{_LETRA}{_APOSTROFOS}-]+"
+
+    def alternativas(palavras_: tuple[str, ...]) -> str:
+        return "(?:" + "|".join("".join(_classe(c) for c in w)
+                                for w in palavras_) + ")"
+
+    frase = (f"(?:^|[^{_LETRA}])" + alternativas(VERBOS_DA_TROCA)
+             + f"(?:\\s+{token}){{0,3}}\\s+" + alternativas(VERBOS_DO_NOME))
+    return (frase + f"[^.;]{{0,{FOLGA_DEPOIS_DA_FRASE}}}"
+            + padrao_no_texto(palavras))
 
 
 def _data_br(valor: Any) -> str:
@@ -613,17 +654,32 @@ def nomes_historicos(con: Any, palavras: list[str], *,
             f"{ROTULO_DO_ATO.get(t['tipo'], t['tipo'])} de "
             f"{_data_br(t['data_ato'])}", ato_id=int(t["id"]), padrao=padrao)
 
-    # 5. O TEOR DO PRÓPRIO ASSENTO — só no campo livre. O teor cita todo
+    # 5. O TEOR DO PRÓPRIO ASSENTO — no campo livre. O teor cita todo
     #    mundo: medido na réplica, «maria silva» no campo «nome» passava de
     #    485 assentos a 3.959, quase todos pela mãe, pelas testemunhas e pelas
     #    assinaturas. No campo livre («qualquer pessoa») elas são o que se
     #    procura — a testemunha do acervo, por exemplo, nem sempre está em
     #    `rc_pessoas`.
+    #    A exceção é o nome que vem depois de uma frase de troca de nome
+    #    («passará a assinar-se …»): esse é do nubente, e vale nos dois.
+    #    Ela só se procura nas linhas do índice parcial (`rc_schema`).
+    troca = padrao_depois_da_troca(palavras)
+    com_troca = set()
+    for s in bd.ler(f"SELECT id, especie FROM rc_assentos "
+                    f"WHERE {TEOR_COM_VERBO_DO_NOME_SQL} AND teor ~ %s",
+                    (troca,)):
+        com_troca.add(int(s["id"]))
+        depois_do = ("nome após o casamento"
+                     if str(s["especie"] or "").startswith("CASAMENTO")
+                     else "troca de nome")
+        poe(s["id"], "teor", PESO_NOME_ANTIGO, f"Teor do assento: {depois_do}",
+            padrao=troca)
     if so_titular:
         return achados
     for s in bd.ler("SELECT id FROM rc_assentos WHERE teor ~ %s", (padrao,)):
-        poe(s["id"], "teor", PESO_TEOR_DO_ASSENTO, "Teor do assento",
-            padrao=padrao)
+        if int(s["id"]) not in com_troca:
+            poe(s["id"], "teor", PESO_TEOR_DO_ASSENTO, "Teor do assento",
+                padrao=padrao)
     return achados
 
 
@@ -1073,7 +1129,8 @@ def _juntar_trechos(con: Any, linhas: list[dict]) -> None:
                      else teor_do_assento.get(int(r["id"]))
                      if h["fonte"] == "teor" else None)
             pedaco = trecho(texto, h["padrao"]) if h.get("padrao") else ""
-            frases.append(f"{h['rotulo']}: «{pedaco}»" if pedaco
+            separa = " — " if ":" in h["rotulo"] else ": "
+            frases.append(f"{h['rotulo']}{separa}«{pedaco}»" if pedaco
                           else h["rotulo"])
         r["achado_em"] = list(dict.fromkeys([*r.get("achado_em", []),
                                              *frases]))

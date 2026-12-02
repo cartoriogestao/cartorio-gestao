@@ -292,7 +292,8 @@ def _lavrar(con, especie="NASCIMENTO", gemeo_ordem=None, **ibge):
             extra["paternidade"] = {"tipo": "NEGATIVO"}   # termo (23/10/2026)
     elif especie == "OBITO":
         extra = {
-            "termo_dados": {"local_fato_nome": "Hospital Municipal"},
+            "termo_dados": {"local_fato_nome": "Hospital Municipal",
+                            "local_sepultamento": "Cemitério Municipal"},
             "pessoas": [
                 {"papel": "FALECIDO", "nome": "FULANO DE TAL"},
                 {"papel": "MAE", "nome": "IGNORADO"},
@@ -488,7 +489,9 @@ def test_so_o_casamento_se_lavra_a_vista_de_habilitacao(civil):
                 habilitacao_serventia="CARTÓRIO DE IMPERATRIZ/MA",
                 data_fato="2026-08-20",
                 dados={"sexo": "M"} if especie == "NASCIMENTO" else None,
-                termo_dados={"local_fato_nome": "Hospital Municipal"},
+                termo_dados={"local_fato_nome": "Hospital Municipal",
+                             **({"local_sepultamento": "Cemitério Municipal"}
+                                if especie == "OBITO" else {})},
                 ibge={"numero_do": "1"} if especie == "OBITO" else None,
                 paternidade=({"tipo": "NEGATIVO"} if especie == "NASCIMENTO"
                              else None),          # termo (23/10/2026)

@@ -188,6 +188,11 @@ PADRAO: dict[str, str] = {
     "carne_leao_lista_conferida": "",
     "carne_leao_fundos_forma": FUNDOS_SOBRE_O_EMOLUMENTO,
     "carne_leao_fundos_percentual": _percentual_padrao_dos_fundos(),
+    # A RECEITA PELOS SELOS (01/12/2026, «Sim, pelos selos», oficial): o mês (AAAA-MM) a partir do qual
+    # a receita do carnê-leão é o emolumento dos selos do Livro Diário, e não o caixa com o depósito.
+    # Nasce vazio: desligada. Só liga com a fonte escrita (o contador, ou a norma).
+    "carne_leao_selo_desde": "",
+    "carne_leao_selo_fonte": "",
 }
 
 # A TABELA NACIONAL, lida em 26/10/2026 na página da Receita Federal
@@ -409,7 +414,15 @@ def gravar_configuracao(con, valores: Mapping[str, Any]) -> dict[str, tuple[str,
     bp = _percentual_em_bp(valor("carne_leao_fundos_percentual"))
     if bp >= 10000:
         raise CarneLeaoError("O percentual dos fundos tem de ser menor que 100%.")
-    novo = {"carne_leao_prazo_regra": regra, "carne_leao_prazo_dia": dia,
+    selo_desde = valor("carne_leao_selo_desde").strip()
+    selo_fonte = _texto(valor("carne_leao_selo_fonte"), 500)
+    if selo_desde:
+        selo_desde = competencia(selo_desde)
+        if len(selo_fonte) < MINIMO_DO_TEXTO:
+            raise CarneLeaoError("Diga quem confirmou a receita pelos selos (o contador, por escrito, ou a "
+                                 "norma): sem a fonte, a receita continua pelo caixa.")
+    novo = {"carne_leao_selo_desde": selo_desde, "carne_leao_selo_fonte": selo_fonte if selo_desde else "",
+            "carne_leao_prazo_regra": regra, "carne_leao_prazo_dia": dia,
             "carne_leao_prazo_fonte": fonte if regra else "",
             "carne_leao_fundos_forma": forma, "carne_leao_fundos_percentual": percentual(bp)}
     _gravar(bd, novo)
@@ -924,7 +937,7 @@ def _recebido_no_caixa(bd, comp: str, forma: str, bp: int, criterio: str = SELO
 
 def _deposito_do_mes(livro: dict, comp: str) -> dict:
     """Depositado, convertido e devolvido no mês, pelo livro do depósito prévio. `em_dobro` é a
-    parte do convertido que já entrou por outro caminho (`_marcar_o_que_ja_entrou`)."""
+    parte do convertido que PODE repetir dinheiro do mesmo protocolo (`_marcar_o_que_ja_entrou`)."""
     recebido = convertido = devolvido = em_dobro = sem_ato = 0
     por_dia: dict[str, dict[str, int]] = {}
     repetidas: list[dict] = []
@@ -967,12 +980,15 @@ def _marcar_o_que_ja_entrou(bd, livro: dict) -> None:
     depósito ligado a ele) e, à parte, um segundo depósito do mesmo protocolo «usado» sem item. O
     mesmo dinheiro entrava duas vezes: num protocolo de R$ 5.683,90 havia R$ 10.611,40 convertidos.
 
-    O protocolo só rende o total dos itens dele. O que já entrou por item — o recebimento do caixa
-    que o carnê-leão conta, e o débito de depósito com item — se desconta, e a conversão solta conta
-    até o que sobra, na ordem das datas. O recebimento com a forma DEPOSITO_PREVIO não se desconta:
-    o carnê-leão não o conta, e quem o conta é justamente a conversão. Sem protocolo, ou com
-    protocolo sem item de valor, não há com que comparar: a conversão conta como antes e fica à
-    vista. Nada se apaga — o dinheiro excedente de depósito não é receita sem ato (CN-MA art. 202).
+    SÓ MARCA, NÃO TIRA DA RECEITA (01/12/2026). Na primeira versão (#593) o marcado saía da
+    receita, e o item pago e ainda sem selo fazia a receita de ato já praticado mudar de mês: o
+    depósito saía e o item só entrava no selo ou em 31/12. A conta que tira a mistura é a receita
+    pelos selos (`carne_leao_selo_desde`), que é opção do oficial.
+
+    A conta: o total dos itens do protocolo menos o que já entrou por item (o recebimento do caixa
+    que o carnê-leão conta e o débito de depósito com item); o que a conversão sem ato passa disso,
+    na ordem das datas, é o marcado. O recebimento com a forma DEPOSITO_PREVIO não entra na conta.
+    Sem protocolo, ou com protocolo sem item de valor, não há com que comparar.
     """
     soltas: list[tuple[str, int, dict, str]] = []
     for x in livro["linhas"]:
@@ -1041,6 +1057,24 @@ def _livro_do_deposito(bd) -> dict:
 
 # --------------------------------------------------------------- apuração
 
+CRITERIO_DOS_SELOS = "receita = emolumentos dos selos do Livro Diário, no dia do ato"
+
+
+def pelos_selos_em(cfg: Mapping[str, str], comp: str) -> bool:
+    """A receita deste mês é a dos selos? Desligada enquanto não houver mês e fonte. Só calcula."""
+    desde = str(cfg.get("carne_leao_selo_desde") or "").strip()
+    return bool(_DIGITOS_DO_MES.fullmatch(desde) and comp >= desde
+                and len(str(cfg.get("carne_leao_selo_fonte") or "").strip()) >= MINIMO_DO_TEXTO)
+
+
+def _receitas_dos_selos(livro: dict) -> list[dict]:
+    """Uma linha por dia com receita no Livro Diário. Só calcula."""
+    return [{"dia": d["dia"], "origem": "Selos", "valor": int(d["receita_dia"]),
+             "descricao": "Emolumentos dos selos do dia (Livro Diário)",
+             "sem_discriminacao": 0, "fundos_estimados": 0}
+            for d in livro["dias"] if int(d["receita_dia"])]
+
+
 def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
             lista_tabelas: list[dict], excesso_anterior: int = 0) -> dict:
     modo = NO_USO
@@ -1048,6 +1082,8 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
     recebidos, outras, outras_receitas = _recebido_no_caixa(bd, comp, forma, bp)
     dep = _deposito_do_mes(livro_dep, comp)
     avulsos = _avulsos_do_mes(bd, comp)
+    pelos_selos = pelos_selos_em(cfg, comp)
+    selo = LD.apurar(bd, comp)
 
     receitas: list[dict] = []
     por_dia: dict[str, dict] = {}
@@ -1070,13 +1106,17 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
                          "descricao": o["descricao"] or "Outra entrada do caixa",
                          "valor": o["valor"], "sem_discriminacao": 0, "fundos_estimados": 0})
     for dia, v in dep["por_dia"].items():
-        bruto = v["convertido"] - v["em_dobro"]
-        if bruto > 0:
+        bruto = v["convertido"]
+        if bruto:
             valor = tirar_os_fundos(bruto, forma, bp)
             receitas.append({"dia": dia, "origem": "Depósito prévio",
                              "descricao": "Depósito prévio convertido em emolumentos",
                              "valor": valor, "sem_discriminacao": bruto,
                              "fundos_estimados": bruto - valor})
+    if pelos_selos:
+        # Caixa e depósito saem juntos; a «outra entrada» respondida e o avulso continuam.
+        receitas = [r for r in receitas if r["origem"] not in ("Caixa", "Depósito prévio")]
+        receitas += _receitas_dos_selos(selo)
     for a in avulsos:
         if a["tipo"] == "RECEITA":
             receitas.append({"dia": a["data"], "origem": "Avulso", "id": int(a["id"]),
@@ -1100,7 +1140,6 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
     nao_dedutiveis = sum(d["valor"] for d in despesas if d["dedutivel"] is False)
     a_classificar = [d for d in despesas if d["dedutivel"] is None]
 
-    selo = LD.apurar(bd, comp)
     deducoes = dedutiveis + int(excesso_anterior)
     base = max(0, total_receita - deducoes)
     tabela, avisos = _tabela_do_mes(lista_tabelas, comp)
@@ -1120,10 +1159,11 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
     if dep["em_dobro"]:
         quais = "; ".join(f"{r['deposito']} em {r['dia']} (protocolo {r['protocolo']}): "
                           f"R$ {reais(r['valor'])}" for r in dep["repetidas"][:12])
-        avisos.append(f"R$ {reais(dep['em_dobro'])} de depósito convertido sem ato ficaram FORA da receita, "
-                      f"porque os itens do mesmo protocolo já tinham entrado por inteiro: {quais}. "
-                      f"Confira se o segundo depósito é dinheiro de verdade.")
-    if dep["sem_ato"]:
+        avisos.append(f"R$ {reais(dep['em_dobro'])} de depósito convertido sem ato PODEM repetir dinheiro "
+                      f"dos itens do mesmo protocolo: {quais}. Confira antes de fechar o mês"
+                      + (". A receita pelos selos não usa o depósito." if pelos_selos else
+                         ": o valor está na receita."))
+    if dep["sem_ato"] and not pelos_selos:
         avisos.append(f"R$ {reais(dep['sem_ato'])} de depósito convertido sem ato foram contados "
                       f"como receita: confira se algum repete o que o caixa já recebeu.")
     sem_disc = sum(x["sem_discriminacao"] for x in receitas)
@@ -1132,6 +1172,17 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
         avisos.append(f"R$ {reais(sem_disc)} da receita vieram sem a separação dos fundos: "
                       f"R$ {reais(fundos_est)} saíram como fundos pela configuração "
                       f"({percentual(bp)}%, {FORMAS_DOS_FUNDOS[forma].lower()}).")
+    if pelos_selos:
+        caixa_e_dep = (sum(r["receita"] for r in recebidos)
+                       + sum(tirar_os_fundos(v["convertido"], forma, bp) for v in dep["por_dia"].values()))
+        avisos.append(f"Receita pelos selos desde {cfg['carne_leao_selo_desde']} ({cfg['carne_leao_selo_fonte']}). "
+                      f"Pelo caixa e pelo depósito seria R$ {reais(caixa_e_dep)}. Selo isento, diferido e sem "
+                      f"valor não somam; o ato sem selo no sistema também não.")
+        if selo["sem_valor"]:
+            avisos.append(f"{selo['sem_valor']} selo(s) sem valor no texto não entraram na receita.")
+        if comp == cfg["carne_leao_selo_desde"]:
+            avisos.append("Primeiro mês pelos selos: o que já foi contado no caixa ou no depósito em mês "
+                          "anterior e foi selado agora conta outra vez. Confira com o contador.")
     if outras:
         avisos.append(f"{len(outras)} «outra entrada» no caixa (R$ "
                       f"{reais(sum(o['valor'] for o in outras))}) sem a resposta de quem a "
@@ -1143,11 +1194,15 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
         avisos.append("Não há tabela progressiva cadastrada para este mês: o imposto não "
                       "foi calculado.")
     caixa = sum(r["receita"] for r in recebidos)
+    if pelos_selos:
+        criterio = CRITERIO_DOS_SELOS
+    else:
+        criterio = CRITERIO
     # O QUE O CRITÉRIO NOVO MUDA NESTE MÊS — pedido do oficial, 03/11/2026: os meses de 2026 já apurados
     # mudam de valor quando houve item pago num mês e selado no outro, e ele confere com o que recolheu.
     antigos, _, _ = _recebido_no_caixa(bd, comp, forma, bp, PAGAMENTO)
     caixa_antigo = sum(r["receita"] for r in antigos)
-    if caixa != caixa_antigo:
+    if caixa != caixa_antigo and not pelos_selos:
         avisos.append(f"Pelo critério de 03/11/2026 ({CRITERIO}), a receita do caixa deste mês é "
                       f"R$ {reais(caixa)}; pelo de antes (o dia do pagamento) era R$ {reais(caixa_antigo)} — "
                       f"diferença de R$ {reais(caixa - caixa_antigo)}. Confira com o que já foi recolhido.")
@@ -1180,7 +1235,7 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
                       f"pelo critério do selo, saem da declaração do ano do pagamento.")
     deposito = sum(x["valor"] for x in receitas if x["origem"] == "Depósito prévio")
     return {
-        "competencia": comp, "modo_deposito": modo, "criterio": CRITERIO,
+        "competencia": comp, "modo_deposito": modo, "criterio": criterio, "pelos_selos": pelos_selos,
         "mudanca_do_criterio": {"antes": caixa_antigo, "agora": caixa,
                                 "diferenca": caixa - caixa_antigo},
         "pagos_sem_selo": {"n": len(sem_selo), "valor": sum(r["receita"] for r in sem_selo)},

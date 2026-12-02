@@ -146,3 +146,39 @@ def test_carga_do_acervo_nao_e_recusada_por_campo_antigo_em_branco():
         agora=AGORA, data_extenso=EXTENSO, origem="EOFICIO",
         origem_chave="ACERVO:1")
     assert r["assento_id"]
+
+
+# O LUGAR DO SEPULTAMENTO (LRP, art. 80, 8º) — D5 do compliance, 01/12/2026.
+def _obito(local_sepultamento):
+    return RC.lavrar_assento(
+        banco(), especie="OBITO", nome="CARLA EXEMPLO", sv=SV,
+        agora=AGORA, data_extenso=EXTENSO, data_fato="2026-08-01",
+        termo_dados={"local_fato_nome": "Hospital Municipal",
+                     "local_sepultamento": local_sepultamento},
+        ibge={"numero_do": "12345"},
+        pessoas=[
+            {"papel": "FALECIDO", "nome": "CARLA EXEMPLO"},
+            {"papel": "MAE", "nome": "IGNORADO"},
+            {"papel": "PAI", "nome": "IGNORADO"},
+            {"papel": "DECLARANTE", "nome": "FULANO"},
+        ])
+
+
+@pytest.mark.parametrize("vazio", [None, "", "   "])
+def test_obito_sem_o_lugar_do_sepultamento_e_recusado(vazio):
+    with pytest.raises(RC.RcError, match="lugar do sepultamento"):
+        _obito(vazio)
+
+
+@pytest.mark.parametrize("dito", ["IGNORADO", "Cemitério Municipal de Cidade Exemplo"])
+def test_o_sepultamento_declarado_ou_ignorado_nao_aparece_na_recusa(dito):
+    try:
+        _obito(dito)
+    except RC.RcError as erro:          # o que falte depois não é este campo
+        assert "sepultamento" not in str(erro)
+
+
+def test_o_natimorto_nao_pede_sepultamento():
+    with pytest.raises(RC.RcError) as erro:
+        RC.conferir_requisitos_legais("NATIMORTO", {}, [])
+    assert "sepultamento" not in str(erro.value)

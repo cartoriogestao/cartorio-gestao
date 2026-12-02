@@ -25,6 +25,9 @@ CAMPOS = frozenset({'nome', 'data_ato', 'data_fato', 'matricula', 'dnv',
     'local_fato_municipio', 'naturalidade_declarada', 'cor_raca', 'teor',
     'teor_formato', 'livro_a_confirmar', 'ibge_local_nascimento', 'ibge_gemeo',
     'registro_tardio', 'gemeo_ordem'})
+#: O que um assento avulso aceita além do lote: o regime de bens do casamento
+#: antigo, que a certidão imprime e o lote não traz (01/12/2026).
+CAMPOS_DO_AVULSO = CAMPOS | {'regime_bens'}
 PESSOA = frozenset({'papel', 'nome', 'sexo', 'data_nascimento',
     'documento_tipo', 'documento_numero', 'documento_orgao', 'idade_no_fato',
     'profissao', 'nacionalidade', 'naturalidade_cidade', 'naturalidade_uf',
@@ -614,18 +617,93 @@ def aplicar(con, lote, *, assinatura, raiz, usuario_id, usuario, agora):
             'resultados':resultados, 'backup':str(backup), 'sha256':lote['sha256']}
 
 
+def pessoa_que_pediu(bd, login: str) -> dict:
+    """A pessoa que deu a ordem ao agente, conferida no cadastro. Só lê.
+
+    O agente não manda por si: o pedido é de gente, com cadastro ativo, que
+    não é robô nem AUDITOR (quem confere não manda). O login é o que o agente
+    declara; esta conferência impede nome inventado e número solto no lugar do
+    nome (D15 do compliance, 01/12/2026), e não prova quem digitou o pedido.
+    """
+    chave = str(login or '').strip()
+    u = bd.um('SELECT * FROM users WHERE username=%s', (chave,)) if chave else None
+    if not u:
+        raise LoteError(
+            f'Não há usuário com o login «{chave}»: diga quem pediu a inclusão.')
+    if not u['active'] or u.get('eh_robo') or u['role'] == 'AUDITOR':
+        raise LoteError(
+            f'O login «{chave}» não pode pedir inclusão: precisa ser de pessoa '
+            'ativa, que não seja robô nem auditor.')
+    nome = str(u.get('full_name') or '').strip()
+    import nome_humano as NOMEHUM
+    if not nome or nome.isdigit() or NOMEHUM.eh_rotulo_de_maquina(nome):
+        raise LoteError(f'O login «{chave}» está sem nome de pessoa no cadastro.')
+    return u
+
+
+DECLARADO = '(declarado pelo agente)'
+
+
+def autoria_declarada(con, assento_id: int) -> dict | None:
+    """{"agente", "login"} do assento do papel incluído por agente, ou None.
+
+    Para a ficha dizer que a autoria é declarada, e não provada, com o login de
+    quem pediu ao lado do nome. O login vem da auditoria e fica só na ficha: o
+    `criado_por`, que a certidão pode imprimir, leva só o nome. Só lê.
+    """
+    linha = banco(con).um(
+        """SELECT agente, a_mando_de, details FROM audit_logs
+            WHERE entity_type='rc_assentos' AND entity_id=%s
+              AND action='RCPN_ACERVO_PAPEL' ORDER BY id DESC LIMIT 1""",
+        (int(assento_id),))
+    if not linha or DECLARADO not in str(linha['a_mando_de'] or ''):
+        return None
+    try:
+        login = str(json.loads(linha['details'] or '{}').get('pedido_por') or '')
+    except (ValueError, AttributeError):
+        login = ''
+    return {'agente': str(linha['agente'] or ''), 'login': login}
+
+
 def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
                    usuario_id, agora: str, extras: dict | None = None,
-                   pessoas: list | None = None, usuario: str = '') -> dict:
+                   pessoas: list | None = None, usuario: str = '',
+                   atos_a_margem: list | None = None, pedido_por: str = '',
+                   agente: str = '') -> dict:
     """Grava um assento de livro de papel, sem lavrar e sem selo.
 
     É a mesma inclusão do lote (origem ARQUIVO, livro e termo do papel, sem
     avançar `nu_numeracao`), para um registro digitado na tela. Não cria ato
     de REGISTRO: sem ato não há selo nem numeração da casa.
+
+    `atos_a_margem` são as averbações e anotações que o papel já traz, com as
+    mesmas regras do lote. `pedido_por` é o login de quem deu a ordem a um
+    agente, e `agente` o nome dele: a autoria gravada é a da pessoa, e a
+    auditoria diz o agente e a mando de quem. O agente sem `pedido_por` não
+    inclui, e `pedido_por` só vale com agente E conta de robô: pessoa nenhuma
+    grava em nome de outra por aqui.
     """
     import rc_assento as RC
     bd = banco(con)
-    _conta, _mandante, quem = _conta_que_inclui(bd, usuario_id, usuario)
+    conta, mandante, quem = _conta_que_inclui(bd, usuario_id, usuario)
+    agente = str(agente or '').strip()
+    pedido_por = str(pedido_por or '').strip()
+    if agente and not pedido_por:
+        raise LoteError('O agente precisa dizer o login de quem pediu (pedido_por).')
+    if pedido_por and not (agente and conta.get('eh_robo')):
+        raise LoteError('Só o agente, com a conta de robô dele, inclui a mando de '
+                        'outra pessoa.')
+    pedinte = pessoa_que_pediu(bd, pedido_por) if pedido_por else None
+    # Só o responsável cadastrado do robô (decisão do titular, 01/12/2026).
+    if pedinte and int(pedinte['id']) != int(conta.get('robo_responsavel_id') or 0):
+        raise LoteError('Só o responsável cadastrado desta conta de robô pode ser '
+                        'declarado como quem pediu.')
+    if pedinte:
+        quem = str(pedinte['full_name']).strip()
+    margem = _margem({'valores': {'atos_a_margem': atos_a_margem}})
+    if any(not m['data_ato'] for m in margem) and not (extras or {}).get('data_ato'):
+        raise LoteError('O ato à margem sem data precisa da data do registro '
+                        '(extras.data_ato): a data de hoje não se inventa.')
     especie = str(especie or '').strip().upper()
     livro_n = livro_do_papel(livro, especie)
     folha_n = folha_do_papel(folha)
@@ -637,7 +715,10 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
     if not nome_limpo:
         raise LoteError(
             'Informe o nome de quem é o assento, como está no papel.')
-    bd.valor("SELECT pg_advisory_xact_lock(hashtextextended('rc_acervo_lote', 0))")
+    # A TRAVA SÓ VALE DENTRO DE UMA TRANSAÇÃO DE ESCRITA: quem chama sem
+    # `db.transaction()` (a ferramenta) está em autocommit, e ela se soltaria
+    # na hora. `escrever` abre a transação antes.
+    bd.escrever("SELECT pg_advisory_xact_lock(hashtextextended('rc_acervo_lote', 0))")
     _recusar_duplicado(bd, especie, livro_n, numero)
     valores = {
         'especie': especie,
@@ -650,7 +731,7 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
         'pessoas': [dict(p) for p in (pessoas or [])],
     }
     for chave, valor in (extras or {}).items():
-        if chave in CAMPOS and valor not in (None, ''):
+        if chave in CAMPOS_DO_AVULSO and valor not in (None, ''):
             valores[chave] = valor
     valores['folha'] = folha_n
     _promover_folha_tardio_naturalidade(valores, especie)
@@ -671,10 +752,26 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
     aid = bd.valor(
         "SELECT id FROM rc_assentos WHERE origem=%s AND origem_chave=%s",
         (ORIGEM_DO_PAPEL, valores['chave']))
+    feitos = _gravar_margem(
+        bd, aid, margem, valores['chave'], quem=quem, agora=agora,
+        data_do_registro=valores.get('data_ato'),
+        lote_sha=sha256(_json([valores, margem]).encode('utf-8')).hexdigest())
+    if feitos != len(margem):
+        raise LoteError(
+            f'Atos à margem: pedidos {len(margem)}, gravaria {feitos}. O texto de um '
+            'ato está contido em outro: junte-os ou reescreva. Nada foi incluído.')
+    detalhes = {'especie': especie, 'livro': livro_n, 'folha': folha_n,
+                'termo': numero, 'sem_selo': True, 'sem_lavratura': True}
+    if margem:
+        detalhes['atos_a_margem'] = feitos
+    if pedinte:
+        detalhes.update(pedido_por=pedinte['username'], agente_declarado=agente,
+                        responsavel_do_robo=mandante,
+                        autoria='declarada pelo agente; não prova quem pediu')
     IDR.registrar(
         con, ts=agora, user_id=int(usuario_id), username=quem,
         action='RCPN_ACERVO_PAPEL', entity_type='rc_assentos', entity_id=aid,
-        details={'especie': especie, 'livro': livro_n, 'folha': folha_n,
-                 'termo': numero, 'sem_selo': True, 'sem_lavratura': True})
+        details=detalhes, agente=agente or None,
+        a_mando_de=f'{quem} {DECLARADO}' if pedinte else None)
     return {'id': aid, 'livro': livro_n, 'folha': folha_n, 'numero': numero,
-            'quem': quem}
+            'quem': quem, 'atos_a_margem': feitos}

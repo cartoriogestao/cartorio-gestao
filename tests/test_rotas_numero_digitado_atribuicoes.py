@@ -349,6 +349,10 @@ CASOS_DE_ATRIBUICOES = [
     _caso("protesto-lote-folhas", "lote", "GET", "/protesto/avisos/lote/{sha}/folhas?p={x}"),
     _caso("protesto-lote-registrar", "lote", "POST", "/protesto/avisos/lote/{sha}/registrar",
           {"aviso_id": "{x}"}),
+    _caso("protesto-avisos-emitir", "nada", "POST", "/protesto/avisos/emitir",
+          {"titulo_id": "{x}"}),
+    _caso("protesto-avisos-emitir-tela", "nada", "GET", "/protesto/avisos/emitir?aviso_id={x}"),
+    _caso("protesto-avisos-imprimir", "nada", "GET", "/protesto/avisos/imprimir?aviso_id={x}"),
     _caso("protesto-a-protestar-lavrar", "nada", "POST", "/protesto/a-protestar/lavrar",
           {"titulo_id": "{x}"}),
     # --- as Notas

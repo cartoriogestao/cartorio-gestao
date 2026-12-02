@@ -638,6 +638,7 @@ PAI: dict[str, tuple[str, str]] = {
     # Registro Civil
     "rcpn_eprotocolo_ficha": ("RCPN", "Certidões"),
     "rcpn_assento": ("RCPN", "Assento lavrado"),
+    "rcpn_sirc_alteracao": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_lote": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_sequencia": ("RCPN", "Assento lavrado"),
     "rcpn_assento_editar": ("RCPN", "Assento lavrado"),
@@ -680,6 +681,7 @@ PAI: dict[str, tuple[str, str]] = {
     "protesto_devedor": ("PROTESTO", "Balcão"),
     "protesto_pix_lista": ("PROTESTO", "Balcão"),
     "protesto_avisos_lote": ("PROTESTO", "Dia da CRA"),
+    "protesto_avisos_emitir": ("PROTESTO", "Dia da CRA"),
     "protesto_desistencia": ("PROTESTO", "Dia da CRA"),
     "protesto_desistencia_conferir": ("PROTESTO", "Dia da CRA"),
     "protesto_resolve_pdfs_do_lote": ("PROTESTO", "Dia da CENPROT"),

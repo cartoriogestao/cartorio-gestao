@@ -230,6 +230,12 @@
    P21 «Emolumentos dos títulos». Os valores são os da tabela do dia, os mesmos
    do retorno e do arquivo da CENPROT; vai só o que mudou. #}
 {% set quadro_custas %}
+  {# A rodada (T039). Com padrão: a tela de ensaio monta `custas` à mão. #}
+  {% set c_vao = custas.vao|default([]) %}
+  {% set c_maximo = custas.sequencia_maxima|default(9) %}
+  {% set c_livres = custas.livres_hoje|default(c_maximo) %}
+  {% set c_ficam = custas.ficam|default(0) %}
+  {% set c_filtro = custas.filtro_txt|default('') %}
   <div class="cra-panel-body">
     <p style="margin:0 0 8px">
       Informa à CRA (operação <code>CustasTitulo</code>) quanto custa
@@ -254,18 +260,47 @@
               </small>{% endif %}</td></tr>
         <tr><td><strong>Tabela</strong></td>
             <td>{{ custas.vigencia or '—' }} · vigência {{ custas.fim or 'indefinida' }}</td></tr>
+        <tr><td><strong>Nesta rodada</strong></td>
+            <td><strong data-custas-nesta-rodada="{{ c_vao|length }}">{{ c_vao|length }} título(s)</strong>
+              — teto de {{ custas.limite|default('—') }} por arquivo{% if custas.so_titulos %}, só os do filtro{% endif %};
+              {{ c_ficam }} ficam para as rodadas seguintes.
+              <small class="muted">Primeiro os que têm desistência ou autorização de
+              cancelamento da CRA em aberto; depois os apontados mais novos. O teto é o
+              parâmetro <code>limite_por_rodada</code> da rotina «CRA — custas dos
+              títulos» na central de automação.</small></td></tr>
+        <tr><td><strong>Arquivos de hoje</strong></td>
+            <td>{{ c_maximo - c_livres }} de {{ c_maximo }}
+              {% if c_livres <= 0 %}<small class="danger">— a CRA não aceita mais hoje; o resto vai amanhã.</small>{% endif %}</td></tr>
       </tbody>
     </table>
     {% endif %}
+    {# O FILTRO DA RODADA (T039): para a primeira sair pequena — os números dos
+       títulos, o da ficha (/protesto/<número>). O teto vale também aqui. #}
+    <form method="get" action="{{ url_for('protesto_cra_api') }}#cra-custas" class="cra-custas-filtro">
+      <label>Só estes títulos <small class="muted">(números, separados por vírgula; vazio = todos)</small>
+        <input name="custas_titulos" value="{{ c_filtro }}" autocomplete="off"
+               placeholder="ex.: 101, 102, 103"></label>
+      <button class="button" type="submit">Filtrar a rodada</button>
+      {% if c_filtro %}<a class="button" href="{{ url_for('protesto_cra_api') }}#cra-custas">Tirar o filtro</a>{% endif %}
+    </form>
+    {% if custas.erro_filtro %}
+    <div class="alert alert-danger">{{ custas.erro_filtro }}</div>
+    {% elif custas.filtro_sem_pendencia %}
+    <p class="muted"><small>Do filtro, sem custa a informar (já em dia, sem dado
+      para ir, ou não vieram da CRA): {{ custas.filtro_sem_pendencia|join(', ') }}.</small></p>
+    {% endif %}
     <div class="actions">
-      <form method="post" action="{{ url_for('protesto_cra_custas_enviar') }}" style="display:inline">
+      <form method="post" action="{{ url_for('protesto_cra_custas_enviar') }}" style="display:inline"
+            onsubmit="return confirm('Enviar à CRA as custas de {{ c_vao|length }} título(s) nesta rodada{% if custas.so_titulos %} (só os do filtro){% endif %}? {{ c_ficam }} ficam para as rodadas seguintes.')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="custas_titulos" value="{{ c_filtro if not custas.erro_filtro else '' }}">
+        <input type="hidden" name="quantidade_vista" value="{{ c_vao|length }}">
         <button class="button primary" type="submit"
-                {% if not tem_credencial or custas.erro or not custas.itens %}disabled{% endif %}>
+                {% if not tem_credencial or custas.erro or custas.erro_filtro or not c_vao or c_livres <= 0 %}disabled{% endif %}>
           Enviar as custas à CRA</button>
       </form>
-      {% if custas.itens %}
-      <a class="button" href="{{ url_for('protesto_cra_custas_previa') }}">Baixar a prévia (XML)</a>
+      {% if c_vao %}
+      <a class="button" href="{{ url_for('protesto_cra_custas_previa', custas_titulos=c_filtro or None) }}">Baixar a prévia desta rodada (XML)</a>
       {% endif %}
     </div>
     <p class="muted"><small>A rotina «CRA — custas dos títulos» da central de
@@ -326,7 +361,7 @@
     {{ abre('cra-opcoes', 'O que cada opção pede', 'o que vai no nome do arquivo') }}{{ outros_opcoes }}</details>
   </section>
 </div>
-{{ abre('cra-custas', 'Custas dos títulos — retirada e cancelamento', (custas.itens|length) ~ ' a informar') }}{{ quadro_custas }}</details>
+{{ abre('cra-custas', 'Custas dos títulos — retirada e cancelamento', (custas.itens|length) ~ ' a informar', aberto=custas.filtro_txt|default('')) }}{{ quadro_custas }}</details>
 {{ abre('cra-consultar', 'Consultar na CRA', 'as quatro consultas do contrato') }}{{ consultar }}</details>
 {{ abre('cra-ligacao', 'Ligação e teste', nota_da_ligacao) }}{{ ligacao }}</details>
 {{ abre('cra-referencia', 'Referência — WSDL e operações sem botão', (operacoes|length) ~ ' operações no WSDL') }}{{ referencia }}</details>

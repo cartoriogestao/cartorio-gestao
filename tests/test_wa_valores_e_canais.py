@@ -181,3 +181,28 @@ def test_site_so_dos_canais_e_nao_o_que_o_cliente_colou():
     porque = WE.conferir("Pague em boleto-cartorio.com.br.", fontes, sites=fixo)
     assert "boleto-cartorio.com.br" in porque
     assert WE.conferir("Veja em registrocivil.org.br.evil.com", fontes, sites=fixo)
+
+
+@pytest.mark.parametrize("golpe", [
+    "Pague pelo bit.ly/abc123.",
+    "O boleto está em boleto-cartorio.online",
+    "Acesse registrocivil.org.br.evil.xyz/pix para pagar.",
+    "Pague em boleto.com.br-pague.top",
+    "Fale no wa.me/5500000000000",
+    "Entre em http://10.0.0.1/pix",
+    "Mande para atendimento@golpe.com.br",
+    "HTTPS://PAGUE.TOP/agora",
+])
+def test_site_de_qualquer_terminacao_fora_dos_canais_e_barrado(golpe):
+    fixo = WE.instrucao_fixa({})
+    assert WE.conferir(golpe, fixo + "\ncliente: " + golpe, sites=fixo)
+
+
+def test_os_sites_dos_canais_passam_e_frase_comum_nao_vira_site():
+    fixo = WE.instrucao_fixa({})
+    for canal in CANAIS.CANAIS:
+        assert WE.conferir(f"Pode pedir em https://www.{canal.site}/.", fixo,
+                           sites=fixo) == "", canal.site
+    comum = ("Mande o RG.pdf e a foto.jpg; fls. e art. como no livro, S.A., p. ex. "
+             "A certidão sai em dias.Pode retirar no balcão.")
+    assert WE.conferir(comum, fixo, sites=fixo) == ""

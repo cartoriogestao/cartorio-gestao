@@ -590,8 +590,22 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
 
 _MARCA = re.compile(r"\[[A-Z_]+_\d+\]")
 _DINHEIRO = re.compile(r"R\$\s*(\d[\d.]*(?:,\d{2})?)", re.I)
-_SITE = re.compile(r"(?:https?://)?((?:[a-z0-9-]+\.)+(?:br|com|org|net|gov|jus|app|io))\b",
-                   re.I)
+# Qualquer endereço, de qualquer terminação (.online, .top, bit.ly, wa.me…), lido
+# inteiro: `registrocivil.org.br.evil.xyz` é o host todo, e não o começo dele.
+_SITE = re.compile(r"(?<![a-z0-9-])(?<![a-z0-9-]\.)((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+                   r"(?-i:[a-z]{2,24}|xn--[a-z0-9-]+))(?![a-z0-9-])", re.I)
+# A terminação em minúsculas: «5 dias.Pode retirar» é frase colada, não site.
+_URL = re.compile(r"https?://([^\s/:?#\[\]]+)", re.I)
+# Nome de arquivo não é site («mande o RG.pdf»).
+_ARQUIVO = {"pdf", "jpg", "jpeg", "png", "heic", "webp", "doc", "docx", "odt", "txt",
+            "xls", "xlsx", "csv"}
+
+
+def _sites(texto: str) -> set[str]:
+    """Os endereços do texto, em minúsculas e sem o `www.` da frente."""
+    achados = set(_SITE.findall(texto or "")) | set(_URL.findall(texto or ""))
+    return {h.lower().rstrip(".").removeprefix("www.") for h in achados
+            if h.rsplit(".", 1)[-1].lower() not in _ARQUIVO}
 
 
 def _numeros(texto: str) -> set[int]:
@@ -621,10 +635,9 @@ def conferir(resposta: str, fontes: str, *, sites: str | None = None) -> str:
         if valor not in sem_espaco:
             return (f"a resposta escreveu um valor em dinheiro (R$ {valor}) que não veio "
                     "da ferramenta consultar_valor")
-    permitidos = {h.lower().removeprefix("www.")
-                  for h in _SITE.findall(fontes if sites is None else sites or "")}
-    for site in _SITE.findall(r):
-        if site.lower().removeprefix("www.") not in permitidos:
+    permitidos = _sites(fontes if sites is None else sites or "")
+    for site in sorted(_sites(r)):
+        if site not in permitidos:
             return (f"a resposta indicou um site ({site}) que não está nas fontes: só os "
                     "dos CANAIS OFICIAIS e o do texto-base")
     fora = sorted(_numeros(r) - _numeros(fontes))

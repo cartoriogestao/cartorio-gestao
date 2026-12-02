@@ -688,7 +688,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 return redirect(url_for("whatsapp_config"))
             audit("wa_config", "wa_config", None,
                   {"ok": True,
-                   "modelos_aprovados": request.form.get(SCH.CHAVE_MODELOS_APROVADOS) == "1"})
+                   "modelos_aprovados": request.form.get(SCH.CHAVE_MODELOS_APROVADOS) == "1",
+                   "um_a_um": [q for q in MODELOS.ORDEM
+                               if request.form.get(f"aprovado_{q}") == "1"]})
             flash("Configuracao do WhatsApp guardada. O token nao aparece no log.",
                   "success")
             return redirect(url_for("whatsapp_config"))
@@ -808,9 +810,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 # A JANELA DE 24 H (27/10/2026): passada ela, a Meta recusa o
                 # texto livre, e o caminho é o modelo de retomar.
                 # a janela conta a última mensagem do cliente, MESMO OCULTA
+                # 02/12/2026: o «retomar» vale com a marca um a um, sem o geral.
                 janela = {"fora": MODELOS.fora_da_janela(vista["todas"], db.now()),
-                          "ligado": MODELOS.ligado(con),
-                          "falta": MODELOS.falta_para_enviar(con, _serventia()),
+                          "ligado": MODELOS.aprovado(con, MODELOS.RETOMAR),
+                          "falta": MODELOS.falta_para_enviar(con, _serventia(),
+                                                             MODELOS.RETOMAR),
                           "modelo": MODELOS.nome_do_modelo(con, MODELOS.RETOMAR)}
         return render_template("whatsapp_chat.html", linhas=linhas, cfg=cfg, ia=ia,
                                setores=SCH.SETORES,
@@ -1112,7 +1116,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 if not d:
                     abort(404)
                 gravada = WA.mensagem_por_token(con, conversa_id, token)
-                pedido = None if gravada else WA.montar_envio(con, d["wa_id"], texto)
+                fora = not gravada and MODELOS.conversa_fora_da_janela(con, conversa_id,
+                                                                       db.now())
+                pedido = None if gravada or fora else WA.montar_envio(con, d["wa_id"], texto)
+            if fora:
+                # 02/12/2026: fora da janela a Meta aceita o pedido e recusa depois,
+                # pelo aviso de entrega; o texto se perdia no «não entregue». Agora
+                # nada vai à rede, e o texto fica no rascunho para depois do retomar.
+                _guardar_no_rascunho(conversa_id, texto)
+                raise WA.EnvioErro(MODELOS.FORA_DA_JANELA)
             if gravada:
                 return jsonify({"ok": True, "id": int(gravada["id"]), "token": token,
                                 **WA.rotulo_da_entrega(gravada.get("entrega"),
@@ -1130,6 +1142,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 tokens_em_curso.discard(chave)
         audit("wa_enviar", "wa_conversa", conversa_id, {"ok": True})
         return jsonify({"ok": True, "id": mid, "token": token, **WA.rotulo_da_entrega("", "")})
+
+    def _guardar_no_rascunho(conversa_id: int, texto: str) -> None:
+        """Junta o texto que não pôde sair ao rascunho da conversa. ESCREVE.
+        O que já estava lá fica, e o mesmo texto não entra duas vezes."""
+        with db.transaction() as con:
+            d = WA.conversa(con, conversa_id) or {}
+            antes = (d.get("rascunho") or "").strip()
+            novo = texto if not antes else (antes if texto in antes else f"{antes}\n\n{texto}")
+            WA.salvar_rascunho(con, conversa_id, novo, agora=db.now())
 
     @app.route("/whatsapp/<int:conversa_id>/enviar", methods=["POST"])
     @login_required
@@ -1162,6 +1183,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 texto = (d.get("rascunho") or "").strip()
                 if not texto:
                     raise WA.EnvioErro("Nao ha rascunho para enviar.")
+                if MODELOS.conversa_fora_da_janela(con, conversa_id, db.now()):
+                    raise WA.EnvioErro(MODELOS.FORA_DA_JANELA)    # nada vai à rede
                 pedido = WA.montar_envio(con, d["wa_id"], texto)
             meta_id = WA.postar_envio(pedido)
             with db.transaction() as con:
@@ -1171,9 +1194,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             flash(str(e), "danger")
             if "131047" in str(e):
                 # A Meta recusou por janela de 24 h vencida: o caminho é o modelo.
+                with _con() as con:
+                    falta = MODELOS.falta_para_enviar(con, _serventia(), MODELOS.RETOMAR)
                 flash("Passaram as 24 horas da última mensagem do cliente: a Meta só "
-                      "aceita um modelo aprovado. Use «Reabrir com o modelo» e, quando o "
-                      "cliente responder, envie o rascunho.", "warning")
+                      "aceita um modelo aprovado. "
+                      + ("Use «Reabrir com o modelo» e, quando o cliente responder, envie "
+                         "o rascunho." if not falta else
+                         f"O modelo de retomar ainda não pode sair: {falta}."), "warning")
             # Sem o `, 400`: redirecionamento com status 400 o navegador não
             # segue, e o balcão via a página «Redirecting…» (27/10/2026).
             return redirect(url_for("whatsapp_conversa", conversa_id=conversa_id))
@@ -1195,7 +1222,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 d = WA.conversa(con, conversa_id)
                 if not d:
                     abort(404)
-                falta = MODELOS.falta_para_enviar(con, _serventia())
+                falta = MODELOS.falta_para_enviar(con, _serventia(), MODELOS.RETOMAR)
                 if falta:
                     raise MODELOS.ModeloRecusado(f"Não dá para reabrir: {falta}.")
                 pedido = MODELOS.montar_envio_modelo(

@@ -289,7 +289,8 @@
         <div class="wa-janela small" data-wa-janela>
           <p><span class="badge media">fora da janela de 24 h</span>
             A última mensagem do cliente tem mais de 24 horas (ou ele ainda não escreveu):
-            a Meta recusa texto livre agora.</p>
+            a Meta recusa texto livre agora. O que você escrever fica guardado como
+            rascunho, e não sai até o cliente responder.</p>
           {% if janela.ligado and not janela.falta %}
           <form method="post" action="{{ url_for('whatsapp_reabrir', conversa_id=c.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -301,9 +302,10 @@
           {% elif janela.ligado %}
           <p class="muted">O modelo de retomar não pode sair: {{ janela.falta }}.</p>
           {% else %}
-          <p class="muted">Os modelos da Meta ainda não foram marcados como aprovados
-            (<a href="{{ url_for('whatsapp_config') }}">configuração</a>): por enquanto não há como
-            reabrir a conversa daqui.</p>
+          <p class="muted">O modelo de retomar (<code>{{ janela.modelo }}</code>) ainda não foi
+            marcado como aprovado na <a href="{{ url_for('whatsapp_config') }}">configuração</a>:
+            até lá não há como reabrir a conversa daqui. Marcar só ele não liga o aviso
+            automático nem a pesquisa.</p>
           {% endif %}
         </div>
         {% endif %}

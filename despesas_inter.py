@@ -107,6 +107,8 @@ CAMPOS_DA_CREDENCIAL = ("client_id", "client_secret", "crt_pem", "key_pem")
 CAMPOS_GUARDADOS = (*CAMPOS_DA_CREDENCIAL, "conta_corrente")
 PRAZO_SEGUNDOS = 30
 DIAS_DE_EXTRATO = 10
+# O Inter entrega até 90 dias de extrato; a conferência não pede mais que isso.
+MAXIMO_DE_EXTRATO = 89
 # O REENVIO (26/10/2026): um envio e UM reenvio, e só do Pix. PRAZO_DE_ESPERA é
 # quanto a casa espera a consulta do Inter mostrar o boleto que ficou sem
 # resposta, e quanto um reenvio «em curso» pode durar antes de ser tido por
@@ -936,27 +938,104 @@ def _casa(d: dict, t: dict) -> bool:
     return bool({DP.digitos(d["codigo_barras"]), DP.digitos(d["codigo"])} & (codigos - {""}))
 
 
+def _inicio_do_extrato(abertas: list[dict], hoje: date, dias: int, ambiente: str) -> date:
+    """De quando ler o extrato: os últimos `dias`, ou desde a despesa aberta mais antiga.
+
+    A JANELA FIXA PERDIA O PAGAMENTO QUE DEMOROU A SER LIBERADO (01/12/2026). O FGTS de
+    10/2026 foi pago em 19/11 e ficou preso em «o recebedor não confere»; o oficial aceitou o
+    recebedor em 30/11, e a conferência daquele minuto lia de 20/11 em diante. A despesa
+    nunca mais seria conferida, e não iria ao Livro Diário. Só as despesas do ambiente de
+    agora contam: a de teste esquecida não estica a leitura da conta de verdade.
+    """
+    inicio = hoje - timedelta(days=dias)
+    for d in abertas:
+        if (d["ambiente"] or "") != ambiente:
+            continue
+        datas = [str(d[c])[:10] for c in ("enviada_em", "data_pagamento", "paga_em") if d[c]]
+        if datas:
+            inicio = min(inicio, date.fromisoformat(min(datas)) - timedelta(days=1))
+    return max(inicio, hoje - timedelta(days=MAXIMO_DE_EXTRATO))
+
+
+def _dia_do_debito(t: dict) -> str:
+    return str(t.get("dataTransacao") or t.get("dataInclusao") or "")[:10]
+
+
+def _darf_sem_codigo(t: dict) -> bool:
+    """O débito de DARF que o extrato traz SEM código de barras nenhum."""
+    det = t.get("detalhes") or {}
+    texto = f"{t.get('titulo') or ''} {t.get('descricao') or ''}".upper()
+    return bool(re.search(r"\bDARF\b", texto)) and not any(
+        DP.digitos(det.get(k)) for k in ("codBarras", "linhaDigitavel", "codigoBarras"))
+
+
+def _casa_darf(d: dict, t: dict) -> bool:
+    """O DARF sem código no extrato pode ser esta despesa? Valor, dia, e o banco dizendo pago."""
+    return (d["forma"] == DP.ARRECADACAO and d["situacao"] == DP.PAGA
+            and str(d["banco_status"] or "") in BOLETO_PAGO
+            and "DARF" in f"{d['documento_especie'] or ''} {d['descricao'] or ''}".upper()
+            and bool(d["data_pagamento"])
+            and str(d["data_pagamento"])[:10] == _dia_do_debito(t)
+            and _centavos(t.get("valor")) == int(d["valor"]))
+
+
+def _darfs_sem_codigo(bd, abertas: list[dict], transacoes: list[dict], usadas: set[str],
+                      ambiente: str) -> dict[int, dict]:
+    """O débito de cada DARF aberto que o extrato trouxe sem código — só o que é UM a UM.
+
+    Medido em 01/12/2026: o DCTFWeb de 10/2026 (R$ 3.737,98, 19/11) chegou no extrato como
+    «Darf Numerado», e a conferência o listou dez dias seguidos como débito sem despesa, com a
+    despesa paga e aberta. Sem o código, a identidade é valor, dia e a palavra do próprio
+    Inter (REALIZADO) — e só vale quando não há outra leitura: um débito e uma despesa. Dois
+    DARFs iguais no dia, ou outra despesa do mesmo valor e dia já registrada à mão, ficam para
+    o oficial: lançar a errada no livro é pior que não lançar.
+    """
+    debitos = [t for t in transacoes
+               if str(t.get("idTransacao")) not in usadas and _darf_sem_codigo(t)]
+    candidatas = [d for d in abertas if (d["ambiente"] or "") == ambiente]
+    achados = {}
+    for d in candidatas:
+        seus = [t for t in debitos if _casa_darf(d, t)]
+        if len(seus) != 1:
+            continue
+        if [x["id"] for x in candidatas if _casa_darf(x, seus[0])] != [d["id"]]:
+            continue
+        if bd.um("""SELECT id FROM dp_despesas
+                     WHERE id <> %s AND valor = %s AND COALESCE(extrato_id, '') = ''
+                       AND situacao = 'PAGA_FORA' AND paga_em = %s""",
+                 (int(d["id"]), int(d["valor"]), _dia_do_debito(seus[0]))):
+            continue
+        achados[int(d["id"])] = seus[0]
+    return achados
+
+
 def conciliar(db, *, cliente: ClienteInter, por: str, agora: datetime | None = None,
               dias: int = DIAS_DE_EXTRATO) -> dict:
     """Confere no extrato as despesas enviadas e pagas; só então lança no Livro Diário.
 
-    Devolve as conciliadas e os DÉBITOS SEM DESPESA (o que saiu da conta e o
-    sistema não conhece) — para o oficial ver, e não para cadastrar sozinho.
+    Lê desde a despesa aberta mais antiga (`_inicio_do_extrato`). Devolve as conciliadas e
+    os DÉBITOS SEM DESPESA dos últimos `dias` (o que saiu da conta e o sistema não conhece)
+    — para o oficial ver, e não para cadastrar sozinho.
     """
     import livro_diario as LD
     quando = agora or _agora()
     hoje = quando.date()
-    transacoes = cliente.extrato((hoje - timedelta(days=dias)).isoformat(), hoje.isoformat())
+    ambiente = cliente.ambiente
     with db.connect() as con:
         abertas = banco(con).ler(
             "SELECT * FROM dp_despesas WHERE situacao IN ('ENVIADA', 'PAGA') ORDER BY id")
         ja = {r["extrato_id"] for r in banco(con).ler(
             "SELECT extrato_id FROM dp_despesas WHERE extrato_id IS NOT NULL")}
+    recente = (hoje - timedelta(days=dias)).isoformat()
+    inicio = _inicio_do_extrato(abertas, hoje, dias, ambiente)
+    transacoes = cliente.extrato(inicio.isoformat(), hoje.isoformat())
     usadas: set[str] = set(ja)
+    with db.connect() as con:
+        darfs = _darfs_sem_codigo(banco(con), abertas, transacoes, usadas, ambiente)
     conciliadas = []
     for d in abertas:
         t = next((t for t in transacoes if str(t.get("idTransacao")) not in usadas
-                  and _casa(d, t)), None)
+                  and _casa(d, t)), None) or darfs.get(int(d["id"]))
         if t is None:
             continue
         ident = str(t.get("idTransacao") or "")
@@ -1001,6 +1080,7 @@ def conciliar(db, *, cliente: ClienteInter, por: str, agora: datetime | None = N
                     "valor": _centavos(t.get("valor")),
                     "descricao": str(t.get("descricao") or t.get("titulo") or "")[:120],
                     "tipo": t.get("tipoTransacao")}
-                   for t in transacoes if str(t.get("idTransacao")) not in usadas]
+                   for t in transacoes if str(t.get("idTransacao")) not in usadas
+                   and (not _dia_do_debito(t) or _dia_do_debito(t) >= recente)]
     return {"conciliadas": conciliadas, "sem_despesa": sem_despesa,
             "lidas": len(transacoes)}

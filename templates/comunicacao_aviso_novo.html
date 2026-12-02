@@ -6,7 +6,8 @@
 {% block content %}
 <section class="panel cm-pagina">
   <p class="small"><a href="{{ url_for('comunicacao_avisos') }}">‹ Acompanhar os avisos</a></p>
-  <p>O aviso aparece na tela de quem recebe e <strong>insiste até a pessoa marcar «Estou fazendo»</strong>:
+  <p>O aviso aparece na tela de quem recebe e <strong>insiste até a pessoa dizer o que foi feito</strong>
+  («Estou fazendo» não o tira da tela: ele fica na faixa, e o cartão volta):
   primeiro um sinal no botão <strong>Comunicação</strong> da coluna da direita, depois uma faixa no alto da tela
   e, por fim, o aviso inteiro no canto superior direito. A pessoa continua trabalhando; o aviso não trava a tela.
   Para conversar, use as <a href="{{ url_for('comunicacao_inicio') }}">conversas</a>.</p>
@@ -33,6 +34,14 @@
         <option value="">Escolha a pessoa…</option>
         {% for p in pessoas %}<option value="{{ p.id }}"{% if form.get('pessoa_id') == p.id|string %} selected{% endif %}>{{ p.nome }}</option>{% endfor %}
       </select>
+    </fieldset>
+
+    <fieldset class="cm-destino">
+      <legend>O que se espera</legend>
+      {% set _t = form.get('tipo', 'TAREFA') %}
+      {% for chave, rotulo in tipos.items() %}
+      <label><input type="radio" name="tipo" value="{{ chave }}"{% if _t == chave %} checked{% endif %}> {{ rotulo }}</label>
+      {% endfor %}
     </fieldset>
 
     <fieldset class="cm-destino">

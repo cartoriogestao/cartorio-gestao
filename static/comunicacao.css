@@ -76,6 +76,17 @@
 .cm-b{min-height:0;height:26px;padding:0 10px;font-size:12.4px;display:inline-flex;align-items:center}
 .cm-mais{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;background:rgba(0,0,0,.07);font-size:11.5px;font-weight:600}
 
+.cm-etiqueta{display:inline-block;margin-right:4px;padding:0 7px;border-radius:8px;background:#fff;border:1px solid var(--cm-ambar-borda);
+  font-size:11.5px;font-weight:600;color:var(--cm-ambar)}
+.cm-etiqueta-dev{border-color:var(--cm-imediata);color:var(--cm-imediata)}
+.cm-atencao{color:var(--cm-imediata);font-weight:600}
+.cm-voltou-p{margin:2px 0 6px;padding:4px 8px;border-left:4px solid var(--cm-ambar-borda);background:var(--cm-ambar-claro);
+  color:#4a3200;overflow-wrap:anywhere}
+.cm-feito{display:flex;flex-direction:column;gap:2px;margin:4px 0}
+.cm-feito textarea{width:100%;box-sizing:border-box;font:inherit}
+.cm-conferencia{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px}
+.cm-conferencia form{display:flex;gap:4px}
+
 /* ---------------------------------------------------------------- o cartão (grau 3)
  * EM ESPAÇO PRÓPRIO, E NÃO FLUTUANDO: fixo por cima da tela, cobria a busca, os filtros e as abas
  * da direita sem que rolar os trouxesse de volta (verificação de 29/11/2026). Agora a tela começa
@@ -97,13 +108,14 @@
    quem mandou, o título e os botões; o texto abre na gaveta, em «Ler». Se mesmo a barra deixar
    menos de 130 px, `cm-minimo` põe tudo numa linha só, nunca mais baixa que a faixa. */
 .cg-area:has(.cm-cartao)>.cg-rolagem{order:2;flex:1 1 calc(240px / var(--cg-escala,1))}
-html .cm-cartao.cm-curto.cm-curto.cm-curto{display:grid;grid-template-columns:auto minmax(8em,1fr) auto;
+html .cm-cartao.cm-curto.cm-curto.cm-curto{display:grid;grid-template-columns:minmax(0,max-content) minmax(7em,1fr) auto;
   column-gap:10px;align-items:center;flex:none;min-height:50px;max-height:none;overflow:visible;width:auto;margin:0;
   padding:4px 12px;border:0;border-left:6px solid var(--cm-ambar-borda);border-radius:0;
   background:var(--cm-barra,var(--cm-cartao));color:#fff}
 .cm-cartao.cm-imediata{--cm-barra:var(--cm-imediata)}
-.cm-curto>.cm-cartao-texto,.cm-curto>.cm-cartao-acoes>a:not(.cm-ler),.cm-curto .cm-so-inteiro{display:none}
-.cm-curto>.cm-cartao-topo{grid-area:1/1;color:#fff;font-weight:600;white-space:nowrap}
+.cm-curto>.cm-voltou-p,.cm-curto>.cm-cartao-texto,.cm-curto>.cm-cartao-acoes>a:not(.cm-ler):not(.cm-fica),.cm-curto .cm-so-inteiro{display:none}
+.cm-curto>.cm-cartao-topo{grid-area:1/1;min-width:0;color:#fff;font-weight:600;white-space:nowrap;overflow:hidden}
+.cm-curto>.cm-cartao-topo>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .cm-curto .cm-mais{background:rgba(255,255,255,.22)}
 .cm-curto>.cm-cartao-de{grid-area:1/2;margin:0;color:#e6edf5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cm-curto>.cm-cartao-t{grid-area:2/1/3/3;min-width:0;margin:0;font-size:14px;color:#fff;display:-webkit-box;
@@ -112,6 +124,7 @@ html .cm-cartao.cm-curto.cm-curto.cm-curto{display:grid;grid-template-columns:au
 .cm-curto .cm-cartao-acoes .button{min-height:0;height:28px;padding:0 10px;font-size:12.4px;white-space:nowrap;
   display:inline-flex;align-items:center}
 html .cm-cartao.cm-curto.cm-minimo.cm-minimo{display:flex;flex-direction:row;min-height:36px;padding:2px 12px}
+.cm-minimo>.cm-cartao-topo{flex:0 2 auto;min-width:7em}
 .cm-minimo>.cm-cartao-de{flex:0 1 auto;min-width:5em}
 .cm-minimo>.cm-cartao-t{flex:1 1 0;min-width:8em;display:block;white-space:nowrap;text-overflow:ellipsis}
 @media (max-width:1100px){        /* o nome de quem mandou não pode sumir na tela estreita */

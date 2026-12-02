@@ -1,0 +1,465 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema version="1.0" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="movimentoCasamentoTO" type="movimentoCasamentoTO"/>
+  <xs:complexType name="movimentoCasamentoTO">
+    <xs:sequence>
+      <xs:element name="versaoLayoutCasamento" type="versaoLayoutCasamento" />
+      <xs:element name="registroCasamentoInclusao" type="registroCasamento" minOccurs="0"
+maxOccurs="unbounded"/>
+      <xs:element name="registroCasamentoAlteracao" type="registroCasamento" minOccurs="0"
+maxOccurs="unbounded"/>
+      <xs:element name="registroCasamentoExclusao" type="registroCasamento" minOccurs="0"
+maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="versaoLayoutCasamento">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="5.0"/>
+ </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="registroCasamento">
+    <xs:complexContent>
+      <xs:extension base="registroCasamentoAbstrato">
+        <xs:sequence>
+          <xs:element name="conjuge1" type="conjuge"/>
+          <xs:element name="conjuge2" type="conjuge"/>
+        </xs:sequence>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="registroCasamentoAbstrato" abstract="true">
+    <xs:complexContent>
+      <xs:extension base="registroCivil">
+        <xs:sequence>
+          <xs:element name="codigoMunicipioIBGECasamentoReligioso" type="xs:int" minOccurs="0"/>
+          <xs:element name="textoLivreMunicipioLocalCasamento" type="string100" minOccurs="0"/>
+          <xs:element name="codigoUFIBGECasamentoReligioso" type="xs:int" minOccurs="0"/>
+          <xs:element name="codigoServentiaEscrituraAntenupcial" type="xs:int" minOccurs="0"/>
+          <xs:element name="dataCelebracaoCasamento" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="dataCelebracaoCasamentoIgnorada" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="dataEscrituraAntenupcial" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="dataPublicacaoProclamas" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="descricaoLocalCasamentoReligioso" type="string1000" minOccurs="0"/>
+          <xs:element name="impressosSegurancaCasamento" type="impressoSeguranca" nillable="true"
+minOccurs="0" maxOccurs="unbounded"/>
+          <xs:element name="nomeCelebranteCasamentoReligioso" type="string100" minOccurs="0"/>
+          <xs:element name="nomeCelebranteCasamentoReligiosoEspecial" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="paisCelebracaoCasamento" type="xs:int" minOccurs="0"/>
+          <xs:element name="qualidadeCelebranteCasamentoReligioso" type="string100" minOccurs="0"/>
+          <xs:element name="regimeCasamento" type="regimeCasamento" minOccurs="0"/>
+          <xs:element name="averbacoesCasamento" type="averbacaoCasamento" minOccurs="0"
+maxOccurs="unbounded"/>
+          <xs:element name="anotacoesCasamento" type="anotacaoCasamento" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:element name="retificacoesCasamento" type="retificacaoCasamento" minOccurs="0"
+maxOccurs="unbounded"/>
+          <xs:element name="conjugesNomesIguais" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="conjugesNomesIguaisPosCasamento" type="xs:boolean" minOccurs="0"/>
+        </xs:sequence>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="registroCivil" abstract="true">
+    <xs:sequence>
+      <xs:element name="acervo">
+       <xs:simpleType>
+        <xs:restriction base="xs:byte">
+            <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="99"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="anoRegistro">
+       <xs:simpleType>
+        <xs:restriction base="xs:short">
+         <xs:minInclusive value="0"/>
+         <xs:maxInclusive value="9999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="cnsConsuladoRegistro" minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="999999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="codServentia">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="999999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+       <xs:element name="cpfEnvioParaCER"  minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:string">
+         <xs:pattern value="[0-9]{11}"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+   <xs:element name="dataEnvioParaCER" type="xs:dateTime"  minOccurs="0"/>
+      <xs:element name="dataRegistro" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataSentencaJudicial" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataTransitoJulgadoJudicial" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dvMatricula">
+       <xs:simpleType>
+        <xs:restriction base="xs:string">
+         <xs:pattern value="[0-9]{2}|XX"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="folha">
+       <xs:simpleType>
+        <xs:restriction base="xs:short">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="indicadorMatriculaRepetida" minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="1"/>
+          <xs:maxInclusive value="999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="informacoesConsulado" type="string200" minOccurs="0"/>
+      <xs:element name="justificativaAusenciaCamposObrigatorios" minOccurs="0">
+       <xs:simpleType>
+        <xs:restriction base="xs:string">
+         <xs:minLength value="10"/>
+         <xs:maxLength value="4000"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="justificativasAusenciaCamposObrigatorios" type="justificativasCasamento"
+nillable="true" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="nomeJuizJudicial" type="string100" minOccurs="0"/>
+      <xs:element name="nomeJuizadoJudicial" type="string100" minOccurs="0"/>
+      <xs:element name="numeroLivro">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="99999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="numeroProcessoJudicial" type="string30" minOccurs="0"/>
+      <xs:element name="observacoes" type="string4000" minOccurs="0"/>
+      <xs:element name="orgaoEmissorExterior" type="string200" minOccurs="0"/>
+      <xs:element name="registroJudicial" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="termo">
+       <xs:simpleType>
+        <xs:restriction base="xs:int">
+         <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="9999999"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="tipoLivro">
+       <xs:simpleType>
+        <xs:restriction base="xs:byte">
+         <xs:minInclusive value="1"/>
+          <xs:maxInclusive value="9"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+      <xs:element name="tipoServico">
+       <xs:simpleType>
+        <xs:restriction base="xs:byte">
+         <xs:minInclusive value="1"/>
+          <xs:maxInclusive value="99"/>
+        </xs:restriction>
+       </xs:simpleType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="conjuge">
+    <xs:complexContent>
+      <xs:extension base="conjugeAbstrato">
+        <xs:sequence/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="conjugeAbstrato" abstract="true">
+    <xs:sequence>
+      <xs:element name="bairroConjuge" type="string100" minOccurs="0"/>
+      <xs:element name="codigoIBGEMunicipioLogradouroConjuge" type="xs:int" minOccurs="0"/>
+      <xs:element name="textoLivreMunicipioLogradouro" type="string100" minOccurs="0"/>
+      <xs:element name="codigoIBGEMunicipioLogradouroConjugeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="codigoIBGEMunicipioNaturalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFLogradouroConjuge" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFLogradouroConjugeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFNaturalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFNaturalidadeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="codigoOcupacaoSDC" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoOcupacaoSDCIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="complementoLogradouroConjuge" type="string100" minOccurs="0"/>
+      <xs:element name="dataDissolucaoCasamentoAnterior" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataNascimento" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataNascimentoIgnorada" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="documentosConjuge" type="documentoConjuge" nillable="true" minOccurs="0"
+maxOccurs="unbounded"/>
+      <xs:element name="cpfConjugeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="documentosConjugeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="domicilioEstrangeiroConjuge" type="string255" minOccurs="0"/>
+      <xs:element name="domicilioEstrangeiroConjugeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="filiacoesConjuge" type="filiacaoConjuge" minOccurs="2" maxOccurs="unbounded" />
+      <xs:element name="logradouroConjuge" type="string100" minOccurs="0"/>
+      <xs:element name="logradouroConjugeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="municipioNaturalidadeIgnoradoDuplo" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="nacionalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="nacionalidadeIgnorada" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="nome" type="string100" minOccurs="0"/>
+      <xs:element name="nomeEspecial" type="xs:boolean" minOccurs="0" />
+      <xs:element name="nomeConjugePosCasamento" type="string100" minOccurs="0"/>
+      <xs:element name="nomeConjugePosCasamentoEspecial" type="xs:boolean" minOccurs="0" />
+      <xs:element name="nomeConjugePosCasamentoIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="nomeConjugePrecedente" type="string100" minOccurs="0"/>
+      <xs:element name="nomeConjugePrecedenteEspecial" type="xs:boolean" minOccurs="0" />
+      <xs:element name="numeroLogradouroConjuge" type="string20" minOccurs="0"/>
+      <xs:element name="numeroLogradouroConjugeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="paisNascimento" type="xs:int" minOccurs="0"/>
+      <xs:element name="paisNascimentoIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="sexo" type="sexoConjuge" minOccurs="0"/>
+      <xs:element name="sexoIgnorado" type="xs:boolean" minOccurs="0" />
+      <xs:element name="genero" type="string100" minOccurs="0" />
+      <xs:element name="textoLivreMunicipioNaturalidade" type="string100" minOccurs="0"/>
+      <xs:element name="filiacaoNomesIguais" type="xs:boolean" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="filiacaoConjuge">
+   <xs:sequence>
+      <xs:element name="bairro" type="string100" minOccurs="0"/>
+      <xs:element name="codigoIBGEMunicipioLogradouro" type="xs:int" minOccurs="0"/>
+      <xs:element name="textoLivreMunicipioLogradouro" type="string100" minOccurs="0"/>
+      <xs:element name="codigoIBGEMunicipioNaturalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFLogradouro" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFNaturalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="codigoIBGEUFNaturalidadeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="complementoLogradouro" type="string100" minOccurs="0"/>
+      <xs:element name="dataFalecimento" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataFalecimentoIgnorada" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="dataNascimento" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="dataNascimentoIgnorada" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="domicilioEstrangeiro" type="string255" minOccurs="0"/>
+      <xs:element name="logradouro" type="string100" minOccurs="0"/>
+      <xs:element name="municipioNaturalidadeIgnoradoDuplo" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="nacionalidade" type="xs:int" minOccurs="0"/>
+      <xs:element name="nacionalidadeIgnorada" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="nome" type="string100" minOccurs="0"/>
+      <xs:element name="nomeEspecial" type="xs:boolean" minOccurs="0" />
+      <xs:element name="nomeIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="numeroLogradouro" type="string20" minOccurs="0"/>
+      <xs:element name="paisNascimento" type="xs:int" minOccurs="0"/>
+      <xs:element name="paisNascimentoIgnorado" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="sexo" type="sexoConjuge" minOccurs="0"/>
+      <xs:element name="sexoIgnorado" type="xs:boolean" minOccurs="0" />
+      <xs:element name="genero" type="string100" minOccurs="0" />
+      <xs:element name="textoLivreMunicipioNaturalidade" type="string100" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="documentoConjuge">
+    <xs:complexContent>
+      <xs:extension base="documento">
+        <xs:sequence/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:complexType name="documento">
+    <xs:sequence>
+      <xs:element name="dataEmissao" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="descricao" type="string100" minOccurs="0"/>
+      <xs:element name="dono" type="donoDocumento"/>
+      <xs:element name="numero" type="string32" minOccurs="0"/>
+      <xs:element name="numeroSerie" type="string5" minOccurs="0"/>
+      <xs:element name="orgaoEmissao" type="xs:int" minOccurs="0"/>
+      <xs:element name="tipo" type="tipoDocumento"/>
+      <xs:element name="ufEmissao" type="xs:int" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="donoDocumento">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="MAE_NASCIMENTO"/>
+      <xs:enumeration value="PAI_NASCIMENTO"/>
+      <xs:enumeration value="DECLARANTE"/>
+      <xs:enumeration value="FALECIDO"/>
+      <xs:enumeration value="CONJUGE1"/>
+      <xs:enumeration value="CONJUGE2"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="impressoSeguranca">
+    <xs:sequence>
+      <xs:element name="dataUtilizacao" type="xs:dateTime"/>
+      <xs:element name="numeroSerie" type="numeroSerie"/>
+      <xs:element name="segundaVia" type="xs:boolean" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="tipoDocumento">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="CPF"/>
+      <xs:enumeration value="RG"/>
+      <xs:enumeration value="NIT"/>
+      <xs:enumeration value="RIC"/>
+      <xs:enumeration value="RNE"/>
+      <xs:enumeration value="TITULO_DE_ELEITOR"/>
+      <xs:enumeration value="PASSAPORTE"/>
+      <xs:enumeration value="CNH"/>
+      <xs:enumeration value="CTPS"/>
+      <xs:enumeration value="DOC_ESTRANGEIRO"/>
+      <xs:enumeration value="CERT_DE_NASCIMENTO"/>
+      <xs:enumeration value="CERT_DE_CASAMENTO"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="sexoConjuge">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="MASCULINO"/>
+      <xs:enumeration value="FEMININO"/>
+      <xs:enumeration value="NAO_BINARIO"/>
+      <xs:enumeration value="OUTROS"/>
+      <xs:enumeration value="NAO_DECLARADO"/>
+      <xs:enumeration value="IGNORADO"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="regimeCasamento">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="COMUNHAO_PARCIAL"/>
+      <xs:enumeration value="COMUNHAO_UNIVERSAL"/>
+      <xs:enumeration value="PARTICIPACAO_FINAL_AQUESTOS"/>
+      <xs:enumeration value="SEPARACAO_BENS"/>
+      <xs:enumeration value="OUTROS"/>
+      <xs:enumeration value="COMUNHAO_GERAL"/>
+      <xs:enumeration value="REGIME_HIBRIDO"/>
+      <xs:enumeration value="PARTICIPACAO_FINAL_AQUESTROS"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="justificativasCasamento">
+    <xs:sequence>
+      <xs:element name="codigoJustificativa" type="codigoJustificativa"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="codigoJustificativa">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="RFB_INDISPONIVEL"/>
+      <xs:enumeration value="CPF_REGISTRADO_NAO_APRESENTADO"/>
+      <xs:enumeration value="CPF_REGISTRADO_INEXISTENTE"/>
+      <xs:enumeration value="DATA_NASCIMENTO_REGISTRADO_INCOMPLETA"/>
+      <xs:enumeration value="DATA_NASCIMENTO_REGISTRADO_DESCONHECIDA"/>
+      <xs:enumeration value="MUNICIPIO_REGISTRADO_DESCONHECIDO"/>
+      <xs:enumeration value="OUTROS"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="averbacaoCasamento">
+      <xs:sequence>
+          <xs:element name="dataAverbacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="motivoAverbacao" type="motivoAverbacaoCasamento" minOccurs="0"/>
+          <xs:element name="dataMotivoAverbacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="processoJudicial" type="string30" minOccurs="0"/>
+          <xs:element name="dataSentencaJudicial" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="dadosComplementares" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="motivoAverbacaoCasamento">
+      <xs:restriction base="xs:string">
+          <xs:enumeration value="SEPARACAO"/>
+          <xs:enumeration value="DIVORCIO"/>
+          <xs:enumeration value="ANULACAO"/>
+          <xs:enumeration value="NULIDADE"/>
+          <xs:enumeration value="CANCELAMENTO"/>
+          <xs:enumeration value="ANOTACAO_CPF"/>
+          <xs:enumeration value="CONVERSAO_SEPARACAO_DIVORCIO"/>
+          <xs:enumeration value="ALTERACAO_REGIME_BENS"/>
+          <xs:enumeration value="RESTABELECIMENTO_SOCIEDADE_CONJUGAL"/>
+          <xs:enumeration value="OUTROS"/>
+      </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="anotacaoCasamento">
+      <xs:sequence>
+          <xs:element name="dataAnotacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="motivoAnotacao" type="motivoAnotacaoCasamento" minOccurs="0"/>
+          <xs:element name="matricula" type="string32" minOccurs="0"/>
+          <xs:element name="dadosComplementares" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="motivoAnotacaoCasamento">
+      <xs:restriction base="xs:string">
+          <xs:enumeration value="NASCIMENTO"/>
+          <xs:enumeration value="OBITO"/>
+          <xs:enumeration value="OUTROS"/>
+          <xs:enumeration value="INTERDICAO"/>
+          <xs:enumeration value="AUSENCIA"/>
+          <xs:enumeration value="MORTE_PRESUMIDA"/>
+      </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="retificacaoCasamento">
+      <xs:sequence>
+          <xs:element name="dataRetificacao" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="processoJudicial" type="string30" minOccurs="0"/>
+          <xs:element name="dataSentencaJudicial" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="dadosComplementares" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="string5">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="5"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string11">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="11"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string20">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="20"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string30">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="30"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string32">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="32"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string100">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="100"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string200">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="200"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string255">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="255"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string1000">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="1000"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string2000">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="2000"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="string4000">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="4000"></xs:maxLength>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="numeroSerie">
+    <xs:restriction base="xs:string">
+  <xs:pattern value="[a-zA-Z]{2}[0-9]{9}"/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>

@@ -739,8 +739,9 @@ def vinculos_esquecidos(con, desde: str, *, acima_da_parte: int | None = None) -
     """O que o incremental ANTIGO deixou para trás desde `desde`. SÓ LÊ.
 
     São as partes de ato de acervo lançado depois de `desde` e, com
-    `acima_da_parte`, as partes sem ato, de matrícula aberta antes, com `id`
-    maior. É o complemento de uma vez só (`--complemento-pessoal`): o
+    `acima_da_parte`, as partes com `id` maior que o incremental antigo não
+    via: a sem ato, de matrícula aberta antes, e a acrescida depois a um ato
+    lançado antes. É o complemento de uma vez só (`--complemento-pessoal`): o
     incremental de agora em diante já as pega.
     """
     sql = """SELECT p.nome, p.documento_numero AS documento, m.numero AS matricula,
@@ -752,8 +753,9 @@ def vinculos_esquecidos(con, desde: str, *, acima_da_parte: int | None = None) -
                 AND ((a.id IS NOT NULL AND COALESCE(a.acervo,0) <> 0 AND a.lavrado_em >= %s)"""
     args: tuple = (desde,)
     if acima_da_parte is not None:
-        sql += " OR (p.ato_id IS NULL AND m.criado_em < %s AND p.id > %s)"
-        args += (desde, int(acima_da_parte))
+        sql += (" OR (p.id > %s AND ((p.ato_id IS NULL AND m.criado_em < %s)"
+                " OR a.lavrado_em < %s))")
+        args += (int(acima_da_parte), desde, desde)
     sql += ")"
     return _montar_vinculos(_bd_de(con).ler(sql + " ORDER BY m.numero, p.nome", args))
 
@@ -1387,8 +1389,8 @@ def main(argv=None) -> int:
                     help="com --complemento-pessoal: data-hora ISO (padrão: fim da "
                          "carga completa levada)")
     ap.add_argument("--acima-da-parte", type=int, default=None,
-                    help="com --complemento-pessoal: inclui as partes sem ato de "
-                         "matrícula antiga com id maior que este")
+                    help="com --complemento-pessoal: inclui as partes com id maior "
+                         "que este, sem ato em matrícula antiga ou em ato lançado antes")
     a = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8")

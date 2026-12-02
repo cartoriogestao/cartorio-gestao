@@ -777,6 +777,14 @@
       <label style="grid-column:1/-1">Motivo da desistência
         <input name="motivo" required placeholder="Credor desistiu antes do protesto"
                value="{{ v_ato.get('motivo', '') }}"></label>
+      {# CN-MA art. 881, § 2º (T043): sem intimação válida na formalização,
+         a desistência não paga emolumento — sem caixa, sem item, sem selo. #}
+      {% if desistencia_sem_emolumento %}
+      <div style="grid-column:1/-1" class="notice" data-desistencia-sem-emolumento><small>
+        <strong>Sem emolumento.</strong> {{ desistencia_sem_emolumento.frase }}
+        Ela se lavra sem caixa e sem cobrança. O selo do ato sem emolumento no
+        Protesto ainda não tem regra (decisão do titular): o ato fica sem selo.</small></div>
+      {% endif %}
     {% elif ato == 'PAGAMENTO' %}
       {# PIX SÓ COM O CRÉDITO CONFERIDO (29/10/2026): com o crédito conferido, o
          formulário leva o PIX; sem ele, a forma PIX não se escolhe aqui — o PIX
@@ -954,11 +962,13 @@
       <small>Guarda os textos para continuar depois. A confirmação de responsabilidade é feita ao lançar o ato.</small>
     </div>
     {% endif %}
+    {% if not (ato == 'DESISTENCIA' and desistencia_sem_emolumento) %}
     {{ quadro(receitas.get(ato), caixa, protocolos, form=v_ato,
               diferido=(cob and cob.diferir), protocolo_escolhido=protocolo_escolhido,
               itens_do_protocolo=itens_do_protocolo,
               reload_url=url_for('protesto_titulo', titulo_id=titulo.id),
               a_receber_cra=(ato == 'DESISTENCIA' and a_receber_cra)) }}
+    {% endif %}
 
     {# O BOTÃO FICA NO FIM (relato #146): o quadro de cobrança traz protocolo,
        itens a selar, pagador e forma de pagamento, e o botão antes dele fazia

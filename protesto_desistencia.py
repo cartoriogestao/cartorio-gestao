@@ -755,9 +755,18 @@ def aplicar(con: sqlite3.Connection, conteudo: str | bytes, *,
             # O EMOLUMENTO DA DESISTÊNCIA (17.4) fica devido. Não cobra e não
             # sela: sem caixa aberto o dinheiro não entra na gaveta, e o selo
             # é de quem lavra. A ficha mostra o que o apresentante deve.
-            import protesto_posteriori as POST
-            POST.deixar_devida_a_desistencia(
-                con, tid, r["ato_id"], agora=agora, usuario=usuario)
+            #
+            # SALVO A DESISTÊNCIA FORMALIZADA ANTES DA INTIMAÇÃO (CN-MA art.
+            # 881, § 2º; T043): ela não deixa devido nenhum, e o ato guarda
+            # por quê.
+            import protesto_desistencia_sem_intimacao as PDSI
+            isencao = PDSI.da_desistencia(con, r["ato_id"])
+            if isencao:
+                PDSI.anotar_no_ato(con, r["ato_id"], isencao, agora=agora)
+            else:
+                import protesto_posteriori as POST
+                POST.deixar_devida_a_desistencia(
+                    con, tid, r["ato_id"], agora=agora, usuario=usuario)
             aplicados.append({**t, "titulo": x, "ato_id": r["ato_id"]})
 
     bd.escrever(

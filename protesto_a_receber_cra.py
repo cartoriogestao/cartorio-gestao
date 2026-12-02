@@ -154,18 +154,25 @@ def tem_dp_pendente(con, titulo_id: int) -> bool:
                           for x in (d.get("todas") or [d])))
 
 
-def pode_usar(con, titulo_id: int) -> bool:
+def pode_usar(con, titulo_id: int, *, hoje: Any = None) -> bool:
     """A ficha oferece a forma na desistência deste título? Só LÊ.
 
     Educação da tela: quem decide é `conferir`, no servidor. «Há pedido»,
     antes de lavrar, é a régua da desistência pendente (nota do #652, aplicada
     na mesclagem com o #647).
+
+    SÓ QUANDO HÁ EMOLUMENTO (T043): a desistência formalizada antes da
+    intimação não paga nada (CN-MA art. 881, § 2º), e não há o que receber.
     """
     tit = banco(con).um("SELECT origem, situacao FROM pt_titulos WHERE id = %s",
                         (int(titulo_id),))
-    return bool(tit and str(tit["origem"] or "").upper() == "CRA"
-                and tit["situacao"] in ("RECEBIDO", "APONTADO", "INTIMADO")
-                and tem_dp_pendente(con, titulo_id))
+    if not (tit and str(tit["origem"] or "").upper() == "CRA"
+            and tit["situacao"] in ("RECEBIDO", "APONTADO", "INTIMADO")
+            and tem_dp_pendente(con, titulo_id)):
+        return False
+    import protesto_desistencia_sem_intimacao as PDSI
+    return PDSI.antes_de_lavrar(
+        con, titulo_id, hoje=hoje or date.today().isoformat()) is None
 
 
 def _desistencia_viva(con, titulo_id: int) -> dict | None:
@@ -204,6 +211,12 @@ def motivo_da_recusa(con, *, tabela: Any, ato_id: Any) -> str | None:
     if not tem_pedido_dp(con, linha["titulo_id"]):
         return (f"O título {numero} não tem pedido de desistência da CRA (DP). "
                 f"{FRASE_DO_QUE_FAZER}")
+    import protesto_desistencia_sem_intimacao as PDSI
+    viva = _desistencia_viva(con, linha["titulo_id"])
+    if viva and PDSI.da_desistencia(con, viva["id"]):
+        return (f"A desistência do título {numero} foi formalizada antes da "
+                f"intimação e não paga emolumento ({PDSI.FUNDAMENTO}): não há "
+                f"o que receber pela CRA.")
     return None
 
 

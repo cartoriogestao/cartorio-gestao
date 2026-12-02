@@ -797,7 +797,14 @@ def _custa_da_retirada(con: sqlite3.Connection, a: dict) -> str:
     ZERO AQUI E O QUE A CRA RECUSA, e por isso o que nao tem valor para: titulo
     sem valor, sem tabela ou fora de toda faixa recusa o arquivo inteiro, com a
     frase de onde consertar. Como nada foi gravado, e so gerar de novo.
+
+    A DESISTENCIA FORMALIZADA ANTES DA INTIMACAO VAI COM ZERO (CN-MA art. 881,
+    § 2º; T043): «nao incidirao os emolumentos». E o unico zero que sai
+    daqui, e ele e afirmacao — a regra e `protesto_desistencia_sem_intimacao`.
     """
+    import protesto_desistencia_sem_intimacao as PDSI
+    if a.get("ato_id") is not None and PDSI.da_desistencia(con, a["ato_id"]):
+        return f"{0:010d}"
     import custas
     import protesto_cenprot as CENP
     import protesto_pix as PIX

@@ -564,6 +564,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 if not ato:
                     raise POST.PosterioriError(
                         "Não há ato de desistência para amarrar esta cobrança.")
+                # A DESISTÊNCIA FORMALIZADA ANTES DA INTIMAÇÃO (CN-MA art. 881,
+                # § 2º; T043): o devido do procedimento não se cobra.
+                import protesto_desistencia_sem_intimacao as PDSI
+                isencao = PDSI.da_desistencia(con, int(ato["id"]))
+                if isencao:
+                    raise POST.PosterioriError(
+                        f"{isencao['frase']} O devido do procedimento não se "
+                        f"cobra; o que ficou lançado nele é com o oficial.")
                 r = POST.cobrar_pendentes(
                     con, titulo_id, ato_do_desfecho_id=int(ato["id"]),
                     data_da_tabela=reg.get("data_da_protocolizacao") or hoje(),

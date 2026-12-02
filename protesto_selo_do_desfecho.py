@@ -90,6 +90,13 @@ def _itens_cobrados(bd, ato_id: int) -> list[dict]:
 
 def _classificar(con, bd, linha: dict) -> tuple[str, str, list, bool]:
     ato_id = int(linha["ato_id"])
+    # A DESISTÊNCIA SEM EMOLUMENTO (CN-MA art. 881, § 2º; T043) não espera o
+    # caixa — não há o que pagar —, e o selo dela não tem regra: fica de fora,
+    # com a frase, até o titular decidir. Nada vai ao selador.
+    if str(linha.get("tipo") or "") == "DESISTENCIA":
+        import protesto_desistencia_sem_intimacao as PDSI
+        if PDSI.da_desistencia(con, ato_id):
+            return "de_fora", PDSI.FRASE_DO_SELO, [], False
     if not PT.tem_pagamento_no_caixa(con, ato_id):
         return "de_fora", MSG_CAIXA, [], True
     itens = _itens_cobrados(bd, ato_id)

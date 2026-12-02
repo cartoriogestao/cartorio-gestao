@@ -20,9 +20,9 @@ O QUE ESTE MÓDULO FAZ
         Lavrado o ato, o pedido fica APLICADO, com o ato ao lado.
 
 O QUE ELE NÃO FAZ
-    Não lavra, não sela e não cobra. Não decide se a desistência antes da
-    intimação paga emolumento (CN-MA art. 881, § 2º): é decisão do titular,
-    ainda não tomada, e a conta das custas não muda aqui.
+    Não lavra, não sela e não cobra. A desistência formalizada antes da
+    intimação não paga emolumento (CN-MA art. 881, § 2º; T043): a régua é
+    `protesto_desistencia_sem_intimacao`, e ela lê o `recebido_em` daqui.
 """
 from __future__ import annotations
 

@@ -57,6 +57,7 @@ import acervo_eo_vivo as EO_VIVO
 import importar_padrao as IMPP
 import ato_selado as AS
 import protesto_a_receber_cra as PAR
+import protesto_desistencia_sem_intimacao as PDSI
 # O SELO DE BUSCA QUE VAI JUNTO COM A CERTIDÃO — pedido do oficial,
 # 15/10/2026. As faixas e o envelope moram num lugar só para as atribuições.
 import buscas as BU
@@ -3771,6 +3772,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         data_da_tabela = db.get_setting("selo_tabela_custas_em", "")
         afirmacao_aceita = None
         irmao = None
+        isencao_881 = None
         try:
             with db.transaction() as con:
                 # A SITUAÇÃO DE ANTES DO ATO, lida com a linha presa — é para
@@ -3779,6 +3781,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # transação: a ordem das travas não muda.
                 antes = PT.titulo_para_gravar(con, titulo_id)
                 situacao_antes = antes["situacao"] if antes else None
+                # A DESISTÊNCIA FORMALIZADA ANTES DA INTIMAÇÃO (CN-MA art.
+                # 881, § 2º; T043) não paga emolumento: não cobra o item nem o
+                # devido do procedimento, não pede o caixa (#373) e não sela
+                # (o selo do ato sem emolumento é decisão do titular —
+                # `protesto_desistencia_sem_intimacao`). Item, protocolo ou
+                # selo digitado nela são recusados: cobrar seria contra a
+                # norma, e selar, inventar.
+                if ato == "DESISTENCIA":
+                    isencao_881 = PDSI.antes_de_lavrar(con, titulo_id,
+                                                       hoje=hoje())
+                if isencao_881 and (
+                        any(numero_digitado(x) is not None
+                            for x in request.form.getlist("cobrar"))
+                        or request.form.getlist("cobrar_protocolo_item")
+                        or numero_digitado(_campo("protocolo_id")) is not None
+                        or _campo("selo")):
+                    raise PT.ProtestoError(PDSI.FRASE_DA_COBRANCA)
                 if ato == "APONTAMENTO":
                     r = PT.lancar_apontamento(con, titulo_id, sv=sv(),
                                               agora=agora(),
@@ -3912,7 +3931,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # art. 925, § 11 manda. Título antecipado: como sempre.
                 cobranca = (POST.cobranca_do_ato(con, titulo_id, ato,
                                                  hoje=hoje())
-                            if ato in POST.MOMENTO_DO_ATO else None)
+                            if ato in POST.MOMENTO_DO_ATO and not isencao_881
+                            else None)
                 # O ITEM DA TABELA NO TÍTULO DA CENTRAL — relato de 03/11/2026:
                 # «entrada de protocolo que vem pela CRA e CENPROT não tem
                 # protocolo, e os emolumentos são diferidos». A trava do selo
@@ -3941,7 +3961,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # depois de lavrar: o ato era desfeito, e o 9614 ficou PAGO sem
                 # pagamento. Depois das regras do domínio (que dizem se o ato
                 # cabe) e antes de cobrar: a recusa desfaz a transação inteira.
-                afirmacao_aceita = PSELO.conferir_antes_de_lavrar(
+                # A desistência sem emolumento não pede selo (T043): não há o
+                # que conferir antes.
+                afirmacao_aceita = None if isencao_881 else PSELO.conferir_antes_de_lavrar(
                     ato, lambda: _itens_do_selo_do_protesto(con, "pt_atos", ato),
                     con=con, titulo=depois, data_da_tabela=data_da_tabela,
                     selo_automatico=SR.pode_selar_automatico(),
@@ -3974,7 +3996,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 selo_a_mao = _selar_se_pedido(con, "pt_atos", r["ato_id"],
                                               "PROTESTO")
                 aviso = selo_a_mao
-                if cobranca and cobranca["diferir"]:
+                if isencao_881:
+                    # SEM CAIXA E SEM DEVIDO: o ato guarda por quê.
+                    PDSI.anotar_no_ato(con, r["ato_id"], isencao_881,
+                                       agora=agora())
+                    aviso += (f" {isencao_881['frase']} Não passou pelo caixa "
+                              f"e não deixou devido. {PDSI.FRASE_DO_SELO}")
+                elif cobranca and cobranca["diferir"]:
                     aviso += _diferir_se_pedido(con, titulo_id, r["ato_id"], ato)
                 else:
                     aviso += _cobrar_se_pedido(
@@ -4086,7 +4114,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # A LISTA MORA EM `protesto_selo_previo` desde 29/10/2026: é a mesma que
         # decide se o ato é conferido ANTES de lavrar.
         atos_sem_selo_proprio = PSELO.ATOS_SEM_SELO_PROPRIO
-        if not selo_a_mao and ato not in atos_sem_selo_proprio:
+        if not selo_a_mao and ato not in atos_sem_selo_proprio and not isencao_881:
             recado_do_selo = _selar_o_protesto("pt_atos", r["ato_id"], ato)
             aviso += recado_do_selo
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
@@ -4138,6 +4166,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # `audit` abre transação própria: FORA do `with`, como no resto da casa.
         audit("PROTESTO_ATO", "pt_atos", r["ato_id"], {"ato": ato, **{
             k: v for k, v in r.items() if k != "ato_id"}})
+        if isencao_881:
+            audit("PROTESTO_DESISTENCIA_SEM_EMOLUMENTO", "pt_atos", r["ato_id"],
+                  {k: isencao_881.get(k) for k in
+                   ("dia", "origem", "tabela", "pedido_id", "fundamento")})
         onde = (f" Livro {r.get('livro_numero')}, fl. {r.get('rotulo')}, "
                 f"nº {r.get('numero_ordem')}." if r.get("numero_ordem") else "")
         if ato == "PROTESTO" and request.form.get("_preparo_id"):
@@ -4714,7 +4746,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             pedidos_cra = PCP.do_titulo(_c, titulo_id)
             # O «A RECEBER PELA CRA» (T041): a opção só aparece na desistência
             # de título da CRA com pedido DP do banco.
-            a_receber_cra = PAR.pode_usar(_c, titulo_id)
+            a_receber_cra = PAR.pode_usar(_c, titulo_id, hoje=hoje())
+            # A DESISTÊNCIA SEM EMOLUMENTO (CN-MA art. 881, § 2º; T043): a
+            # ficha diz que ela se lavra sem caixa, e não oferece cobrança.
+            desistencia_sem_emolumento = (
+                PDSI.antes_de_lavrar(_c, titulo_id, hoje=hoje())
+                if situacao in ("RECEBIDO", "APONTADO", "INTIMADO") else None)
             # A DESISTÊNCIA PENDENTE, VENHA DE ONDE VIER (T040, 02/12/2026):
             # a da CRA e a registrada aqui. Ela tira da ficha a intimação, o
             # aviso e o protesto — e o domínio os recusa de qualquer jeito.
@@ -4839,6 +4876,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                dobrados=dobrados,
                                prova=prova, pedidos_cra=pedidos_cra,
                                a_receber_cra=a_receber_cra,
+                               desistencia_sem_emolumento=desistencia_sem_emolumento,
                                edital_comprovante=edital_comprovante,
                                preparo_protesto=preparo_protesto,
                                dados_protesto=(request.form if request.method == "POST"

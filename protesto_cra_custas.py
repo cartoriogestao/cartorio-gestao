@@ -234,11 +234,16 @@ def tabela_do_dia(con: Any, dia: str) -> dict:
     }
 
 
-def precos(tabela: dict, valor_centavos: int) -> dict:
+def precos(tabela: dict, valor_centavos: int, *,
+           retirada_sem_emolumento: bool = False) -> dict:
     """`{"retirada", "cancelamento"}` em centavos, ou `None`. Só calcula.
 
     A conta de `protesto_cenprot.precos_do_titulo`, e a retirada com as
     folhas do retorno (`protesto_retorno._custa_da_retirada`).
+
+    `retirada_sem_emolumento` (T043): a desistência deste título se
+    formalizaria antes da intimação, e a retirada é ZERO (CN-MA art. 881,
+    § 2º) — o mesmo zero que o retorno leva na posição 467.
     """
     if tabela.get("erro"):
         return {"retirada": None, "cancelamento": None}
@@ -256,6 +261,8 @@ def precos(tabela: dict, valor_centavos: int) -> dict:
     if retirada is not None:
         retirada = (None if tabela["folhas_a_menos"] is None
                     else retirada - tabela["folhas_a_menos"])
+    if retirada_sem_emolumento:
+        retirada = 0
     return {"retirada": retirada,
             "cancelamento": na_faixa(tabela["base_cancelamento"],
                                      tabela["faixas_cancelamento"])}
@@ -319,7 +326,15 @@ def pendentes(con: Any, *, hoje: str) -> dict:
                 "erro": tabela["erro"], "em_dia": 0}
     ja = _informadas(con)
     itens, fora, em_dia = [], [], 0
-    for t in _candidatos(con):
+    candidatos = _candidatos(con)
+    # A RETIRADA SEM EMOLUMENTO (CN-MA art. 881, § 2º; T043): o título que
+    # ainda não tem intimação válida — ou cujo pedido de desistência chegou
+    # antes dela — desiste sem pagar, e a CRA fica sabendo que é zero.
+    import protesto_desistencia_sem_intimacao as PDSI
+    sem_emolumento = PDSI.titulos_sem_emolumento_na_retirada(
+        con, [t for t in candidatos if t["situacao"] in SITUACOES_DA_RETIRADA],
+        hoje=hoje)
+    for t in candidatos:
         tid = int(t["id"])
         data_prot = data_do_protocolo(t["data_apontamento"], t["protocolo"])
         quem = {"titulo_id": tid, "protocolo": str(t["protocolo"] or "").strip(),
@@ -328,7 +343,8 @@ def pendentes(con: Any, *, hoje: str) -> dict:
         if falta:
             fora.append({**quem, "motivo": falta})
             continue
-        p = precos(tabela, int(t["valor_centavos"]))
+        p = precos(tabela, int(t["valor_centavos"]),
+                   retirada_sem_emolumento=tid in sem_emolumento)
         desejado: dict[str, tuple[int | None, str]] = {}
         if t["situacao"] == SITUACAO_DO_CANCELAMENTO:
             tipo, total = TIPO_CANCELAMENTO, p["cancelamento"]

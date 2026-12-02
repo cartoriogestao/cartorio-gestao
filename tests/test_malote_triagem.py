@@ -321,3 +321,75 @@ def test_fora_da_rodada_do_malote_o_anexo_sem_leitura_segue_como_erro(con, texto
     textos[eid] = ILEGIVEL
     r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_nao_chama_a_ia)
     assert (r["erros"], r["sem_leitura"]) == (1, 0) and not _tarefas(con, eid)
+
+
+# ---------------------------------------------- PDF só de imagem, lido pelo Sonnet
+
+TRANSCRITO = ("Juízo de Vila Exemplo. Ofício 10/2026. Solicitamos certidão de nascimento "
+              "atualizada para instruir o processo, no prazo de cinco dias.")
+
+
+class _Sonnet:
+    """Responde a transcrição ao pedido com documento, e a triagem ao resto."""
+
+    def __init__(self, transcricao=TRANSCRITO, parou="end_turn"):
+        self.transcricao, self.parou, self.pedidos = transcricao, parou, []
+
+    def __call__(self, pasta, **pedido):
+        self.pedidos.append(pedido)
+        if pedido["finalidade"] == "malote_leitura_imagem":
+            if isinstance(self.transcricao, Exception):
+                raise self.transcricao
+            return {"texto": self.transcricao, "parou": self.parou, "modelo": "x"}
+        return {"texto": json.dumps(_resposta()), "modelo": "x"}
+
+
+def _exp_com_imagem(con, textos, tmp_path) -> int:
+    from pypdf import PdfWriter
+    eid = _exp(con, "Ofício digitalizado")
+    pdf = tmp_path / f"{eid}.pdf"
+    escritor = PdfWriter()
+    escritor.add_blank_page(width=200, height=200)
+    with open(pdf, "wb") as saida:
+        escritor.write(saida)
+    con.execute("""INSERT INTO attachments (entity_type, entity_id, original_name, stored_name,
+                       stored_path, sha256, size_bytes, uploaded_at)
+                   VALUES ('EXPEDIENTE', ?, 'doc.pdf', 'doc.pdf', ?, 'a', 10, '2026-11-20')""",
+                (eid, str(pdf)))
+    con.commit()
+    textos[eid] = ILEGIVEL
+    return eid
+
+
+def test_pdf_de_imagem_e_lido_pelo_sonnet_e_segue_a_triagem(con, textos, tmp_path):
+    eid = _exp_com_imagem(con, textos, tmp_path)
+    ia = _Sonnet()
+    r = GX.triar_pendentes(con, tmp_path, HOJE, somente_malote=True, conversar=ia)
+    assert (r["tarefas"], r["sem_leitura"], r["erros"], r["pendentes"]) == (1, 0, 0, 0)
+    leitura, triagem = ia.pedidos
+    assert leitura["modelo"] == GX.MODELO_DA_IMAGEM and "sonnet" in leitura["modelo"]
+    assert leitura["mascarado"] is False and triagem["mascarado"] is True
+    assert leitura["conversa"][0]["documentos"][0]["mime"] == "application/pdf"
+    assert "certidão de nascimento" in triagem["conversa"][0]["texto"]
+    tarefa, = _tarefas(con, eid)
+    assert "CONFERIR NO ORIGINAL" in tarefa["description"]
+
+
+@pytest.mark.parametrize("ia", [
+    _Sonnet("[SEM_LEITURA]"), _Sonnet("curto"), _Sonnet(TRANSCRITO, parou="max_tokens"),
+    _Sonnet(RuntimeError("provedor fora")), _Sonnet(TRANSCRITO + " [ilegível]" * 6),
+], ids=["sem-leitura", "curto", "cortada", "provedor-fora", "muito-ilegivel"])
+def test_sem_leitura_confiavel_o_pdf_vai_ao_oficial(con, textos, tmp_path, ia):
+    eid = _exp_com_imagem(con, textos, tmp_path)
+    r = GX.triar_pendentes(con, tmp_path, HOJE, somente_malote=True, conversar=ia)
+    assert (r["sem_leitura"], r["tarefas"], r["erros"]) == (1, 0, 0)
+    assert [p["finalidade"] for p in ia.pedidos] == ["malote_leitura_imagem"]
+    tarefa, = _tarefas(con, eid)
+    assert tarefa["title"].startswith(f"[{GX.SEM_LEITURA}]")
+
+
+def test_fora_do_malote_a_imagem_nao_sobe_sem_mascara(con, textos, tmp_path):
+    _exp_com_imagem(con, textos, tmp_path)
+    ia = _Sonnet()
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia)
+    assert ia.pedidos == []

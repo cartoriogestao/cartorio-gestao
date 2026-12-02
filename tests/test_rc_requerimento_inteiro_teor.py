@@ -433,6 +433,92 @@ def test_o_obito_nao_passa_pela_materia_reservada(casa):
         assert [r["chave"] for r in RCRIT.reservas_do_assento(con, nasc)] == ["genero"]
 
 
+# ------------------------------------- a requisição judicial substitui o requerimento
+
+JUIZO = "JUÍZO DE DIREITO DA VARA ÚNICA DA COMARCA DE EXEMPLO"
+PROCESSO = "0000000-00.2026.8.10.0000"
+
+
+def test_a_requisicao_judicial_sem_numero_do_processo_nao_se_registra(casa):
+    db = casa["db"]
+    aid = _assento(db)
+    c = _entrar(casa["app"], "carla")
+    r = _receber_em_papel(c, aid, tipo="REQUISICAO_JUDICIAL",
+                          requerente_nome=JUIZO, requerente_cpf="")
+    assert "número do processo" in _avisos(r.get_data(as_text=True))
+    assert not _um(db, "SELECT 1 AS x FROM rc_requerimentos_inteiro_teor "
+                   "WHERE assento_id=%s", (aid,))
+
+
+def test_a_requisicao_judicial_substitui_o_requerimento(
+        casa, tmp_path, _o_selador_desta_bancada):
+    """Decisão do titular (02/12/2026): o ofício do juízo entra no lugar do
+    requerimento assinado, com o juízo e o número do processo."""
+    db = casa["db"]
+    aid = _assento(db)
+    anexo = _anexo_do_termo(db, tmp_path, aid)
+    c = _entrar(casa["app"], "carla")
+    r = _receber_em_papel(c, aid, tipo="REQUISICAO_JUDICIAL",
+                          requerente_nome=JUIZO, processo=PROCESSO)
+    assert "Requisição judicial n." in _avisos(r.get_data(as_text=True))
+    req = _um(db, "SELECT * FROM rc_requerimentos_inteiro_teor WHERE assento_id=%s",
+              (aid,))
+    assert req["tipo"] == "REQUISICAO_JUDICIAL" and req["processo"] == PROCESSO
+    assert req["requerente_cpf"] is None, "CPF é da parte, não do juízo"
+    ficha = c.get(f"/rcpn/{aid}").get_data(as_text=True)
+    assert f"requisição judicial: {JUIZO}, processo {PROCESSO}" in ficha
+
+    r = _emitir_inteiro_teor(c, aid, anexo, _folha(db))
+    assert _certidoes(db, aid) == 1, _avisos(r.get_data(as_text=True))
+    cert = _um(db, "SELECT id, finalidade FROM rc_certidoes WHERE assento_id=%s", (aid,))
+    assert f"requisição judicial n. {req['id']}" in cert["finalidade"]
+    assert PROCESSO in cert["finalidade"]
+    emitida = _um(db, "SELECT details FROM audit_logs WHERE action='RCPN_CERTIDAO' "
+                  "AND entity_id=%s", (cert["id"],))
+    detalhe = json.loads(emitida["details"])["requerimento"]
+    assert detalhe["tipo"] == "REQUISICAO_JUDICIAL" and detalhe["processo"] == PROCESSO
+
+
+def test_a_requisicao_judicial_vale_como_a_ordem_do_juiz_na_materia_reservada(
+        casa, tmp_path, _o_selador_desta_bancada):
+    """«São ressalvadas autorizações ou requisições judiciais» (Lei
+    8.560/1992, art. 6º, § 2º): com a requisição escolhida, a matéria que a
+    norma reserva ao juiz sai sem digitar a autorização à parte — e o
+    requerimento da parte, não."""
+    db = casa["db"]
+    aid = _assento(db)
+    _averbar(db, aid, "Averbação de legitimação: o registrado foi legitimado.")
+    anexo = _anexo_do_termo(db, tmp_path, aid)
+    c = _entrar(casa["app"], "carla")
+    _receber_em_papel(c, aid)
+    req_parte = _um(db, "SELECT id FROM rc_requerimentos_inteiro_teor "
+                    "WHERE assento_id=%s", (aid,))["id"]
+    r = _emitir_inteiro_teor(c, aid, anexo, _folha(db), requerimento_id=str(req_parte))
+    assert _certidoes(db, aid) == 0
+    assert "reserva este caso ao juiz" in _avisos(r.get_data(as_text=True))
+
+    _receber_em_papel(c, aid, tipo="REQUISICAO_JUDICIAL",
+                      requerente_nome=JUIZO, processo=PROCESSO)
+    req_juizo = _um(db, "SELECT id FROM rc_requerimentos_inteiro_teor "
+                    "WHERE assento_id=%s AND tipo='REQUISICAO_JUDICIAL'", (aid,))["id"]
+    r = _emitir_inteiro_teor(c, aid, anexo, "9999999", requerimento_id=str(req_juizo))
+    assert _certidoes(db, aid) == 1, _avisos(r.get_data(as_text=True))
+    usado = _um(db, "SELECT certidao_id FROM rc_requerimentos_inteiro_teor WHERE id=%s",
+                (req_juizo,))
+    assert usado["certidao_id"]
+
+
+def test_o_que_a_requisicao_escreve_na_certidao():
+    parte = {"id": 7, "tipo": "REQUERIMENTO", "requerente_nome": "BEATRIZ"}
+    juizo = {"id": 8, "tipo": "REQUISICAO_JUDICIAL", "requerente_nome": JUIZO,
+             "processo": PROCESSO}
+    assert RCRIT.descrever(parte) == "requerimento escrito n. 7"
+    assert RCRIT.ordem_judicial(parte) == ""
+    assert RCRIT.descrever(juizo) == RCRIT.ordem_judicial(juizo)
+    assert PROCESSO in RCRIT.ordem_judicial(juizo) and JUIZO in RCRIT.descrever(juizo)
+    assert RCRIT.descrever(None) == "" and not RCRIT.e_requisicao(None)
+
+
 # ------------------------------------------------------------ o cancelamento
 
 def test_o_gestor_cancela_o_requerimento_lancado_por_engano(casa):

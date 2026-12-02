@@ -9705,7 +9705,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_requerimento_inteiro_teor_recebido(assento_id: int):
-        """Registra o requerimento ASSINADO: digitalizado ou em papel. ESCREVE.
+        """Registra o requerimento ASSINADO — ou a requisição judicial, que o
+        substitui —: digitalizado ou em papel. ESCREVE.
 
         Digitalizado: o arquivo vira anexo (`rc_requerimento_it`), e quem
         recebeu é quem está logado, agora. Em papel: quem recebeu e quando são
@@ -9722,16 +9723,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             info = save_upload(arquivo, destino)
             anexo_id = db.add_attachment(
                 "rc_requerimento_it", assento_id, info, session.get("user_id"),
-                "Requerimento assinado de certidão de inteiro teor")
+                "Requisição judicial de certidão de inteiro teor"
+                if (_campo("tipo") or "").upper() == "REQUISICAO_JUDICIAL"
+                else "Requerimento assinado de certidão de inteiro teor")
         if forma == "DIGITALIZADO":
             recebido_por, recebido_em = usuario_nome(), agora()
         else:
             recebido_por = _campo("recebido_por") or usuario_nome()
             recebido_em = _campo("recebido_em") or agora()
+        tipo = (_campo("tipo") or "REQUERIMENTO").upper()
         try:
             with db.transaction() as con:
                 rid = RCRIT.registrar_recebimento(
-                    con, assento_id, forma=forma,
+                    con, assento_id, forma=forma, tipo=tipo,
+                    processo=_campo("processo"),
                     requerente_nome=_campo("requerente_nome"),
                     requerente_cpf=_campo("requerente_cpf"),
                     anexo_id=anexo_id, recebido_por=recebido_por,
@@ -9742,12 +9747,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             flash(str(erro), "danger")
             return redirect(volta)
         audit("RCPN_REQUERIMENTO_IT_RECEBIDO", "rc_requerimentos_inteiro_teor",
-              rid, {"assento_id": assento_id, "forma": forma,
+              rid, {"assento_id": assento_id, "tipo": tipo,
+                    "processo": _campo("processo") or None, "forma": forma,
                     "anexo_id": anexo_id, "recebido_por": recebido_por,
                     "recebido_em": recebido_em})
-        flash(f"Requerimento n. {rid} registrado ({forma.lower()}, recebido por "
-              f"{recebido_por} em {recebido_em}). O inteiro teor já pode ser "
-              "emitido.", "success")
+        oque = ("Requisição judicial" if tipo == "REQUISICAO_JUDICIAL"
+                else "Requerimento")
+        flash(f"{oque} n. {rid} registrad{'a' if tipo == 'REQUISICAO_JUDICIAL' else 'o'} "
+              f"({forma.lower()}, recebido por {recebido_por} em {recebido_em}). "
+              "O inteiro teor já pode ser emitido.", "success")
         return redirect(volta)
 
     @app.route("/rcpn/requerimento-inteiro-teor/<int:requerimento_id>/cancelar",
@@ -9813,24 +9821,31 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # E O REQUERIMENTO ESCRITO (RC011): o inteiro teor só sai com um requerimento assinado recebido —
         # digitalizado ou em papel —, deste assento e ainda não usado (CNN, art. 117). O ÓBITO É A EXCEÇÃO,
         # como na norma (CNN, art. 118; decisão do titular de 02/12/2026): ver `RCRIT.exige_requerimento`.
+        #
+        # A REQUISIÇÃO JUDICIAL SUBSTITUI O REQUERIMENTO (decisão do titular de 02/12/2026): o ofício do juízo
+        # se registra no mesmo painel e, escolhido aqui, vale também como a ordem do juiz na matéria reservada
+        # («autorizações ou requisições judiciais», Lei 8.560/1992, art. 6º, § 2º). Ver `RCRIT.ordem_judicial`.
         autorizacao = (_campo("autorizacao_judicial") or "").strip()
         requerimento = None
         if modo != RCIT.RESUMO:
             por_que = ""
+            erro_do_requerimento = ""
             with db.connect() as con:
                 reservas = RCRIT.reservas_do_assento(con, assento_id)
-                recusa = RCRIT.recusa_por_reserva(
-                    reservas, autorizacao_judicial=autorizacao,
-                    pedido_da_pessoa=_campo("pedido_da_pessoa") == "1")
-                if recusa:
-                    por_que = "reservado ao juiz"
-                else:
-                    try:
-                        requerimento = RCRIT.escolher_para_emitir(
-                            con, assento_id, _campo("requerimento_id"),
-                            especie=_especie_do_assento(assento_id))
-                    except RCRIT.RequerimentoError as erro:
-                        recusa, por_que = str(erro), "requerimento"
+                try:
+                    requerimento = RCRIT.escolher_para_emitir(
+                        con, assento_id, _campo("requerimento_id"),
+                        especie=_especie_do_assento(assento_id))
+                except RCRIT.RequerimentoError as erro:
+                    erro_do_requerimento = str(erro)
+            recusa = RCRIT.recusa_por_reserva(
+                reservas,
+                autorizacao_judicial=autorizacao or RCRIT.ordem_judicial(requerimento),
+                pedido_da_pessoa=_campo("pedido_da_pessoa") == "1")
+            if recusa:
+                por_que = "reservado ao juiz"
+            elif erro_do_requerimento:
+                recusa, por_que = erro_do_requerimento, "requerimento"
             if recusa:
                 audit("RCPN_INTEIRO_TEOR_RECUSADO", "rc_assentos", assento_id,
                       {"por_que": por_que,
@@ -9952,7 +9967,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         f"por autorização judicial: {autorizacao}" if autorizacao else "",
                         "pedido da própria pessoa registrada" if (
                             modo != RCIT.RESUMO and _campo("pedido_da_pessoa") == "1") else "",
-                        f"requerimento escrito n. {requerimento['id']}" if requerimento else "") if x)
+                        RCRIT.descrever(requerimento)) if x)
                         or None),
                     usuario=usuario_nome(),
                     modalidade=modo,
@@ -10091,8 +10106,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                # como chegou, quem recebeu e quando.
                **({"requerimento": {
                    k: requerimento.get(k) for k in (
-                       "id", "forma", "anexo_id", "recebido_por",
-                       "recebido_em", "requerente_nome")}}
+                       "id", "tipo", "processo", "forma", "anexo_id",
+                       "recebido_por", "recebido_em", "requerente_nome")}}
                   if requerimento else {}),
                **({"autorizacao_judicial": autorizacao}
                   if autorizacao and modo != RCIT.RESUMO else {}),

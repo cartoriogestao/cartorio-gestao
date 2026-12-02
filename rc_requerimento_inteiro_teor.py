@@ -78,6 +78,42 @@ def exige_requerimento(especie: Any) -> bool:
     return str(especie or "").strip().upper() not in ESPECIES_SEM_REQUERIMENTO
 
 
+# A REQUISIÇÃO JUDICIAL SUBSTITUI O REQUERIMENTO (decisão do titular,
+# 02/12/2026). O ofício do juízo que requisita o inteiro teor entra pela mesma
+# porta do requerimento — digitalizado ou em papel, com quem recebeu e quando
+# —, com o juízo no lugar do requerente e o número do processo. E vale também
+# como a ordem do juiz na matéria reservada: a norma ressalva «autorizações ou
+# requisições judiciais» (Lei 8.560/1992, art. 6º, § 2º; LRP, arts. 18 e 45:
+# «determinação judicial»).
+TIPOS = ("REQUERIMENTO", "REQUISICAO_JUDICIAL")
+FUNDAMENTO_REQUISICAO = (
+    "decisão do titular (02/12/2026): a requisição judicial substitui o "
+    "requerimento e vale como a ordem do juiz — Lei 8.560/1992, art. 6º, § 2º "
+    "(«autorizações ou requisições judiciais»); Lei 6.015/1973, arts. 18 e 45")
+
+
+def e_requisicao(requerimento: dict | None) -> bool:
+    """Se o recebido é a requisição do juízo, e não o requerimento da parte."""
+    return bool(requerimento) and str(
+        requerimento.get("tipo") or "").upper() == "REQUISICAO_JUDICIAL"
+
+
+def descrever(requerimento: dict | None) -> str:
+    """Como o recebido entra na finalidade da certidão. «» se não há."""
+    if not requerimento:
+        return ""
+    if e_requisicao(requerimento):
+        return (f"requisição judicial n. {requerimento['id']} "
+                f"({requerimento.get('requerente_nome') or 'juízo'}, "
+                f"processo {requerimento.get('processo') or '—'})")
+    return f"requerimento escrito n. {requerimento['id']}"
+
+
+def ordem_judicial(requerimento: dict | None) -> str:
+    """A requisição como autorização judicial na matéria reservada. «» se não é."""
+    return descrever(requerimento) if e_requisicao(requerimento) else ""
+
+
 class RequerimentoError(ValueError):
     """Requerimento que falta, que não é deste assento ou que já foi usado."""
 
@@ -92,6 +128,11 @@ CREATE TABLE IF NOT EXISTS rc_requerimentos_inteiro_teor (
     assento_id bigint NOT NULL REFERENCES rc_assentos(id),
     requerente_nome TEXT NOT NULL,
     requerente_cpf TEXT,
+    -- REQUERIMENTO (assinado pelo interessado) | REQUISICAO_JUDICIAL (ofício
+    -- do juízo, que o substitui — decisão do titular, 02/12/2026). Na
+    -- requisição, `requerente_nome` é o juízo e `processo` o número dela.
+    tipo TEXT NOT NULL DEFAULT 'REQUERIMENTO',
+    processo TEXT,
     forma TEXT NOT NULL,                 -- DIGITALIZADO | PAPEL
     anexo_id bigint,                     -- attachments.id, quando digitalizado
     recebido_por TEXT NOT NULL,
@@ -107,7 +148,12 @@ CREATE TABLE IF NOT EXISTS rc_requerimentos_inteiro_teor (
 );
 
 CREATE INDEX IF NOT EXISTS ix_rc_req_it_assento
-    ON rc_requerimentos_inteiro_teor(assento_id)
+    ON rc_requerimentos_inteiro_teor(assento_id);
+
+ALTER TABLE rc_requerimentos_inteiro_teor
+    ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'REQUERIMENTO';
+ALTER TABLE rc_requerimentos_inteiro_teor
+    ADD COLUMN IF NOT EXISTS processo TEXT
 """
 
 
@@ -398,19 +444,34 @@ def registrar_recebimento(con: Any, assento_id: int, *, forma: str,
                           requerente_nome: Any, requerente_cpf: Any = None,
                           anexo_id: int | None = None, recebido_por: Any,
                           recebido_em: Any, observacao: Any = None,
+                          tipo: Any = "REQUERIMENTO", processo: Any = None,
                           agora: str, usuario: str | None) -> int:
-    """Grava o requerimento ASSINADO que a casa recebeu. ESCREVE. Devolve o id."""
+    """Grava o requerimento ASSINADO — ou a requisição judicial que o
+    substitui — que a casa recebeu. ESCREVE. Devolve o id."""
+    tipo = _limpo(tipo).upper() or "REQUERIMENTO"
+    if tipo not in TIPOS:
+        raise RequerimentoError("Diga se é o requerimento da parte ou a "
+                                "requisição judicial.")
+    requisicao = tipo == "REQUISICAO_JUDICIAL"
     forma = _limpo(forma).upper()
     if forma not in FORMAS:
-        raise RequerimentoError("Diga como o requerimento chegou: digitalizado "
-                                "(anexe o arquivo) ou em papel.")
+        raise RequerimentoError(
+            f"Diga como {'o ofício' if requisicao else 'o requerimento'} chegou: "
+            "digitalizado (anexe o arquivo) ou em papel.")
     nome = _limpo(requerente_nome)
     if not nome:
         raise RequerimentoError(
-            "Escreva o nome do requerente como está no requerimento assinado "
-            "(CNN, art. 117, § 3º: o requerimento identifica o requerente).")
+            "Escreva o juízo que requisita, como está no ofício." if requisicao
+            else "Escreva o nome do requerente como está no requerimento assinado "
+                 "(CNN, art. 117, § 3º: o requerimento identifica o requerente).")
+    numero = _limpo(processo)
+    if requisicao and not numero:
+        raise RequerimentoError(
+            "Escreva o número do processo (ou do ofício) da requisição judicial.")
     if forma == "DIGITALIZADO" and not anexo_id:
-        raise RequerimentoError("Anexe o requerimento assinado e digitalizado.")
+        raise RequerimentoError(
+            "Anexe o ofício digitalizado." if requisicao
+            else "Anexe o requerimento assinado e digitalizado.")
     quem = _limpo(recebido_por)
     quando = _limpo(recebido_em)
     if not quem or not quando:
@@ -421,11 +482,13 @@ def registrar_recebimento(con: Any, assento_id: int, *, forma: str,
         raise RequerimentoError("Assento não encontrado.")
     linha = bd.escrever(
         """INSERT INTO rc_requerimentos_inteiro_teor
-               (assento_id, requerente_nome, requerente_cpf, forma, anexo_id,
-                recebido_por, recebido_em, observacao, registrado_em,
-                registrado_por)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (int(assento_id), nome, formatar_cpf(requerente_cpf) or None, forma,
+               (assento_id, requerente_nome, requerente_cpf, tipo, processo,
+                forma, anexo_id, recebido_por, recebido_em, observacao,
+                registrado_em, registrado_por)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (int(assento_id), nome,
+         None if requisicao else (formatar_cpf(requerente_cpf) or None),
+         tipo, numero or None, forma,
          int(anexo_id) if anexo_id else None, quem, quando,
          _limpo(observacao) or None, agora, usuario))
     return int(linha[0]["id"])
@@ -469,7 +532,8 @@ def escolher_para_emitir(con: Any, assento_id: int,
             "Inteiro teor NÃO emitido: falta o requerimento escrito e assinado "
             f"({FUNDAMENTO_CURTO}). Gere o requerimento, colha a assinatura e "
             "registre o recebimento (anexo digitalizado ou papel recebido) "
-            "antes de emitir.")
+            "antes de emitir. A requisição judicial substitui o requerimento: "
+            "registre o ofício no mesmo painel.")
     if len(abertos) > 1:
         raise RequerimentoError(
             "Há mais de um requerimento recebido para este assento: escolha "

@@ -531,7 +531,7 @@
         <label style="margin-top:6px">Requerimento que esta certidão atende
           <select name="requerimento_id">
             {% for r in req_abertos %}
-            <option value="{{ r.id }}">n. {{ r.id }} — {{ r.requerente_nome }} ({{ r.forma|lower }}, recebido por {{ r.recebido_por }} em {{ r.recebido_em }})</option>
+            <option value="{{ r.id }}">n. {{ r.id }} — {% if r.tipo == 'REQUISICAO_JUDICIAL' %}requisição judicial: {{ r.requerente_nome }}, processo {{ r.processo }}{% else %}{{ r.requerente_nome }}{% endif %} ({{ r.forma|lower }}, recebido por {{ r.recebido_por }} em {{ r.recebido_em }})</option>
             {% endfor %}
           </select></label>
         {% elif not requerimento_exigido_it %}
@@ -540,7 +540,8 @@
         {% else %}
         <p class="small" style="margin:6px 0 0">Nenhum requerimento assinado recebido para este assento:
           <strong>o inteiro teor não será emitido</strong>. Gere o requerimento no painel abaixo,
-          colha a assinatura e registre o recebimento.</p>
+          colha a assinatura e registre o recebimento. Se veio do juízo, registre a
+          <strong>requisição judicial</strong>, que substitui o requerimento.</p>
         {% endif %}
       </div>
       {% if reservas_it %}
@@ -564,7 +565,8 @@
       {% endif %}
       <label style="display:block;margin-top:10px">Autorização judicial <small>(para matéria reservada
         ao juiz — reconhecimento de filiação, legitimação, adoção, gênero, proteção, sexo ignorado:
-        juízo, processo e data)</small>
+        juízo, processo e data; se a certidão atende a uma requisição judicial escolhida acima, ela
+        já vale como a ordem do juiz)</small>
         <input name="autorizacao_judicial" value=""></label>
       <div id="bloco-texto" style="margin-top:10px">
         <label>Teor completo do registro <small>(cole do livro — não se inventa)</small>
@@ -754,7 +756,11 @@
           <li><strong>Reservados ao juiz:</strong> Lei 6.015/1973, arts. 18, 45, 57, § 7º, e 95, parágrafo único;
             Lei 8.560/1992, art. 6º, § 2º; CNN, arts. 116, 511-C, § 3º, e 519; Código de Normas do TJMA, art. 242.
             O aviso aparece no bloco do inteiro teor quando o assento tem essa matéria.</li>
-          <li>Texto completo em <code>docs/RCPN_REQUERIMENTO_INTEIRO_TEOR.md</code> (a Ajuda do sistema também o acha).</li>
+          <li><strong>Requisição judicial:</strong> substitui o requerimento (decisão do titular, 02/12/2026). Registre o
+            ofício acima como «Requisição judicial», com o juízo e o número do processo; escolhida na emissão, ela vale
+            também como a ordem do juiz na matéria reservada — a norma ressalva «autorizações ou requisições judiciais»
+            (Lei 8.560/1992, art. 6º, § 2º).</li>
+          <li>A decisão inteira está em <code>docs/decisoes/06_registro_civil.md</code>.</li>
         </ul>
       </details>
       <form method="post" class="grid2" target="_blank" id="form-requerimento-it-gerar"
@@ -773,7 +779,14 @@
             style="margin-top:12px;border-top:1px solid #e5e5e5;padding-top:10px"
             action="{{ url_for('rcpn_requerimento_inteiro_teor_recebido', assento_id=assento.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <p style="grid-column:1/-1;margin:0"><strong>Registrar o requerimento assinado</strong></p>
+        <p style="grid-column:1/-1;margin:0"><strong>Registrar o requerimento assinado — ou a requisição judicial</strong></p>
+        <label>O que chegou
+          <select name="tipo" required>
+            <option value="REQUERIMENTO">Requerimento assinado pelo requerente</option>
+            <option value="REQUISICAO_JUDICIAL">Requisição judicial (ofício do juízo; substitui o requerimento)</option>
+          </select></label>
+        <label>Número do processo ou do ofício <small>(obrigatório na requisição judicial)</small>
+          <input name="processo" autocomplete="off"></label>
         <label>Como chegou
           <select name="forma" required>
             <option value="DIGITALIZADO">Digitalizado (anexar o arquivo)</option>
@@ -781,9 +794,9 @@
           </select></label>
         <label>Arquivo digitalizado <small>(se digitalizado)</small>
           <input type="file" name="requerimento_assinado" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.tif,.tiff"></label>
-        <label>Nome do requerente <span class="danger">*</span> <small>(como está no requerimento)</small>
+        <label>Requerente <span class="danger">*</span> <small>(como está no requerimento; na requisição, o juízo)</small>
           <input name="requerente_nome" required autocomplete="off"></label>
-        <label>CPF do requerente <small>(opcional)</small>
+        <label>CPF do requerente <small>(opcional; não se usa na requisição)</small>
           <input name="requerente_cpf" autocomplete="off" inputmode="numeric"></label>
         <label>Recebido por <small>(se em papel; em branco = quem está logado)</small>
           <input name="recebido_por" autocomplete="off"></label>
@@ -792,7 +805,7 @@
         <label style="grid-column:1/-1">Observação <small>(opcional: onde o papel foi arquivado, firma reconhecida…)</small>
           <input name="observacao"></label>
         <div class="actions" style="grid-column:1/-1">
-          <button class="button primary" type="submit">Registrar requerimento recebido</button></div>
+          <button class="button primary" type="submit">Registrar o recebido</button></div>
       </form>
       {% if requerimentos_it %}
       <table class="table" style="margin-top:10px">
@@ -801,7 +814,7 @@
         {% for r in requerimentos_it %}
         <tr{% if r.cancelado_em %} style="opacity:.55"{% endif %}>
           <td>{{ r.id }}</td>
-          <td>{{ r.requerente_nome }}</td>
+          <td>{% if r.tipo == 'REQUISICAO_JUDICIAL' %}Requisição judicial — {{ r.requerente_nome }} (processo {{ r.processo }}){% else %}{{ r.requerente_nome }}{% endif %}</td>
           <td><small>{{ r.forma|lower }}{% if r.anexo_id %} ·
             <a href="{{ url_for('attachment_view', attachment_id=r.anexo_id) }}" target="_blank">ver</a>{% endif %}</small></td>
           <td><small>{{ r.recebido_por }} em {{ r.recebido_em }}</small></td>

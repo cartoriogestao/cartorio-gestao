@@ -153,7 +153,7 @@ def abrir(con, *, data_abertura: str, agora: str,
          str(documento_descricao or "").strip() or None,
          agora, criado_por))
     feito = {"protocolo_id": int(novo[0]["id"]), "numero": numero}
-    _chave_de_acompanhamento(bd, feito["protocolo_id"])
+    chave_de_acompanhamento(bd, feito["protocolo_id"])
     # Ponte com a prenotacao do RI, quando o balcao (ou a OP de titulo) ja
     # apontou qual e. Sem escolha humana aqui, a coluna fica vazia — o lavrar
     # nao adivinha.
@@ -167,8 +167,13 @@ def abrir(con, *, data_abertura: str, agora: str,
     return feito
 
 
-def _chave_de_acompanhamento(bd: Banco, protocolo_id: int) -> None:
+def chave_de_acompanhamento(bd: Banco, protocolo_id: int) -> None:
     """A chave de segurança do protocolo nasce com ele (02/12/2026). ESCREVE.
+
+    Chamada por `abrir` e pela tela do Caixa (`POST /caixa/protocolos`), que abre
+    o protocolo por conta própria. O cálculo que vira serviço NÃO a ganha aqui
+    (`test_virar_nao_manda_nada_ao_cliente`): a conversão em lote publicaria
+    dezenas no portal de uma vez; a chave dele nasce na impressão.
 
     É o código de acompanhamento (`acompanhamento_cliente`): sorteado, guardado só
     em hash e cifra, impresso no recibo e no protocolo de recepção. Até aqui nascia

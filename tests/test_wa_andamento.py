@@ -28,10 +28,10 @@ from test_wa_atendente import AGORA, Graph, _entrada, _ler, _rodar, _um, casa  #
 from test_wa_escrevente_conversa import Roteiro, _ligar  # noqa: E402
 from test_wa_pedido_aviso import _gente  # noqa: E402
 
-TELEFONE = "5599988887777"
+TELEFONE = "5500988887777"
 
 
-def _abrir(db, *, telefone="(99) 98888-7777", atribuicao="RI"):
+def _abrir(db, *, telefone="(00) 98888-7777", atribuicao="RI"):
     with db.transaction() as con:
         return CP.abrir(con, data_abertura=AGORA[:10], agora=AGORA, atribuicao=atribuicao,
                         interessado="BEATRIZ EXEMPLO", telefone=telefone,
@@ -44,13 +44,13 @@ def _urgencia(numero, motivo="viagem marcada"):
 
 
 @pytest.mark.parametrize("cadastro, conversa, igual", [
-    ("(99) 98888-7777", "5599988887777", True),
-    ("99988887777", "559988887777", True),        # o WhatsApp sem o nono dígito
-    ("98888-7777", "5599988887777", True),        # cadastro sem DDD: vale o número
-    ("(98) 98888-7777", "5599988887777", False),  # DDD diferente
-    ("(99) 98888-7770", "5599988887777", False),
-    ("", "5599988887777", False),
-    ("...", "5599988887777", False),
+    ("(00) 98888-7777", "5500988887777", True),
+    ("00988887777", "550088887777", True),        # o WhatsApp sem o nono dígito
+    ("98888-7777", "5500988887777", True),        # cadastro sem DDD: vale o número
+    ("(01) 98888-7777", "5500988887777", False),  # DDD diferente
+    ("(00) 98888-7770", "5500988887777", False),
+    ("", "5500988887777", False),
+    ("...", "5500988887777", False),
 ])
 def test_o_telefone_compara_os_oito_digitos_e_o_ddd(cadastro, conversa, igual):
     assert ANDAMENTO.mesmo_telefone(cadastro, conversa) is igual
@@ -71,7 +71,7 @@ def test_o_telefone_cadastrado_mostra_o_andamento_sem_pedir_codigo(casa):
     db = casa["db"]
     _ligar(db)
     feito = _abrir(db)
-    _abrir(db, telefone="(99) 97777-0000")                 # de outra pessoa
+    _abrir(db, telefone="(00) 97777-0000")                 # de outra pessoa
     _abrir(db, atribuicao="PROTESTO")                       # sigilo: nunca aparece
     _entrada(db, "como está o meu registro?", meta_id="wamid.and1", wa_id=TELEFONE)
     modelo = Roteiro("Está em atendimento.")
@@ -87,7 +87,7 @@ def test_sem_telefone_nem_chave_nada_de_andamento(casa):
     db = casa["db"]
     _ligar(db)
     _abrir(db)
-    _entrada(db, "como está o meu registro?", meta_id="wamid.and2", wa_id="5598911112222")
+    _entrada(db, "como está o meu registro?", meta_id="wamid.and2", wa_id="5501911112222")
     modelo = Roteiro("Para ver o andamento, mande o número e a chave do recibo.")
     _rodar(db, casa["pasta"], conversar=modelo, http_post=Graph())
     sistema = modelo.idas[0]["sistema"]
@@ -141,7 +141,7 @@ def test_urgencia_de_protocolo_nao_identificado_e_recusada(casa):
     db = casa["db"]
     _gente(db, setores=("RI",))
     _ligar(db)
-    feito = _abrir(db, telefone="(99) 97777-0000")
+    feito = _abrir(db, telefone="(00) 97777-0000")
     cid = _entrada(db, f"urgência no protocolo {feito['numero']}", meta_id="wamid.and4",
                    wa_id=TELEFONE)
     modelo = Roteiro(_urgencia(feito["numero"]), "Para isso preciso da chave do recibo.")
@@ -156,3 +156,25 @@ def test_a_instrucao_diz_que_sem_identificacao_nao_ha_andamento():
     fixo = WE.instrucao_fixa({})
     assert "Sem nenhum dos dois, não diga nada do protocolo" in fixo
     assert "pedir_urgencia" in fixo
+
+
+def _chave(db, pid=None):
+    with db.connect() as con:
+        sql = ("SELECT id, acompanhamento_hash, acompanhamento_cifra FROM cx_protocolos "
+               + ("WHERE id=%s" if pid else "ORDER BY id DESC LIMIT 1"))
+        return dict(banco(con).um(sql, (pid,) if pid else ()))
+
+
+def test_a_chave_nasce_tambem_no_protocolo_aberto_pela_tela_do_caixa(cg_casa_logada):
+    """O `POST /caixa/protocolos` abre o protocolo por conta própria, sem `abrir`."""
+    import re
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    html = c.get("/caixa/protocolos").get_data(as_text=True)
+    token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
+    r = c.post("/caixa/protocolos", data={
+        "csrf_token": token, "acao": "novo", "interessado": "CLIENTE DE EXEMPLO",
+        "telefone": "(00) 90000-0000", "atribuicao": "RCPN"}, follow_redirects=False)
+    assert r.status_code == 302
+    linha = _chave(db)
+    assert linha["acompanhamento_hash"] and linha["acompanhamento_cifra"]
+

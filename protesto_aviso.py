@@ -949,6 +949,45 @@ _SQL_EDITAL_DE_ATO_VIVO = (
     "WHERE x.id = e.ato_id AND COALESCE(x.cancelado, 0) <> 0))")
 
 
+# O EDITAL SEM O COMPROVANTE DA TENTATIVA FICA SUSPENSO — regra do oficial,
+# 30/11/2026: a entrega infrutífera é a que tem o comprovante anexado ao
+# aviso (o canhoto com a tentativa anotada); sem ele, o edital fica suspenso
+# até o comprovante ser juntado: não se afixa, não sobe à CENPROT e não
+# protesta. Medido no mesmo dia: os editais dos avisos 1695, 1696, 1697 e 1701
+# estavam assim, e o arquivo do dia os levava junto com o 1691, que tinha o
+# canhoto. O edital do E-Ofício fica de fora: o canhoto dele é do arquivo do
+# sistema antigo, como no quadro do envio. A suspensão cai sozinha quando o
+# comprovante é juntado — não há o que «levantar» à mão.
+def suspensao_do_edital(con: sqlite3.Connection, edital: dict) -> str | None:
+    """Por que este edital está suspenso, ou None se não está. Só LÊ."""
+    aviso_id = edital.get("aviso_id")
+    if not aviso_id or str(edital.get("origem") or "") == "EOFICIO":
+        return None
+    bd = banco(con)
+    if PROVA._anexos(bd, ENTIDADE_DO_COMPROVANTE, int(aviso_id)):
+        return None
+    aviso = bd.um("SELECT numero, ano FROM pt_avisos WHERE id = %s",
+                  (int(aviso_id),))
+    nome = f"{aviso['numero']}/{aviso['ano']}" if aviso else str(aviso_id)
+    return (f"suspenso: o aviso {nome} não tem o comprovante da tentativa de "
+            f"entrega anexado, e sem ele o edital não se afixa nem sobe à "
+            f"CENPROT. Junte o comprovante em {PROVA.TELA_DOS_AVISOS} e gere "
+            f"de novo")
+
+
+def separar_suspensos(con: sqlite3.Connection,
+                      editais: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Os editais que podem sair, e os suspensos com o motivo. Só LÊ."""
+    livres, suspensos = [], []
+    for e in editais:
+        motivo = suspensao_do_edital(con, e)
+        if motivo:
+            suspensos.append({**e, "motivo_da_suspensao": motivo})
+        else:
+            livres.append(e)
+    return livres, suspensos
+
+
 def envios_do_edital(con: sqlite3.Connection, hoje: str,
                      dias: int = DIAS_DO_QUADRO_DE_ENVIO) -> list[dict]:
     """Os dias com edital publicado, e se o envio à CENPROT tem comprovante.
@@ -1008,14 +1047,15 @@ def guardar_comprovante_do_envio(con: sqlite3.Connection, dia: str, *,
     nada), o arquivo que não é PDF/PNG/JPG de verdade e o mesmo arquivo
     duas vezes. Não sobrescreve: um segundo comprovante é outro anexo. O edital
     de ato tornado sem efeito não recebe o anexo: ele não vai no arquivo do dia.
+    O suspenso (`suspensao_do_edital`) também não, pelo mesmo motivo.
     """
     dia = str(dia or "")[:10]
     bd = banco(con)
-    editais = [int(r["id"]) for r in bd.ler(
-        f"""SELECT e.id FROM pt_editais e
+    vivos = [dict(r) for r in bd.ler(
+        f"""SELECT e.id, e.aviso_id, e.origem FROM pt_editais e
              WHERE e.publicado_em = %s AND {_SQL_EDITAL_DE_ATO_VIVO}
              ORDER BY e.id""", (dia,))]
-    if not editais:
+    if not vivos:
         if bd.um("SELECT id FROM pt_editais WHERE publicado_em = %s LIMIT 1",
                  (dia,)):
             raise AvisoError(
@@ -1024,6 +1064,16 @@ def guardar_comprovante_do_envio(con: sqlite3.Connection, dia: str, *,
         raise AvisoError(
             f"Nenhum edital foi publicado em {dia}. O comprovante é do envio "
             f"do arquivo dos editais do dia — publique o edital primeiro.")
+    # O SUSPENSO NÃO RECEBE O COMPROVANTE DO ENVIO (30/11/2026): ele não vai
+    # no arquivo do dia, e o anexo afirmaria a publicação de um edital que não
+    # subiu — e abriria a contagem do protesto por edital.
+    livres, suspensos = separar_suspensos(bd, vivos)
+    if not livres:
+        raise AvisoError(
+            f"Os editais de {dia} estão todos suspensos, e nenhum foi no "
+            f"arquivo da CENPROT: " + "; ".join(
+                s["motivo_da_suspensao"] for s in suspensos) + ".")
+    editais = [int(e["id"]) for e in livres]
     nome_limpo = Path(str(nome or "")).name.strip()
     ext = Path(nome_limpo).suffix.lower()
     conteudo = bytes(conteudo or b"")
@@ -1086,7 +1136,7 @@ def guardar_comprovante_do_envio(con: sqlite3.Connection, dia: str, *,
              f"Comprovante do envio à CENPROT dos editais de {dia}",
              usuario_id, agora))[0]["id"]))
     return {"dia": dia, "editais": len(faltam), "anexos": anexos,
-            "nome": arquivo.name}
+            "nome": arquivo.name, "suspensos": len(suspensos)}
 
 
 def edital(con: sqlite3.Connection, edital_id: int) -> dict | None:

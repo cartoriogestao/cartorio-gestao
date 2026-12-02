@@ -132,6 +132,11 @@ CHAVE_IA_LIGADA_POR = "ia_ligada_por"
 # a IA. Vazio = ainda não escolhido: ao subir, o servidor grava «1»
 # (pedido de 14/11/2026). «0» = desligado na tela. «1» = ligado.
 CHAVE_IA_ESCREVENTE = "ia_escrevente"
+# A LEITURA DO DOCUMENTO QUE O CLIENTE MANDA (02/12/2026, `wa_documento`). "1" =
+# a primeira página sobe ao modelo de leitura e o ato é procurado no sistema.
+# Nasce vazio = desligado: a página vai sem máscara à Anthropic, e ligar é do
+# oficial, na tela do atendente.
+CHAVE_IA_LER_DOCUMENTO = "ia_ler_documento"
 CHAVE_AUDIO_LIGADO = "ia_audio_ligado"         # "1" = transcreve o audio
 CHAVE_IA_AVISO_PASSAGEM = "ia_aviso_passagem"  # "1" = avisa o cliente da passagem
 CHAVE_IA_PROVEDOR = "ia_provedor"
@@ -200,7 +205,7 @@ CHAVES_CONFIG = (
     CHAVE_VERIFY, CHAVE_APP_SECRET, CHAVE_PHONE, CHAVE_TOKEN,
     CHAVE_CAIXA_URL, CHAVE_CAIXA_SEGREDO, CHAVE_MODO_TESTE,
     CHAVE_IA_LIGADA, CHAVE_IA_LIGADA_EM, CHAVE_IA_LIGADA_POR,
-    CHAVE_IA_ESCREVENTE,
+    CHAVE_IA_ESCREVENTE, CHAVE_IA_LER_DOCUMENTO,
     CHAVE_AUDIO_LIGADO, CHAVE_IA_AVISO_PASSAGEM, CHAVE_IA_PROVEDOR,
     CHAVE_IA_MODELO, CHAVE_IA_PRECO_ENTRADA, CHAVE_IA_PRECO_SAIDA,
     CHAVE_AUDIO_MODELO, CHAVE_AUDIO_PRECO_MINUTO, CHAVE_TEXTO_BASE,

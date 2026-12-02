@@ -346,6 +346,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             audit("wa_atendente_config", "wa_config", None,
                   {"ia_ligada": request.form.get("ia_ligada") == "1",
                    "ia_escrevente": request.form.get("ia_escrevente") == "1",
+                   "ler_documento": request.form.get("ler_documento") == "1",
                    "audio_ligado": request.form.get("audio_ligado") == "1"})
             for aviso in avisos:
                 flash(aviso, "warning")

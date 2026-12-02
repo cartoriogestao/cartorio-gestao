@@ -646,6 +646,10 @@ def test_a_intimacao_chega_igual_ao_livro_ao_termo_e_ao_instrumento(s, modo):
         r = _post(s, f"/protesto/avisos/{aviso['id']}/entrega", "/protesto/avisos",
                   entregue="0", motivo="1", quando=_hoje(s))
         assert any("Não-entrega registrada" in a for a in _avisos(r))
+        # O CANHOTO DA TENTATIVA (regra do oficial, 30/11/2026): sem ele o
+        # edital fica suspenso e não recebe o comprovante do envio.
+        _post(s, f"/protesto/avisos/{aviso['id']}/comprovante", "/protesto/avisos",
+              comprovante=_canhoto(aviso))
         r = _post(s, f"/protesto/avisos/{aviso['id']}/edital", "/protesto/avisos",
                   justificativa="Devedor mudou-se e não há outro endereço conhecido.")
         assert any("intimação por edital foi lavrada" in a for a in _avisos(r)), _avisos(r)

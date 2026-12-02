@@ -1,14 +1,14 @@
 @echo off
-rem Agente do malote (agente 13) - cadastra o que esta em PARA CADASTRAR e na
-rem pasta de entrada, em nome do oficial (settings.malote_cadastra_em_nome_de). Tira copia do banco antes.
-rem Ordem do oficial em 11/10/2026. Gera o relatorio em DOCUMENTOS_OFICIAL.
+rem MALOTE_CADASTRAR_AGORA: APOSENTADO. Este atalho cadastrava em lote a pasta de entrada do malote.
+rem Hoje isso se faz na tela do sistema, com a conta de quem faz, e a
+rem auditoria diz quem agiu (docs/IDENTIDADE_DOS_ROBOS.md). Nao chama mais nada.
 chcp 65001 >nul
-set PY=C:\ProgramData\CartorioGestao\runtime\Scripts\python.exe
-set AQUI=%~dp0..
-echo Copiando o banco antes de gravar. Leva cerca de 3 minutos, sem mostrar nada.
-echo NAO feche esta janela e NAO abra o comando outra vez.
 echo.
-"%PY%" "%AQUI%\malote_agente.py" --banco "C:\ProgramData\CartorioGestao\cartorio_gestao.sqlite3" --confirmar --saida "%AQUI%\..\..\DOCUMENTOS_OFICIAL\malote_%date:~6,4%-%date:~3,2%-%date:~0,2%.html"
+echo Este atalho (MALOTE_CADASTRAR_AGORA) foi aposentado e nao grava mais nada.
 echo.
-echo Terminou. Pressione uma tecla para fechar.
+echo Cadastre o documento do malote na tela Processos e malote, e as pessoas
+echo ou atos de aviso de fraude na tela Fraudes, com a sua propria conta.
+echo.
+echo Pressione uma tecla para fechar.
 pause >nul
+exit /b 1

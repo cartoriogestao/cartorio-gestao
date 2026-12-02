@@ -833,7 +833,8 @@ _ROTULO_DO_CAMPO = {"teor": "Teor do registro", "pessoa_nome": "Nome do registra
                     "idade_no_fato": "idade na ocasião", "regime_bens": "Regime de bens",
                     "gemeo_ordem": "Ordem de nascimento do gêmeo",
                     "pacto_data": "Data do pacto antenupcial",
-                    "pacto_serventia": "Serventia do pacto antenupcial"}
+                    "pacto_serventia": "Serventia do pacto antenupcial",
+                    "documentos_apresentados": "Documentos apresentados na habilitação"}
 
 
 def campos_para_corrigir(problemas: list[dict], *, so_os_que_travam: bool = True) -> list[dict]:
@@ -868,6 +869,11 @@ def campos_para_corrigir(problemas: list[dict], *, so_os_que_travam: bool = True
                          f"{_ROTULO_DO_CAMPO.get(sufixo, sufixo)}", p["mensagem"])
         elif codigo == "CPF_INVALIDO" and alvo == "cpf_registrado":
             pede("cpf_registrado", _ROTULO_DO_CAMPO["cpf_registrado"], p["mensagem"])
+        elif codigo == "MARCA_DE_RASCUNHO" and alvo == "documentos_apresentados":
+            # A lacuna do termo do modelo (D12): quem a resolve é o campo que
+            # ficou vazio, e o teor digitado é a outra saída.
+            pede(alvo, _ROTULO_DO_CAMPO[alvo], p["mensagem"])
+            pede("teor", _ROTULO_DO_CAMPO["teor"], p["mensagem"])
         else:
             for campo in _CAMPOS_DO_CODIGO.get(codigo, ()):
                 pede(campo, _ROTULO_DO_CAMPO.get(campo, campo), p["mensagem"])

@@ -17,6 +17,31 @@
   houve movimento", e é isso que distingue dia parado de dia não escriturado.
 </div>
 
+{% if mensal.automatico %}
+<section class="panel">
+  <div class="panel-head"><span>Encerramento automático</span>
+    <small>{% if mensal.automatico.ligado and mensal.automatico.age %}ligado{% elif mensal.automatico.ligado %}ligado, mas sem «pode agir»: só mede{% else %}desligado{% endif %}</small></div>
+  <p style="padding:14px 14px 0"><small>
+    Às 23:40 o sistema escreve o termo do dia no RCPJ, no RTD e no Protesto, com ou sem
+    movimento; o dia que faltar sai às 07:30, com a data em que foi elaborado. O mês
+    terminado é juntado e fica esperando a sua assinatura.
+    {% if not (mensal.automatico.ligado and mensal.automatico.age) %}
+    Para ligar: Automação → «Livros de Protocolo — encerrar o dia e juntar o mês» → ativo e «pode agir».
+    {% endif %}
+  </small></p>
+  {% if user.role == 'ADMIN' %}
+  <form method="post" class="grid2" style="padding:14px" action="{{ url_for('nucleo_encerramento_automatico') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Vale desde o mês
+      <input type="month" name="desde" required max="{{ hoje[:7] }}" value="{{ mensal.automatico.desde }}"></label>
+    <div class="actions"><button class="button">Gravar</button></div>
+  </form>
+  {% else %}
+  <p style="padding:0 14px 14px"><small>Vale desde {{ mensal.automatico.desde }}.</small></p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section class="panel">
   <div class="panel-head"><span>Encerrar o dia</span></div>
   <table class="table">
@@ -73,6 +98,19 @@
     <span>Termos do mês, para assinar</span>
     <small>{{ mensal.nomes | default([]) | join(' · ') }}</small>
   </div>
+  {% if mensal.esperando and user.role == 'ADMIN' %}
+  <form method="post" class="grid2" style="padding:14px" autocomplete="off"
+        onsubmit="return confirm('Assinar com o seu certificado: {% for m in mensal.esperando %}{{ m.nome_do_mes }}{% if not loop.last %}, {% endif %}{% endfor %}. Você conferiu os PDFs?');"
+        action="{{ url_for('nucleo_encerramento_mensal_assinar_todos') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% for m in mensal.esperando %}<input type="hidden" name="visto" value="{{ m.id }}:{{ m.sha256 }}">{% endfor %}
+    <label>PIN do certificado (não fica guardado)
+      <input type="password" name="pin" required autocomplete="new-password" maxlength="64"></label>
+    <div class="actions"><button class="button primary">Assinar todos ({{ mensal.esperando | length }})</button></div>
+    <small>Esperando: {% for m in mensal.esperando %}<a target="_blank" href="{{ url_for('nucleo_encerramento_mensal_pdf', mensal_id=m.id) }}">{{ m.nome_do_mes }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.
+      O token tem de estar plugado no servidor; você pode estar em qualquer computador.</small>
+  </form>
+  {% endif %}
   <form method="get" class="grid2" style="padding:14px">
     <label>Mês
       <input type="month" name="mes" value="{{ mensal.competencia }}"></label>
@@ -91,9 +129,9 @@
         </small></div>
       </div>
       <p style="padding:0 14px 14px"><small>
-        Encerre esses dias na tabela <strong>Encerrar o dia</strong>, acima, um por um.
-        O encerramento é da rotina de cada dia; o mês só junta os termos para a
-        assinatura do delegatário.
+        Com o encerramento automático ligado, os dias do mês em que ele vale saem
+        sozinhos. Os outros se encerram na tabela <strong>Encerrar o dia</strong>,
+        acima, um por um. O mês só junta os termos para a assinatura do delegatário.
       </small></p>
     {% elif user.role in ['ADMIN','MANAGER'] and not (mensal.juntado and mensal.juntado.assinado_em) %}
       <form method="post" action="{{ url_for('nucleo_encerramento_mensal_juntar') }}"
@@ -120,7 +158,7 @@
         {% elif user.role in ['ADMIN','MANAGER'] %}
           <form method="post" action="{{ url_for('nucleo_encerramento_mensal_assinar', mensal_id=m.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="button">Assinar com o certificado A3</button>
+            <button class="button" title="Abre a janela do token na tela do servidor">Assinar com o certificado A3 (na tela do servidor)</button>
           </form>
         {% endif %}
       </div>

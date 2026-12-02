@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}SIRC — alteração sem ato{% endblock %}
+{% block content %}
+<h1>SIRC — alteração sem ato</h1>
+<p><a href="{{ url_for('rcpn_assento', assento_id=assento.id) }}">{{ assento.nome or 'assento' }}</a>
+   <span class="small muted">{{ assento.especie|title }} · nº {{ assento.numero or '—' }} · matrícula {{ assento.matricula or '—' }}</span></p>
+
+<div class="alerta danger">
+  <p><strong>O campo que não vai no XML é apagado no SIRC</strong> (manual, seção 6).
+     Por isso o XML só aparece se levar tudo o que o SIRC tem hoje e tudo o que a
+     ficha tem. <strong>Esta tela não envia e não gera arquivo.</strong></p>
+</div>
+
+{% if r.xml %}
+<div class="card">
+  <h2 style="margin-top:0">O XML</h2>
+  <p>Passa no XSD do manual. As regras que o SIRC-Web aplica além do XSD não foram medidas para a alteração.</p>
+  <pre style="white-space:pre-wrap;font-size:11px">{{ r.xml }}</pre>
+</div>
+{% elif r.recusas %}
+<div class="card">
+  <p class="danger"><strong>{{ r.recusas|length }} motivo(s) para não montar.</strong></p>
+  <ul>{% for x in r.recusas %}<li class="small">{{ x }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if r.conferir %}
+<div class="card"><p><strong>CPF a conferir</strong></p>
+  <ul>{% for x in r.conferir %}<li class="small">{{ x }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+{% if pediu and (r.muda or r.acrescenta) %}
+<div class="card">
+  <h2 style="margin-top:0">O que a alteração faria no SIRC</h2>
+  <div class="table-wrap"><table class="tabela">
+    <thead><tr><th>Campo</th><th>No SIRC hoje</th><th>Passa a</th></tr></thead>
+    <tbody>
+    {% for c, de, para in r.muda %}<tr><td class="small">{{ c }}</td><td>{{ de }}</td><td>{{ para }}</td></tr>{% endfor %}
+    {% for c, para in r.acrescenta %}<tr><td class="small">{{ c }}</td><td class="muted">não tem</td><td>{{ para }}</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endif %}
+
+{% if grupos %}
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="card">
+    <p>Com o registro aberto no SIRC-Web, escreva em «No SIRC hoje» o que ele mostra. Em branco quer dizer que lá não tem.
+       «Informar» é para o que a ficha não traz como o SIRC quer (um código, por exemplo).</p>
+    <label>Matrícula que o SIRC-Web mostra
+      <input name="matricula" value="{{ matricula }}" autocomplete="off"></label>
+  </div>
+  {% for grupo, campos in grupos.items() %}
+  <details {% if loop.first %}open{% endif %}><summary><strong>{{ grupo }}</strong></summary>
+    <div class="table-wrap"><table class="tabela">
+      <thead><tr><th>Campo</th><th>O que a casa leva</th><th>No SIRC hoje</th><th>Informar</th></tr></thead>
+      <tbody>
+      {% for x in campos %}
+        <tr>
+          <td class="small">{{ x.nome }}</td>
+          <td class="small">{{ x.casa }}{% if x.perda %}<span class="danger">{{ x.perda }}</span>{% endif %}</td>
+          <td><input name="la:{{ x.caminho }}" value="{{ x.la }}" aria-label="No SIRC hoje: {{ x.caminho }}" autocomplete="off"></td>
+          <td>{% if x.info is not none %}<input name="info:{{ x.caminho }}" value="{{ x.info }}" aria-label="Informar: {{ x.caminho }}" autocomplete="off">{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </details>
+  {% endfor %}
+  <div class="card">
+    <label>Há no SIRC alguma coisa que não está nesta lista (outro documento, outra filiação)?
+      <input name="outra" value="{{ outra }}" autocomplete="off"></label>
+    <p><label><input type="checkbox" name="conferi" value="1">
+      Conferi hoje, no SIRC-Web, todos os campos deste registro</label></p>
+    <button class="button">Montar e mostrar</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

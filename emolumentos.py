@@ -76,7 +76,12 @@ PERCENTUAIS = {"ferc": 0.03, "fadep": 0.04, "femp": 0.04, "ferrfis": 0.01}
 # foram redigidos por mim.
 TABELAS_FAIXA = {
     1: "17.1 — Protesto: registro de protesto",
-    2: "17.4 — Protesto: cancelamento",
+    # O 17.4 NAO E O CANCELAMENTO (corrigido em 02/12/2026): a tabela do TJMA o
+    # da «quando, apos o apontamento e antes ou depois da intimacao, ocorrer a
+    # liquidacao do titulo ou a desistencia» — e a faixa da RETIRADA
+    # (`protesto_cenprot.FAIXA_DA_RETIRADA`, `protesto_posteriori.
+    # FAIXA_DA_DESISTENCIA`). O cancelamento cobra a faixa do 17.1.
+    2: "17.4 — Protesto: liquidação ou desistência após o apontamento",
     3: "13.1 — Notas: escritura com valor declarado",
     # O ROTULO DIZIA «Registro Civil de Pessoas Juridicas» (corrigido em
     # 05/11/2026, item p do ensaio do RTD): o 15.2 da tabela do TJMA e o

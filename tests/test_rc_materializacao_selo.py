@@ -277,6 +277,15 @@ def test_a_tabela_e_a_do_contrato_nome_por_nome():
     assert ESTADOS_DO_CONTRATO[21] == "Rondônia"
 
 
+@pytest.mark.parametrize("sigla", ["XX", "BR", "ZZ", ""])
+def test_o_envelope_recusa_a_sigla_que_nao_e_uf_e_nao_cai_no_acre(sigla):
+    """A linha gravada antes da trava pode ter sigla que o selador não lê: o
+    envelope recusa, e não manda 0 (Acre) por falta de outro número."""
+    m = RCM.conferir(CAMPOS) | {"cartorio_uf": sigla}
+    with pytest.raises(RCM.MaterializacaoError, match="não é a sigla de uma UF"):
+        RCM.envelope(m, escrevente="ESCREVENTE EXEMPLO", versao_tabela="2026")
+
+
 @pytest.mark.parametrize("sigla", ["XX", "BR", "ZZ"])
 def test_sigla_que_nao_e_uf_se_recusa_na_conferencia(sigla):
     with pytest.raises(RCM.MaterializacaoError, match="não é a sigla de uma UF"):

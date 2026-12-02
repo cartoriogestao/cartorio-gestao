@@ -25,7 +25,9 @@ O QUE O AGENTE FAZ
       - COMUNICAÇÃO DE ÓBITO de outra serventia → não vira tarefa (regra do
         oficial de 18/11/2026): o expediente fica marcado para a verificação
         no acervo do RCPN e aparece no despacho. Só com a IA E o texto do
-        documento de acordo; na dúvida, segue o caminho normal, com tarefa.
+        documento de acordo; na dúvida, segue o caminho normal, com tarefa;
+      - ANEXO SEM LEITURA na rodada do Malote (página em imagem, PDF que não
+        abre) → item «PDF sem leitura — confira» na fila do oficial, sem IA.
 
 O QUE ELE NÃO FAZ
     Não responde ao juízo, não arquiva, não muda a etapa do expediente: isso
@@ -472,6 +474,13 @@ def _corpo_da_ciencia(e: dict, r: dict, hoje: date) -> str:
         "conclua esta tarefa."])
 
 
+def _dono_do_oficial(con):
+    """O titular da Gestão, o mesmo do despacho do dia (`gestor_rotina.publicar_despacho`)."""
+    import gestor_rotina as GR
+    responsaveis = GR.inferir_responsaveis(con)
+    return (responsaveis.get("GESTAO") or {}).get("titular") or GR._admin(con)
+
+
 def _item_de_ciencia(con, e: dict, r: dict, hoje: date) -> int:
     """A CIÊNCIA VIRA ITEM NA FILA DO OFICIAL (LX13, achado A5 da auditoria LS03).
 
@@ -480,11 +489,10 @@ def _item_de_ciencia(con, e: dict, r: dict, hoje: date) -> int:
     (quem manda pelo malote é de fora, sem login) saía da fila sem ninguém ver.
     O documento continua não indo a quem cumpre — circular em tarefa de balcão
     é ruído, e isso não mudou —, mas vai à mesa de quem decide, com o resumo da
-    IA ao lado, para ele conferir a classificação. Dono: o titular da Gestão, o
-    mesmo do despacho do dia (`gestor_rotina.publicar_despacho`)."""
+    IA ao lado, para ele conferir a classificação. Dono: o titular da Gestão
+    (`_dono_do_oficial`)."""
     import gestor_rotina as GR
-    responsaveis = GR.inferir_responsaveis(con)
-    dono = (responsaveis.get("GESTAO") or {}).get("titular") or GR._admin(con)
+    dono = _dono_do_oficial(con)
     agora = datetime.now().isoformat(timespec="seconds")
     titulo = (f"[{SO_CIENCIA}] {_etiqueta_de_setor(r)}"
               f"[Expediente {e.get('internal_protocol') or e['id']}] {e.get('subject') or ''}")
@@ -499,6 +507,40 @@ def _item_de_ciencia(con, e: dict, r: dict, hoje: date) -> int:
     tarefa_id = int(novo[0]["id"])
     GR._historico(con, tarefa_id, "CRIADA",
                   nota="Aberta pela triagem do agente gestor: só ciência, para o oficial conferir.")
+    return tarefa_id
+
+
+#: O título do item do anexo que o agente não conseguiu ler.
+SEM_LEITURA = "PDF sem leitura — confira"
+
+
+def _item_sem_leitura(con, e: dict, hoje: date) -> int:
+    """O ANEXO QUE NÃO SE LÊ VAI À FILA DO OFICIAL (02/12/2026).
+
+    Na primeira rodada real com ciência, um PDF só de imagem ficou sem tarefa:
+    a ciência já estava dada no Malote, ninguém era avisado e toda rodada
+    seguinte terminaria em erro. Ninguém classificou o documento — pode haver
+    ordem ou prazo —, por isso a prioridade alta; prazo, não se inventa."""
+    import gestor_rotina as GR
+    agora = datetime.now().isoformat(timespec="seconds")
+    titulo = f"[{SEM_LEITURA}] [Expediente {e.get('internal_protocol') or e['id']}] {e.get('subject') or ''}"
+    corpo = "\n".join([
+        f"Triagem do agente gestor ({hoje:%d/%m/%Y}): o agente NÃO conseguiu ler todo o anexo deste "
+        "expediente (página em imagem, PDF que não abre, arquivo que não é PDF ou texto longo demais).",
+        "", "Ninguém classificou o documento: pode haver ordem ou prazo.",
+        "", "ABRA O DOCUMENTO no expediente. Se ele pedir alguma coisa, abra a tarefa para o setor e "
+        "conclua esta. Se for só ciência, conclua esta tarefa."])
+    novo = banco(con).escrever(
+        """INSERT INTO tasks (source_type, source_ref, title, description, sector,
+               priority, status, start_date, due_date, assigned_user_id, backup_user_id,
+               linked_expediente_id, evidence_required, created_at, updated_at)
+           VALUES ('EXPEDIENTE', %s, %s, %s, %s, 'ALTA', 'ABERTA', %s, NULL, %s, NULL, %s, 0, %s, %s)
+           RETURNING id""",
+        (e.get("internal_protocol") or str(e["id"]), titulo[:200], corpo,
+         GR.NOME_DO_SETOR["GESTAO"], hoje.isoformat(), _dono_do_oficial(con), e["id"], agora, agora))
+    tarefa_id = int(novo[0]["id"])
+    GR._historico(con, tarefa_id, "CRIADA",
+                  nota="Aberta pela triagem do agente gestor: anexo sem leitura, para o oficial conferir.")
     return tarefa_id
 
 
@@ -636,7 +678,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
     bd = banco(con)
     feitos = int(bd.valor("SELECT count(*) FROM ge_triagens WHERE lido_em ILIKE %s",
                           (hoje.isoformat() + "%",)))
-    triados = tarefas = ciencias = obitos = erros = 0
+    triados = tarefas = ciencias = obitos = erros = sem_leitura = 0
     # O QUE JÁ TEM LEITURA VÁLIDA NÃO É PENDÊNCIA: a cópia e a comunicação de óbito
     # ficam em RECEBIDO sem tarefa própria, e o robô acusaria erro em toda rodada.
     resolvidos: set[int] = set()
@@ -653,9 +695,32 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
             resolvidos.add(e["id"])
             continue
         agora = datetime.now().isoformat(timespec="seconds")
+        ilegivel = ("[LEITURA_INCOMPLETA:" in texto or "não abriu (" in texto
+                    or "não é PDF, não lido" in texto)
+        motivo_ilegivel = "PDF com leitura incompleta: conferir original ou realizar OCR antes da triagem"
+        if ilegivel and somente_malote:
+            # Sem IA: o item vai a uma pessoa. A linha da triagem entra SEM erro,
+            # para a conformidade não cobrar de novo o que já tem dono.
+            try:
+                bd.travar("ge_triagens.expediente")
+                if not bd.um("SELECT id FROM tasks WHERE linked_expediente_id=%s "
+                             "AND status NOT IN ('CONCLUIDA','CANCELADA')", (e["id"],)):
+                    tarefa = _item_sem_leitura(con, e, hoje)
+                    _regravar_triagem(bd, e["id"], h, agora, provedor, tarefa_id=tarefa,
+                                      resultado_json=json.dumps(
+                                          {"tipo": "SEM_LEITURA", "resumo": motivo_ilegivel},
+                                          ensure_ascii=False))
+                    triados += 1
+                    sem_leitura += 1
+                con.commit()
+            except Exception:
+                con.rollback()
+                raise
+            resolvidos.add(e["id"])
+            continue
         try:
-            if "[LEITURA_INCOMPLETA:" in texto or "não abriu (" in texto or "não é PDF, não lido" in texto:
-                raise ValueError("PDF com leitura incompleta: conferir original ou realizar OCR antes da triagem")
+            if ilegivel:
+                raise ValueError(motivo_ilegivel)
             # O REGISTRO DO USO DE IA (LF01): finalidade do catálogo e o
             # expediente — o texto, mascarado ou não, não vai para o registro.
             resposta = conversar(pasta_dados, provedor=provedor,
@@ -706,7 +771,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
         else:
             tarefas += tarefa is not None
     resultado = {"triados": triados, "tarefas": tarefas, "ciencias": ciencias, "obitos": obitos,
-                 "erros": erros, "provedor": provedor}
+                 "erros": erros, "sem_leitura": sem_leitura, "provedor": provedor}
     if somente_malote:
         resultado["pendentes"] = sum(e.get("source") == "Malote Digital" and e["id"] not in resolvidos
                                      for e in candidatos(con))

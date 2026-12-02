@@ -1508,3 +1508,74 @@ def test_o_corredor_nasce_com_console_sem_janela_e_nao_desacoplado():
     assert flags & 0x08000000, "sem CREATE_NO_WINDOW"
     assert not flags & 0x00000008, "DETACHED_PROCESS volta a abrir a janela do python filho"
     assert flags & subprocess.CREATE_NEW_PROCESS_GROUP
+
+
+# --------------------------------------------- o roteiro do protesto (PR012, PR2)
+
+
+def _obrig(chave, situacao, *, faltam=0, atrasados=0, rotulo=None):
+    return {"chave": chave, "rotulo": rotulo or chave, "regra": "r", "situacao": situacao,
+            "faltam": faltam, "atrasados": atrasados,
+            "lista": [{"texto": f"item de {chave}", "atrasado": bool(atrasados)}],
+            "motivo": "sem tabela" if situacao == "SEM_MEDIDA" else ""}
+
+
+def _roteiro(monkeypatch, *obrigacoes):
+    import protesto_roteiro as PRT
+    monkeypatch.setattr(PRT, "cobrar_o_dia", lambda con, *, agora, papel=None: [
+        {"n": 1, "chave": "c", "titulo": "Conduta", "obrigacoes": list(obrigacoes)}])
+
+
+def test_roteiro_atrasado_vira_aviso_com_numeros(casa, tmp_path, monkeypatch):
+    _roteiro(monkeypatch, _obrig("repasse_do_dia", "ATRASADO", faltam=2, atrasados=2,
+                                 rotulo="Repasse"),
+             _obrig("cenprot_pendencias", "PENDENTE", faltam=1))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.AVISO
+    assert "Passaram da hora" in r["relato"] and "2 em «Repasse»" in r["relato"]
+    assert [a["situacao"] for a in r["achados"]] == ["ATRASADO", "PENDENTE"]
+
+
+def test_roteiro_so_pendente_e_ok_e_conta(casa, tmp_path, monkeypatch):
+    _roteiro(monkeypatch, _obrig("cenprot_pendencias", "PENDENTE", faltam=3, rotulo="CENPROT"),
+             _obrig("edital", "FEITO"))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.OK and "3 em «CENPROT»" in r["relato"]
+
+
+def test_roteiro_nao_repete_o_que_a_cra_ja_cobra(casa, tmp_path, monkeypatch):
+    _roteiro(monkeypatch, _obrig("atos_sem_retorno", "ATRASADO", faltam=1, atrasados=1),
+             _obrig("edital", "FEITO"))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.OK, "o retorno é do PROTESTO_CRA; não toca duas vezes"
+
+
+def test_roteiro_sem_medida_em_tudo_e_erro(casa, tmp_path, monkeypatch):
+    """Não medir não é estar em dia."""
+    _roteiro(monkeypatch, _obrig("edital", "SEM_MEDIDA"))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.ERRO and "sem tabela" in r["relato"]
+
+
+def test_roteiro_que_estoura_e_erro_e_nao_ok(casa, tmp_path, monkeypatch):
+    import protesto_roteiro as PRT
+
+    def estoura(con, *, agora, papel=None):
+        raise RuntimeError("tabela sumiu")
+
+    monkeypatch.setattr(PRT, "cobrar_o_dia", estoura)
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.ERRO and "tabela sumiu" in r["relato"]
+
+
+def test_roteiro_roda_na_casa_de_verdade(casa, tmp_path):
+    """Sem dublê: a conta do roteiro roda no banco de teste e não vira ERRO."""
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] in (SCH.OK, SCH.AVISO), r["relato"]
+
+
+def test_roteiro_nasce_desligado_nos_horarios_do_papel():
+    [s] = [s for s in PROC.SEMENTES if s["codigo"] == "PROTESTO_ROTEIRO"]
+    assert s["agenda"]["horarios"] == ["08:00", "10:30", "13:30", "17:00"]
+    assert PROC.CATALOGO[s["alvo"]] is PROC.verificar_roteiro_do_protesto
+    assert "ativo" not in s and "pode_agir" not in s

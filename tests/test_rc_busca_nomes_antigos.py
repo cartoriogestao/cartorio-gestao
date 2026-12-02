@@ -95,6 +95,46 @@ def test_a_auditoria_se_le_nos_tres_jeitos_em_uso():
     assert ler("RCPN_ASSENTO_CORRIGIDO", "isto não é json") == []
 
 
+@pytest.mark.parametrize("acao, detalhes, esperado", [
+    # o nome do titular, com outros nomes de chave
+    ("RCPN_ASSENTO_CORRIGIDO_DADOS", {"nome_registrado_antes": "ANA VELHA"},
+     [("", "ANA VELHA")]),
+    ("RCPN_ASSENTO_CORRIGIDO", {"nome_de": "ANA VELHA", "nome_para": "ANA"},
+     [("", "ANA VELHA")]),
+    # `de` é nome quando `campos` cita o nome do assento ou uma pessoa...
+    ("RCPN_ASSENTO_CORRIGIDO_DADOS",
+     {"campos": ["nome", "teor", "rc_pessoas REGISTRADO"], "de": "ANA VELHA"},
+     [("", "ANA VELHA")]),
+    ("RCPN_ASSENTO_CORRIGIDO_DADOS",
+     {"campos": ["teor", "dados_json.filiacao2", "rc_pessoas MAE 123"],
+      "de": "ROSA VELHA"}, [("MAE", "ROSA VELHA")]),
+    # ...e não é quando `campos` só fala do teor ou do local
+    ("RCPN_ASSENTO_CORRIGIDO", {"campos": "rc_atos.teor", "de": "trecho do teor"},
+     []),
+    ("RCPN_ASSENTO_CORRIGIDO",
+     {"campos": ["dados_json.local_fato_nome"], "de": "HOSPITAL X"}, []),
+    # `pessoa_id` diz de quem é, pelo papel gravado
+    ("RCPN_ASSENTO_CORRIGIDO_DADOS", {"pessoa_id": 7, "de": "JOSE VELHO"},
+     [("PAI", "JOSE VELHO")]),
+    ("RCPN_ASSENTO_CORRIGIDO_DADOS", {"pessoa_id": 8, "de": "JOSE VELHO"},
+     [("PESSOA", "JOSE VELHO")]),
+    # correção de avô: `antes`/`depois`
+    ("RCPN_ASSENTO_AVO_CORRIGIDO", {"campos": ["teor"], "antes": "AVO VELHO"},
+     [("AVO", "AVO VELHO")]),
+    # `mudancas` dos scripts que chamaram `corrigir_informacoes`
+    ("RCPN_ASSENTO_CORRIGIDO", {"mudancas": {
+        "nome": {"de": "ANA VELHA", "para": "ANA"},
+        "rc_pessoas[id=41].nome (MAE)": {"de": "ROSA VELHA", "para": "ROSA"},
+        "pessoa:DECLARANTE": {"de": {"nome": "LUIS VELHO", "sexo": "M"},
+                              "para": {"nome": "LUIZ", "sexo": "M"}},
+        "teor": {"de": "a", "para": "b"}}},
+     [("", "ANA VELHA"), ("MAE", "ROSA VELHA"), ("DECLARANTE", "LUIS VELHO")]),
+])
+def test_a_auditoria_dos_scripts_de_correcao(acao, detalhes, esperado):
+    assert B._nomes_antes_da_auditoria(
+        acao, json.dumps(detalhes), {7: "PAI"}) == esperado
+
+
 # ------------------------------------------------------- no banco (PG)
 
 
@@ -256,6 +296,19 @@ def test_fonte_4_o_nome_que_a_correcao_sobrescreveu(con):
     assert "correção de 27/10/2026 (Mãe): GLORIA EXEMPLO FONTES" in _achado(r, mae)
     # ...mas não pelo campo do registrado.
     assert B.pesquisar(con, B.ler_filtros({"nome": "gloria fontes"}))["total"] == 0
+
+
+def test_fonte_4_o_papel_vem_da_pessoa_quando_a_auditoria_so_tem_o_id(con):
+    aid = _acervo(con, "MENINO EXEMPLO", pais=[("PAI", "ABEL EXEMPLO")])
+    pid = con.execute("SELECT id FROM rc_pessoas WHERE assento_id = ? "
+                      "AND papel = 'PAI'", (aid,)).fetchone()[0]
+    _auditoria(con, aid, "RCPN_ASSENTO_CORRIGIDO_DADOS",
+               {"pessoa_id": pid, "de": "ABEL EXEMPLO VELHO",
+                "para": "ABEL EXEMPLO"})
+    r = B.pesquisar(con, B.ler_filtros({"q": "abel velho"}))
+    assert _ids(r) == [aid]
+    assert "(Pai): ABEL EXEMPLO VELHO" in _achado(r, aid)
+    assert B.pesquisar(con, B.ler_filtros({"nome": "abel velho"}))["total"] == 0
 
 
 def test_a_ordem_poe_o_nome_atual_e_o_antigo_antes_do_texto(con):

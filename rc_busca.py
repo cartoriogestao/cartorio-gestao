@@ -67,7 +67,10 @@ QUALQUER NOME QUE A PESSOA JÁ TEVE (RC009, 02/12/2026)
     da CRC, carga do acervo, correção — e as correções DIRETAS NO BANCO, que
     são justamente o caso da RC008, passariam por fora dela. Só o `dados_json`
     (80 MB) pedia ajuda: ganhou um índice parcial, que o próprio PostgreSQL
-    mantém (`rc_schema.INDICE_NOMES_NO_DADOS_JSON`).
+    mantém (`rc_schema.INDICE_NOMES_NO_DADOS_JSON`; 0,2 s -> 0,3 ms).
+    A pesquisa inteira, medida na réplica: nome no campo livre de 0,1-0,2 s
+    para 0,25-0,4 s (o teor dos assentos é a maior parte); no campo «nome»,
+    de 0,07 para 0,1 s; livro, folha, número e filiação, sem mudança.
 """
 from __future__ import annotations
 
@@ -111,6 +114,8 @@ ROTULO_CURTO = {
     "DECLARANTE": "Declarante", "REQUERENTE": "Requerente",
     "TESTEMUNHA": "Testemunha", "TESTEMUNHA2": "Testemunha",
     "TUTOR": "Tutor(a)", "CURADOR": "Curador(a)",
+    # só da auditoria: correção de avô sem o papel exato, e pessoa já retirada
+    "AVO": "Avô ou avó", "PESSOA": "Pessoa do assento",
 }
 
 #: As espécies que o filtro oferece, com o nome que o balcão lê.
@@ -428,13 +433,18 @@ ROTULO_DO_DADOS_JSON = {
 CORRECOES_NO_DADOS_JSON = ("corrigido_nome", "correcao_nome",
                            "correcao_prenome", "correcao_sobrenome")
 
-#: Ações da auditoria cujo `de` é um NOME (e o papel de quem é). As demais
-#: correções guardam `nome_antes` (e às vezes `papel`) ou `nomes_antes`.
+#: Ações da auditoria cujo `de` é um NOME (e o papel de quem é). Nas outras
+#: correções o `de` só é nome quando `campos` ou `pessoa_id` dizem de quem —
+#: ver `_de_quem_e_o_de`.
 ACOES_COM_NOME_EM_DE = {
     "RCPN_ASSENTO_CORRIGIDO_PRENOME": "",
     "RCPN_ASSENTO_CORRIGIDO_SOBRENOME": "",
     "RCPN_ASSENTO_CORRIGIDO_NOME_MAE": "MAE",
 }
+#: As chaves em que as correções feitas por fora da tela guardaram o nome de
+#: antes — cada script escreveu do seu jeito (medido na réplica, 02/12/2026).
+CHAVES_DO_NOME_ANTES = ("nome_antes", "nome_registrado_antes", "nome_de")
+_RE_PESSOA_NA_CHAVE = re.compile(r"^rc_pessoas\[id=\d+\]\.nome \(([A-Z0-9_]+)\)$")
 
 # Letras como o teor as escreve: a busca chega sem acento e sem caixa, o teor
 # não. Cada letra vira a classe das suas variantes — a mesma equivalência de
@@ -566,26 +576,32 @@ def nomes_historicos(con: Any, palavras: list[str], *,
                         f"{ROTULO_DO_DADOS_JSON.get(chave, chave)}: {nome}")
 
     # 3. O NOME QUE UMA CORREÇÃO SOBRESCREVEU — só ficou na auditoria.
-    if bd.tem_tabela("audit_logs"):
-        for a in bd.ler(
-                """SELECT entity_id, action, ts, details FROM audit_logs
-                    WHERE entity_type = 'rc_assentos'
-                      AND action LIKE %s AND entity_id IS NOT NULL
-                      AND (details LIKE %s OR details LIKE %s
-                           OR action = ANY(%s))""",
-                ("RCPN\\_ASSENTO\\_%", '%"nome\\_antes"%', '%"nomes\\_antes"%',
-                 list(ACOES_COM_NOME_EM_DE))):
-            for papel, nome in _nomes_antes_da_auditoria(a["action"],
-                                                         a["details"]):
-                if so_titular and papel and papel not in PAPEIS_TITULARES:
-                    continue
-                if not _tem_todas(palavras, nome):
-                    continue
-                de_quem = (f" ({ROTULO_CURTO.get(papel, papel.title())})"
-                           if papel and papel not in PAPEIS_TITULARES else "")
-                poe(a["entity_id"], "auditoria", PESO_NOME_ANTIGO,
-                    f"Nome anterior à correção de {_data_br(a['ts'])}"
-                    f"{de_quem}: {nome}")
+    #    São poucas linhas (331 ações de assento na réplica, 160 kB), e o
+    #    JSON se lê aqui: cada script de correção gravou de um jeito.
+    auditoria = (bd.ler(
+        """SELECT entity_id, action, ts, details FROM audit_logs
+            WHERE entity_type = 'rc_assentos' AND entity_id IS NOT NULL
+              AND action LIKE %s
+              AND (action LIKE %s OR action LIKE %s)""",
+        ("RCPN\\_ASSENTO\\_%", "%CORRIGID%", "%COMPLETADO%"))
+        if bd.tem_tabela("audit_logs") else [])
+    ids_de_pessoa = ({_pessoa_id(_detalhes(a["details"])) for a in auditoria}
+                     - {None})
+    papeis = ({int(p["id"]): p["papel"] for p in bd.ler(
+        "SELECT id, papel FROM rc_pessoas WHERE id = ANY(%s::bigint[])",
+        (sorted(ids_de_pessoa),))} if ids_de_pessoa else {})
+    for a in auditoria:
+        for papel, nome in _nomes_antes_da_auditoria(a["action"],
+                                                     a["details"], papeis):
+            if so_titular and papel and papel not in PAPEIS_TITULARES:
+                continue
+            if not _tem_todas(palavras, nome):
+                continue
+            de_quem = (f" ({ROTULO_CURTO.get(papel, papel.title())})"
+                       if papel and papel not in PAPEIS_TITULARES else "")
+            poe(a["entity_id"], "auditoria", PESO_NOME_ANTIGO,
+                f"Nome anterior à correção de {_data_br(a['ts'])}"
+                f"{de_quem}: {nome}")
 
     # 4. O TEXTO DAS AVERBAÇÕES, ANOTAÇÕES E RETIFICAÇÕES.
     padrao = padrao_no_texto(palavras)
@@ -622,52 +638,108 @@ def nomes_sobrescritos(mudancas: dict | None) -> list[dict]:
     por engano, e o nome dela não é um nome que o assento teve.
     """
     saida: list[dict] = []
-    m = mudancas or {}
-    titular = m.get("nome")
-    if isinstance(titular, dict) and titular.get("de"):
-        saida.append({"papel": "", "de": titular["de"],
-                      "para": titular.get("para")})
-    for chave, valor in m.items():
-        if not str(chave).startswith("pessoa:") or not isinstance(valor, dict):
+
+    def poe(papel: str, de: Any, para: Any) -> None:
+        if not isinstance(de, str) or not de.strip():
+            return
+        item = {"papel": papel, "de": de, "para": para}
+        if not any(x["de"] == de and x["para"] == para for x in saida):
+            saida.append(item)
+
+    for chave, valor in (mudancas or {}).items():
+        chave = str(chave)
+        if not isinstance(valor, dict) or valor.get("removido"):
             continue
-        if valor.get("removido"):
-            continue
-        nome = valor.get("nome")
-        if isinstance(nome, dict) and nome.get("de"):
-            papel = str(chave).split(":", 1)[1].split("#", 1)[0]
-            item = {"papel": papel, "de": nome["de"], "para": nome.get("para")}
-            if not any(x["de"] == item["de"] and x["para"] == item["para"]
-                       for x in saida):
-                saida.append(item)
+        if chave == "nome":
+            poe("", valor.get("de"), valor.get("para"))
+        elif chave.startswith("pessoa:"):
+            papel = chave.split(":", 1)[1].split("#", 1)[0]
+            nome = valor.get("nome")
+            if isinstance(nome, dict):           # o formato da tela
+                poe(papel, nome.get("de"), nome.get("para"))
+            elif isinstance(valor.get("de"), dict):   # pessoa inteira de/para
+                para = valor.get("para")
+                poe(papel, valor["de"].get("nome"),
+                    para.get("nome") if isinstance(para, dict) else None)
+        elif m := _RE_PESSOA_NA_CHAVE.match(chave):
+            poe(m.group(1), valor.get("de"), valor.get("para"))
     return saida
 
 
-def _nomes_antes_da_auditoria(acao: str, details: Any) -> list[tuple[str, str]]:
-    """`[(papel, nome_anterior)]` de uma linha da auditoria. Só calcula.
-
-    Três jeitos de escrever, todos em uso: `nome_antes` (com `papel` quando
-    não é o titular), `de` nas ações de prenome/sobrenome/nome da mãe, e
-    `nomes_antes` — a lista que a tela de correção grava desde a RC009.
-    """
+def _detalhes(details: Any) -> dict:
     try:
         d = json.loads(details or "{}")
     except (TypeError, ValueError):
-        return []
-    if not isinstance(d, dict):
-        return []
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _pessoa_id(d: dict) -> int | None:
+    try:
+        return int(d["pessoa_id"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _de_quem_e_o_de(acao: str, d: dict, papeis: dict[int, str]) -> str | None:
+    """O papel de quem tinha o nome em `de`/`antes` — None se não é nome.
+
+    `""` é o titular. O `de` também guarda hora, local e trecho de teor; só é
+    nome quando a ação diz, quando `campos` cita o nome do assento ou uma
+    pessoa (`rc_pessoas MAE`), quando há `pessoa_id`, ou na correção de avô.
+    """
+    if acao in ACOES_COM_NOME_EM_DE:
+        return ACOES_COM_NOME_EM_DE[acao]
+    campos = d.get("campos", d.get("campo"))
+    if campos:
+        texto = campos if isinstance(campos, str) else json.dumps(campos)
+        if set(re.findall(r"[A-Za-z_.]+", texto)) & {"nome", "rc_assentos.nome"}:
+            return ""
+        m = re.search(r"rc_pessoas\W+([A-Z][A-Z0-9_]*)", texto)
+        if m:
+            return m.group(1)
+    pid = _pessoa_id(d)
+    if pid is not None:
+        return papeis.get(pid, "PESSOA")
+    if "_AVO_" in acao:
+        return "AVO"
+    return None
+
+
+def _nomes_antes_da_auditoria(acao: str, details: Any,
+                              papeis: dict[int, str] | None = None
+                              ) -> list[tuple[str, str]]:
+    """`[(papel, nome_anterior)]` de uma linha da auditoria. Só calcula.
+
+    Cada correção feita por fora da tela escreveu do seu jeito, e todos estão
+    em uso: `nome_antes`/`nome_registrado_antes`/`nome_de` (com `papel` ou
+    `pessoa_id` quando não é o titular); `de`/`antes` com `campos` ou
+    `pessoa_id`; `mudancas` no formato de `corrigir_informacoes`; e
+    `nomes_antes` — a lista que a tela de correção grava desde a RC009.
+    `papeis` é `{pessoa_id: papel}`, lido do banco por quem chama.
+    """
+    d = _detalhes(details)
+    papeis = papeis or {}
     saida: list[tuple[str, str]] = []
     papel = str(d.get("papel") or "").strip().upper()
-    for nome in _textos(d.get("nome_antes")):
-        saida.append((papel, nome))
-    if acao in ACOES_COM_NOME_EM_DE:
-        for nome in _textos(d.get("de")):
-            saida.append((ACOES_COM_NOME_EM_DE[acao], nome))
+    if not papel and _pessoa_id(d) is not None:
+        papel = papeis.get(_pessoa_id(d), "")
+    for chave in CHAVES_DO_NOME_ANTES:
+        if isinstance(d.get(chave), str) and d[chave].strip():
+            saida.append((papel, d[chave]))
+    for chave in ("de", "antes"):
+        if isinstance(d.get(chave), str) and d[chave].strip():
+            quem = _de_quem_e_o_de(acao, d, papeis)
+            if quem is not None:
+                saida.append((quem, d[chave]))
+    if isinstance(d.get("mudancas"), dict):
+        saida += [(x["papel"], x["de"]) for x in nomes_sobrescritos(d["mudancas"])]
     for item in d.get("nomes_antes") or []:
         if isinstance(item, dict):
             for nome in _textos(item.get("de")):
                 saida.append((str(item.get("papel") or "").strip().upper(),
                               nome))
-    return saida
+    return list(dict.fromkeys(saida))
 
 
 def ler_filtros(args: Any) -> dict:

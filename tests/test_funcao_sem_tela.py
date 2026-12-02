@@ -823,6 +823,23 @@ ACHADAS_EM_27_11_2026: dict[str, str] = {
     "pedido_prorrogar_prenotacao_ac": _B0,
 }
 
+# 02/12/2026: os passos da automação do protesto (PR012, PR #641). O módulo
+# `protesto_passos` é o chão dos passos que agem na Central (chave de operação,
+# retomada depois da queda, teto do dia), e de propósito nada no sistema o chama
+# ainda: quem pisa nele são os processos da fase 4 do PR012, cada um no seu PR,
+# chamados pelo catálogo da central de automação. A tela de conferir os passos
+# incertos vem junto com o primeiro passo que envia. test_protesto_passos guarda
+# as regras. (`comecar`, `ler`, `retomar` e `conferir` não aparecem aqui só
+# porque o nome coincide com o de funções que já têm tela.)
+_PASSOS = ("protesto_passos — chão dos passos da fase 4 do PR012, sem chamador "
+           "de propósito até o primeiro passo que envia; test_protesto_passos "
+           "guarda as regras")
+ACHADAS_EM_02_12_2026: dict[str, str] = {
+    "terminar": _PASSOS,
+    "teto_do_processo": _PASSOS,
+}
+
+
 def _conhecidas() -> set[str]:
     """As medições datadas que formam o piso do varredor."""
     return (set(JA_SABIDAS) | set(NASCIDAS_DEPOIS_DA_3_6_51)
@@ -844,7 +861,8 @@ def _conhecidas() -> set[str]:
             | set(ACHADAS_EM_11_11_2026)
             | set(ACHADAS_EM_16_11_2026) | set(ACHADAS_EM_23_11_2026)
             | set(ACHADAS_EM_26_11_2026)
-            | set(ACHADAS_EM_27_11_2026))
+            | set(ACHADAS_EM_27_11_2026)
+            | set(ACHADAS_EM_02_12_2026))
 
 
 def test_nenhuma_funcao_nova_fica_sem_tela():

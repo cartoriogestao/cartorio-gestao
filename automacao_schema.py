@@ -233,6 +233,16 @@ CREATE TABLE IF NOT EXISTS au_config (
     chave TEXT PRIMARY KEY,
     valor TEXT NOT NULL DEFAULT ''
 );
+
+-- A TRAVA GERAL POR SETOR (PR012, 02/12/2026): «parar a automação do
+-- protesto». Linha presente = setor parado; o despachante lê a cada minuto
+-- e não começa rodada nenhuma dele. Retomar apaga a linha.
+CREATE TABLE IF NOT EXISTS au_setores_parados (
+    setor TEXT PRIMARY KEY,
+    parado_em TEXT NOT NULL,
+    parado_por TEXT,
+    motivo TEXT NOT NULL
+);
 """
 
 MIGRACOES: tuple[tuple[str, str, str], ...] = ()

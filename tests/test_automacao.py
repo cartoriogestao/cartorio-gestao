@@ -235,6 +235,97 @@ def test_a_rodada_que_vence_com_a_anterior_de_pe_vira_pulada_uma_vez(casa):
     assert [e["situacao"] for e in hist] == [SCH.PULADA, SCH.RODANDO]
 
 
+# ------------------------------------------- a trava geral por setor (PR012)
+
+
+def _parar(db, codigo, motivo="conferência da remessa"):
+    setor = _processo(db, codigo)["setor"]
+    with db.transaction() as con:
+        AU.parar_setor(con, setor, usuario="mario", motivo=motivo, agora=SEG)
+    return setor
+
+
+def test_setor_parado_nao_comeca_rodada_e_fica_no_historico_uma_vez(casa):
+    db = casa["db"]
+    _ligar(db, "CASA_DISCO", SEG - timedelta(hours=3))
+    setor = _parar(db, "CASA_DISCO")
+    lancados = []
+    r = _tique(db, agora=SEG.replace(minute=1), lancar=lambda i: lancados.append(i) or 1)
+    assert lancados == [] and r["puladas"] == ["CASA_DISCO"]
+    # O horário fica consumido: o minuto seguinte não repete a pulada.
+    r = _tique(db, agora=SEG.replace(minute=2), lancar=lambda i: lancados.append(i) or 1)
+    assert lancados == [] and r["puladas"] == []
+    with db.connect() as con:
+        [e] = AU.execucoes(con, _processo(db, "CASA_DISCO")["id"])
+        linha = next(l for l in AU.painel(con) if l["codigo"] == "CASA_DISCO")
+    assert e["situacao"] == SCH.PULADA
+    assert f"setor {setor} está PARADA" in e["relato"]
+    assert "conferência da remessa" in e["relato"] and "mario" in e["relato"]
+    assert linha["setor_parado"] is True
+    # Retomado, o próximo horário roda.
+    with db.transaction() as con:
+        AU.retomar_setor(con, setor, usuario="mario")
+    _tique(db, agora=SEG.replace(hour=10, minute=0), lancar=lambda i: lancados.append(i) or 2)
+    assert len(lancados) == 1
+
+
+def test_setor_parado_segura_tambem_o_rodar_agora(casa):
+    db = casa["db"]
+    p = _processo(db, "CASA_DISCO")
+    with db.transaction() as con:
+        AU.pedir_rodada(con, p["id"], usuario="mario", agora=SEG)
+    _parar(db, "CASA_DISCO")
+    lancados = []
+    _tique(db, agora=SEG.replace(minute=1), lancar=lambda i: lancados.append(i) or 1)
+    assert lancados == []
+    with db.connect() as con:
+        [e] = AU.execucoes(con, p["id"])
+    assert e["situacao"] == SCH.PULADA and e["disparo"] == SCH.MANUAL
+    assert not _processo(db, "CASA_DISCO")["pedido_manual_em"], "o pedido não fica pendurado"
+
+
+def test_parar_o_setor_pede_motivo_e_setor_que_existe(casa):
+    db = casa["db"]
+    setor = _processo(db, "CASA_DISCO")["setor"]
+    with db.transaction() as con:
+        with pytest.raises(AU.AutomacaoError, match="motivo"):
+            AU.parar_setor(con, setor, usuario="mario", motivo="  ")
+        with pytest.raises(AU.AutomacaoError, match="Não há processo"):
+            AU.parar_setor(con, "SETOR_QUE_NAO_EXISTE", usuario="mario", motivo="teste de parada")
+        with pytest.raises(AU.AutomacaoError, match="não está parada"):
+            AU.retomar_setor(con, setor, usuario="mario")
+        AU.parar_setor(con, setor.lower(), usuario="mario", motivo="teste de parada")
+        with pytest.raises(AU.AutomacaoError, match="já está parada"):
+            AU.parar_setor(con, setor, usuario="mario", motivo="teste de parada")
+        assert set(AU.setores_parados(con)) == {setor.upper()}
+
+
+def test_o_gerente_para_o_setor_e_so_o_oficial_retoma(casa):
+    db = casa["db"]
+    setor = _processo(db, "PROTESTO_CENPROT")["setor"]
+    g = _entrar(casa, "beatriz", "MANAGER")
+    html = g.get("/automacao").get_data(as_text=True)
+    assert f"Parar a automação do setor {setor}" in html
+    r = g.post("/automacao/setor/parar", data={"setor": setor, "motivo": "conferir a fila",
+                                               "csrf_token": _token(html)},
+               follow_redirects=True)
+    assert "PARADA" in r.get_data(as_text=True)
+    with db.connect() as con:
+        assert setor in AU.setores_parados(con)
+    html = g.get("/automacao").get_data(as_text=True)
+    assert f"Retomar a automação do setor {setor}" not in html
+    r = g.post("/automacao/setor/retomar", data={"setor": setor, "csrf_token": _token(html)})
+    assert r.status_code == 403
+    a = _entrar(casa, "mario", "ADMIN")
+    html = a.get("/automacao").get_data(as_text=True)
+    assert f"Retomar a automação do setor {setor}" in html and "conferir a fila" in html
+    a.post("/automacao/setor/retomar", data={"setor": setor, "csrf_token": _token(html)})
+    with db.connect() as con:
+        assert AU.setores_parados(con) == {}
+        assert banco(con).valor("SELECT COUNT(*) FROM audit_logs WHERE action IN "
+                                "('AUTOMACAO_SETOR_PARADO','AUTOMACAO_SETOR_RETOMADO')") == 2
+
+
 def test_despacho_imediato_so_lanca_o_pedido_e_preserva_batida(casa):
     db = casa["db"]
     p = _processo(db, "COBRANCA_ACOMPANHAR")

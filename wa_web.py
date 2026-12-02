@@ -612,6 +612,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
               else "Este arquivo não estava com erro.", "success" if voltou else "info")
         return redirect(url_for("whatsapp_conversa", conversa_id=int(m["conversa_id"])))
 
+    ARQUIVO_FORA_DA_JANELA = (
+        "Não enviado: passaram 24 horas da última mensagem do cliente, e a Meta não "
+        "entrega arquivo fora da janela (código 131047). A legenda, se havia, ficou no "
+        "rascunho; reabra com o modelo e mande o arquivo de novo quando o cliente "
+        "responder.")
+
     @app.route("/whatsapp/<int:conversa_id>/arquivo", methods=["POST"])
     @login_required
     @roles_required(*PRATICA)
@@ -636,8 +642,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 d = WA.conversa(con, conversa_id)
                 if not d:
                     abort(404)
+                fora = MODELOS.conversa_fora_da_janela(con, conversa_id, db.now())
                 token = WA.ler_config(con, SCH.CHAVE_TOKEN)
                 phone = WA.ler_config(con, SCH.CHAVE_PHONE)
+            if fora:
+                # 02/12/2026: como o texto, o arquivo fora da janela a Meta aceita e
+                # recusa depois. Nada sobe nem se guarda; a legenda vai ao rascunho.
+                if legenda:
+                    _guardar_no_rascunho(conversa_id, legenda)
+                raise WA.EnvioErro(ARQUIVO_FORA_DA_JANELA)
             salvo = MIDIA.guardar(MIDIA.pasta_do_mes(app.extensions["archive_root"](),
                                                      db.now()), nome, dados)
             midia_id = MIDIA.subir(token, phone, dados, mime, salvo["nome"])

@@ -603,3 +603,45 @@ def test_dentro_da_janela_o_envio_segue_como_antes(cg_casa_logada, monkeypatch):
     c.post(f"/whatsapp/{cid}/enviar", data={"csrf_token": csrf, "rascunho": "Pronto."})
     (pedido,) = graph.pedidos
     assert pedido["payload"]["type"] == "text"
+
+
+def _mandar_arquivo(c, cid, legenda):
+    import io
+    csrf, _ = _csrf(c, f"/whatsapp/{cid}")
+    return c.post(f"/whatsapp/{cid}/arquivo", content_type="multipart/form-data",
+                  data={"csrf_token": csrf, "legenda": legenda,
+                        "arquivo": (io.BytesIO(b"%PDF-1.4\n%%EOF\n"), "recibo.pdf")})
+
+
+def test_fora_da_janela_o_arquivo_nao_sobe_e_a_legenda_fica_no_rascunho(cg_casa_logada,
+                                                                      monkeypatch):
+    import wa_midia as MIDIA
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    _so_o_retomar(db, monkeypatch)
+    graph = Graph()
+    monkeypatch.setattr(WA, "_http_post_json", graph)
+    monkeypatch.setattr(MIDIA, "subir", lambda *a, **k: pytest.fail("subiu à Meta"))
+    monkeypatch.setattr(MIDIA, "guardar", lambda *a, **k: pytest.fail("guardou o que não saiu"))
+    cid = _conversa(db, "2026-10-01T09:00:00")
+    r = _mandar_arquivo(c, cid, "Segue o recibo.")
+    assert r.status_code == 302
+    assert graph.pedidos == [] and _saidas(db, cid) == []
+    with db.connect() as con:
+        assert WA.conversa(con, cid)["rascunho"] == "Segue o recibo."
+    html = c.get(f"/whatsapp/{cid}").get_data(as_text=True)
+    assert "não entrega arquivo fora da janela" in html and "Reabrir com o modelo" in html
+
+
+def test_dentro_da_janela_o_arquivo_segue_como_antes(cg_casa_logada, monkeypatch):
+    import wa_midia as MIDIA
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    _so_o_retomar(db, monkeypatch)
+    graph = Graph()
+    monkeypatch.setattr(WA, "_http_post_json", graph)
+    subidos = []
+    monkeypatch.setattr(MIDIA, "subir", lambda *a, **k: subidos.append(a) or "midia-1")
+    cid = _conversa(db, db.now())
+    _mandar_arquivo(c, cid, "Segue o recibo.")
+    assert len(subidos) == 1
+    (pedido,) = graph.pedidos
+    assert pedido["payload"]["type"] == "document"

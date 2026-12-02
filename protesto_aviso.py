@@ -150,6 +150,18 @@ class AvisoError(ValueError):
     """Erro de regra do aviso, com a mensagem pronta para o balcao."""
 
 
+class AvisoEmAbertoError(AvisoError):
+    """O titulo ja tem aviso em aberto para o mesmo destino.
+
+    Vence-se com o motivo escrito (`emitir(motivo_do_segundo=...)`). `avisos`
+    sao os que estao em aberto, para a tela dizer quais.
+    """
+
+    def __init__(self, texto: str, *, avisos: list[dict] | None = None):
+        super().__init__(texto)
+        self.avisos = list(avisos or [])
+
+
 def motivo_rotulo(codigo: Any) -> str:
     """O nome do motivo, ou o codigo cru quando ele nao esta no catalogo."""
     achado = TODOS_OS_MOTIVOS.get(_inteiro(codigo))
@@ -199,8 +211,73 @@ def _devedor(con: sqlite3.Connection, titulo_id: int) -> dict | None:
         (int(titulo_id),))
 
 
+# O AVISO EM DOBRO (01/12/2026). Medido na producao: um titulo ficou com dois
+# avisos EMITIDOS ao mesmo tempo, para o mesmo devedor no mesmo endereco, porque
+# o segundo clique em «Emitir aviso» saia calado. Dois papeis iguais na rua dao
+# duas diligencias e dois canhotos para um titulo so.
+#
+# O SEGUNDO AVISO E ROTINA, e nao se bloqueia — 255 titulos do acervo tem mais
+# de um. Sai SEM pergunta quando:
+#   - o anterior ja teve desfecho (nao entregue, edital, entregue, cancelado): e
+#     nova tentativa;
+#   - o devedor e outro (o cadastro foi corrigido);
+#   - o endereco e outro (o cadastro mudou, ou o balcao escreveu um melhor).
+# So o que repete devedor E endereco de um aviso ainda sem desfecho pede o
+# motivo — e com o motivo ele sai. A segunda via do MESMO papel e reimpressao,
+# e nao outro aviso.
+MINIMO_DO_MOTIVO = 15
+
+
+def em_aberto(con: sqlite3.Connection, titulo_id: int) -> list[dict]:
+    """Os avisos do titulo que sairam e ainda nao tiveram desfecho. So LE."""
+    return [dict(r) for r in banco(con).ler(
+        """SELECT * FROM pt_avisos WHERE titulo_id=%s AND situacao='EMITIDO'
+            ORDER BY id""", (int(titulo_id),))]
+
+
+def _so_o_texto(valor: Any) -> str:
+    """Sem acento, sem pontuacao e em maiusculas, para comparar endereco."""
+    import unicodedata
+    cru = unicodedata.normalize("NFKD", str(valor or ""))
+    limpo = "".join(c if c.isalnum() else " " for c in cru
+                    if not unicodedata.combining(c))
+    return " ".join(limpo.upper().split())
+
+
+def mesmo_destino(aviso: Any, fonte: Any) -> bool:
+    """O aviso foi para o MESMO devedor e o MESMO endereco de `fonte`? So calcula.
+
+    O devedor se compara pelo documento, e pelo nome quando falta um dos dois.
+    No endereco, o logradouro decide sempre; bairro, cidade, UF e CEP so decidem
+    quando os dois lados dizem — completar o CEP que faltava nao muda o lugar.
+    """
+    a, f = dict(aviso), dict(fonte)
+    doc_a = "".join(c for c in str(a.get("devedor_documento") or "") if c.isalnum())
+    doc_f = "".join(c for c in str(f.get("documento_numero") or "") if c.isalnum())
+    if doc_a and doc_f:
+        if doc_a.upper() != doc_f.upper():
+            return False
+    elif _so_o_texto(a.get("devedor_nome")) != _so_o_texto(f.get("nome")):
+        return False
+    if _so_o_texto(a.get("endereco")) != _so_o_texto(f.get("endereco")):
+        return False
+    for campo in ("bairro", "cidade", "uf", "cep"):
+        um, outro = _so_o_texto(a.get(campo)), _so_o_texto(f.get(campo))
+        if campo == "cep":
+            um, outro = um.replace(" ", ""), outro.replace(" ", "")
+        if um and outro and um != outro:
+            return False
+    return True
+
+
+def _nomes_dos_avisos(avisos: list[dict]) -> str:
+    return ", ".join(f"{a['numero']}/{a['ano']} (emitido em "
+                     f"{_br(a.get('emitido_em'))})" for a in avisos)
+
+
 def emitir(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
-           usuario: str | None = None, endereco: dict | None = None) -> dict:
+           usuario: str | None = None, endereco: dict | None = None,
+           motivo_do_segundo: str | None = None) -> dict:
     """Emite o aviso de intimacao do titulo. ESCREVE.
 
     O ENDERECO CONGELA NO AVISO, e nao se le do cadastro depois. O papel foi
@@ -210,6 +287,10 @@ def emitir(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
 
     `endereco` sobrepoe o do cadastro, para o caso de o balcao ter recebido um
     endereco melhor no guiche.
+
+    O AVISO REPETIDO — mesmo devedor e mesmo endereco de um ainda em aberto —
+    so sai com `motivo_do_segundo`; sem ele, `AvisoEmAbertoError`. O titulo esta
+    preso (FOR UPDATE): dois cliques ao mesmo tempo nao passam os dois.
     """
     bd = banco(con)
     tit = PT.titulo_para_gravar(bd, titulo_id)
@@ -230,6 +311,17 @@ def emitir(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
     fonte = {**dict(dev), **(endereco or {})}
     if not str(fonte.get("nome") or "").strip():
         raise AvisoError("O devedor está sem nome, e o aviso é endereçado a ele.")
+
+    repetidos = [a for a in em_aberto(bd, titulo_id) if mesmo_destino(a, fonte)]
+    motivo = " ".join(str(motivo_do_segundo or "").split())
+    if repetidos and sum(1 for c in motivo if c.isalpha()) < MINIMO_DO_MOTIVO:
+        raise AvisoEmAbertoError(
+            f"O título {tit['numero_titulo']} já tem aviso em aberto para o "
+            f"mesmo devedor e o mesmo endereço: {_nomes_dos_avisos(repetidos)}. "
+            f"Se o papel se perdeu, imprima o mesmo aviso de novo; se a entrega "
+            f"não deu certo, registre a não-entrega. Para emitir outro assim "
+            f"mesmo, confirme na ficha do título e escreva o motivo (pelo menos "
+            f"{MINIMO_DO_MOTIVO} letras).", avisos=repetidos)
 
     ano = int(str(hoje)[:4])
     bd.travar("pt_avisos.numero")
@@ -256,7 +348,10 @@ def emitir(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
         ) from erro
     return {"aviso_id": aviso_id, "numero": numero, "ano": ano,
             "titulo_id": int(titulo_id), "situacao": "EMITIDO",
-            "devedor_nome": fonte.get("nome")}
+            "devedor_nome": fonte.get("nome"),
+            # O que se repetiu, e por que: vai na auditoria do aviso.
+            "repetidos": [f"{a['numero']}/{a['ano']}" for a in repetidos],
+            "motivo_do_segundo": motivo if repetidos else None}
 
 
 # --------------------------------------------------------------- a entrega

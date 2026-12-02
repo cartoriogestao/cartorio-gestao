@@ -962,7 +962,9 @@ Não altere a data de publicação para liberar uma etapa bloqueada.
 
 **Óbito.** Registre pessoa, falecimento, causa, quem atestou, sepultamento e
 declarante. **O que falta perguntar** reúne as respostas que disparam
-comunicações (eleitor, filhos, bens, pessoa não identificada).
+comunicações (eleitor, filhos, bens, pessoa não identificada). O lugar do
+sepultamento ou da cremação é obrigatório para lavrar; quando não se sabe, declare
+«IGNORADO».
 
 - **Pessoa não identificada**: o que não se sabe sai como «ignorado» no termo, e
   a tela lembra os sinais e as indicações que a lei manda registrar.

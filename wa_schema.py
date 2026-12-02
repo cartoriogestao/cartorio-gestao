@@ -368,6 +368,9 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     ("wa_pedido", "aberto_em", "TEXT"),
     ("wa_pedido", "cobrado_em", "TEXT"),
     ("wa_pedido", "protocolo_id", "bigint"),
+    # O AVISO QUE INSISTE NA TELA (02/12/2026): o aviso da Comunicação que a rotina
+    # mandou ao responsável quando o pedido nasceu — um por pedido.
+    ("wa_pedido", "aviso_id", "bigint"),
     # A RESOLVIDA FICA GUARDADA E VOLTA COM O HISTÓRICO OCULTO (27/10/2026).
     # Nada se apaga: `resolvida_em` diz quando ela saiu das abas de trabalho
     # (e conta os 7 dias do responsável na volta), e `atendimento_desde_id` é

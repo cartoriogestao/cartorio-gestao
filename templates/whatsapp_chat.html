@@ -161,7 +161,7 @@
     {% if c.pedidos %}
     <div class="small" data-wa-pedidos>
       {% for ped in c.pedidos if ped.situacao == 'aberto' %}
-      <p><strong>Pedido para o escrevente:</strong> {{ ped.servico_nome }} ({{ ped.setor_nome }}).
+      <p><strong>Pedido {{ ped.numero }} para o escrevente:</strong> {{ ped.servico_nome }} ({{ ped.setor_nome }}).
         {{ ped.resumo }}
         O serviço se faz em <a href="{{ url_for('at_lista') }}">Atendimentos</a>.
       </p>

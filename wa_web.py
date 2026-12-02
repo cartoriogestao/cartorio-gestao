@@ -396,6 +396,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         """O escrevente marcou o pedido como feito. A conversa continua com a IA."""
         with db.transaction() as con:
             ok = PEDIDO.concluir(con, pedido_id, por=_quem(), quando=db.now())
+            if ok:
+                # 02/12/2026: o aviso que insistia na tela do escrevente sai junto
+                import wa_cobranca as COBRANCA
+                from bd_nativo import banco
+                feito = banco(con).um("SELECT * FROM wa_pedido WHERE id=%s", (int(pedido_id),))
+                if feito:
+                    COBRANCA.encerrar_aviso_do_pedido(
+                        con, dict(feito), agora=db.now(),
+                        motivo=f"o escrevente marcou feito ({_quem()})")
         if ok:
             audit("wa_pedido_feito", "wa_pedido", pedido_id, {})
             flash("Pedido marcado como feito. O ato, se houver, segue no atendimento.",

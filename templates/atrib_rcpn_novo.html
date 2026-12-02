@@ -335,6 +335,7 @@
         <input name="atestante_documento"
                value="{{ form.get('atestante_documento','') }}"></label>
       <label style="grid-column:1/-1">Local do sepultamento ou cremação
+        {% if obito %}<small>obrigatório; se não se sabe, escreva IGNORADO</small>{% endif %}
         <input name="local_sepultamento"
                value="{{ form.get('local_sepultamento','') }}"
                placeholder="cemitério ou crematório, município/UF"></label>

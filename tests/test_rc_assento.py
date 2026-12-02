@@ -93,7 +93,8 @@ def extras_legais(especie: str, nome="ALGUÉM") -> dict:
     if especie == "OBITO":
         return {
             "data_fato": "2026-08-01",
-            "termo_dados": {"local_fato_nome": "Hospital Municipal"},
+            "termo_dados": {"local_fato_nome": "Hospital Municipal",
+                            "local_sepultamento": "Cemitério Municipal"},
             "ibge": {"numero_do": "98765"},
             # «Deixou bens» — a CRC recusa o óbito sem S ou N, e desde o
             # relato #130 (14/10/2026) a lavratura também.

@@ -334,10 +334,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     # o mês só os junta (`encerramento_mensal`), e quem assina é o A3 do
     # delegatário, pelo mesmo serviço local do instrumento de protesto.
     #
-    # NÃO HÁ ENCERRAMENTO EM LOTE, de propósito — decisão do oficial no mesmo
-    # dia: o encerramento continua manual, todo dia, como rotina de quem cuida
-    # do RCPJ/RTD. A tela do mês diz quais dias faltam e manda à tabela de
-    # cima; encerrar o mês inteiro no fim dele é o que a rotina evita.
+    # O DIA SE ENCERRA SOZINHO desde 01/12/2026, por ordem do oficial
+    # (`encerramento_automatico`, na central de automação). Esta tela diz se ele
+    # está ligado e desde que mês; o botão do dia continua para o que faltar.
 
     def _campo_get(nome: str) -> str:
         return (request.values.get(nome) or "").strip()
@@ -347,18 +346,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         locais = ler_feriados_locais(db.get_setting("ri_feriados_locais", ""))
         return lambda d: eh_dia_util(d, locais)
 
+    def _automatico(con) -> dict:
+        """O processo da central: ligado, pode agir, e desde que mês. Só LÊ."""
+        import encerramento_automatico as EA
+        bd = banco(con)
+        p = (bd.um("SELECT ativo, pode_agir FROM au_processos WHERE codigo=%s",
+                   (EA.CODIGO,)) if bd.tem_tabela("au_processos") else None) or {}
+        return {"ligado": bool(p.get("ativo")), "age": bool(p.get("pode_agir")),
+                "desde": EM.desde(db.get_setting)}
+
     def _quadro_do_mes(con, comp: str) -> dict:
         """O que a tela mostra do mês: o que falta, o que já foi juntado."""
         quadro = {"competencia": comp, "erro": "", "pendencias": [],
                   "series": (), "meses": EM.lista_de_meses(con)}
         try:
             quadro["nome"] = EM.nome_do_mes(comp)
-            quadro["series"] = EM.series(db.get_setting)
+            quadro["series"] = EM.series(db.get_setting, comp)
             quadro["nomes"] = [LN.serie(s).nome for s in quadro["series"]]
             quadro["pendencias"] = EM.pendencias(
                 con, comp, series_do_mes=quadro["series"],
                 e_dia_util=_dia_util(), hoje=hoje())
             quadro["juntado"] = EM.mensal(con, comp)
+            quadro["esperando"] = EM.esperando(con)
+            quadro["automatico"] = _automatico(con)
         except EM.EncerramentoMensalError as erro:
             quadro["erro"] = str(erro)
         return quadro
@@ -371,7 +381,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         volta = url_for("nucleo_encerramento_diario", mes=comp)
         try:
             with db.transaction() as con:
-                r = EM.gerar(con, comp, series_do_mes=EM.series(db.get_setting),
+                r = EM.gerar(con, comp, series_do_mes=EM.series(db.get_setting, comp),
                              e_dia_util=_dia_util(), hoje=hoje(), sv=sv(),
                              agora=agora(), usuario=usuario_nome())
         except (EM.EncerramentoMensalError, ValueError) as erro:
@@ -478,6 +488,117 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               f"{r['assinado_por'] or 'certificado sem nome legível'}.",
               "success")
         return redirect(volta)
+
+    @app.route("/nucleo/encerramento-mensal/assinar-todos", methods=["POST"])
+    @roles_required("ADMIN")
+    def nucleo_encerramento_mensal_assinar_todos():
+        """Assina com o A3 todos os meses que esperam, com UM PIN. ESCREVE.
+
+        O PIN VEM DA TELA (decisão do oficial, 01/12/2026): o botão de cada mês
+        abre a janela do token na sessão do Windows do SERVIDOR, e quem está
+        noutra máquina nunca a vê. Ele vai direto ao serviço local de
+        assinatura e não se grava: nem banco, nem auditoria, nem log.
+
+        SÓ ASSINA O PAPEL QUE FOI VISTO: a tela manda o sha256 de cada mês; o que
+        mudou depois se refaz, não se assina e volta à tela para conferir. O mês
+        que não se prepara fica para trás e não segura os outros.
+
+        PARA NA PRIMEIRA FALHA DO TOKEN: PIN errado repetido o bloqueia. Cada
+        mês assinado se guarda na sua transação, e o que já foi fica.
+        """
+        import base64
+
+        import assinar_com_a3 as A3
+        import impressao_pdf as IMPPDF
+        pin = request.form.get("pin") or ""
+        volta = redirect(url_for("nucleo_encerramento_diario") + "#mes")
+        if not pin.strip():
+            flash("Digite o PIN do certificado.", "danger")
+            return volta
+        with _ler() as con:
+            meses = EM.esperando(con)
+        if not meses:
+            flash("Nenhum mês está esperando assinatura.", "info")
+            return volta
+        visto = set(request.form.getlist("visto"))
+        prontos = []
+        for m in meses:
+            comp = m["competencia"]
+            try:
+                with db.transaction() as con:
+                    mudou = EM.gerar_se_mudou(
+                        con, comp, series_do_mes=m["series_lista"],
+                        e_dia_util=_dia_util(), hoje=hoje(), sv=sv(),
+                        agora=agora(), usuario=usuario_nome())
+                with _ler() as con:
+                    m = EM.conferir_antes_de_assinar(con, int(m["id"]))
+                if mudou or f"{m['id']}:{m['sha256']}" not in visto:
+                    flash(f"{EM.nome_do_mes(comp)}: o papel mudou depois que você abriu a "
+                          f"tela. Nada foi assinado nele: abra o PDF, confira e assine de "
+                          f"novo.", "warning")
+                    continue
+                prontos.append((m, _pdf_do_mes(m)))
+            except (IMPPDF.PdfError, EM.EncerramentoMensalError) as erro:
+                flash(f"{EM.nome_do_mes(comp)}: {erro}", "danger")
+        if not prontos:
+            return volta
+        feitos, comp = [], prontos[0][0]["competencia"]
+        try:
+            thumb = A3.certificado_de(sv().get("serventia_titular") or "")
+            for m, pdf in prontos:
+                comp = m["competencia"]
+                cms = A3.assinar_pdf(pdf, pin, thumbprint=thumb).get("cms_b64")
+                if not cms:
+                    raise EM.EncerramentoMensalError(
+                        "O serviço de assinatura não devolveu o arquivo assinado.")
+                with db.transaction() as con:
+                    r = EM.guardar_assinatura(
+                        con, int(m["id"]), pdf=pdf, p7s=base64.b64decode(cms),
+                        pasta_de_arquivos=app.extensions["archive_root"](),
+                        agora=agora(), usuario=usuario_nome())
+                audit("NUCLEO_MES_ASSINADO", EM.ENTIDADE, int(m["id"]),
+                      {"mes": comp, "assinado_por": r["assinado_por"], "em_lote": True})
+                feitos.append(EM.nome_do_mes(comp))
+        except (A3.AssinarComA3Error, EM.EncerramentoMensalError) as erro:
+            flash(f"{EM.nome_do_mes(comp)}: {erro}", "danger")
+            flash("A assinatura parou aqui. Se o PIN foi recusado, confira antes de "
+                  "tentar de novo: PIN errado repetido bloqueia o token.", "warning")
+        except OSError:
+            flash("O serviço de assinatura A3 do servidor não respondeu, ou a pasta dos "
+                  "arquivos não pôde ser gravada. Nada mais foi assinado.", "danger")
+        finally:
+            pin = ""
+        if feitos:
+            flash("Assinado(s): " + ", ".join(feitos) + ".", "success")
+        return volta
+
+    @app.route("/nucleo/encerramento-automatico", methods=["POST"])
+    @roles_required("ADMIN")
+    def nucleo_encerramento_automatico():
+        """O mês em que o automático começa. ESCREVE a configuração.
+
+        É a decisão do oficial sobre o passado: de um mês já corrido, o termo de
+        cada dia sai com a ressalva de quando foi elaborado.
+        """
+        volta = redirect(url_for("nucleo_encerramento_diario"))
+        try:
+            ano, mes = EM.competencia(_campo("desde"))
+        except EM.EncerramentoMensalError as erro:
+            flash(str(erro), "danger")
+            return volta
+        comp = f"{ano:04d}-{mes:02d}"
+        antes = EM.desde(db.get_setting)
+        try:
+            EM.desde_permitido(comp, hoje=hoje(), atual=antes)
+        except EM.EncerramentoMensalError as erro:
+            flash(str(erro), "danger")
+            return volta
+        db.set_settings({EM.CHAVE_DESDE: comp})
+        audit("NUCLEO_ENCERRAMENTO_AUTOMATICO", "settings", None,
+              {"desde_antes": antes, "desde": comp})
+        flash(f"O encerramento automático vale desde {EM.nome_do_mes(comp)}. Os dias que "
+              f"faltam saem na próxima rodada da automação.", "success")
+        return volta
 
     # ---------------------------------------------------- a numeração
 

@@ -87,7 +87,8 @@ def obito(con, *, bens="NAO", natureza=1, estado_civil="solteiro", **kw):
     return RC.lavrar_assento(
         con, especie="OBITO", nome="ANTONIO EXEMPLO", sv=SV, agora=AGORA,
         data_extenso=EXTENSO, data_fato="2026-10-12",
-        termo_dados={"local_fato_nome": "Hospital Municipal"},
+        termo_dados={"local_fato_nome": "Hospital Municipal",
+                     "local_sepultamento": "Cemitério Municipal"},
         ibge=ibge,
         marcas_do_obito=({"obito_possui_bens": bens} if bens else None),
         pessoas=[falecido,

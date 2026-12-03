@@ -288,6 +288,58 @@ def verificar_cra(ctx: Contexto) -> dict:
         "hora.", achados, acoes)
 
 
+def verificar_roteiro_do_protesto(ctx: Contexto) -> dict:
+    """O roteiro do protesto do dia, cobrado pelo sistema e não só pela tela.
+
+    PR012 (PR2), 02/12/2026: `protesto_roteiro.cobrar_o_dia` já sabe o que
+    está PENDENTE e o que passou da hora, mas só para quem abre a tela; as
+    quatro rotinas do protesto (ROT-PRO-01 a 04) não tinham uma marcação desde
+    26/11. Aqui a mesma conta roda nos horários da agenda e vira aviso.
+
+    SÓ LÊ O BANCO: não fala com nenhuma Central. O que `PROTESTO_CRA` já cobra
+    (`OBRIGACOES_DA_CRA_COBRADAS`) fica de fora, para o mesmo atraso não tocar
+    duas vezes. ATRASADO vira AVISO; PENDENTE só se conta. Sem medida em tudo
+    é ERRO: não medir não é estar em dia.
+    """
+    import protesto_roteiro as PRT
+    try:
+        with ctx.db.connect() as con:
+            condutas = PRT.cobrar_o_dia(con, agora=ctx.agora.isoformat(timespec="seconds"))
+    except Exception as erro:                       # noqa: BLE001 — vira «não mediu»
+        return _nao_mediu("o roteiro do protesto", erro)
+    fora = set(OBRIGACOES_DA_CRA_COBRADAS) | {PRT.OBRIGACAO_DO_PROPRIO_ENCERRAMENTO}
+    todas = [(c, o) for c in condutas for o in c["obrigacoes"] if o["chave"] not in fora]
+    if not todas or all(o["situacao"] == PRT.SEM_MEDIDA for _, o in todas):
+        motivos = "; ".join(f"{o['rotulo']}: {o.get('motivo') or 'sem medida'}"
+                            for _, o in todas) or "nenhuma obrigação para medir"
+        return _nao_mediu("o roteiro do protesto", motivos)
+    atrasadas = [(c, o) for c, o in todas if o["situacao"] == PRT.ATRASADO]
+    pendentes = [(c, o) for c, o in todas if o["situacao"] == PRT.PENDENTE]
+    sem_medida = [o for _, o in todas if o["situacao"] == PRT.SEM_MEDIDA]
+    achados = [{"conduta": c["n"], "obrigacao": o["chave"], "situacao": o["situacao"],
+                "atrasados": o["atrasados"], "faltam": o["faltam"], "regra": o.get("regra"),
+                "lista": [i["texto"] for i in o.get("lista") or [] if i.get("atrasado")]}
+               for c, o in atrasadas]
+    achados += [{"conduta": c["n"], "obrigacao": o["chave"], "situacao": o["situacao"],
+                 "faltam": o["faltam"]} for c, o in pendentes]
+    if sem_medida:
+        achados.append({"sem_medida": [o["chave"] for o in sem_medida]})
+    medidas = len(todas) - len(sem_medida)
+    nota_sem = (f" {len(sem_medida)} obrigação(ões) sem como medir nesta instalação."
+                if sem_medida else "")
+    if atrasadas:
+        frase = "; ".join(f"{o['atrasados'] or o['faltam']} em «{o['rotulo']}»"
+                          for _, o in atrasadas)
+        return resultado(SCH.AVISO, (f"Passaram da hora no roteiro do protesto: {frase}. "
+                                     f"Veja Protesto → Roteiro do dia.{nota_sem}")[:600], achados)
+    if pendentes:
+        frase = "; ".join(f"{o['faltam']} em «{o['rotulo']}»" for _, o in pendentes)
+        return resultado(SCH.OK, (f"Nada passou da hora. Ainda no prazo: {frase}."
+                                  f"{nota_sem}")[:600], achados)
+    return resultado(SCH.OK, f"Roteiro do protesto em dia: {medidas} obrigação(ões) "
+                     f"conferida(s), nenhuma pendente.{nota_sem}", achados)
+
+
 def verificar_cenprot(ctx: Contexto) -> dict:
     """Pedidos de protesto que chegaram pela CENPROT hoje e ainda não estão na casa."""
     import cenprot_api as API
@@ -1260,6 +1312,7 @@ def rodar_agente(ctx: Contexto) -> dict:
 #: As verificações que a tela oferece. O nome é o que vai em `alvo`.
 CATALOGO: dict[str, Any] = {
     "automacao_processos:verificar_cra": verificar_cra,
+    "automacao_processos:verificar_roteiro_do_protesto": verificar_roteiro_do_protesto,
     "automacao_processos:verificar_cenprot": verificar_cenprot,
     "automacao_processos:verificar_conferencia_cenprot": verificar_conferencia_cenprot,
     "automacao_processos:verificar_onr_fila": verificar_onr_fila,
@@ -1297,6 +1350,18 @@ SEMENTES: tuple[dict, ...] = (
                   "(a cópia salva contra o banco) e se algum ato ficou sem arquivo "
                   "aceito depois das 11:30 do dia útil seguinte ou alguma confirmação depois "
                   "das 14:10. Não baixa nem envia nada sozinho."},
+    # O ROTEIRO DO DIA COBRADO PELO SISTEMA (PR012, PR2, 02/12/2026). Os
+    # horários são os do papel: abertura, antes do prazo das 11:30 da CRA,
+    # depois do almoço e antes de fechar. Só lê o banco.
+    {"codigo": "PROTESTO_ROTEIRO", "nome": "Protesto — o roteiro do dia está em dia?",
+     "setor": "PROTESTO", "alvo": "automacao_processos:verificar_roteiro_do_protesto",
+     "robo_oficial": "PROTESTO", "timeout_s": 120,
+     "agenda": {"dias": _UTEIS, "horarios": ["08:00", "10:30", "13:30", "17:00"]},
+     "descricao": "Às 08:00, 10:30, 13:30 e 17:00: a mesma conta da tela Protesto → Roteiro do "
+                  "dia (remessa, retorno, CENPROT, repasse, edital, encerramento). O que passou "
+                  "da hora vira aviso; o que ainda está no prazo só se conta. O que «CRA — a "
+                  "remessa do dia» já cobra não entra de novo. Só lê o banco; não fala com "
+                  "nenhuma Central."},
     {"codigo": "PROTESTO_CENPROT", "nome": "CENPROT — pedidos de protesto pendentes", "setor": "PROTESTO",
      "alvo": "automacao_processos:verificar_cenprot", "robo_oficial": "PROTESTO", "timeout_s": 180,
      "agenda": {"dias": _UTEIS, "intervalo_min": 60, "janela": ["08:00", "17:00"]},

@@ -47,7 +47,8 @@
   {% if falta %}<p class="badge alta">parcial: falta R$ {{ reais(falta) }} para quitar os itens do protocolo
     {%- if protocolo %} {{ protocolo.numero }}{% endif %}. Receba o resto como depósito prévio do
     protocolo (dinheiro ou Pix) ou numa nova cobrança: o item quita quando a soma fechar.</p>{% endif %}
-  {% if c.caixa_lancamentos and c.caixa_lancamentos != '[]' %}<p>Conciliada com os lançamentos de caixa já existentes: {{ c.caixa_lancamentos }}. Nenhuma entrada duplicada.</p>{% endif %}
+  {% if c.situacao == 'ENCERRADA' %}<p>Encerrada sem lançamento: o dinheiro já estava no caixa por outro registro (veja o motivo no rastro). Nenhuma entrada foi criada.</p>
+  {% elif c.caixa_lancamentos and c.caixa_lancamentos != '[]' %}<p>Conciliada com os lançamentos de caixa já existentes: {{ c.caixa_lancamentos }}. Nenhuma entrada duplicada.</p>{% endif %}
 </div>
 
 <div class="actions">
@@ -90,6 +91,29 @@
     <label>Justificativa do vínculo <input name="motivo" minlength="10" maxlength="500" required></label>
     <label><input type="checkbox" name="mesmo_recebimento" value="1" required> Confirmei que os lançamentos selecionados são o mesmo pagamento desta cobrança.</label>
     <button type="submit">Conciliar sem nova entrada</button>
+  </form>
+</section>
+{% endif %}
+
+{# ENCERRAR SEM LANÇAR (A016, 03/12/2026): o dinheiro já está no caixa por outro registro. #}
+{% if (encerrar.cobrancas or encerrar.lancamentos) and papel in ['ADMIN','MANAGER'] %}
+<section class="card" id="cg-encerrar-sem-lancar"><h2>Encerrar sem lançar</h2>
+  <p>Use quando o dinheiro desta cobrança <strong>já está no caixa</strong> por outro registro: outra cobrança
+    do mesmo protocolo já lançada, ou um recebimento lançado à mão, de qualquer dia ou forma. Nenhuma entrada
+    é criada, e a cobrança não volta a ser lançada. Não se desfaz pela tela.</p>
+  <form method="post" action="{{ url_for('cobranca_acao', cobranca_id=c.id, acao='encerrar_sem_lancar') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if encerrar.cobrancas %}<p>O dinheiro está nesta cobrança (escolha uma):</p>
+    {% for o in encerrar.cobrancas %}<label><input type="radio" name="cobranca_ref" value="{{ o.id }}">
+      cobrança <a href="{{ url_for('cobranca_ficha', cobranca_id=o.id) }}">{{ o.seu_numero or o.id }}</a> · lançada
+      {%- if o.deposito_id %} no depósito prévio #{{ o.deposito_id }}{% endif %} · R$ {{ reais(o.valor_recebido) }}
+      · paga em {{ o.data_pagamento or '?' }}</label>{% endfor %}{% endif %}
+    {% if encerrar.lancamentos %}<p>{% if encerrar.cobrancas %}Ou n{% else %}N{% endif %}estes lançamentos do caixa (a soma deve dar o valor da cobrança):</p>
+    {% for l in encerrar.lancamentos %}<label><input type="checkbox" name="lancamento_ref" value="{{ l.id }}">
+      #{{ l.id }} · {{ l.data }}{% if l.hora %} {{ l.hora }}{% endif %} · {{ l.forma_pagamento }} · R$ {{ l.valor }} · {{ l.descricao }}</label>{% endfor %}{% endif %}
+    <label>Motivo <input name="motivo" minlength="10" maxlength="500" required></label>
+    <label><input type="checkbox" name="ja_no_caixa" value="1" required> Conferi que o dinheiro desta cobrança já está no caixa pelo registro escolhido e que ela não deve entrar de novo.</label>
+    <button type="submit">Encerrar sem lançar</button>
   </form>
 </section>
 {% endif %}

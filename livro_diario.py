@@ -332,6 +332,7 @@ def receitas_do_mes(con, comp: str, pct_ferj: int | None = None) -> list[dict]:
     if pct_ferj is None:
         pct_ferj = _percentual_do_ferj(bd)
     nomes = _descricoes(bd)
+    a_receber = _selos_a_receber(bd)
     saida = []
     for s in bd.ler(
             """SELECT id, numero, texto, atribuicao, referencia, tabela, ato_id, usado_em, quantidade
@@ -339,33 +340,86 @@ def receitas_do_mes(con, comp: str, pct_ferj: int | None = None) -> list[dict]:
                 WHERE usado_em >= %s AND usado_em < %s
                   AND TRIM(COALESCE(cancelado_em,'')) = '' AND ambiente = 'PRODUCAO'
                 ORDER BY usado_em, id""", (inicio, fim)):
-        lido = SL.ler_texto(s["texto"] or "")
-        marcas = " ".join(lido.get("marcas") or []).upper()
-        tipo = ISENTO if "ISENT" in marcas else DIFERIDO if "DIFERID" in marcas else NORMAL
-        fundos = lido.get("fundos") or {}
-        emol = _cent(lido.get("emolumentos"))
-        ato = lido.get("ato") or ""
-        referencia = _texto(s["referencia"], 80) or (
-            f"{s['tabela']} {s['ato_id']}" if s["tabela"] else "")
-        saida.append({
-            "dia": str(s["usado_em"])[:10],
-            "especialidade": ESPECIALIDADE_DO_SELO.get(s["atribuicao"] or "",
-                                                       s["atribuicao"] or "?"),
-            "ato": ato,
-            "descricao": nomes.get(ato, ""),
-            "tipo": tipo,
-            "selo": s["numero"],
-            "referencia": referencia,
-            "emolumentos": emol,
-            # Selo sem valor não tem de onde tirar o FERJ: «—», e não zero.
-            "fundos": {FERJ: (None if emol is None
-                              else custas.ferj_do_emolumento(emol, pct_ferj, quantidade=s['quantidade'])),
-                       **{f: _cent(fundos.get(f)) for f, _ in FUNDOS_DO_SELO}},
-            "sem_valor": emol is None,
-            # Receita é o emolumento do ato praticado e cobrado (art. 191).
-            "receita": (emol or 0) if tipo == NORMAL else 0,
-        })
+        linha = _linha_do_selo(s, nomes, pct_ferj)
+        # O FUNDO DO «A RECEBER PELA CRA» (T041) só se repassa na baixa: a
+        # receita fica no dia do ato, e os fundos dele saem da soma do dia.
+        # A linha diz SÓ que os fundos vão para a baixa, e não a data dela:
+        # o livro já gerado deste mês não pode «mudar» quando a baixa chega
+        # (verificação do #652, B1). A data está no mês da baixa
+        # (`fundos_recebidos_no_mes`).
+        if int(s["id"]) in a_receber:
+            linha["fundos_na_baixa"] = True
+        saida.append(linha)
     return saida
+
+
+def _selos_a_receber(bd) -> dict[int, str | None]:
+    import protesto_a_receber_cra as PAR
+    return PAR.selos_a_receber(bd)
+
+
+def fundos_recebidos_no_mes(con, comp: str, pct_ferj: int | None = None) -> list[dict]:
+    """Os selos «a receber pela CRA» cuja baixa caiu no mês, na linha do
+    selo e no DIA DA BAIXA. Só LÊ.
+
+    CNN art. 370, § 2º (decisão do titular, 02/12/2026): os fundos do ato
+    pago a receber «são repassados somente após o efetivo recebimento». A
+    receita continua no dia do ato (`receitas_do_mes`); aqui só os fundos.
+    """
+    inicio, fim = _limites(competencia(comp))
+    bd = banco(con)
+    if not bd.tem_tabela("sd_selos"):
+        return []
+    recebidos = {i: d for i, d in _selos_a_receber(bd).items()
+                 if d and inicio <= d < fim}
+    if not recebidos:
+        return []
+    if pct_ferj is None:
+        pct_ferj = _percentual_do_ferj(bd)
+    nomes = _descricoes(bd)
+    lugares = ",".join(["%s"] * len(recebidos))
+    saida = []
+    for s in bd.ler(
+            f"""SELECT id, numero, texto, atribuicao, referencia, tabela, ato_id, usado_em, quantidade
+                  FROM sd_selos
+                 WHERE id IN ({lugares})
+                   AND TRIM(COALESCE(cancelado_em,'')) = '' AND ambiente = 'PRODUCAO'
+                 ORDER BY id""", list(recebidos)):
+        linha = _linha_do_selo(s, nomes, pct_ferj)
+        linha["uso"] = linha["dia"]
+        linha["dia"] = recebidos[int(s["id"])]
+        saida.append(linha)
+    return sorted(saida, key=lambda r: (r["dia"], r["selo"] or ""))
+
+
+def _linha_do_selo(s, nomes: dict, pct_ferj: int) -> dict:
+    """Um selo como linha do livro. Só calcula."""
+    lido = SL.ler_texto(s["texto"] or "")
+    marcas = " ".join(lido.get("marcas") or []).upper()
+    tipo = ISENTO if "ISENT" in marcas else DIFERIDO if "DIFERID" in marcas else NORMAL
+    fundos = lido.get("fundos") or {}
+    emol = _cent(lido.get("emolumentos"))
+    ato = lido.get("ato") or ""
+    referencia = _texto(s["referencia"], 80) or (
+        f"{s['tabela']} {s['ato_id']}" if s["tabela"] else "")
+    return {
+        "dia": str(s["usado_em"])[:10],
+        "especialidade": ESPECIALIDADE_DO_SELO.get(s["atribuicao"] or "",
+                                                   s["atribuicao"] or "?"),
+        "ato": ato,
+        "descricao": nomes.get(ato, ""),
+        "tipo": tipo,
+        "selo": s["numero"],
+        "referencia": referencia,
+        "emolumentos": emol,
+        # Selo sem valor não tem de onde tirar o FERJ: «—», e não zero.
+        "fundos": {FERJ: (None if emol is None
+                          else custas.ferj_do_emolumento(emol, pct_ferj, quantidade=s['quantidade'])),
+                   **{f: _cent(fundos.get(f)) for f, _ in FUNDOS_DO_SELO}},
+        "sem_valor": emol is None,
+        # Receita é o emolumento do ato praticado e cobrado (art. 191).
+        "receita": (emol or 0) if tipo == NORMAL else 0,
+    }
 
 
 # --------------------------------------------------------------- apuração
@@ -380,12 +434,15 @@ def apurar(con, comp: str) -> dict:
     comp = competencia(comp)
     pct_ferj = _percentual_do_ferj(con)
     receitas = receitas_do_mes(con, comp, pct_ferj)
+    # Os fundos do «a receber pela CRA» entram no dia da baixa (T041).
+    recebidos = fundos_recebidos_no_mes(con, comp, pct_ferj)
     despesas = [{"dia": d["data"], "id": int(d["id"]), "descricao": d["descricao"],
                  "documento": " ".join(x for x in (d["documento_especie"],
                                                    d["documento_numero"]) if x),
                  "valor": int(d["valor"])}
                 for d in despesas_do_mes(con, comp)]
-    dias = sorted({r["dia"] for r in receitas} | {d["dia"] for d in despesas})
+    dias = sorted({r["dia"] for r in receitas} | {d["dia"] for d in despesas}
+                  | {r["dia"] for r in recebidos})
     acumulada_receita = acumulada_despesa = 0
     acumulados_fundos = {f: 0 for f, _ in FUNDOS}
     livro = []
@@ -394,7 +451,9 @@ def apurar(con, comp: str) -> dict:
         rec.sort(key=lambda r: (r["especialidade"], r["selo"]))
         des = [d for d in despesas if d["dia"] == dia]
         receita_dia = sum(r["receita"] for r in rec)
-        fundos_dia = {f: sum((r["fundos"][f] or 0) for r in rec if r["tipo"] == NORMAL)
+        da_baixa = [r for r in recebidos if r["dia"] == dia]
+        fundos_dia = {f: sum((r["fundos"][f] or 0) for r in rec + da_baixa
+                             if r["tipo"] == NORMAL and "fundos_na_baixa" not in r)
                       for f, _ in FUNDOS}
         despesa_dia = sum(d["valor"] for d in des)
         acumulada_receita += receita_dia
@@ -402,6 +461,7 @@ def apurar(con, comp: str) -> dict:
         for f in acumulados_fundos:
             acumulados_fundos[f] += fundos_dia[f]
         livro.append({
+            **({"fundos_da_baixa": da_baixa} if da_baixa else {}),
             "dia": dia, "receitas": rec, "despesas": des,
             "receita_dia": receita_dia, "fundos_dia": fundos_dia,
             "despesa_dia": despesa_dia,

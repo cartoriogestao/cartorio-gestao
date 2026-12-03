@@ -1,0 +1,115 @@
+{#
+  O A RECEBER PELA CRA (T041, 02/12/2026). A desistência que o banco pediu
+  pela CRA (DP) se lavra sem pagamento prévio: o lançamento do caixa na forma
+  «a receber pela CRA» não é dinheiro na gaveta, e fica aqui até o dinheiro
+  chegar. A baixa registra a data, a forma real e o comprovante
+  (`protesto_a_receber_cra.registrar_recebimento`).
+#}
+{% extends 'base.html' %}
+{% block heading %}<h1>A receber pela CRA</h1>{% endblock %}
+{% block content %}
+{% include '_serventia.html' %}
+<div class="actions">
+  <a class="button" href="{{ url_for('protesto_cra_pedidos') }}">&larr; Pedidos da CRA</a>
+  <a class="button" href="{{ url_for('caixa') }}">Caixa</a>
+</div>
+
+<div class="notice">
+  <strong>Não é dinheiro na gaveta.</strong> Cada linha é uma desistência pedida pelo banco pela
+  CRA, lavrada com a forma «a receber pela CRA». O valor se cobra pelo arquivo de retorno
+  (ocorrência 3, custa nas posições 467–476) e só entra quando o banco paga. Os fundos se repassam
+  depois do recebimento (CNN art. 370, § 2º). Passados {{ dias_do_aviso }} dias, o recebível vira
+  aviso no gestor do Protesto.
+</div>
+
+<section class="panel" data-a-receber-abertos>
+  <div class="panel-head">
+    <span>Em aberto</span>
+    <small>{{ dados.abertos | length }} recebível(is)</small>
+  </div>
+  {% if dados.abertos %}
+  <table>
+    <thead><tr>
+      <th>Título</th><th>Protocolo</th><th>Apresentante</th><th>Lançado em</th>
+      <th>Valor lançado</th><th>Fundos</th><th>Retorno</th><th>Dias</th>
+      {% if pode_dar_baixa %}<th>Baixa</th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for r in dados.abertos %}
+      <tr data-a-receber="{{ r.ato_id }}"{% if r.dias > dias_do_aviso %} class="danger"{% endif %}>
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=r.titulo_id) }}">{{ r.numero_titulo or 'título' }}</a></td>
+        <td>{{ r.protocolo or '—' }}</td>
+        <td>{{ r.apresentante or '—' }}</td>
+        <td>{{ r.data_br }}</td>
+        <td>R$ {{ r.valor_centavos | centavos_reais }}</td>
+        <td><small>{% for f, v in r.fundos.items() if f != 'emolumentos' and v %}{{ f | upper }} {{ v | centavos_reais }}{% if not loop.last %} · {% endif %}{% else %}—{% endfor %}</small></td>
+        <td>{% if r.retorno %}{{ r.retorno.nome_arquivo }}
+          {% if r.custa_no_retorno is not none %}<br><small>custa no retorno: R$ {{ r.custa_no_retorno | centavos_reais }}</small>{% endif %}
+          {% else %}<small>ainda sem retorno</small>{% endif %}</td>
+        <td>{{ r.dias }}</td>
+        {% if pode_dar_baixa %}
+        <td>
+          <form method="post" action="{{ url_for('protesto_cra_a_receber_baixa', ato_id=r.ato_id) }}" class="stack">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label>Recebido em <input type="date" name="recebido_em" max="{{ hoje }}" required></label>
+            <label>Forma <select name="forma" required>
+              <option value="">—</option>
+              {% for cod, rot in formas_da_baixa.items() %}<option value="{{ cod }}">{{ rot }}</option>{% endfor %}
+            </select></label>
+            <label>Comprovante <input name="comprovante" required minlength="6"></label>
+            <label>Valor (se diferente) <input name="valor" inputmode="decimal"
+              placeholder="{{ (r.custa_no_retorno if r.custa_no_retorno is not none else r.valor_centavos) | centavos_reais }}"></label>
+            <label>Observação <input name="observacao"></label>
+            <button class="button primary">Registrar a baixa</button>
+          </form>
+        </td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="padding:0 14px">Nada a receber da CRA.</p>
+  {% endif %}
+</section>
+
+{% if dados.sem_desistencia %}
+<section class="panel" data-a-receber-sem-desistencia>
+  <div class="panel-head">
+    <span class="danger">Lançamento sem desistência de pé</span>
+    <small>a desistência não ficou lavrada; o lançamento se estorna no caixa</small>
+  </div>
+  <ul style="padding:0 14px 14px 30px">
+    {% for s in dados.sem_desistencia %}
+    <li>Lançamento {{ s.lancamento.id }} de {{ s.lancamento.data }} — R$ {{ s.lancamento.valor }}
+      {% if s.titulo %}(<a href="{{ url_for('protesto_titulo', titulo_id=s.titulo.id) }}">{{ s.titulo.numero_titulo or 'título' }}</a>){% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="panel" data-a-receber-recebidos>
+  <div class="panel-head">
+    <span>Recebidos</span>
+    <small>{{ dados.recebidos | length }}</small>
+  </div>
+  {% if dados.recebidos %}
+  <table>
+    <thead><tr><th>Título</th><th>Protocolo</th><th>Lançado</th><th>Recebido em</th><th>Forma</th><th>Valor recebido</th><th>Comprovante</th></tr></thead>
+    <tbody>
+    {% for r in dados.recebidos %}
+      <tr>
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=r.titulo_id) }}">{{ r.numero_titulo or 'título' }}</a></td>
+        <td>{{ r.protocolo or '—' }}</td>
+        <td>R$ {{ r.valor_centavos | centavos_reais }}</td>
+        <td>{{ r.baixa.recebido_em }}</td>
+        <td>{{ formas_da_baixa.get(r.baixa.forma_pagamento, r.baixa.forma_pagamento) }}</td>
+        <td>R$ {{ r.baixa.valor_centavos | centavos_reais }}</td>
+        <td><small>{{ r.baixa.comprovante }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endblock %}

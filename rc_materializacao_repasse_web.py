@@ -33,7 +33,8 @@ QUEM_TRANSFORMA_EM_CAIXA = ("ADMIN",)
 #: As formas do balcão que servem para valor de terceiro: dinheiro que o
 #: cliente entrega agora (`RMR.conferir` recusa as outras, com a razão).
 FORMAS_DO_TERCEIRO = {k: v for k, v in FORMAS_PAGAMENTO.items()
-                      if k not in ("GRATUITO", "DEPOSITO_PREVIO", "PG_CRC", "PG_ONR")}
+                      if k not in ("GRATUITO", "DEPOSITO_PREVIO", "PG_CRC", "PG_ONR",
+                                   "A_RECEBER_CRA")}
 
 
 def registrar_rotas(app, db, login_required, roles_required, audit):

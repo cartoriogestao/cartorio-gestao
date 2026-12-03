@@ -95,8 +95,16 @@ def esperado_dos_selos(con, guia: dict) -> int | None:
     """Calcula no servidor, nunca aceita o valor esperado fornecido pelo cliente/IA."""
     inicio, fim = guia["inicio"], guia["fim"]
     meses = sorted({inicio[:7], fim[:7]})
+    # O «A RECEBER PELA CRA» (T041; CNN art. 370, § 2º): o selo pago a
+    # receber sai do período do uso e entra no período da baixa. Sem banco
+    # (a conta pura, sobre linhas dadas) não há baixa a ler.
+    recebidos = ([r for mes in meses for r in LD.fundos_recebidos_no_mes(con, mes)]
+                 if con is not None else [])
     receitas = [r for mes in meses for r in LD.receitas_do_mes(con, mes)
-                if inicio <= r["dia"] <= fim and r["tipo"] == LD.NORMAL]
+                if inicio <= r["dia"] <= fim and r["tipo"] == LD.NORMAL
+                and "fundos_na_baixa" not in r]
+    receitas += [r for r in recebidos
+                 if inicio <= r["dia"] <= fim and r["tipo"] == LD.NORMAL]
     chave = "FADP" if guia["fundo"] == "FADEP" else guia["fundo"]
     if not receitas or any(r["sem_valor"] or r["fundos"].get(chave) is None for r in receitas):
         return None

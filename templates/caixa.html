@@ -60,6 +60,9 @@
   <div class="stat"><strong>{{ resumo.saidas|centavos_reais }}</strong><small>saídas</small></div>
   <div class="stat"><strong>{{ resumo.saldo|centavos_reais }}</strong><small>saldo</small></div>
   <div class="stat"><strong>{{ resumo.em_especie|centavos_reais }}</strong><small>em espécie na gaveta</small></div>
+  {% if resumo.a_receber %}
+  <div class="stat"><strong>{{ resumo.a_receber|centavos_reais }}</strong><small><a href="{{ url_for('protesto_cra_a_receber') }}">a receber pela CRA</a> — não é dinheiro</small></div>
+  {% endif %}
 </section>
 
 <div class="notice">
@@ -87,7 +90,7 @@
       </select></label>
     <label>Forma de pagamento
       <select name="forma_pagamento">
-        {% for cod, rotulo in FORMAS.items() %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
+        {% for cod, rotulo in FORMAS.items() if cod != 'A_RECEBER_CRA' %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
       </select></label>
     <label>Valor <input name="valor" placeholder="0,00" required></label>
     <label>Protocolo <input name="protocolo" placeholder="2026.08.146"></label>
@@ -202,7 +205,7 @@
                   </select></label>
                 <label>Forma
                   <select name="forma_pagamento">
-                    {% for cod, rot in FORMAS.items() %}
+                    {% for cod, rot in FORMAS.items() if cod != 'A_RECEBER_CRA' %}
                       <option value="{{ cod }}" {% if l.forma_pagamento == cod %}selected{% endif %}>{{ rot }}</option>
                     {% endfor %}
                   </select></label>

@@ -19,9 +19,10 @@ CATALOGO = ({
                "janela": ["00:05", "23:05"]},
 },)
 
+# O «A RECEBER PELA CRA» (T041) também não se conta na gaveta: não é dinheiro.
 FORMAS_ELETRONICAS = frozenset({"PIX", "BOLETO", "CARTAO", "DEBITO", "CREDITO",
                               "TRANSFERENCIA", "DEPOSITO", "GRATUITO", "DEPOSITO_PREVIO",
-                              "PG_ONR", "PG_CRC"})
+                              "PG_ONR", "PG_CRC", "A_RECEBER_CRA"})
 
 
 def _candidatos(con, hoje: str, *, travar=False):

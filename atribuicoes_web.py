@@ -56,6 +56,7 @@ from bd_nativo import banco
 import acervo_eo_vivo as EO_VIVO
 import importar_padrao as IMPP
 import ato_selado as AS
+import protesto_a_receber_cra as PAR
 # O SELO DE BUSCA QUE VAI JUNTO COM A CERTIDÃO — pedido do oficial,
 # 15/10/2026. As faixas e o envelope moram num lugar só para as atribuições.
 import buscas as BU
@@ -827,6 +828,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         from caixa_schema import reais
         return ja_pago + (f" A posteriori: R$ {reais(r['total_centavos'])} cobrado(s) pela "
                 f"tabela de {cobranca['data_da_tabela']}.")
+
+    def _cobrar_a_retirada_da_cra(con, ato_id: int) -> str:
+        """Lança, «a receber pela CRA», a custa do retorno da desistência.
+        ESCREVE. Sem caixa aberto não se lança, como em `_cobrar_se_pedido`."""
+        caixa = _caixa_aberto(con)
+        if not caixa:
+            raise AS.AtoError(
+                "Você não tem caixa aberto, e sem caixa o valor a receber pela "
+                "CRA não aparece na conferência do dia. Abra o caixa em "
+                "Administrativo → Caixa e lance o ato de novo.")
+        try:
+            r = PAR.cobrar_a_retirada(
+                con, ato_id=ato_id, caixa_id=int(caixa["id"]), agora=agora(),
+                hoje=hoje(), hora=agora()[11:16],
+                pagador=_campo("pagador") or None, usuario=usuario_nome())
+        except PAR.AReceberError as erro:
+            raise AS.AtoError(str(erro)) from None
+        from caixa_schema import reais
+        return (f" A receber pela CRA: R$ {reais(r['total_centavos'])}, a custa do "
+                f"retorno, em {len(r['itens'])} item(ns).")
 
     def _fraudes_de(con, pessoas: list[dict]) -> list[dict]:
         """A lista de atenção, conferida sobre as partes do ato. Só LÊ.
@@ -3722,6 +3743,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if SR.lancamento_vedado_ao_robo(ato):
             abort(403)
         voltar = redirect(url_for("protesto_titulo", titulo_id=titulo_id))
+        # O «A RECEBER PELA CRA» SÓ NA DESISTÊNCIA (T041, 02/12/2026): a forma
+        # existe para lavrar a desistência que o banco pediu pela CRA sem
+        # pagamento prévio no caixa. No pagamento, no cancelamento ou em
+        # qualquer outro ato ela é recusada aqui, antes de abrir a transação;
+        # o resto (origem CRA, pedido DP) o domínio confere ao cobrar.
+        if (_campo("forma_pagamento") or "").upper() == PAR.FORMA and ato != "DESISTENCIA":
+            flash(PAR.FRASE_DO_QUE_FAZER, "danger")
+            return voltar
         # A CENPROT CONFERIDA ANTES DO ATO — 29/10/2026, ordem do oficial
         # depois do 350574/1 (pago na Central por Liquidação no portal e
         # protestado aqui no dia seguinte). No PROTESTO a Central é consultada
@@ -3964,13 +3993,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 if cobranca and cobranca["diferir"]:
                     aviso += _diferir_se_pedido(con, titulo_id, r["ato_id"], ato)
                 else:
-                    aviso += _cobrar_se_pedido(
-                        con, "pt_atos", r["ato_id"], ato,
-                        data_do_ato=(cobranca or {}).get("data_da_tabela"))
+                    # A DESISTÊNCIA «A RECEBER PELA CRA» (T041) lança a custa do
+                    # retorno, item por item, e fecha com ela o devido que a
+                    # retirada paga: os itens marcados e o «a posteriori» de
+                    # sempre não entram, para não cobrar duas vezes.
+                    a_receber_cra = (ato == "DESISTENCIA" and (
+                        _campo("forma_pagamento") or "").upper() == PAR.FORMA)
+                    if a_receber_cra:
+                        aviso += _cobrar_a_retirada_da_cra(con, r["ato_id"])
+                    else:
+                        aviso += _cobrar_se_pedido(
+                            con, "pt_atos", r["ato_id"], ato,
+                            data_do_ato=(cobranca or {}).get("data_da_tabela"))
                     # Desistência e cancelamento cobram o que ficou devido
                     # sempre: o checkbox não dispensa o caixa.
                     cobra_o_devido = (
-                        cobranca and cobranca["cobra_diferidos"]
+                        not a_receber_cra
+                        and cobranca and cobranca["cobra_diferidos"]
                         and (ato in PT.ATOS_SO_DEPOIS_DO_CAIXA
                              or request.form.get("cobrar_diferidos")))
                     if cobra_o_devido:
@@ -4072,6 +4111,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
         if motivo_selo:
             situacao_restaurada = None
+            a_receber_desfeitos = 0
             with db.transaction() as con:
                 # A LINHA DO TÍTULO PRESA PRIMEIRO (FOR UPDATE), na mesma ordem
                 # do lançamento — título, depois o ato —, e lida de novo: é a
@@ -4083,6 +4123,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         WHERE id=%s""",
                     (f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
                      r["ato_id"]))
+                # O «A RECEBER PELA CRA» DO ATO QUE NÃO EXISTIU (T041) sai
+                # junto: não é dinheiro na gaveta, e o órfão somaria ao
+                # recebível da nova tentativa. As outras formas não mudam.
+                a_receber_desfeitos = PAR.desfazer_com_o_ato(
+                    con, r["ato_id"],
+                    motivo=f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
+                    agora=agora(), usuario=usuario_nome())
                 # O TÍTULO VOLTA À SITUAÇÃO DE ANTES (LT04, 20/10/2026). Até
                 # aqui só o ato se anulava, e o título ficava PROTESTADO, PAGO
                 # ou CANCELADO por um ato que não existiu: o «tente de novo» do
@@ -4105,7 +4152,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     situacao_restaurada = situacao_antes
             audit("PROTESTO_ATO_NAO_LAVRADO_SELO_FALHOU", "pt_atos",
                   r["ato_id"], {"ato": ato, "motivo": motivo_selo,
-                                "situacao_restaurada": situacao_restaurada})
+                                "situacao_restaurada": situacao_restaurada,
+                                **({"a_receber_desfeitos": a_receber_desfeitos}
+                                   if a_receber_desfeitos else {})})
             # A FALHA DO APARELHO VIRA OBRIGAÇÃO (29/10/2026): o ato desfeito
             # fica como «ato a refazer» na ficha e no painel até ser lançado
             # de novo (`protesto_selo_previo.pendencias_do_selo`).
@@ -4692,6 +4741,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # aviso e o protesto — e o domínio os recusa de qualquer jeito.
             desistencia_pendente = PT.desistencia_pendente(_c, titulo_id)
             desistencias_recebidas = DSR.do_titulo(_c, titulo_id)
+            # O «A RECEBER PELA CRA» (T041): a opção só aparece na desistência
+            # de título da CRA com pedido DP do banco.
+            a_receber_cra = PAR.pode_usar(_c, titulo_id)
             # A AVERBAÇÃO DE RETIFICAÇÃO (29/10/2026) — Lei 9.492/1997, art. 25:
             # os atos com texto lavrado, o registro que diz um credor diferente
             # do cadastro (ou nenhum), e as averbações já lavradas de cada ato.
@@ -4811,6 +4863,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                falimentar_por_edital=falimentar_por_edital,
                                dobrados=dobrados,
                                prova=prova, pedidos_cra=pedidos_cra,
+                               a_receber_cra=a_receber_cra,
                                edital_comprovante=edital_comprovante,
                                preparo_protesto=preparo_protesto,
                                dados_protesto=(request.form if request.method == "POST"

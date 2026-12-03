@@ -55,7 +55,7 @@
     <label>Valor <input name="valor" placeholder="0,00" required></label>
     <label>Forma de pagamento
       <select name="forma_pagamento">
-        {% for cod, rotulo in FORMAS.items() %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
+        {% for cod, rotulo in FORMAS.items() if cod != 'A_RECEBER_CRA' %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
       </select></label>
     <label class="span2">Observação <input name="observacao"></label>
     {# O TIPO DO SERVIÇO — RELATO #50, a segunda metade da frase dele na tela:

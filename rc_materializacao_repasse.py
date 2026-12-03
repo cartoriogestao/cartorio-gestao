@@ -251,7 +251,8 @@ def conferir(dados: dict, *, taxa_permitida: bool = False) -> dict:
     total = sum(valores.values())
     if total <= 0:
         raise RepasseTerceiroError("O valor do outro cartório tem de ser maior que zero.")
-    if limpo["forma_pagamento"] in ("GRATUITO", "DEPOSITO_PREVIO", "PG_CRC", "PG_ONR"):
+    if limpo["forma_pagamento"] in ("GRATUITO", "DEPOSITO_PREVIO", "PG_CRC", "PG_ONR",
+                                    "A_RECEBER_CRA"):
         raise RepasseTerceiroError(
             "Esta forma não serve para valor de terceiro: ele é dinheiro que o "
             "cliente entrega agora. O depósito prévio vira receita no uso, e «PG "

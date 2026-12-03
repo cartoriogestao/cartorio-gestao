@@ -80,27 +80,47 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         quem = app.extensions.get("usuario_nome")
         return quem() if quem else None
 
-    def quadro_das_custas() -> dict:
+    def quadro_das_custas(filtro_txt: str = "") -> dict:
         """O que o quadro das custas mostra. SÓ LÊ — e não derruba a tela.
 
         Falha de tabela (sem emolumentos importados, por exemplo) vira a
-        frase no quadro, e o resto da tela continua de pé.
+        frase no quadro, e o resto da tela continua de pé. A RODADA é a mesma
+        que o botão manda (T039, 02/12/2026): o teto do processo e o filtro
+        do quadro; `vao` é o que a confirmação diz e o que o POST confere.
         """
         from datetime import date
+        vazio = {"itens": [], "fora": [], "em_dia": 0, "ultimos": [], "vao": [],
+                 "ficam": 0, "limite": CUSTAS.LIMITE_PADRAO_POR_RODADA,
+                 "so_titulos": None, "filtro_sem_pendencia": [],
+                 "livres_hoje": CUSTAS.SEQUENCIA_MAXIMA,
+                 "sequencia_maxima": CUSTAS.SEQUENCIA_MAXIMA,
+                 "filtro_txt": filtro_txt, "erro_filtro": None}
+        try:
+            CUSTAS.ler_filtro(filtro_txt or None)
+        except CUSTAS.CustasCraError as erro:
+            vazio["erro_filtro"] = str(erro)
+            filtro_txt = ""
         try:
             with db.connect() as con:
-                p = CUSTAS.pendentes(con, hoje=date.today().isoformat())
+                p = CUSTAS.rodada(con, hoje=date.today().isoformat(),
+                                  so_titulos=filtro_txt or None)
                 ultimos = CUSTAS.ultimos_envios(con, limite=8)
+                livres = CUSTAS.arquivos_livres_no_dia(con, date.today())
         except Exception as erro:  # noqa: BLE001 — a tela mostra o motivo
-            return {"erro": f"{type(erro).__name__}: {erro}", "itens": [],
-                    "fora": [], "em_dia": 0, "ultimos": []}
-        return {**p, "ultimos": ultimos}
+            return {**vazio, "erro": f"{type(erro).__name__}: {erro}"}
+        if vazio["erro_filtro"]:
+            # O filtro ilegível não vira «sem filtro» no botão.
+            p = {**p, "vao": []}
+        return {**vazio, **p, "ultimos": ultimos, "livres_hoje": livres,
+                "filtro_txt": ", ".join(str(t) for t in p["so_titulos"] or [])
+                              or vazio["filtro_txt"]}
 
     @app.route("/protesto/cra/api")
     @roles_required(*QUEM_FALA_COM_A_CRA)
     def protesto_cra_api():
         """O estado da ligação com a CRA, e o que dá para trazer."""
         ambiente = ambiente_pedido()
+        filtro_custas = str(request.args.get("custas_titulos") or "").strip()
         return render_template(
             "protesto_cra_api.html",
             ambiente=ambiente,
@@ -111,20 +131,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             o_que_se_traz=O_QUE_SE_TRAZ,
             operacoes=sorted(CRA.OPERACOES),
             sem_sentido_medido=sorted(CRA.OPERACOES_SEM_SENTIDO_MEDIDO),
-            custas=quadro_das_custas(),
+            custas=quadro_das_custas(filtro_custas),
             nome_do_tipo=CUSTAS.NOME_DO_TIPO)
 
     @app.route("/protesto/cra/api/custas/previa")
     @roles_required(*QUEM_FALA_COM_A_CRA)
     def protesto_cra_custas_previa():
-        """O XML que a próxima rodada mandaria. **Não envia nada.**"""
+        """O XML que a próxima rodada mandaria — com o teto e o filtro do
+        quadro, o mesmo arquivo que o botão mandaria agora. **Não envia nada.**"""
         from datetime import date
+        filtro = str(request.args.get("custas_titulos") or "").strip()
         try:
             with db.connect() as con:
-                p = CUSTAS.pendentes(con, hoje=date.today().isoformat())
+                p = CUSTAS.rodada(con, hoje=date.today().isoformat(),
+                                  so_titulos=filtro or None)
             if p["erro"]:
                 raise CUSTAS.CustasCraError(p["erro"])
-            xml = CUSTAS.montar_xml(p["itens"])
+            xml = CUSTAS.montar_xml(p["vao"])
         except RECUSAS_DO_BALCAO as erro:
             flash(str(erro), "info")
             return redirect(url_for("protesto_cra_api"))
@@ -153,26 +176,50 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
     @app.route("/protesto/cra/api/custas/enviar", methods=["POST"])
     @roles_required(*QUEM_FALA_COM_A_CRA)
     def protesto_cra_custas_enviar():
-        """Manda à CRA as custas novas ou mudadas. ESCREVE (banco e Central).
+        """Manda à CRA UMA RODADA das custas novas ou mudadas. ESCREVE (banco
+        e Central).
 
         A rede corre fora de transação (`protesto_cra_custas.enviar`), e
         reenviar não faz mal: a `CustasTitulo` atualiza o que a CRA tem.
+
+        A RODADA TEM TETO E PEDE CONFIRMAÇÃO (T039, 02/12/2026). O teto é o
+        do processo `PROTESTO_CRA_CUSTAS`; o filtro, o do quadro. A tela diz
+        quantos vão e manda essa quantidade (`quantidade_vista`); aqui ela se
+        confere de novo, na mesma leitura que monta o arquivo, e a que mudou
+        entre a tela e o clique volta para a tela sem enviar nada. Sem a
+        quantidade (POST que não veio da tela), não vai.
         """
+        filtro = str(request.form.get("custas_titulos") or "").strip()
+        vista = str(request.form.get("quantidade_vista") or "").strip()
+        voltar = redirect(url_for("protesto_cra_api",
+                                  custas_titulos=filtro or None,
+                                  _anchor="cra-custas"))
+        if not (vista.isascii() and vista.isdigit()):
+            flash("Confirme o envio pelo quadro «Custas dos títulos»: ele diz "
+                  "quantos títulos vão nesta rodada.", "danger")
+            return voltar
         try:
-            r = CUSTAS.enviar(db.transaction, usuario=usuario_nome())
+            r = CUSTAS.enviar(db.transaction, usuario=usuario_nome(),
+                              so_titulos=filtro or None,
+                              quantidade_vista=int(vista))
+        except CUSTAS.QuantidadeMudou as aviso:
+            flash(str(aviso), "warning")
+            return voltar
         except RECUSAS_DO_BALCAO as erro:
             audit("cra_custas_falhou", None, None,
                   {"codigo": getattr(erro, "codigo", None),
                    "erro": str(erro)[:300]})
             flash(f"As custas não foram à CRA: {erro}", "danger")
-            return redirect(url_for("protesto_cra_api"))
+            return voltar
         audit("cra_custas_enviadas", "pt_cra_custas_envios", r.get("envio_id"),
               {"nome": r.get("nome_arquivo"), "titulos": r.get("titulos"),
                "informados": r.get("informados"),
-               "recusas": len(r.get("recusas") or [])})
-        flash(r["motivo"], "warning" if r.get("recusas") else
+               "recusas": len(r.get("recusas") or []),
+               "ficam": r.get("ficam"), "limite": r.get("limite"),
+               "filtro": filtro[:300] or None})
+        flash(r["motivo"], "warning" if (r.get("recusas") or r.get("esgotado")) else
               ("success" if r.get("enviado") else "info"))
-        return redirect(url_for("protesto_cra_api"))
+        return voltar
 
     @app.route("/protesto/cra/api/testar", methods=["POST"])
     @roles_required(*QUEM_FALA_COM_A_CRA)

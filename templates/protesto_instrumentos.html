@@ -64,11 +64,13 @@
               data-limite="{{ limite_assinatura }}">Marcar {% if a_assinar | length > limite_assinatura %}os {{ limite_assinatura }} mais novos{% else %}todos os {{ a_assinar | length }}{% endif %}</button>
       <button class="button primary" type="submit">Assinar os marcados com o A3</button>
     </div>
-    {% if user.role == 'ADMIN' %}
+    {% if user.role == 'ADMIN' and conexao_aceita_pin() %}
     <div style="padding:0 14px 8px">
       <label>De outro computador: PIN do certificado do servidor <small>(não fica guardado; vazio = a janela do token no servidor)</small>
         <input type="password" name="pin" autocomplete="new-password" maxlength="64"></label>
     </div>
+    {% elif user.role == 'ADMIN' %}
+    <div style="padding:0 14px 8px"><small>De outro computador, o PIN do certificado só aparece aqui pelo endereço https:// (conexão segura).</small></div>
     {% endif %}
     <table class="table">
       <thead><tr>
@@ -222,7 +224,7 @@
           <form method="post" style="display:inline"
                 action="{{ url_for('protesto_instrumento_assinar', instrumento_id=e.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            {% if user.role == 'ADMIN' %}<input type="password" name="pin" autocomplete="new-password" maxlength="64" size="8" placeholder="PIN (opcional)" aria-label="PIN do certificado do servidor">{% endif %}
+            {% if user.role == 'ADMIN' and conexao_aceita_pin() %}<input type="password" name="pin" autocomplete="new-password" maxlength="64" size="8" placeholder="PIN (opcional)" aria-label="PIN do certificado do servidor">{% endif %}
             <button class="button primary">Assinar com o A3</button>
           </form>
           <div><small>a janela do token pede o PIN na sua tela</small></div>

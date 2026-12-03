@@ -1,0 +1,18 @@
+{
+  "chave": "RC_REQUERIMENTO_INTEIRO_TEOR",
+  "atribuicao": "Registro Civil das Pessoas Naturais",
+  "nome": "Requerimento de certidão de inteiro teor do Registro Civil",
+  "formato": "CHAVES",
+  "explica": "O requerimento escrito que o requerente imprime e assina antes da certidão de inteiro teor (regra da casa, RC011; CNN, art. 117). Não congela: é montado a cada impressão. {serventia} e {lugar} vêm do cadastro da serventia; {especie}, {nome}, {onde} (livro, folha e termo), {matricula} e {data_registro} vêm do assento; {requerente_nome} e {requerente_cpf} vêm do que o balcão digitou. O que a casa não sabe sai como linha em branco. Linha que começa com «# » sai centrada e em negrito; com «## », em negrito.",
+  "campos": [
+    "serventia",
+    "lugar",
+    "especie",
+    "nome",
+    "onde",
+    "matricula",
+    "data_registro",
+    "requerente_nome",
+    "requerente_cpf"
+  ]
+}

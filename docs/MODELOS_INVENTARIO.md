@@ -61,6 +61,7 @@ com os mesmos bytes do que o código montava (ouro por grupo de módulos em
 | ✓ | RC_OFICIO_FUNAI | o ofício à FUNAI (art. 253 §2º) |
 | ✓ | RC_EDITAL_PROCLAMAS, RC_EDITAL_PROCLAMAS_FOLHA | o teor oferecido do edital de proclamas e a folha impressa |
 | ✓ | RC_CERTIDAO_HABILITACAO | a certidão de habilitação para casamento |
+| ✓ | RC_REQUERIMENTO_INTEIRO_TEOR | o requerimento escrito do inteiro teor, para o requerente assinar (RC011) |
 
 As frases que uma REGRA escolhe — as do termo, as linhas do prazo da
 habilitação, as da averbação — são peças desses papéis e dos quatro

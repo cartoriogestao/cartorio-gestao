@@ -1193,6 +1193,14 @@ def test_segunda_via_e_inteiro_teor_saem_pagos_pelo_protocolo(balcao):
     _contem(papel, "o papel da 2ª via", "33,50", "30,00")
 
     termo = _termo(balcao, assento["id"])
+    # O REQUERIMENTO ESCRITO ANTES DO INTEIRO TEOR (RC011; CNN, art. 117).
+    import rc_requerimento_inteiro_teor as RCRIT
+    with balcao["db"].transaction() as con:
+        RCRIT.registrar_recebimento(
+            con, assento["id"], forma="PAPEL",
+            requerente_nome="BEATRIZ EXEMPLO DE SOUZA",
+            recebido_por="CARLA EXEMPLO", recebido_em="2026-10-20T09:00:00",
+            agora="2026-10-20T09:00:00", usuario="carla")
     inteiro, html_it = _emitir(
         balcao, assento["id"], folha_seguranca=FOLHAS[4], protocolo=p,
         itens=("14.5.6",), tipo_certidao="inteiro_teor", modo_inteiro="texto",

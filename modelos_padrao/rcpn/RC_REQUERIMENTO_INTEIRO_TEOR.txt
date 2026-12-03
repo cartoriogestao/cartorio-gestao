@@ -1,0 +1,49 @@
+# REQUERIMENTO DE CERTIDÃO DE INTEIRO TEOR
+# Registro Civil das Pessoas Naturais
+
+Ao Oficial de Registro Civil das Pessoas Naturais — {serventia}{lugar}
+
+## 1. Registro pedido
+Assento de {especie} de {nome}
+{onde}
+Matrícula: {matricula}
+Data do registro: {data_registro}
+
+## 2. Requerente
+Nome completo: {requerente_nome}
+CPF: {requerente_cpf}
+Documento de identidade (tipo, número e órgão): ______________________________
+Endereço: ______________________________________________________________
+______________________________________________________________________
+Telefone: ________________________   E-mail: __________________________________
+
+## 3. Relação com o(a) registrado(a)
+(   ) o(a) próprio(a) registrado(a)   (   ) pai ou mãe   (   ) filho(a)   (   ) cônjuge ou companheiro(a)
+(   ) outro parente — grau de parentesco: __________________________________
+(   ) representante legal ou procurador com poderes especiais — documento: ____________
+(   ) sem parentesco — interesse: ____________________________________________
+O(A) registrado(a) é falecido(a)?   (   ) sim   (   ) não   (   ) não sei
+
+## 4. Motivo do pedido em inteiro teor (por que a certidão em breve relato não atende)
+______________________________________________________________________
+______________________________________________________________________
+______________________________________________________________________
+______________________________________________________________________
+
+## 5. Finalidade (onde e para que a certidão será usada)
+______________________________________________________________________
+______________________________________________________________________
+
+## 6. Declaração de responsabilidade
+Declaro, sob as penas da lei, que as informações acima são verdadeiras; que a certidão em inteiro teor se destina somente à finalidade aqui declarada; e que respondo pelo uso das informações pessoais nela contidas, inclusive as sensíveis, restritas ou sigilosas, na forma da Lei n. 13.709/2018 (LGPD). Estou ciente de que a certidão de assento com dado restrito ou sigiloso pode depender de autorização judicial (Lei n. 6.015/1973, art. 18; Código Nacional de Normas do CNJ, arts. 114 a 117) e de que este requerimento fica arquivado na serventia.
+
+Local e data: ________________________, _____ de ______________ de ______
+
+______________________________________________
+Assinatura do(a) requerente
+
+## Para uso da serventia
+(   ) assinado na presença de ______________________________ em ____/____/________
+(   ) firma reconhecida   (   ) assinatura digital conferida (ICP-Brasil ou gov.br)
+Recebido por: ____________________________________ em ____/____/________
+Fundamento: Código Nacional de Normas do CNJ (Provimento n. 149/2023), art. 117, caput e § 3º.

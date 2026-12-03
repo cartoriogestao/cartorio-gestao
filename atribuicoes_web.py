@@ -6610,7 +6610,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             "data_fato": (assento["data_fato"] or "")[:10],
             "matricula": assento["matricula"] or "",
             "livro_volume": assento["livro_volume"] or "",
-            "numero": "" if assento["numero"] is None else str(assento["numero"]),
+            # «1537-A» quando há sufixo — a correção parseia de volta.
+            "numero": RC.termo_para_exibir(assento),
             "folha": "" if folha is None else str(folha),
             "teor": assento["teor"] or "",
             "cor_raca": assento["cor_raca"] or "",
@@ -8609,7 +8610,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             for n in notas
         ]
         faces = [{
-            "numero": assento.get("numero"),
+            "numero": RC.termo_para_exibir(assento) or None,
             "termo": teor,
             "carimbo": carimbo_html,
             "notas_coluna": notas_coluna,
@@ -8628,7 +8629,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             erro_termo=visto["erro"], especie=visto["especie"],
             # O CABEÇALHO DA FOLHA: termo, LIVRO e folha no topo compacto.
             cabecalho=CAB.montar(sv(), especie=assento.get("especie"),
-                                 termo=assento.get("numero")
+                                 termo=RC.termo_para_exibir(assento)
                                  or lugar_da_folha.get("termo"),
                                  livro=livro_cab,
                                  folha=folha_cab or lugar_da_folha.get("folha")),
@@ -8687,7 +8688,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             for n in notas
         ]
         faces = [{
-            "numero": assento.get("numero"),
+            "numero": RC.termo_para_exibir(assento) or None,
             "termo": teor,
             "carimbo": carimbo_html,
             "notas_coluna": notas_coluna,

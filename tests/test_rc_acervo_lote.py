@@ -421,3 +421,54 @@ def test_livro_homonimo_de_outro_ano_nao_e_complementado(cg_casa_logada):
     assert r['resultados'][0]['id'] != aid
     with casa['db'].connect() as c:
         assert banco(c).valor('SELECT nome FROM rc_assentos WHERE id=%s', (aid,)) == 'OUTRA PESSOA DE 1958'
+
+
+def _com_letra(casa, nome='ANTONIO EXEMPLO DA SILVA', livro='A-1'):
+    """Ficha do termo 4321-A, com letra, no cadastro."""
+    with casa['db'].transaction() as c:
+        return banco(c).valor(
+            "INSERT INTO rc_assentos(serie,especie,numero,numero_sufixo,nome,"
+            "livro_volume,teor,origem,origem_chave,criado_em,situacao) VALUES "
+            "('RC_A','NASCIMENTO',4321,'A',%s,%s,'TEOR DE EXEMPLO','IMPORTACAO',"
+            "'exemplo-4321A',%s,'ATIVO') RETURNING id", (nome, livro, AGORA))
+
+
+def test_conferir_nao_complementa_a_ficha_com_letra(cg_casa_logada):
+    """A linha 4321 do lote não completa a ficha 4321-A, de outra pessoa;
+    e, como o lote não traz a letra, também não inclui: recusa para conferir."""
+    casa = cg_casa_logada
+    aid = _com_letra(casa)
+    carregado, _, _ = lote(casa, numero=4321, nome='BEATRIZ EXEMPLO SOARES',
+                           livro='A-1')
+    with casa['db'].connect() as c:
+        q = L.conferir(c, carregado)
+    assert q['incluir'] == 0 and q['complementar'] == 0
+    assert any('termo com letra' in r['porque'] and '4321-A' in r['porque']
+               for r in q['recusados'])
+    with casa['db'].connect() as c:
+        assert banco(c).um("SELECT nome FROM rc_assentos WHERE id=%s",
+                           (aid,))['nome'] == 'ANTONIO EXEMPLO DA SILVA'
+
+
+def test_conferir_recusa_o_mesmo_nome_com_letra_em_outro_livro(cg_casa_logada):
+    """O próprio papel 4321-A transcrito sem a letra, noutro volume, não
+    vira ficha duplicada da mesma pessoa."""
+    casa = cg_casa_logada
+    _com_letra(casa, nome='ANTONIO EXEMPLO DA SILVA', livro='A-1')
+    carregado, _, _ = lote(casa, numero=4321, nome='ANTONIO EXEMPLO DA SILVA',
+                           livro='A-2')
+    with casa['db'].connect() as c:
+        q = L.conferir(c, carregado)
+    assert q['incluir'] == 0
+    assert any('termo com letra' in r['porque'] for r in q['recusados'])
+
+
+def test_conferir_ainda_complementa_termo_sem_letra(cg_casa_logada):
+    """Regressão: termo sem sufixo continua casando livro+número."""
+    casa = cg_casa_logada
+    aid = antigo(casa, nome='ANA EXEMPLO', livro='A-9', numero=101)
+    carregado, _, _ = lote(casa)
+    with casa['db'].connect() as c:
+        q = L.conferir(c, carregado)
+    assert q['complementar'] == 1 and q['incluir'] == 0
+    assert q['aceitos'][0]['atual']['id'] == aid

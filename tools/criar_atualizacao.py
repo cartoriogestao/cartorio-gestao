@@ -284,8 +284,9 @@ def todos_os_arquivos(root: Path):
 #   `main`) so recebia commit quando alguem lembrava — e ninguem lembrava.
 #   Agora, quando a origem e o INSTALAR e o versionamento existe, o empacotador:
 #     1. grava o estado da arvore no `main` ANTES de montar o pacote;
-#     2. escreve o commit no manifesto (`source_commit`) — o pacote diz de que
-#        estado veio, e a producao pode dizer que codigo esta rodando;
+#     2. escreve o commit no manifesto — o pacote diz de que estado veio. Desde
+#        03/12/2026 ele vai em `casa_commit`, e `source_commit` e o do GitHub
+#        (ver `commit_do_github`);
 #     3. depois do pacote, poe a etiqueta `vX.Y.Z` com o nome e o SHA-256 dele.
 #   Versao que ja tem etiqueta e RECUSADA: dois pacotes diferentes com o mesmo
 #   numero foi exatamente o que gerou o `_broken.cgu` de 29/09.
@@ -362,6 +363,142 @@ def _git(versionamento, root: Path, *args: str, ok: bool = False) -> str:
     return r.stdout.decode('utf-8', 'replace').strip()
 
 
+# O `source_commit` E O COMMIT DO GITHUB, E O DA CASA VAI EM `casa_commit` — 03/12/2026.
+#
+#   A reserva (Mac) monta a versao pelo commit que o manifesto assinado declara
+#   quando falta a release intermediaria (`reserva_versao.montar_pela_etiqueta`,
+#   ordem do verificador 07 no bloco F, 02/12/2026): baixa
+#   `codeload.github.com/cartoriogestao/cartorio-gestao/tar.gz/<sha>`, exige que
+#   o cabecalho do tarball diga o mesmo SHA e que cada arquivo do pacote bata,
+#   SHA-256 a SHA-256, com o do commit. Ate aqui `source_commit` so saia quando
+#   havia o git privado da casa — e esse commit nao existe no GitHub (404). O
+#   `.cgu` da 3.7.23 saiu sem o campo, e a reserva recusaria montar por ele.
+#
+#   ONDE SE LE O COMMIT: na PROPRIA PASTA EMPACOTADA (`git rev-parse HEAD`). Na
+#   release ela e a copia limpa da etiqueta que `tools/publicar_versao.py` faz
+#   com `git worktree add`, entao o commit e o da etiqueta. E nao basta ler:
+#     1. a pasta tem de ser a RAIZ de um clone cujo remoto e o repositorio do
+#        GitHub — o caminho no pacote e o caminho no tarball;
+#     2. a arvore tem de estar limpa (`git status --porcelain` vazio);
+#     3. o commit tem de estar num ramo remoto do GitHub que este clone conhece
+#        (`git for-each-ref --contains`, em `refs/remotes/<remoto>/`) — commit
+#        so local daria 404 na reserva;
+#     4. A PROVA: cada arquivo que vai no pacote tem de ser, byte a byte, o blob
+#        do commit (o mesmo que `git show <sha>:<caminho>`), e nada que o pacote
+#        manda apagar pode estar nele. E por aqui que um `CLAUDE.md` vindo de
+#        fora (`DE_FORA`) ou uma quebra de linha trocada pelo `autocrlf`
+#        aparecem — e a reserva recusaria pelos mesmos motivos.
+#   Qualquer um falhando, o pacote NAO sai. A porta de fuga e explicita,
+#   `--sem-commit-do-github`: o pacote sai sem `source_commit`, com aviso, e a
+#   reserva atrasada nao monta por ele (o caminho normal, com a release
+#   intermediaria publicada, continua valendo).
+#
+#   O tarball do codeload passa pelos filtros de exportacao do `.gitattributes`
+#   (`export-subst`, `export-ignore`, `eol`). Hoje nenhum se aplica aos
+#   arquivos do pacote, e por isso o blob e o tarball sao iguais; quem
+#   acrescentar um deles ao `.gitattributes` rompe esta igualdade.
+#
+#   O commit do casa.git, quando ha, continua gravado — em `casa_commit` (e o
+#   ramo em `casa_branch`). Quem le `source_commit` (`update_manager`, o
+#   `retrato_da_instalacao`) passa a ver o commit publico do codigo que roda.
+REPOSITORIO_GITHUB = 'cartoriogestao/cartorio-gestao'
+
+
+class SemCommitDoGithub(Exception):
+    """A pasta empacotada nao prova de que commit do GitHub ela e."""
+
+
+def _git_do_clone(root: Path, *args: str):
+    import subprocess
+    # Sem as variaveis do git de fora: um GIT_DIR herdado faria o clone ser outro.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR')}
+    return subprocess.run(['git', '-C', str(root), '-c', 'core.quotePath=false', *args],
+                          capture_output=True, env=env)
+
+
+def _e_o_repositorio_do_github(url: str) -> bool:
+    u = url.strip().rstrip('/')
+    if u.endswith('.git'):
+        u = u[:-4]
+    return u.casefold() in {
+        f'https://github.com/{REPOSITORIO_GITHUB}'.casefold(),
+        f'git@github.com:{REPOSITORIO_GITHUB}'.casefold(),
+        f'ssh://git@github.com/{REPOSITORIO_GITHUB}'.casefold(),
+    }
+
+
+def commit_do_github(root: Path, arquivos, apagados) -> str:
+    """O SHA do commit do GitHub de que estes arquivos sao, ou `SemCommitDoGithub` com o motivo.
+
+    Ver o comentario acima de `REPOSITORIO_GITHUB`: raiz de clone do GitHub,
+    arvore limpa, commit num ramo remoto, e cada arquivo igual ao blob do commit.
+    """
+    def saida(r) -> str:
+        return r.stdout.decode('utf-8', 'replace').strip()
+
+    r = _git_do_clone(root, 'rev-parse', '--show-toplevel')
+    if r.returncode:
+        raise SemCommitDoGithub(f'{root} nao e um clone git do GitHub')
+    if Path(saida(r)).resolve() != root.resolve():
+        raise SemCommitDoGithub(f'{root} e uma subpasta do clone {saida(r)}; '
+                                'o pacote sai da raiz do repositorio')
+    r = _git_do_clone(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}')
+    commit = saida(r)
+    if r.returncode or not re.fullmatch(r'[0-9a-f]{40}', commit):
+        raise SemCommitDoGithub('o clone nao tem commit (HEAD)')
+
+    remotos = []
+    for linha in saida(_git_do_clone(root, 'config', '--get-regexp', r'^remote\..*\.url$')).splitlines():
+        chave, _, url = linha.partition(' ')
+        if _e_o_repositorio_do_github(url):
+            remotos.append(chave[len('remote.'):-len('.url')])
+    if not remotos:
+        raise SemCommitDoGithub(f'nenhum remoto deste clone e github.com/{REPOSITORIO_GITHUB}')
+
+    sujo = saida(_git_do_clone(root, 'status', '--porcelain'))
+    if sujo:
+        linhas = sujo.splitlines()
+        raise SemCommitDoGithub(
+            f'a arvore nao esta limpa ({len(linhas)} alteracao(oes): '
+            + '; '.join(linhas[:5]) + (' ...' if len(linhas) > 5 else '')
+            + f'); o pacote tem de ser o commit {commit[:12]}, sem nada por cima')
+
+    publicado = any(saida(_git_do_clone(root, 'for-each-ref', '--contains', commit,
+                                        '--format=%(refname)', f'refs/remotes/{remoto}/'))
+                    for remoto in remotos)
+    if not publicado:
+        raise SemCommitDoGithub(
+            f'o commit {commit[:12]} nao esta em nenhum ramo de {REPOSITORIO_GITHUB} que este '
+            'clone conheca; empurre-o (ou faca git fetch) antes de empacotar')
+
+    r = _git_do_clone(root, 'ls-tree', '-r', '-z', commit)
+    if r.returncode:
+        raise SemCommitDoGithub(f'nao consegui listar o commit {commit[:12]}')
+    no_commit: dict[str, str] = {}
+    for linha in r.stdout.decode('utf-8').split('\0'):
+        if linha:
+            meta, caminho = linha.split('\t', 1)
+            no_commit[caminho] = meta.split()[2]
+    divergencias = []
+    for p, rel in arquivos:
+        dados = p.read_bytes()
+        blob = hashlib.sha1(b'blob %d\0' % len(dados) + dados).hexdigest()
+        if rel not in no_commit:
+            divergencias.append(f'{rel} nao esta no commit')
+        elif no_commit[rel] != blob:
+            divergencias.append(f'{rel} difere do commit'
+                                + (' (quebra de linha CRLF?)' if b'\r\n' in dados else ''))
+    for rel in apagados:
+        if rel in no_commit:
+            divergencias.append(f'{rel} sai do pacote, e o commit ainda o tem')
+    if divergencias:
+        raise SemCommitDoGithub(
+            f'{len(divergencias)} arquivo(s) do pacote nao sao o commit {commit[:12]}: '
+            + '; '.join(divergencias[:5]) + (' ...' if len(divergencias) > 5 else ''))
+    return commit
+
+
 def versionar_antes(versionamento, root: Path, versao: str, notas: str) -> str:
     """Grava a arvore no `main` e devolve o commit de onde o pacote vai sair."""
     etiqueta = f'v{versao}'
@@ -410,6 +547,9 @@ def main() -> int:
     ap.add_argument('--run-pip', action='store_true', help='Executa pip install -r requirements.txt durante a atualizacao')
     ap.add_argument('--sem-versionar', action='store_true',
                     help='Nao grava no git privado (so quando ele nao estiver disponivel)')
+    ap.add_argument('--sem-commit-do-github', action='store_true',
+                    help='Gera o pacote sem source_commit (a reserva atrasada nao monta por ele); '
+                         'so quando a pasta nao e um clone limpo e publicado do GitHub')
     ap.add_argument('--desde', default='', metavar='ETIQUETA',
                     help='Pacote parcial: so o que mudou desde esta etiqueta (ex.: v3.7.8), mais o que sumiu')
     ap.add_argument('--assinar', type=Path, default=None, metavar='CHAVE',
@@ -464,12 +604,25 @@ def main() -> int:
             privada = ASS.carregar_privada(args.assinar.read_bytes(), senha.encode('utf-8'))
         except ASS.AssinaturaRecusada as exc:
             ap.error(str(exc))
-    versionamento = None if args.sem_versionar else versionamento_da_arvore(root)
-    commit = versionar_antes(versionamento, root, args.version, args.notes) if versionamento else ''
     arquivos = todos_os_arquivos(root)
     apagados: list[str] = []
     if args.desde:
         arquivos, apagados = so_o_que_mudou(root, args.desde, arquivos)
+    # O commit do GitHub e conferido ANTES de gravar no casa.git: pacote que nao
+    # sai nao pode deixar commit la. Ver `commit_do_github`.
+    commit_github = ''
+    if args.sem_commit_do_github:
+        print('AVISO: --sem-commit-do-github: o pacote sai sem source_commit, e a reserva '
+              'que estiver atrasada nao monta a versao por ele.')
+    else:
+        try:
+            commit_github = commit_do_github(root, arquivos, apagados)
+        except SemCommitDoGithub as exc:
+            ap.error(f'o pacote nao diria de que commit do GitHub saiu: {exc}. '
+                     'Empacote pela etiqueta (tools/publicar_versao.py) ou, sabendo o que '
+                     'perde, use --sem-commit-do-github.')
+    versionamento = None if args.sem_versionar else versionamento_da_arvore(root)
+    commit = versionar_antes(versionamento, root, args.version, args.notes) if versionamento else ''
     files = []
     for p, rel in arquivos:
         files.append({'path': rel, 'sha256': digest(p)})
@@ -483,9 +636,12 @@ def main() -> int:
         'files': files,
         'delete': apagados,
     }
+    if commit_github:
+        manifest['source_commit'] = commit_github
+        manifest['source_repository'] = REPOSITORIO_GITHUB
     if commit:
-        manifest['source_commit'] = commit
-        manifest['source_branch'] = 'main'
+        manifest['casa_commit'] = commit
+        manifest['casa_branch'] = 'main'
     if args.validation_summary.strip():
         manifest['validation'] = {
             'source': 'developer_build',
@@ -511,8 +667,10 @@ def main() -> int:
         etiquetar_depois(versionamento, root, args.version, commit, args.output, sha_do_pacote)
     print(args.output)
     print(sha_do_pacote)
+    if commit_github:
+        print(f'GitHub: source_commit {commit_github}')
     if commit:
-        print(f'git: commit {commit[:12]} no main, etiqueta v{args.version}')
+        print(f'git da casa: commit {commit[:12]} no main, etiqueta v{args.version}')
     if args.desde:
         print(f'parcial desde {args.desde}: {len(files)} arquivo(s), {len(apagados)} apagado(s)')
     print('assinado' if privada is not None else 'NAO ASSINADO')

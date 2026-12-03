@@ -157,7 +157,7 @@ def test_o_empacotador_grava_o_commit_etiqueta_e_recusa_a_mesma_versao(tmp_path)
     saida = tmp_path / "p.cgu"
     cmd = [sys.executable, str(RAIZ / "tools" / "criar_atualizacao.py"), str(origem),
            "--version", "9.9.1", "--min-version", "0", "--output", str(saida),
-           "--notes", "teste"]
+           "--notes", "teste", "--sem-commit-do-github"]
     r = subprocess.run(cmd, capture_output=True)
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
 
@@ -168,7 +168,10 @@ def test_o_empacotador_grava_o_commit_etiqueta_e_recusa_a_mesma_versao(tmp_path)
     commit = git("rev-parse", "main")
     with zipfile.ZipFile(saida) as z:
         manifesto = json.loads(z.read("update_manifest.json"))
-    assert manifesto["source_commit"] == commit
+    # o commit da casa vai em `casa_commit`: ele não existe no GitHub, e o
+    # `source_commit` é o do GitHub (aqui não há clone, e o pacote sai sem ele)
+    assert manifesto["casa_commit"] == commit
+    assert "source_commit" not in manifesto
     sha = hashlib.sha256(saida.read_bytes()).hexdigest()
     assert sha in git("tag", "-n9", "v9.9.1") or sha in git("cat-file", "-p", "v9.9.1")
     assert git("rev-parse", "v9.9.1^{commit}") == commit

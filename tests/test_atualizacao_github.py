@@ -322,7 +322,8 @@ def test_o_pacote_parcial_leva_so_o_que_mudou_e_o_que_sumiu(tmp_path):
     saida = tmp_path / "p.cgu"
     subprocess.run([sys.executable, str(raiz / "tools" / "criar_atualizacao.py"), str(raiz),
                     "--version", "1.0.1", "--min-version", "1.0.0", "--desde", "v1.0.0",
-                    "--output", str(saida), "--sem-versionar"], check=True, capture_output=True)
+                    "--output", str(saida), "--sem-versionar", "--sem-commit-do-github"],
+                   check=True, capture_output=True)
     manifesto = json.loads(zipfile.ZipFile(saida).read("update_manifest.json"))
     caminhos = {f["path"] for f in manifesto["files"]}
     assert {"muda.py", "novo.py", "VERSAO.txt", "app.py"} <= caminhos

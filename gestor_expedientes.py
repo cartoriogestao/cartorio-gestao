@@ -56,7 +56,10 @@ from bd_nativo import banco
 
 TETO_POR_DIA = 30
 LIMITE_DO_TEXTO = 18000
-MAXIMO_DE_SAIDA = 4000
+# O LIMITE VALE PARA O RACIOCÍNIO E A RESPOSTA JUNTOS: com 4.000 o JSON de uma
+# comunicação de óbito veio cortado. O prazo acompanha, que resposta longa demora.
+MAXIMO_DE_SAIDA = 16000
+PRAZO_DA_CLASSIFICACAO = 300
 PROVEDORES = ("claude",)
 
 TIPOS = ("CUMPRIMENTO", "RESPOSTA", "PROVIDENCIA", "CIENCIA")
@@ -1040,7 +1043,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
                                  sistema=INSTRUCAO + INSTRUCAO_DO_OBITO,
                                  conversa=[{"tipo": "user", "texto": seguro}],
                                  ferramentas=[], modelo=None,
-                                 maximo_de_saida=MAXIMO_DE_SAIDA,
+                                 maximo_de_saida=MAXIMO_DE_SAIDA, prazo=PRAZO_DA_CLASSIFICACAO,
                                  modulo="gestor_expedientes",
                                  finalidade="gestor_expedientes",
                                  usuario="rotina do gestor",

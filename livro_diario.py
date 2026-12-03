@@ -343,8 +343,12 @@ def receitas_do_mes(con, comp: str, pct_ferj: int | None = None) -> list[dict]:
         linha = _linha_do_selo(s, nomes, pct_ferj)
         # O FUNDO DO «A RECEBER PELA CRA» (T041) só se repassa na baixa: a
         # receita fica no dia do ato, e os fundos dele saem da soma do dia.
+        # A linha diz SÓ que os fundos vão para a baixa, e não a data dela:
+        # o livro já gerado deste mês não pode «mudar» quando a baixa chega
+        # (verificação do #652, B1). A data está no mês da baixa
+        # (`fundos_recebidos_no_mes`).
         if int(s["id"]) in a_receber:
-            linha["fundos_na_baixa"] = a_receber[int(s["id"])]
+            linha["fundos_na_baixa"] = True
         saida.append(linha)
     return saida
 

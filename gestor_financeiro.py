@@ -292,6 +292,12 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
                      WHERE id IN ({",".join(["%s"] * len(recebidos))})
                        AND cancelado_em IS NULL ORDER BY id""", recebidos):
             lido = SL.ler_texto(selo["texto"] or "")
+            # Os mesmos filtros da soma principal, abaixo (verificação do
+            # #652, B5): isento, diferido ou sem total não soma fundo.
+            marcas = " ".join(lido.get("marcas") or []).upper()
+            if ("ISENT" in marcas or "DIFERID" in marcas
+                    or lido.get("total") is None):
+                continue
             for f in FUNDOS:
                 s["fundos"][f] += (lido.get("fundos") or {}).get(f, 0.0)
     for selo in bd.ler(

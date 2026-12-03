@@ -47,7 +47,7 @@
       {% for f, nome in fundos %}<th class="n">{{ nome }}</th>{% endfor %}</tr>
   {% for r in d.receitas %}
   <tr><td>{{ r.especialidade }}</td><td>{{ r.ato or '—' }}{% if r.descricao %} — {{ r.descricao }}{% endif %}</td>
-      <td>{{ r.selo }}</td><td>{{ r.tipo }}</td><td>{{ r.referencia or '—' }}</td>
+      <td>{{ r.selo }}</td><td>{{ r.tipo }}{% if r.fundos_na_baixa %}<br><small>Fundos fora do total do mês: entram no mês da baixa da CRA (CNN art. 370, § 2º).</small>{% endif %}</td><td>{{ r.referencia or '—' }}</td>
       <td class="n">{{ em_reais(r.emolumentos) }}</td>
       {% for f, nome in fundos %}<td class="n">{{ em_reais(r.fundos.get(f)) }}</td>{% endfor %}</tr>
   {% endfor %}

@@ -815,3 +815,159 @@ def test_o_estorno_tira_o_pagamento_do_caixa(s):
         _estornar(s, lan["id"])
     with s["db"].connect() as con:
         assert not PT.tem_pagamento_no_caixa(con, ato)
+
+
+# ------------------- a verificação de 165adfc6 (B1 a B6, F07, I01 a I04)
+
+
+def test_o_livro_gerado_nao_acusa_mudanca_com_a_baixa(s):
+    """B1 e B3: o livro do mês do uso, gerado antes da baixa, continua igual
+    ao movimento depois dela; e a linha do selo diz, na tela e no papel, que
+    os fundos dele vão para o mês da baixa."""
+    import livro_diario as LD
+    ato, passado, _este = _dois_selos(s)
+    with s["db"].transaction() as con:
+        g = LD.gerar(con, passado, hoje=_hoje(), agora=_hoje() + "T12:00:00",
+                     por="MARIO EXEMPLO DOS SANTOS")
+    with s["db"].connect() as con:
+        assert not LD.situacao_do_mes(con, passado, hoje=_hoje())["movimento_mudou"]
+    assert "Baixa registrada" in _texto(_baixa(s, ato).get_data(as_text=True))
+    with s["db"].connect() as con:
+        assert not LD.situacao_do_mes(con, passado, hoje=_hoje())["movimento_mudou"]
+    nota = "Fundos fora do total do mês: entram no mês da baixa da CRA"
+    for url in (f"/livros-obrigatorios/diario?mes={passado}",
+                f"/livros-obrigatorios/diario/versao/{g['id']}"):
+        tela = s["c"].get(url)
+        assert tela.status_code == 200, url
+        assert _texto(tela.get_data(as_text=True)).count(nota) == 1, url
+
+
+def test_a_baixa_num_mes_de_livro_gerado_e_recusada(s):
+    """B4: a baixa com data de um mês cujo Livro Diário já foi gerado mudaria
+    o repasse de um mês fechado — recusa, com o que fazer."""
+    import livro_diario as LD
+    ato, passado, _este = _dois_selos(s)
+    ultimo = (date.today().replace(day=1) - timedelta(days=1)).isoformat()
+    with s["db"].transaction() as con:
+        nativo(con).escrever("UPDATE pt_atos SET data_ato=%s WHERE id=%s", (ultimo, ato))
+        LD.gerar(con, passado, hoje=_hoje(), agora=_hoje() + "T12:00:00",
+                 por="MARIO EXEMPLO DOS SANTOS")
+    txt = _texto(_baixa(s, ato, recebido_em=ultimo).get_data(as_text=True))
+    assert "já foi gerado" in txt and "mês corrente" in txt
+    assert not _ler(s, "SELECT id FROM pt_cra_recebimentos")
+    txt = _texto(_baixa(s, ato, observacao=f"O dinheiro chegou em {ultimo}.").get_data(
+        as_text=True))
+    assert "Baixa registrada" in txt
+    assert _um(s, "SELECT recebido_em FROM pt_cra_recebimentos")["recebido_em"][:10] == _hoje()
+
+
+def test_o_gestor_pula_o_selo_recebido_isento(s):
+    """B5: a soma dos recebidos usa os filtros da soma principal."""
+    ato, _passado, este = _dois_selos(s)
+    with s["db"].transaction() as con:
+        nativo(con).escrever(
+            "UPDATE sd_selos SET texto = replace(texto, 'Ato: 17.4.4,', "
+            "'Ato: 17.4.4, Selo Isento') WHERE numero = 'SELOAR000000000000000001'")
+    assert "Baixa registrada" in _texto(_baixa(s, ato).get_data(as_text=True))
+    fundos = _fundos(s, este)
+    assert fundos["gestor"] == 0.0 and fundos["livro"] == 0
+
+
+def test_a_conferencia_do_faturamento_conta_o_ferj_no_mes_do_uso(s):
+    """B6: o Portal do Selo conta o selo no mês do uso; a conferência do
+    faturamento compara mês do uso com mês do uso, antes e depois da baixa."""
+    import faturamento_portal as FP
+    import livro_diario as LD
+    ato, passado, este = _dois_selos(s)
+
+    def ferj(comp):
+        with s["db"].connect() as con:
+            return (FP.conferencia(con, comp, cns="000000")["local_ferj"],
+                    LD.apurar(con, comp)["fundos"]["FERJ"])
+
+    uso, livro = ferj(passado)
+    assert livro > 0 and uso == 2 * livro          # os dois selos, no uso
+    assert "Baixa registrada" in _texto(_baixa(s, ato).get_data(as_text=True))
+    assert ferj(passado) == (uso, livro)
+    assert ferj(este) == (0, livro)                # o livro leva; o portal, não
+
+
+def test_o_selo_coberto_por_outra_forma_nao_vira_a_receber(s):
+    """F07: só a cobertura «a receber pela CRA» desloca os fundos."""
+    ato, passado, _este = _dois_selos(s)
+    outro = _um(s, "SELECT id, ato_id FROM sd_selos WHERE numero='SELOOUT00000000000000001'")
+    meu = _um(s, "SELECT id FROM sd_selos WHERE numero='SELOAR000000000000000001'")
+    with s["db"].transaction() as con:
+        nativo(con).escrever(
+            """INSERT INTO cx_selo_coberturas(referencia, tabela, ato_id, forma, criado_em)
+               VALUES ('ENSAIO-COBERTURA-1','pt_atos',%s,'LANCAMENTO',%s)""",
+            (outro["ato_id"], _hoje() + "T10:00:00"))
+    with s["db"].connect() as con:
+        selos = PAR.selos_a_receber(con)
+    assert int(meu["id"]) in selos and int(outro["id"]) not in selos
+    assert _fundos(s, passado)["livro"] == 300
+
+
+def _nao_lancou(s, tid, txt):
+    assert not _ler(s, "SELECT id FROM cx_lancamentos"), txt[:2000]
+    assert not _ler(s, """SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='DESISTENCIA'
+                            AND COALESCE(cancelado,0)=0""", (tid,))
+    assert _um(s, "SELECT situacao FROM pt_titulos WHERE id=%s", (tid,))["situacao"] == "APONTADO"
+
+
+def test_a_soma_que_nao_bate_com_o_retorno_nada_lanca(s, monkeypatch):
+    """I01: a soma dos itens se confere contra a custa do retorno."""
+    tid = _titulo(s, 90)
+    real = PR._custa_da_retirada
+    monkeypatch.setattr(PR, "_custa_da_retirada", lambda con, a: int(real(con, a)) + 1)
+    txt = _lancar(s, tid)
+    assert "não bate com a custa que o retorno leva" in txt
+    _nao_lancou(s, tid, txt)
+
+
+def test_o_item_que_o_caixa_calcula_diferente_nada_lanca(s):
+    """I02: cada item se confere contra o que `AS.cobrar` calcula."""
+    tid = _titulo(s, 92)
+    with s["db"].transaction() as con:
+        nativo(con).escrever("""UPDATE cx_servico_valores SET emolumentos='36,00', total='36,00'
+                                 WHERE servico=9774""")
+    txt = _lancar(s, tid)
+    assert "O caixa calculou o item 17.4.4" in txt
+    _nao_lancou(s, tid, txt)
+
+
+def test_cada_item_da_retirada_fecha_um_devido_so(s):
+    """B2, I03 e I04: duas intimações 17.2 devidas — a retirada paga uma, e a
+    outra continua PENDENTE, sem lançamento a mais; a folha 17.9 de 2 fecha
+    pelo item de 4; a faixa 17.4.x fecha pelo 17.4.4."""
+    tid = _titulo(s, 91)
+    with s["db"].transaction() as con:
+        bd = nativo(con)
+        bd.escrever("INSERT INTO cx_servicos(codigo, codigo_tj, descricao) "
+                    "VALUES (9772,'17.4.2','Desistência — faixa 2')")
+        apont = bd.um("SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='APONTAMENTO'",
+                      (tid,))["id"]
+        # a segunda intimação, por edital, é outro ato do mesmo título
+        edital = bd.escrever(
+            """INSERT INTO pt_atos(titulo_id, tipo, data_ato, detalhe_json, origem, criado_em)
+               VALUES (%s,'INTIMACAO',%s,'{}','MANUAL',%s) RETURNING id""",
+            (tid, _hoje(), _hoje() + "T09:30:00"))[0]["id"]
+        for origem, servico, quantidade in ((apont, 9702, 1), (edital, 9702, 1),
+                                            (apont, 9709, 2), (apont, 9772, 1)):
+            bd.escrever(
+                """INSERT INTO pt_emolumentos_diferidos(titulo_id, ato_id, tipo_ato, servico,
+                       quantidade, data_do_ato, situacao, criado_em)
+                   VALUES (%s,%s,'APONTAMENTO',%s,%s,%s,'PENDENTE',%s)""",
+                (tid, origem, servico, quantidade, _hoje(), _hoje() + "T09:00:00"))
+    txt = _lancar(s, tid)
+    ato = _um(s, "SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='DESISTENCIA' "
+                 "AND COALESCE(cancelado,0)=0", (tid,))
+    assert ato, txt[:2000]
+    lancados = _lancados(s, int(ato["id"]))
+    assert len(_ler(s, "SELECT id FROM cx_lancamentos")) == len(ITENS_DO_RETORNO)
+    devidos = _ler(s, "SELECT * FROM pt_emolumentos_diferidos ORDER BY id")
+    assert [d["situacao"] for d in devidos] == ["COBRADO", "PENDENTE", "COBRADO", "COBRADO"]
+    assert int(devidos[0]["lancamento_id"]) == int(lancados["17.2"]["id"])
+    assert devidos[1]["lancamento_id"] is None
+    assert int(devidos[2]["lancamento_id"]) == int(lancados["17.9"]["id"])
+    assert int(devidos[3]["lancamento_id"]) == int(lancados["17.4.4"]["id"])

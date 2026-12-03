@@ -410,24 +410,40 @@ def cobrar_a_retirada(con, *, ato_id: Any, caixa_id: int, agora: str,
 
 def _fechar_os_devidos(con, *, titulo_id: int, ato_id: int, lancados: list[dict],
                        data_da_tabela: Any, agora: str, usuario: str | None) -> int:
-    """O devido a posteriori que a retirada paga fecha pelo item dela. ESCREVE."""
+    """O devido a posteriori que a retirada paga fecha pelo item dela. ESCREVE.
+
+    CADA ITEM LANÇADO FECHA NO MÁXIMO UM DEVIDO (verificação do #652, B2):
+    o do mesmo código (a faixa conta: 17.4.4 paga o 17.4.x) e de quantidade
+    que o item cobre, do mais antigo para o mais novo. Com duas intimações
+    17.2 devidas, a retirada paga uma; a outra continua PENDENTE — é o
+    «devido fora da retirada», que fica visível na ficha.
+    """
     import caixa_protocolo as CXP
     bd = banco(con)
     if not bd.tem_tabela("pt_emolumentos_diferidos"):
         return 0
-    por_codigo = {i["codigo_tj"]: i["lancamento_id"] for i in lancados}
-    por_faixa = {CXP.subitem_da_faixa(i["codigo_tj"]): i["lancamento_id"]
-                 for i in lancados if CXP.subitem_da_faixa(i["codigo_tj"])}
+
+    def casa(item: dict, codigo: str) -> bool:
+        if item["codigo_tj"] == codigo:
+            return True
+        faixa = CXP.subitem_da_faixa(item["codigo_tj"])
+        return bool(faixa) and faixa == CXP.subitem_da_faixa(codigo)
+
+    livres = list(lancados)
     fechados = 0
     for d in bd.ler(
-            """SELECT d.id, s.codigo_tj FROM pt_emolumentos_diferidos d
+            """SELECT d.id, d.quantidade, s.codigo_tj FROM pt_emolumentos_diferidos d
                  LEFT JOIN cx_servicos s ON s.codigo = d.servico
                 WHERE d.titulo_id = %s AND d.situacao = 'PENDENTE'
                 ORDER BY d.id""", (int(titulo_id),)):
         codigo = str(d["codigo_tj"] or "").strip()
-        lid = por_codigo.get(codigo) or por_faixa.get(CXP.subitem_da_faixa(codigo))
-        if not lid:
+        quantidade = int(d["quantidade"] or 1)
+        item = next((i for i in livres if casa(i, codigo)
+                     and quantidade <= int(i["quantidade"])), None)
+        if not item:
             continue
+        livres.remove(item)
+        lid = item["lancamento_id"]
         fechados += len(bd.escrever(
             """UPDATE pt_emolumentos_diferidos
                   SET situacao = 'COBRADO', cobrado_no_ato_id = %s,
@@ -626,6 +642,18 @@ def registrar_recebimento(con, *, ato_id: Any, recebido_em: Any, forma: Any,
         raise AReceberError(
             f"A data do recebimento é anterior à desistência "
             f"({_br(item['data_desistencia'])}).")
+    # O MÊS JÁ FECHADO (verificação do #652, B4). A data da baixa põe os
+    # fundos no repasse daquele mês; o mês cujo Livro Diário já foi gerado
+    # (`livro_diario.gerar`, a fotografia do art. 205) está fechado, e a
+    # baixa nele mudaria um repasse já apurado.
+    mes = dia.isoformat()[:7]
+    if bd.tem_tabela("ld_geracoes") and bd.um(
+            "SELECT id FROM ld_geracoes WHERE competencia = %s LIMIT 1", (mes,)):
+        raise AReceberError(
+            f"O Livro Diário de {mes[5:7]}/{mes[:4]} já foi gerado, e a baixa "
+            f"nesse mês mudaria o repasse de um mês fechado. Registre a baixa "
+            f"com uma data do mês corrente (os fundos entram no repasse dele) "
+            f"e diga na observação o dia em que o dinheiro chegou.")
     forma = str(forma or "").strip().upper()
     if forma not in FORMAS_DA_BAIXA:
         raise AReceberError(

@@ -1,5 +1,16 @@
 # A suíte em todo PR e a fila de merge
 
+> **Desde 03/12/2026 a suíte roda uma vez por dia, no bloco das 20h** (ordem do
+> titular de 02/12/2026). Às 20h o lançador `ci/bloco_mac.sh` monta o ramo
+> `bloco-AAAAMMDD` com todo PR aberto da conta (inclusive rascunho e `nao-mesclar`,
+> que saem desse estado ao entrar), abre o PR do bloco e pede a suíte; a fila o
+> mescla por merge commit, e cada PR de dentro fecha como mesclado. PR que toca na
+> CI ou nas dependências (`ci/sensiveis.py`) nunca entra no bloco automático nem é
+> mesclado pela fila: vai à main à mão, num bloco de outro nome, com o
+> `ci-revisado` e a palavra do titular. Ver o começo de `ci/bloco.py` e de
+> `ci/fila.py`. O texto abaixo descreve a suíte e a segurança, que não mudaram; onde
+> fala de «todo PR» e de squash, vale o bloco.
+
 Desde 10/11/2026 todo PR roda a **suíte completa** (cerca de 18 mil testes, com
 PostgreSQL, LibreOffice e Chromium) antes de entrar no `main`. Os PRs prontos da
 conta proprietária entram **sozinhos**, um por vez, **testados exatamente como vão
@@ -19,7 +30,8 @@ máquina com LibreOffice, como o servidor.
 | `ci/suite/rodar.sh` | idem, fora do contêiner | monta a imagem (só a partir do `main`) e roda o contêiner sem rede |
 | `ci/suite/Dockerfile`, `dentro_do_conteiner.sh` | dentro do contêiner | Python 3.12, PostgreSQL 18 descartável, LibreOffice, Chromium; roda o pytest |
 | `ci/suite/resumir.py` | executor, fora do contêiner | o comentário de falha: as falhas agrupadas pela causa (do `junit.xml`) e o primeiro erro, sem IA |
-| `.github/workflows/fila.yml` + `ci/fila.py` | executores do GitHub (grátis em repositório público) | a fila: mescla o verde cujo teste ainda vale e pede a suíte do próximo; um por vez |
+| `.github/workflows/fila.yml` + `ci/fila.py` | executores do GitHub (grátis em repositório público) | a fila: mescla o bloco do dia verde cujo teste ainda vale e que não toca na CI |
+| `ci/bloco_mac.sh` + `ci/bloco.py` | o Mac do reserva, às 20h, num clone só do bloco (`~/cartorio-bloco`) | monta o bloco do dia, abre o PR dele e pede a suíte e o anti-leak |
 | `ci/suite/instalar_executor.sh` | uma vez, com `sudo` | cria o usuário `ci-runner`, a máquina virtual e os serviços |
 
 ## Segurança
@@ -30,16 +42,20 @@ reserva e o acesso ao servidor principal. Por isso:
 - **O código do PR nunca roda no Mac.** Roda num contêiner Linux descartável,
   **sem rede** (`--network none`), sem privilégios, com o código em somente leitura,
   dentro de uma máquina virtual que só enxerga a área de trabalho do executor.
-- **Os passos vêm do `main`.** A suíte usa `pull_request_target`: um PR não consegue
-  trocar o que o executor faz. O código do PR é só dado entregue ao contêiner.
+- **Os passos vêm do `main`.** A suíte só roda por `workflow_dispatch` na `main`
+  (até 03/12/2026 era `pull_request_target`, que o GitHub passou a recusar em
+  repositório público): um PR não consegue trocar o que o executor faz. O código do
+  PR é só dado entregue ao contêiner.
 - **Só a conta proprietária, só o próprio repositório, só PR pronto.** PR de fork
   nunca chega ao executor.
 - **O executor é o usuário `ci-runner`**, sem privilégios, sem acesso à pasta do
   proprietário (fechada em 700) nem às credenciais do GitHub dele.
-- **Dependência e CI não mudam sozinhas.** PR que mexe em `requirements*.txt`,
-  `ci/suite/` ou `.github/` fica vermelho até o proprietário revisar e pôr o rótulo
-  **`ci-revisado`** — só então a imagem se monta com o que o PR traz (a montagem é o
-  único momento com rede, e `pip install` executa código dos pacotes).
+- **Dependência e CI não mudam sozinhas.** PR que mexe em `ci/sensiveis.py` (a CI
+  inteira, as dependências, o anti-vazamento) não entra no bloco automático, e a fila
+  não mescla bloco que toque nisso. Vai num bloco montado à mão: o proprietário
+  revisa e põe o rótulo **`ci-revisado`** — só então a imagem se monta com o que o
+  PR traz (a montagem é o único momento com rede, e `pip install` executa código
+  dos pacotes) — e mescla à mão. No bloco automático o rótulo não vale.
 - **O comentário de falha é feito por código, sem IA.** Ele agrupa as falhas pela
   mensagem de erro (294 quedas de uma causa só aparecem como uma linha) e mostra o
   primeiro erro como o pytest o deu. Um resumo por modelo de linguagem foi testado e
@@ -67,14 +83,17 @@ enableOwnership`) exige conferir antes o acesso da reserva aos próprios arquivo
 
 ## O dia a dia
 
-- **Abrir um PR pronto** (não rascunho) basta: a suíte roda, e a fila o mescla em
-  squash quando ele estiver verde e o teste dele ainda valer.
-- **Tirar um PR da fila:** rótulo `nao-mesclar`.
+- **Abrir um PR** basta: ele entra no bloco das 20h, e a fila mescla o bloco por
+  merge commit quando estiver verde e o teste ainda valer.
+- **Tirar um PR do bloco:** o bloco o tira só por conflito, por tocar na CI ou com
+  `ci/bloco_mac.sh --sem N` (que tira também os empilhados sobre ele). O
+  `nao-mesclar` não o segura (ordem do titular, 02/12/2026).
 - **Conflito:** a fila põe o rótulo `conflito` e comenta; resolvido o conflito, tire o
   rótulo.
 - **Suíte vermelha:** o PR recebe um comentário com o que falhou e fica parado até um
   push novo.
-- **Mudança de dependência ou da CI:** revise e ponha `ci-revisado`.
+- **Mudança de dependência ou da CI:** num bloco montado à mão; o titular revisa,
+  põe `ci-revisado` e mescla.
 - Cada PR na fila leva o tempo de uma suíte: cerca de 20 minutos no contêiner (medido em 10/11/2026: 18.617 testes em 19 min 10 s, o mesmo resultado da rodada direta no Mac).
 
 ## A chave da suíte (suíte × IA local)

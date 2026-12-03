@@ -999,18 +999,25 @@ def _apontados(con: sqlite3.Connection) -> list[dict]:
     return saida
 
 
-def apontados_sem_aviso(con: sqlite3.Connection, hoje: str) -> list[dict]:
+def apontados_sem_aviso(con: sqlite3.Connection, hoje: str, *,
+                        com_desistencia_pendente: bool = False) -> list[dict]:
     """Apontados recentes SEM aviso vivo — a lista que faltava (21/10/2026).
 
     Antes dela, titulo apontado sem aviso so aparecia na propria ficha, e os
     que vieram do E-Oficio sumiram da vista. So LE.
+
+    `com_desistencia_pendente` é do lote de emissão (`protesto_emissao_lote`),
+    que mostra o título impedido, sem caixa e com o motivo, em vez de sumir
+    com ele.
     """
     corte = _corte_dos_antigos(hoje)
+    recentes = [t for t in _apontados(con)
+                if not t["avisos_vivos"] and (t["apontado_em"] or "") >= corte]
+    if com_desistencia_pendente:
+        return recentes
     # A DESISTÊNCIA PENDENTE SAI DA FILA DO «A INTIMAR» (T040): não se intima.
     com_desistencia = PT.desistencias_pendentes(con)
-    return [t for t in _apontados(con)
-            if not t["avisos_vivos"] and (t["apontado_em"] or "") >= corte
-            and int(t["titulo_id"]) not in com_desistencia]
+    return [t for t in recentes if int(t["titulo_id"]) not in com_desistencia]
 
 
 def apontados_antigos(con: sqlite3.Connection, hoje: str) -> list[dict]:

@@ -125,6 +125,8 @@ CHAMADAS_POR_DIA = {
     # número na configuração da qualificação assistida, com auditoria
     # (`ri_qualificacao_ia.teto_do_dia`, `settings.qualificacao_ia_teto_dia`).
     "ri_qualificacao_ia": 20,
+    # O PDF SÓ DE IMAGEM DO MALOTE (02/12/2026): uma chamada por expediente.
+    "malote_leitura_imagem": 40,
 }
 
 # ------------------------------------------------------------------ o catálogo
@@ -252,6 +254,26 @@ CATALOGO: tuple[dict[str, Any], ...] = (
         "nao_faz": "não responde ao juízo, não arquiva, não muda a etapa do "
                    "expediente",
         "teto": ("gestor_expedientes", "TETO_POR_DIA", "expedientes por dia"),
+        "chave": CHAVE_FORA_DO_BANCO,
+    },
+    {
+        "codigo": "malote_leitura_imagem",
+        "nome": "Leitura do PDF só de imagem do Malote",
+        "modulo": "gestor_expedientes",
+        "onde": "rodada do Malote, quando o anexo do expediente não tem texto",
+        "finalidade": "transcrever as páginas digitalizadas para a triagem",
+        "inciso": "II",
+        "enquadramento": "triagem de documentos",
+        "dado": "o PDF inteiro do expediente (até 20 páginas)",
+        "mascara": "não: página em imagem não se mascara (ordem do oficial de "
+                   "02/12/2026); a triagem que vem depois vai mascarada",
+        "mascarado": False,
+        "revisao_humana": "a tarefa avisa que o texto foi lido pela IA e manda "
+                          "conferir no original; sem leitura confiável, item para "
+                          "o oficial conferir",
+        "nao_faz": "não decide, não responde, não arquiva",
+        "teto": ("ia_catalogo", "CHAMADAS_POR_DIA", "chamadas ao provedor por dia",
+                 "malote_leitura_imagem"),
         "chave": CHAVE_FORA_DO_BANCO,
     },
     {

@@ -427,6 +427,24 @@
       aviso sai sem ela. Aviso reemitido com o mesmo valor usa a mesma
       cobrança; com outro valor, a anterior é cancelada.</small></label>
     {% endif %}
+    {#- O AVISO EM DOBRO (01/12/2026): o segundo aviso igual a um em aberto pede
+        o motivo. Nova tentativa, outro endereço ou outro devedor não pedem —
+        quem compara é o domínio (`protesto_aviso.mesmo_destino`). #}
+    {% set em_aberto = avisos | selectattr('situacao', 'equalto', 'EMITIDO') | list %}
+    {% if em_aberto %}
+    <div class="notice warning" style="grid-column:1/-1" data-aviso-em-aberto>
+      <strong>Este título já tem aviso em aberto:</strong>
+      {% for a in em_aberto %}{{ a.numero }}/{{ a.ano }}{% if not loop.last %}, {% endif %}{% endfor %}.
+      Se o papel se perdeu, imprima o mesmo aviso de novo. Para outro endereço,
+      escreva-o acima. Para emitir outro <strong>igual</strong>, confirme e diga
+      por quê — o motivo fica na auditoria.
+      <label style="display:block; margin-top:6px"><input type="checkbox" name="confirmo_segundo"
+             value="1" style="width:auto"> Confirmo o segundo aviso, com o primeiro em aberto</label>
+      <label style="display:block">Motivo
+        <input name="motivo_segundo" maxlength="300"
+               placeholder="pelo menos 15 letras"></label>
+    </div>
+    {% endif %}
     <div class="actions"><button class="button">Emitir aviso</button></div>
   </form>
   {# O MOTIVO CERTO (T040, ajustes de 02/12/2026): o título APONTADO com

@@ -301,11 +301,14 @@ def _minimo_legal(especie="NASCIMENTO"):
                 "nubente2_nome": "BELTRANA DE TAL",
                 "filiacao1n1_nome": "ANA", "filiacao2n1_nome": "IGNORADO",
                 "filiacao1n2_nome": "RITA", "filiacao2n2_nome": "IGNORADO",
-                "testemunha_nome": "CICLANO"}
+                "testemunha_nome": "CICLANO",
+                # sem ela o termo do modelo sai «apresentando ____» (D12)
+                "documentos_apresentados": "certidões de nascimento"}
     if especie == "OBITO":
         return {"pessoa_nome": "FULANO DE TAL", "data_fato": "2026-08-01",
                 "local_fato_nome": "Hospital Municipal",
                 "numero_do": "98765",
+                "local_sepultamento": "Cemitério Municipal",
                 "filiacao1_nome": "IGNORADO", "filiacao2_nome": "IGNORADO",
                 "declarante_nome": "FULANO",
                 # relato #130: a CRC exige «deixou bens»

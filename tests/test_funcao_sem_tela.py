@@ -778,6 +778,12 @@ ACHADAS_EM_23_11_2026: dict[str, str] = {
 ACHADAS_EM_26_11_2026: dict[str, str] = {
     "importar_e_auditar": "rotina_da_casa — a porta é a carga do agente 11; "
                           "test_rotina_da_casa guarda a trilha",
+    # 01/12/2026: o encerramento do dia nos livros de protocolo.
+    "encerrar_e_juntar": "encerramento_automatico — processo da central de automação "
+                         "(`automacao_processos.MODULOS_COM_PROCESSOS`); "
+                         "test_encerramento_automatico guarda o processo",
+    "dias_a_encerrar": "encerramento_automatico — chamada por `encerrar_e_juntar`",
+    "dia_por_extenso": "encerramento_mensal — chamada por `encerrar_e_juntar`",
     "rodada_dos_avisos": "onr_pedidos_avisos — chamada pelo catálogo da central de "
                          "automação; test_onr_pedidos_avisos guarda o processo",
     # 27/11/2026: a leitura da e-Intimação (A005), o mesmo caminho; a tela

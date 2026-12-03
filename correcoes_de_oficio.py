@@ -73,6 +73,9 @@ por «duplicidade do acervo», sem ato, e o tipo inverso a devolve a ATIVO.
 O REGISTRO CIVIL ENTRA COM O TERMO CANCELADO NO LIVRO (30/11/2026): o termo
 riscado no papel foi transcrito e entrou ATIVO. Aqui passa a CANCELADO, sem
 ato, e o tipo inverso o devolve.
+
+O DADO DO ASSENTO DO ACERVO (01/12/2026): a correção de transcrição que se fazia
+por script passa a ser proposta, e quem executa é a função da tela de corrigir.
 """
 from __future__ import annotations
 
@@ -2429,11 +2432,392 @@ class TermoCanceladoDesfeito(Tipo):
         return []
 
 
+# ------------------------ 9. o dado do assento do acervo (RCPN)
+
+#: O que se corrige no assento: (campo do pedido, rótulo). LISTA FECHADA.
+#: Fora de propósito: teor, matrícula, data do registro, selo, atos, situação
+#: e documento de pessoa. O teor é o termo, e a matrícula sai de acervo, data
+#: e número; a correção deles se faz pela tela, com a conta de quem corrige.
+CAMPOS_DO_ASSENTO: tuple[tuple[str, str], ...] = (
+    ("nome", "Nome do assento"), ("data_fato", "Data do fato"), ("sexo", "Sexo"),
+    ("regime_bens", "Regime de bens"), ("livro_volume", "Livro"),
+    ("numero", "Número do termo"), ("folha", "Folha"))
+#: Entram na matrícula: onde ela existe, só mudam para o que ela já diz.
+CAMPOS_QUE_COMPOEM_A_MATRICULA = ("livro_volume", "numero", "folha")
+#: O que se corrige na pessoa. Sem documento e sem endereço.
+CAMPOS_DA_PESSOA_DO_ASSENTO = (
+    "nome", "nome_pos", "sexo", "profissao", "nacionalidade", "naturalidade_cidade",
+    "naturalidade_uf", "naturalidade_pais", "data_nascimento", "estado_civil",
+    "idade_no_fato")
+#: O teto das pessoas por proposta: quem confere lê todas.
+LIMITE_DE_PESSOAS = 10
+#: O nome do titular é o do assento: corrige-se no campo do assento.
+PAPEIS_QUE_LEVAM_O_NOME = ("REGISTRADO", "FALECIDO")
+
+
+def _fora_da_matricula(matricula: str, campos: dict) -> list[str]:
+    """O que o pedido deixaria diferente da matrícula do assento. Só calcula.
+
+    A matrícula não muda por esta fila: a correção do livro, do termo e da
+    folha serve para o assento passar a bater com ela (a folha «137v» que é
+    137). Matrícula que não se lê, ou com o dígito errado, não é régua.
+    """
+    import rc_matricula as RM
+    c = RM.confere(matricula)
+    if not c["ok"]:
+        return ["a matrícula do assento não confere, e não serve de régua"]
+    p = c["partes"]
+    saida = []
+    for nome, parte, rotulo in (("livro_volume", "livro", "o livro"),
+                                ("numero", "termo", "o termo"), ("folha", "folha", "a folha")):
+        if nome not in campos:
+            continue
+        digitos = "".join(x for x in str(campos[nome]) if x.isdigit())
+        bate = bool(digitos) and int(digitos) == int(p[parte])
+        if nome == "livro_volume" and bate:
+            letra = next((x for x in str(campos[nome]).upper() if x.isalpha()), "")
+            bate = not letra or letra == (p["livro_nome"] or "?")[:1].upper()
+        if not bate:
+            saida.append(f"{rotulo} pedido ({campos[nome]}) não é o da matrícula")
+    return saida
+
+
+def _sem_acento(texto: Any) -> str:
+    """O texto em maiúscula, sem acento e com um espaço só, para comparar."""
+    import unicodedata
+    plano = unicodedata.normalize("NFKD", _corrido(texto).upper())
+    return "".join(c for c in plano if not unicodedata.combining(c))
+
+
+def _dia_iso(texto: str, rotulo: str, recusas: list[str]) -> str | None:
+    try:
+        return date.fromisoformat(texto).isoformat()
+    except ValueError:
+        recusas.append(f"{rotulo}: a data vai no formato AAAA-MM-DD.")
+        return None
+
+
+def _sexo_limpo(texto: str, rotulo: str, recusas: list[str]) -> str | None:
+    import rc_assento as RC
+    try:
+        letra = RC._sexo_da_pessoa(texto)
+    except RC.RcError as erro:
+        recusas.append(f"{rotulo}: {erro}")
+        return None
+    if not letra:
+        recusas.append(f"{rotulo}: informe M ou F.")
+    return letra
+
+
+def _inteiro(texto: str, rotulo: str, recusas: list[str]) -> int | None:
+    if texto.isdigit() and int(texto) > 0:
+        return int(texto)
+    recusas.append(f"{rotulo}: informe um número.")
+    return None
+
+
+class DadosDoAssento(Tipo):
+    """Corrige dado de transcrição do assento do acervo (Registro Civil).
+
+    Só o assento ATIVO do acervo, e só os campos da lista. Quem executa é a
+    MESMA função da tela de corrigir (`rc_assento.corrigir_informacoes`), com
+    o motivo: a fila não tem regra própria de gravar. O assento lavrado por
+    esta casa fica fora — ali se lavra a retificação ou a averbação.
+
+    QUE O DADO CERTO É O DO LIVRO É AFIRMAÇÃO DO OFICIAL. A fila mostra o
+    antes e o depois, e a conferência garante que só o que foi aprovado mudou.
+    """
+
+    chave = "RC_DADOS_DO_ASSENTO"
+    atribuicao = ATRIBUICAO_RCPN
+    rotulo = "Dado do assento do acervo (Registro Civil): corrigir a transcrição"
+    descricao = ("Corrige o que a carga transcreveu errado no assento do acervo, conferido "
+                 "com a imagem ou o livro. Campos em lista fechada; o teor, a matrícula, o "
+                 "selo e os atos não mudam.")
+    alvo_tabela = "rc_assentos"
+    campos = (
+        ("assento_id", "O assento (número do sistema)", "numero",
+         "o número da ficha /rcpn/N"),
+        *((nome, f"{rotulo} — o valor certo", "data" if nome == "data_fato" else "texto",
+           "em branco: não muda") for nome, rotulo in CAMPOS_DO_ASSENTO),
+        ("pessoa_id", "Pessoa do assento (número do sistema), se a correção for nela",
+         "numero", "em branco: a correção é no assento"),
+        ("pessoa_campo", "Campo da pessoa", "texto",
+         "um de: " + ", ".join(CAMPOS_DA_PESSOA_DO_ASSENTO)),
+        ("pessoa_valor", "Valor certo do campo da pessoa", "texto", ""),
+        ("livro_conferido", "Onde se conferiu no livro de papel (livro, folha, termo)", "texto",
+         "obrigatório quando o assento não tem imagem no sistema"),
+    )
+
+    def normalizar(self, pedido):
+        recusas: list[str] = []
+        aid = _assento_id(pedido.get("assento_id"), "o assento", recusas)
+        rotulos = dict(CAMPOS_DO_ASSENTO)
+        # A LISTA É FECHADA: campo a mais recusa, em vez de sumir calado.
+        conhecidos = {"assento_id", "pessoas", "pessoa_id", "pessoa_campo",
+                      "pessoa_valor", "campos", "livro_conferido", *rotulos}
+        estranhos = sorted(set(pedido) - conhecidos)
+        pedidos = pedido.get("campos")
+        if pedidos is not None and not isinstance(pedidos, dict):
+            recusas.append("«campos» é um objeto campo: valor.")
+            pedidos = {}
+        pedidos = dict(pedidos or {})
+        estranhos += sorted(set(pedidos) - set(rotulos))
+        if estranhos:
+            recusas.append("Fora da lista fechada: " + ", ".join(estranhos) + ".")
+        campos: dict[str, Any] = {}
+        for nome, rotulo in CAMPOS_DO_ASSENTO:
+            valor = _txt(pedidos.get(nome, pedido.get(nome)))
+            if valor is None:
+                continue
+            if nome == "data_fato":
+                valor = _dia_iso(valor, rotulo, recusas)
+            elif nome == "sexo":
+                valor = _sexo_limpo(valor, rotulo, recusas)
+            elif nome in ("numero", "folha"):
+                valor = _inteiro(valor, rotulo, recusas)
+            if valor is not None:
+                campos[nome] = valor
+        pessoas = self._pessoas(pedido, recusas)
+        if not campos and not pessoas and not recusas:
+            recusas.append("Diga o que corrigir: nenhum campo veio com valor.")
+        if "nome" in campos and pessoas:
+            recusas.append("O nome do assento e a pessoa vão em propostas separadas: o nome "
+                           "do titular acompanha o do assento.")
+        return {"assento_id": aid, "campos": campos, "pessoas": pessoas,
+                "livro_conferido": _corrido(pedido.get("livro_conferido"))[:200] or None}, recusas
+
+    def _pessoas(self, pedido, recusas) -> dict[str, dict]:
+        lista = pedido.get("pessoas")
+        if lista is None:
+            lista = []
+            if any(_txt(pedido.get(k)) for k in ("pessoa_id", "pessoa_campo", "pessoa_valor")):
+                lista = [{"pessoa_id": pedido.get("pessoa_id"),
+                          "campos": {str(pedido.get("pessoa_campo") or "").strip():
+                                     pedido.get("pessoa_valor")}}]
+        if not isinstance(lista, list) or len(lista) > LIMITE_DE_PESSOAS:
+            recusas.append(f"«pessoas» é uma lista de até {LIMITE_DE_PESSOAS}.")
+            return {}
+        saida: dict[str, dict] = {}
+        for item in lista:
+            if not isinstance(item, dict) or set(item) - {"pessoa_id", "campos"}:
+                recusas.append("Cada pessoa leva só pessoa_id e campos.")
+                continue
+            ids, ruins = _ids(item.get("pessoa_id"))
+            campos = item.get("campos")
+            if ruins or len(ids) != 1 or not isinstance(campos, dict) or not campos:
+                recusas.append("Cada pessoa leva pessoa_id (número do sistema) e campos.")
+                continue
+            limpos: dict[str, Any] = {}
+            for nome, valor in campos.items():
+                if nome not in CAMPOS_DA_PESSOA_DO_ASSENTO:
+                    recusas.append(f"Fora da lista fechada da pessoa: {nome or '(vazio)'}.")
+                    continue
+                valor = _txt(valor)
+                if valor is None:
+                    recusas.append(f"Pessoa {ids[0]}: diga o valor certo de {nome}.")
+                    continue
+                if nome == "data_nascimento":
+                    valor = _dia_iso(valor, f"Pessoa {ids[0]}", recusas)
+                elif nome == "sexo":
+                    valor = _sexo_limpo(valor, f"Pessoa {ids[0]}", recusas)
+                if valor is not None:
+                    limpos[nome] = valor
+            if str(ids[0]) in saida:
+                recusas.append(f"A pessoa {ids[0]} veio duas vezes.")
+            elif limpos:
+                saida[str(ids[0])] = limpos
+        return saida
+
+    def ler_antes(self, bd, parametros, *, travar):
+        aid = int(parametros["assento_id"])
+        ficha = _ficha_do_assento(bd, aid, travar=travar)
+        if ficha is None:
+            return {"assento_id": aid, "assento": None, "valores": {}, "pessoas": {}}
+        r = bd.um("SELECT nome, data_fato, regime_bens, dados_json FROM rc_assentos "
+                  "WHERE id = %s", (aid,))
+        dados = _ler_json(r["dados_json"], {})
+        ato = bd.um("SELECT folha FROM rc_atos WHERE assento_id = %s AND tipo = 'REGISTRO' "
+                    "ORDER BY id LIMIT 1", (aid,))
+        folha = ato["folha"] if ato else dados.get("folha")
+        valores = {"nome": _txt(r["nome"]), "data_fato": (_txt(r["data_fato"]) or "")[:10] or None,
+                   "sexo": dados.get("sexo"), "regime_bens": _txt(r["regime_bens"]),
+                   "livro_volume": ficha["livro_volume"], "numero": ficha["numero"],
+                   "folha": _txt(folha)}
+        trava = " FOR UPDATE" if travar else ""
+        colunas = ", ".join(CAMPOS_DA_PESSOA_DO_ASSENTO)
+        pessoas = {str(p["id"]): {"papel": str(p["papel"] or ""),
+                                  **{c: _txt(p[c]) for c in CAMPOS_DA_PESSOA_DO_ASSENTO}}
+                   for p in bd.ler(f"SELECT id, papel, {colunas} FROM rc_pessoas "
+                                   f"WHERE assento_id = %s ORDER BY id{trava}", (aid,))}
+        return {"assento_id": aid, "assento": ficha, "valores": valores, "pessoas": pessoas}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        recusas: list[str] = []
+        avisos: list[str] = []
+        aid, a = parametros["assento_id"], antes["assento"]
+        if a is None:
+            return parametros, [f"O assento {aid} não existe."], avisos
+        if a["situacao"] != REGISTRO_ATIVO:
+            recusas.append(f"O assento {aid} está {a['situacao']}: esta correção só trata o "
+                           "assento ATIVO.")
+        if a["origem"] not in ORIGENS_DO_ACERVO_RCPN:
+            recusas.append(f"O assento {aid} não é do acervo (origem {a['origem'] or '—'}): o "
+                           "que esta casa lavrou se corrige por retificação ou averbação.")
+        campos, pessoas = dict(parametros["campos"]), {
+            k: dict(v) for k, v in parametros["pessoas"].items()}
+        for nome in list(campos):
+            # O QUE JÁ ESTÁ CERTO SAI do pedido.
+            if str(antes["valores"].get(nome) or "") == str(campos[nome]):
+                del campos[nome]
+        if a["matricula"] and any(n in campos for n in CAMPOS_QUE_COMPOEM_A_MATRICULA):
+            for frase in _fora_da_matricula(a["matricula"], campos):
+                recusas.append(f"O assento {aid} tem matrícula, e ela não muda por esta fila: "
+                               f"{frase}. Confira no livro e corrija pela tela.")
+        if campos.get("regime_bens"):
+            import rc_assento as RC
+            if a["especie"].upper() not in RC.ESPECIES_DE_CASAMENTO | {"UNIAO_ESTAVEL"}:
+                recusas.append("Só o casamento e a união estável têm regime de bens.")
+        for pid, mudar in list(pessoas.items()):
+            p = antes["pessoas"].get(pid)
+            if p is None:
+                recusas.append(f"A pessoa {pid} não é do assento {aid}.")
+                continue
+            for nome in list(mudar):
+                if str(p.get(nome) or "") == str(mudar[nome]):
+                    del mudar[nome]
+            if "nome" in mudar and p["papel"] in PAPEIS_QUE_LEVAM_O_NOME:
+                recusas.append(f"A pessoa {pid} é o titular: corrija o nome no campo do "
+                               "assento, que leva o dela junto.")
+            if not mudar:
+                del pessoas[pid]
+            elif any(q["papel"] == p["papel"] and not q["nome"]
+                     for k, q in antes["pessoas"].items() if int(k) < int(pid)):
+                recusas.append(f"Há outra pessoa {p['papel']} sem nome antes da {pid}: "
+                               "corrija pela tela.")
+        if not recusas and not campos and not pessoas:
+            recusas.append("O valor pedido já é o que está no sistema.")
+        # O NOME ANTIGO NO TERMO: trocar só a ficha deixaria o assento dizendo
+        # uma coisa e o termo, outra. Os dois se corrigem juntos, pela tela.
+        antigos = [antes["valores"].get("nome")] if "nome" in campos else []
+        antigos += [antes["pessoas"][pid].get("nome") for pid, m in pessoas.items()
+                    if "nome" in m and pid in antes["pessoas"]]
+        teor = _sem_acento(bd.valor("SELECT teor FROM rc_assentos WHERE id = %s", (aid,)))
+        if any(n and _sem_acento(n) in teor for n in antigos):
+            recusas.append(f"O nome que sairia da ficha está escrito no termo do assento {aid}: "
+                           "corrija os dois juntos, pela tela.")
+        if not a["digitalizacao"] and not parametros.get("livro_conferido"):
+            recusas.append(f"O assento {aid} não tem imagem do livro no sistema: diga onde se "
+                           "conferiu no livro de papel (livro, folha e termo).")
+        if not recusas:
+            frases = {f"{t}.{c}": f for t, c, f in VINCULOS_DO_ASSENTO}
+            for onde, n in sorted(a["vinculos"].items()):
+                avisos.append(f"O assento {aid} tem {frases[onde]} ({n}): confira o que já "
+                              "saiu com o dado antigo.")
+            if not a["digitalizacao"]:
+                avisos.append(f"O assento {aid} não tem imagem do livro no sistema; conferido, "
+                              f"segundo a proposta, em: {parametros['livro_conferido']}. "
+                              "Confira no livro de papel antes de aprovar.")
+            avisos.append("O teor e a matrícula não mudam. Se o termo transcrito traz o mesmo "
+                          "erro, corrija-o pela tela. Não avisa a CRC nem o SIRC.")
+        return {**parametros, "campos": campos, "pessoas": pessoas}, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        return {"campos": dict(parametros["campos"]),
+                "pessoas": {k: dict(v) for k, v in parametros["pessoas"].items()}}
+
+    def alvos(self, parametros, antes):
+        return [int(parametros["assento_id"])], []
+
+    def resumo(self, parametros, antes, depois):
+        rotulos = dict(CAMPOS_DO_ASSENTO)
+        partes = [rotulos[n].lower() for n in depois["campos"]]
+        partes += [f"{c} da pessoa {pid}" for pid, m in depois["pessoas"].items() for c in m]
+        aid = parametros["assento_id"]
+        return (f"Corrigir {', '.join(partes)} do "
+                f"{_rotulo_do_assento(aid, antes['assento'])}. O teor, a matrícula e os atos "
+                "não mudam.")
+
+    def mudancas(self, antes, depois, resultado):
+        aid = int(antes["assento_id"])
+        linhas = []
+        if depois["campos"]:
+            linhas.append({"tabela": "rc_assentos", "id": aid, "titulo_id": None,
+                           "assento_id": aid, "rotulo": _rotulo_do_assento(aid, antes["assento"]),
+                           "antes": {k: antes["valores"].get(k) for k in depois["campos"]},
+                           "depois": dict(depois["campos"])})
+        for pid, mudar in sorted(depois["pessoas"].items(), key=lambda x: int(x[0])):
+            era = antes["pessoas"].get(pid) or {}
+            linhas.append({"tabela": "rc_pessoas", "id": int(pid), "titulo_id": None,
+                           "assento_id": aid, "rotulo": f"pessoa {pid} ({era.get('papel', '')})",
+                           "antes": {k: era.get(k) for k in mudar}, "depois": dict(mudar)})
+        return linhas
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        import rc_assento as RC
+        aid = int(parametros["assento_id"])
+        campos = depois["campos"]
+        # A CORREÇÃO ACHA A PESSOA PELA POSIÇÃO NO PAPEL: as anteriores do mesmo
+        # papel vão com o próprio nome (não mudam), para a conta bater.
+        pessoas: list[dict] = []
+        por_papel: dict[str, list[str]] = {}
+        for pid in antes["pessoas"]:                  # já na ordem do id
+            por_papel.setdefault(antes["pessoas"][pid]["papel"], []).append(pid)
+        for papel, ids in por_papel.items():
+            alvo = [i for i, pid in enumerate(ids) if pid in depois["pessoas"]]
+            for pid in ids[:alvo[-1] + 1] if alvo else []:
+                pessoas.append({"papel": papel,
+                                **({"nome": antes["pessoas"][pid]["nome"]}
+                                   if pid not in depois["pessoas"] else depois["pessoas"][pid])})
+        try:
+            feito = RC.corrigir_informacoes(
+                bd, aid, motivo=(f"{contexto['motivo']} — correção de ofício "
+                                 f"{_numero(contexto['numero'])}, aprovada pelo oficial."),
+                agora=contexto["agora"], usuario=contexto["quem"],
+                pessoas=pessoas or None, **campos)
+        except RC.RcError as erro:
+            raise _Falha(f"a correção foi recusada pelo sistema: {erro}") from erro
+        return {"assento_id": aid, "campos": feito["campos"]}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        aid = int(parametros["assento_id"])
+        agora = self.ler_antes(bd, parametros, travar=False)
+        if agora["assento"] is None:
+            return [f"o assento {aid} sumiu"]
+        problemas = []
+        for nome, era in antes["valores"].items():
+            quer = depois["campos"].get(nome, era)
+            if str(agora["valores"][nome] or "") != str(quer or ""):
+                problemas.append(f"o assento {aid} não ficou como aprovado em {nome}")
+        for chave in ("situacao", "matricula", "origem", "data_ato", "teor", "digitalizacao",
+                      "gemeos", "cancelado"):
+            if agora["assento"][chave] != antes["assento"][chave]:
+                problemas.append(f"o assento {aid} mudou em {chave} — isso não foi aprovado")
+        if set(agora["pessoas"]) != set(antes["pessoas"]):
+            problemas.append(f"o assento {aid} ganhou ou perdeu pessoa")
+        titular = depois["campos"].get("nome")
+        for pid, era in antes["pessoas"].items():
+            fica = dict(era, **depois["pessoas"].get(pid, {}))
+            hoje = agora["pessoas"].get(pid)
+            if hoje is None:
+                continue
+            if titular and era["papel"] in PAPEIS_QUE_LEVAM_O_NOME:
+                fica["nome"] = hoje["nome"] if hoje["nome"] in (titular, era["nome"]) else titular
+            if hoje != fica:
+                problemas.append(f"a pessoa {pid} não ficou como aprovado")
+        for antigo, novo in zip(antes["assento"]["atos"], agora["assento"]["atos"]):
+            if antigo != novo:
+                problemas.append(f"o ato {antigo['id']} mudou — isso não foi aprovado")
+        if len(antes["assento"]["atos"]) != len(agora["assento"]["atos"]):
+            problemas.append(f"o assento {aid} ganhou ou perdeu ato")
+        return problemas
+
+
 #: O CATÁLOGO FECHADO. Tipo novo entra aqui, com a atribuição dele.
 CATALOGO: dict[str, Tipo] = {t.chave: t for t in (
     AtoSemEfeito(), SituacaoSustentada(), CadastroDoTitulo(), AtoDeCorrecao(),
     TituloDevolvido(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
-    TermoCanceladoNoLivro(), TermoCanceladoDesfeito())}
+    TermoCanceladoNoLivro(), TermoCanceladoDesfeito(), DadosDoAssento())}
 
 
 def tipos_disponiveis() -> list[dict]:
@@ -2723,7 +3107,8 @@ def aprovar(con, correcao_id: Any, *, aprovador: dict | None, afirmo: Any,
                       "executado — " + "; ".join(mudou[:10])
                       + (f" (e mais {len(mudou) - 10})" if len(mudou) > 10 else "")
                       + ". Confira e proponha de novo.")
-    contexto = {"numero": int(linha["id"]), "quem": nome, "agora": agora}
+    contexto = {"numero": int(linha["id"]), "quem": nome, "agora": agora,
+                "motivo": linha["motivo"]}
     try:
         with bd.ponto_de_retorno("correcao_de_oficio"):
             resultado = t.executar(bd, params, antes, depois, contexto)

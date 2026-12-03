@@ -52,6 +52,16 @@ IDR.registrar(con, ts=agora, user_id=None, username="nome da rotina",
 Ninguém escreve `INSERT INTO audit_logs` à mão: `tests/test_identidade_do_robo.py`
 varre o repositório e recusa.
 
+## Agente que inclui assento do livro de papel
+
+Agente não grava assento direto no banco. Ele usa
+`tools/rcpn_incluir_do_papel.py`, que chama `rc_acervo_lote.incluir_avulso` com a
+conta de robô, o login de quem pediu e o nome do agente: a autoria gravada é o
+nome da pessoa, e a auditoria traz o agente e a mando de quem. O login é
+declarado pelo agente e conferido no cadastro (pessoa ativa, que não é robô nem
+auditor, e só o responsável cadastrado da conta de robô); isto não prova quem fez o pedido, e o `a_mando_de` diz «(declarado pelo
+agente)». Conta de pessoa não inclui em nome de outra.
+
 ## A corrente de hash
 
 `agente` e `a_mando_de` entram no hash da corrente da auditoria (fórmula 2,

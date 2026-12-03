@@ -539,6 +539,10 @@ CAMINHOS_DA_CONDUTA: dict[str, dict] = {
              "ancora": "apontados-sem-aviso",
              "quando": ("O aviso se emite na ficha do título; esta lista "
                         "mostra quem ainda espera por ele.")},
+            {"rotulo": "Emitir e imprimir vários avisos de uma vez",
+             "tela": "protesto_avisos_emitir", "args": {},
+             "quando": ("Os apontados sem aviso e com o endereço completo: "
+                        "confira, marque e imprima num arquivo só.")},
         )},
     "editais": {
         "rito": ("Devedor não encontrado intima-se por edital (Lei "

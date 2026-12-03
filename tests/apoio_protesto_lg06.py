@@ -99,7 +99,9 @@ def titulo_apontado(db, *, numero: str = "LG06/1", cpf: str = CPF,
 def aviso_emitido(db, titulo_id: int) -> int:
     with db.transaction() as con:
         r = AV.emitir(con, titulo_id, hoje="2026-10-19", agora=db.now(),
-                      usuario="escrevente")
+                      usuario="escrevente",
+                      # o segundo igual a um em aberto leva o motivo
+                      motivo_do_segundo="aviso refeito neste teste")
     return int(r["aviso_id"])
 
 

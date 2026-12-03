@@ -99,7 +99,7 @@ def test_o_selo_sai_pelo_caminho_da_materializacao_com_o_14_5_1(pago):
     assert corpo["codigoAto"] == "14.5.1"
     assert corpo["nomeCartorioExpedidor"] == "CARTORIO DE EXEMPLO DO 2 OFICIO"
     assert corpo["cidadeCartorioExpedidor"] == "CIDADE DE EXEMPLO"
-    assert corpo["estadoCartorioExpedidor"] == "PI"
+    assert corpo["estadoCartorioExpedidor"] == 17      # Piauí no selador (não o 22 do IBGE)
     assert corpo["nomeFuncionarioExpedidor"] == "MARIO EXEMPLO"
     assert corpo["valorEmolumentosCertidao"] == 53.58
     assert corpo["parte"] == {"nome": "BEATRIZ EXEMPLO"}
@@ -198,3 +198,113 @@ def test_o_aviso_da_crc_tambem_mostra_o_codigo_com_o_nome(cg_casa):
                      if "Selo da certidão eletrônica:" in a)
     assert "Código de validação: ENSAIO0CRC00VALIDACAO99" in aviso
     assert "iVBORw0KGgo" not in aviso
+
+
+# ------------------------------------- a UF no número do selador (02/12/2026)
+#
+# A primeira materialização real foi recusada pelo Tribunal: «Can not
+# deserialize value of type java.lang.Integer from String "MA" …
+# ["estadoCartorioExpedidor"]». O teste acima conferia a sigla, e por isso não
+# pegou. Os tipos abaixo são os do contrato (selador-doc/civil, schema
+# `DadosSeloCertidaoMaterializacao`), campo a campo.
+
+CONTRATO_MATERIALIZACAO = {
+    # campo: (obrigatório, tipo do contrato)
+    "cidadeCartorioExpedidor": (True, "string"),
+    "codigoAto": (True, "string"),
+    "dadosSelo": (True, "DadosRCPNSelo"),
+    "estadoCartorioExpedidor": (True, "integer"),
+    "nomeCartorioExpedidor": (True, "string"),
+    "nomeFuncionarioExpedidor": (True, "string"),
+    "nomeParte": (False, "string"),
+    "parte": (False, "ParteAto"),
+    "valorEmolumentosCertidao": (True, "number"),
+}
+
+#: A numeração do contrato, na ordem dele: «0 - Acre; 1 - Alagoas; …».
+ESTADOS_DO_CONTRATO = (
+    "Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Distrito Federal",
+    "Espírito Santo", "Goiás", "Maranhão", "Mato Grosso", "Mato Grosso do Sul",
+    "Minas Gerais", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí",
+    "Rio de Janeiro", "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia",
+    "Roraima", "Santa Catarina", "São Paulo", "Sergipe", "Tocantins")
+SIGLAS = ("AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS",
+          "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC",
+          "SP", "SE", "TO")
+
+
+def _do_tipo(valor, tipo: str) -> bool:
+    if tipo == "string":
+        return isinstance(valor, str)
+    if tipo == "integer":                 # int32 do Java; bool não é número
+        return isinstance(valor, int) and not isinstance(valor, bool) \
+            and -2**31 <= valor < 2**31
+    if tipo == "number":
+        return isinstance(valor, (int, float)) and not isinstance(valor, bool)
+    return isinstance(valor, dict)        # os objetos do contrato
+
+
+def _envelope(**campos):
+    m = RCM.conferir(CAMPOS | campos)
+    return RCM.envelope(m, escrevente="ESCREVENTE EXEMPLO", versao_tabela="2026")
+
+
+def test_o_envelope_bate_campo_a_campo_com_os_tipos_do_contrato():
+    """O teste que teria pego o defeito: cada campo com o tipo do contrato, os
+    obrigatórios todos, e nenhum campo que o contrato não tenha."""
+    corpo = _envelope()
+    assert set(corpo) <= set(CONTRATO_MATERIALIZACAO), set(corpo) - set(CONTRATO_MATERIALIZACAO)
+    for campo, (obrigatorio, tipo) in CONTRATO_MATERIALIZACAO.items():
+        if obrigatorio:
+            assert campo in corpo, campo
+        if campo in corpo:
+            assert _do_tipo(corpo[campo], tipo), (campo, tipo, corpo[campo])
+    assert all(isinstance(v, str) for v in corpo["dadosSelo"].values())
+    assert set(corpo["parte"]) == {"nome"}
+
+
+@pytest.mark.parametrize("sigla, numero", [("MA", 9), ("ma", 9), (" pi ", 17),
+                                           ("DF", 6), ("AC", 0), ("TO", 26)])
+def test_a_uf_vai_no_numero_do_selador_e_nao_no_do_ibge(sigla, numero):
+    assert _envelope(cartorio_uf=sigla)["estadoCartorioExpedidor"] == numero
+
+
+def test_a_tabela_e_a_do_contrato_nome_por_nome():
+    assert len(RCM.UF_DO_SELADOR) == 27 == len(set(RCM.UF_DO_SELADOR.values()))
+    assert [RCM.UF_DO_SELADOR[s] for s in SIGLAS] == list(range(len(ESTADOS_DO_CONTRATO)))
+    # Maranhão é 21 no IBGE, e 21 no selador é Rondônia: a troca não pode voltar.
+    assert ESTADOS_DO_CONTRATO[RCM.UF_DO_SELADOR["MA"]] == "Maranhão"
+    assert ESTADOS_DO_CONTRATO[21] == "Rondônia"
+
+
+@pytest.mark.parametrize("sigla", ["XX", "BR", "ZZ", ""])
+def test_o_envelope_recusa_a_sigla_que_nao_e_uf_e_nao_cai_no_acre(sigla):
+    """A linha gravada antes da trava pode ter sigla que o selador não lê: o
+    envelope recusa, e não manda 0 (Acre) por falta de outro número."""
+    m = RCM.conferir(CAMPOS) | {"cartorio_uf": sigla}
+    with pytest.raises(RCM.MaterializacaoError, match="não é a sigla de uma UF"):
+        RCM.envelope(m, escrevente="ESCREVENTE EXEMPLO", versao_tabela="2026")
+
+
+@pytest.mark.parametrize("sigla", ["XX", "BR", "ZZ"])
+def test_sigla_que_nao_e_uf_se_recusa_na_conferencia(sigla):
+    with pytest.raises(RCM.MaterializacaoError, match="não é a sigla de uma UF"):
+        RCM.conferir(CAMPOS | {"cartorio_uf": sigla})
+
+
+def test_sigla_que_nao_e_uf_se_recusa_antes_de_gravar_e_sem_pedir_selo(pago):
+    s, aparelho = pago["s"], pago["aparelho"]
+    html = _selar(s, **(CAMPOS | {"cartorio_uf": "XX"})).get_data(as_text=True)
+    assert any("não é a sigla de uma UF" in a for a in _avisos(html)), _avisos(html)
+    assert _linhas(s) == []
+    assert not [p for p in aparelho.pedidos if p["caminho"].startswith("/selo/")]
+
+
+def test_o_selo_de_cartorio_do_maranhao_sai_com_9(pago):
+    s, aparelho = pago["s"], pago["aparelho"]
+    html = _selar(s, **(CAMPOS | {"cartorio_uf": "ma"})).get_data(as_text=True)
+    assert any("Selo da materialização:" in a for a in _avisos(html)), _avisos(html)
+    [selo] = [p for p in aparelho.pedidos if p["caminho"].startswith("/selo/")]
+    assert json.loads(selo["corpo"])["estadoCartorioExpedidor"] == 9
+    [linha] = _linhas(s)
+    assert linha["cartorio_uf"] == "MA"     # o que se grava continua sendo a sigla

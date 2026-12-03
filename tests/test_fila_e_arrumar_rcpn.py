@@ -230,3 +230,52 @@ def test_a_tela_de_importar_poe_na_fila(casa):
     n = con.execute("SELECT count(*) FROM rascunhos_de_tela WHERE chave='arquivo:dnv-9'").fetchone()[0]
     con.close()
     assert n == 1
+
+
+# ------------------------------------------- o termo que o modelo escreveu (D12)
+
+def _congelar_com_lacuna(con, assento_id, **_k):
+    from bd_nativo import banco
+    banco(con).escrever(
+        "UPDATE rc_assentos SET teor = %s, teor_formato = 'html' WHERE id = %s",
+        ("<p>a fim de contrair matrimônio, apresentando ____________. E, não "
+         "havendo impedimento, FANTASMA.</p>", assento_id))
+
+
+def test_termo_do_modelo_com_lacuna_nao_lavra_e_nada_fica(casa, monkeypatch):
+    """D12, 01/12/2026 (achado N2): a trava do termo rodava antes de o modelo
+    escrevê-lo, e a lacuna entrava no livro."""
+    import rc_termo as RCT
+    monkeypatch.setattr(RCT, "congelar", _congelar_com_lacuna)
+    dados = _rascunho_nascimento()
+    assert not dados.get("teor")
+    slug, conf = _abrir_e_conferir(casa, dados)
+    antes = _quantos(casa)
+    lav = _como_o_navegador(conf, ("acao", "lavrar"), folha_seguranca=FOLHAS[0])
+    r = casa["c"].post(f"/rcpn/novo/{slug}", data=lav, follow_redirects=True)
+    assert r.status_code == 200
+    assert _quantos(casa) == antes
+    pagina = r.get_data(as_text=True)
+    assert "marca de rascunho" in pagina
+    assert "apresentando" in pagina
+
+
+def test_termo_do_modelo_sem_lacuna_lavra_como_antes(casa):
+    dados = _rascunho_nascimento()
+    assert not dados.get("teor")
+    slug, conf = _abrir_e_conferir(casa, dados)
+    antes = _quantos(casa)
+    lav = _como_o_navegador(conf, ("acao", "lavrar"), folha_seguranca=FOLHAS[1])
+    casa["c"].post(f"/rcpn/novo/{slug}", data=lav, follow_redirects=True)
+    assert _quantos(casa) == antes + 1
+
+
+def test_a_lacuna_do_casamento_abre_o_campo_dos_documentos():
+    """A tela abre o campo que resolve («apresentando ____» é a relação dos
+    documentos), e não só o teor inteiro para redigitar."""
+    problemas = [{"gravidade": CD.BLOQUEIA, "codigo": "MARCA_DE_RASCUNHO",
+                  "mensagem": "lacuna", "campo": "documentos_apresentados"}]
+    assert [c["campo"] for c in CD.campos_para_corrigir(problemas)] == [
+        "documentos_apresentados", "teor"]
+    problemas[0]["campo"] = "teor"
+    assert [c["campo"] for c in CD.campos_para_corrigir(problemas)] == ["teor"]

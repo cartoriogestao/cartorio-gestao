@@ -24,7 +24,8 @@
              placeholder="ex.: maria das graças · A-3/45 · livro 3 folha 45 · C-5 · 1985 · matrícula"></label>
     <p class="small muted" style="margin:6px 0 14px">
       Nome de <strong>qualquer pessoa</strong> do assento (registrado, pais, avós, declarante,
-      testemunhas) · <strong>livro/folha</strong> como <code>A-3/45</code> ou <code>livro 3 fl 45</code> ·
+      testemunhas), <strong>também um nome que ela já teve</strong> — o de solteira, o de
+      casada, o de antes de uma correção, o que está numa averbação · <strong>livro/folha</strong> como <code>A-3/45</code> ou <code>livro 3 fl 45</code> ·
       só o livro (<code>C-5</code>) para ver a <strong>relação do livro inteiro</strong> ·
       um número solto procura termo, folha, livro e ano · a matrícula, com ou sem espaços.
     </p>
@@ -32,7 +33,7 @@
     <details {% if f.nome or f.pais or f.declarante or f.pessoa or f.livro or f.folha or f.termo or f.matricula or f.especie or f.ano or f.situacao %}open{% endif %}>
       <summary><strong>Campos separados</strong> <small class="muted">(quando se sabe o que é cada coisa)</small></summary>
       <div class="grid2" style="margin-top:10px">
-        <label>Nome do registrado / nubentes / falecido
+        <label>Nome do registrado / nubentes / falecido <small class="muted">(atual ou antigo)</small>
           <input name="nome" value="{{ f.nome }}"></label>
         <label>Nome do pai ou da mãe (filiação)
           <input name="pais" value="{{ f.pais }}"></label>
@@ -123,7 +124,9 @@
         <td>{{ l.data_ato or '—' }}</td>
         <td>{{ l.data_fato or '—' }}</td>
         <td>{{ l.situacao }}</td>
-        <td><small>{{ l.achado_em | join('; ') if l.achado_em else '—' }}</small></td>
+        {# POR ONDE ACHOU (RC009): o nome antigo pode vir de uma averbação que
+           fala do cônjuge — a linha diz de onde veio, uma razão por linha. #}
+        <td><small>{% for a in l.achado_em %}{{ a }}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</small></td>
       </tr>
       {% endfor %}
     </tbody>

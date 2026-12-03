@@ -932,14 +932,15 @@ PASTA_DO_RECIBO = "mac"
 NOME_DO_RECIBO = "RECIBO_DO_BACKUP.json"
 
 
-def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
-    """Os dias do último `banco` e do último `completo` nos recibos, e o que falhou.
+def ler_recibos_do_backup(pastas) -> tuple[list[tuple[Path, dict]], list[str]]:
+    """Os recibos do Mac que existem nas `pastas`, já lidos, e os que não se leram.
 
-    Recibo ilegível não derruba a regra nem conta como backup: vira frase no
-    detalhe. Dia adiante de hoje é relógio errado, e não backup em dia.
+    É a leitura única do recibo: a regra BACKUP daqui e o `CASA_BACKUP` da
+    central de automação (02/12/2026) leem por ela. Campo que o Mac passe a
+    gravar e quem lê não conhece não atrapalha: cada um pega só o que usa.
     """
     import json
-    dias: dict[str, date] = {}
+    recibos: list[tuple[Path, dict]] = []
     problemas: list[str] = []
     for pasta in pastas:
         arquivo = Path(pasta) / PASTA_DO_RECIBO / NOME_DO_RECIBO
@@ -950,8 +951,42 @@ def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
         except (OSError, ValueError) as erro:
             problemas.append(f"o recibo {arquivo} não se leu ({type(erro).__name__})")
             continue
+        if not isinstance(recibo, dict):
+            problemas.append(f"o recibo {arquivo} não tem o formato de recibo")
+            continue
+        recibos.append((arquivo, recibo))
+    return recibos, problemas
+
+
+def pastas_do_backup(con, pasta_dados: Path) -> list[Path]:
+    """Onde o sistema grava o backup e onde o Mac deixa o recibo.
+
+    A PASTA DO BACKUP SAIU DE PERTO DO BANCO em 11/10/2026 (ordem do
+    oficial): procurar só em `<dados>/backups` acusaria «nenhum backup» na
+    manhã seguinte. Vale a `settings.backup_dir` e, por garantia, também a
+    pasta antiga.
+    """
+    import pasta_das_copias
+    try:
+        configurada = (banco(con).um("SELECT value FROM settings WHERE key='backup_dir'")
+                       or {"value": ""})["value"] or ""
+    except sqlite3.Error:
+        configurada = ""
+    return sorted({pasta_das_copias.pasta_de_backups(Path(pasta_dados), configurada),
+                   Path(pasta_dados) / "backups"})
+
+
+def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
+    """Os dias do último `banco` e do último `completo` nos recibos, e o que falhou.
+
+    Recibo ilegível não derruba a regra nem conta como backup: vira frase no
+    detalhe. Dia adiante de hoje é relógio errado, e não backup em dia.
+    """
+    dias: dict[str, date] = {}
+    recibos, problemas = ler_recibos_do_backup(pastas)
+    for arquivo, recibo in recibos:
         for tipo in ("banco", "completo"):
-            item = recibo.get(tipo) if isinstance(recibo, dict) else None
+            item = recibo.get(tipo)
             if not isinstance(item, dict):
                 continue
             try:
@@ -970,19 +1005,8 @@ def _dias_do_recibo(pastas, hoje: date) -> tuple[dict, list[str]]:
 def regra_backup(con, hoje: date, pasta_dados: Path | None = None) -> list[dict]:
     if pasta_dados is None:
         return []
-    # A PASTA DO BACKUP SAIU DE PERTO DO BANCO em 11/10/2026 (ordem do
-    # oficial): procurar só em `<dados>/backups` acusaria «nenhum backup» na
-    # manhã seguinte. Procura onde o sistema grava — `settings.backup_dir` — e,
-    # por garantia, também na pasta antiga.
-    import pasta_das_copias
-    try:
-        configurada = (banco(con).um("SELECT value FROM settings WHERE key='backup_dir'")
-                       or {"value": ""})["value"] or ""
-    except sqlite3.Error:
-        configurada = ""
-    pastas = {pasta_das_copias.pasta_de_backups(Path(pasta_dados), configurada),
-              Path(pasta_dados) / "backups"}
-    do_recibo, problemas = _dias_do_recibo(sorted(pastas), hoje)
+    pastas = pastas_do_backup(con, Path(pasta_dados))
+    do_recibo, problemas = _dias_do_recibo(pastas, hoje)
 
     def dia_do_mais_novo(*padroes: str, recibo: tuple[str, ...] = ()):
         achados = [p for pasta in pastas if pasta.is_dir()
@@ -1015,6 +1039,17 @@ def regra_backup(con, hoje: date, pasta_dados: Path | None = None) -> list[dict]
         return [_achado("BACKUP:completo", "BACKUP", "CRITICO", "TI",
                         "Nenhum backup encontrado", onde + " " + remedio, None, fundamento)]
     saida = []
+    for arquivo, replica in _replica_do_recibo(sorted(pastas)):
+        ate = str(replica.get("dados_ate") or "")[:16].replace("T", " ")
+        saida.append(_achado(
+            "BACKUP:replica_atrasada", "BACKUP", "CRITICO", "TI",
+            "O último backup do Mac saiu de uma réplica atrasada"
+            + (f" (dados até {ate})" if ate else ""),
+            f"O recibo {arquivo} diz que a réplica não estava em dia quando o backup saiu: "
+            f"{replica.get('frase') or 'sem detalhe'}. O pacote tem a data de hoje e o "
+            "dado de antes do atraso. Pôr a réplica em dia (sincronia.log da reserva) e "
+            "rodar o backup do Mac de novo.",
+            None, fundamento))
     if completo is None or (hoje - completo).days > BACKUP_COMPLETO_DIAS_TOLERADOS:
         saida.append(_achado(
             "BACKUP:completo", "BACKUP", "CRITICO", "TI",
@@ -1029,6 +1064,33 @@ def regra_backup(con, hoje: date, pasta_dados: Path | None = None) -> list[dict]
             f"Último backup do banco é de {do_dia:%d/%m/%Y}",
             "O pacote do banco sai todo dia, às 18h. " + onde + " " + remedio,
             None, fundamento))
+    return saida
+
+
+def _replica_do_recibo(pastas) -> list[tuple[Path, dict]]:
+    """Os recibos cujo bloco `replica` diz que o backup saiu de réplica ATRASADA.
+
+    O BACKUP DO MAC SAI DA RÉPLICA (C003, 02/12/2026): com a reserva horas sem
+    dados, o pacote do dia sai com data de hoje e conteúdo velho. O `backup_mac.py`
+    mede a réplica pelo critério da tela da reserva (#470) e grava
+    `replica_atrasada` (a mesma língua do `CASA_BACKUP`, #642) e o bloco `replica`;
+    recibo sem o bloco é o de antes e não acusa nada."""
+    import json
+    saida = []
+    for pasta in pastas:
+        arquivo = Path(pasta) / PASTA_DO_RECIBO / NOME_DO_RECIBO
+        if not arquivo.is_file():
+            continue
+        try:
+            recibo = json.loads(arquivo.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue                       # o ilegível já vira frase em `_dias_do_recibo`
+        if not isinstance(recibo, dict):
+            continue
+        replica = recibo.get("replica") if isinstance(recibo.get("replica"), dict) else {}
+        if (recibo.get("replica_atrasada") is True or replica.get("atrasada") is True
+                or replica.get("em_dia") is False):
+            saida.append((arquivo, replica))
     return saida
 
 

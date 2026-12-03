@@ -275,8 +275,12 @@ def _cobranca(casa) -> None:
                   complemento="", bairro="Centro", cidade="Cidade Exemplo", uf="MA", cep="00000000",
                   mensagem=f"Protocolo {pid}")
     novas = []
-    for _ in range(3):
-        r = _postar(casa, "/caixa/cobranca/nova", r"^/caixa/cobranca/\d+$", **campos)
+    for vez in range(3):
+        # A COBRANÇA REPETIDA (A016): a 2ª e a 3ª, do mesmo protocolo e valor, só passam com motivo e ciência.
+        repetir = {} if vez == 0 else dict(
+            repetir_motivo="Semente de layout: boletos do mesmo protocolo em situações diferentes.",
+            repetir_ciencia="1")
+        r = _postar(casa, "/caixa/cobranca/nova", r"^/caixa/cobranca/\d+$", **campos, **repetir)
         novas.append(_numero_no_fim(r))
     a_emitir, aberta, lancada = novas
     quando = datetime.now().astimezone().replace(microsecond=0)

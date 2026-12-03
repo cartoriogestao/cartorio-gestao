@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 import ato_selado as AS
+import protesto as PT
 import protesto_posteriori as POST
 import selo_robo as SR
 from bd_nativo import banco
@@ -22,6 +23,9 @@ from bd_nativo import banco
 TABELA = "pt_atos"
 TIPO = "INTIMACAO"
 ORIGEM_DA_CASA = "MANUAL"
+#: A casa lavra no balcão (MANUAL) e, desde o PR012, por automação: o ato do
+#: robô também se sela aqui, pelo escrevente (`protesto.ORIGENS_DO_ATO_DA_CASA`).
+ORIGENS_DA_CASA = PT.ORIGENS_DO_ATO_DA_CASA
 MARCA_DO_ACERVO = "EOFICIO"
 ACAO_DA_AUDITORIA = "PROTESTO_INTIMACAO_SELADA_DEPOIS"
 LIMITE_POR_CLIQUE = 10
@@ -105,7 +109,7 @@ def _tem_cobertura_que_conta(bd, ato_id: int) -> bool:
 def _classificar(con, bd, linha: dict, *, hoje: str) -> tuple[str, str, list]:
     ato_id = int(linha["ato_id"] if "ato_id" in linha else linha["id"])
     origem = str(linha.get("origem") or "").strip().upper()
-    if origem == MARCA_DO_ACERVO or origem != ORIGEM_DA_CASA:
+    if origem == MARCA_DO_ACERVO or origem not in ORIGENS_DA_CASA:
         texto = ("acervo ou E-Ofício" if origem == MARCA_DO_ACERVO
                  else f"origem {origem or 'vazia'}, fora do que a casa lavrou")
         return "de_fora", texto, []

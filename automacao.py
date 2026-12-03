@@ -560,6 +560,69 @@ def pedir_rodada(con, processo_id: int, *, usuario: str,
     return obter(con, processo_id)
 
 
+# ------------------------------------------------------- a trava geral por setor
+#
+# «PARAR A AUTOMAÇÃO DO PROTESTO» (PR012, relatório de 01/12/2026, item 7): um
+# botão que o despachante lê a cada minuto. Setor parado não começa rodada
+# nenhuma — nem a da agenda, nem o «Rodar agora» —, e cada rodada que não
+# começou fica no histórico como PULADA, com quem parou e por quê. A rodada
+# que já estava de pé termina: matar no meio deixaria meia operação. Parar é
+# do oficial e do gerente (é o freio); retomar, só do oficial.
+
+
+def _setor(valor: Any) -> str:
+    return str(valor or "").strip().upper()
+
+
+def setores_parados(con) -> dict[str, dict]:
+    """Os setores parados, pelo nome. **SÓ LÊ.**"""
+    bd = banco(con)
+    if not bd.tem_tabela("au_setores_parados"):
+        return {}
+    return {_setor(r["setor"]): dict(r) for r in bd.ler(
+        "SELECT * FROM au_setores_parados ORDER BY setor")}
+
+
+def setores(con) -> list[str]:
+    """Os setores que têm processo cadastrado. **SÓ LÊ.**"""
+    return sorted({_setor(p["setor"]) for p in listar(con) if _setor(p["setor"])})
+
+
+def parar_setor(con, setor: Any, *, usuario: str, motivo: Any,
+                agora: datetime | None = None) -> dict:
+    """Para a automação do setor inteiro. ESCREVE."""
+    nome = _setor(setor)
+    if nome not in setores(con):
+        raise AutomacaoError(f"Não há processo do setor «{nome or '—'}» para parar.")
+    razao = " ".join(str(motivo or "").split())
+    if len(razao) < 5:
+        raise AutomacaoError("Escreva o motivo da parada (pelo menos cinco letras): ele "
+                             "fica no relato de cada rodada que não começar.")
+    if nome in setores_parados(con):
+        raise AutomacaoError(f"A automação do setor {nome} já está parada.")
+    banco(con).escrever(
+        """INSERT INTO au_setores_parados (setor, parado_em, parado_por, motivo)
+           VALUES (%s,%s,%s,%s)""", (nome, _iso(agora or datetime.now()), usuario, razao))
+    return setores_parados(con)[nome]
+
+
+def retomar_setor(con, setor: Any, *, usuario: str) -> dict:
+    """Retoma a automação do setor. ESCREVE. Devolve a parada que acabou."""
+    nome = _setor(setor)
+    parada = setores_parados(con).get(nome)
+    if not parada:
+        raise AutomacaoError(f"A automação do setor «{nome or '—'}» não está parada.")
+    banco(con).escrever("DELETE FROM au_setores_parados WHERE setor=%s", (parada["setor"],))
+    return {**parada, "retomado_por": usuario}
+
+
+def relato_do_setor_parado(parada: dict) -> str:
+    quando = str(parada.get("parado_em") or "")[:16].replace("T", " ")
+    return (f"A automação do setor {parada['setor']} está PARADA desde {quando}, por "
+            f"{parada.get('parado_por') or '—'}: {parada['motivo']}. Esta rodada não "
+            f"começou. Para retomar: Automação, quadro «Trava geral».")
+
+
 # ------------------------------------------------------------------ o que se lê
 
 
@@ -641,6 +704,7 @@ def painel(con, agora: datetime | None = None) -> list[dict]:
     rodando = {r["processo_id"] for r in bd.ler(
         "SELECT processo_id FROM au_execucoes WHERE situacao=%s", (SCH.RODANDO,))}
     import automacao_processos as PROC
+    parados = setores_parados(con)
     saida = []
     for p in listar(con):
         ultima = _decodificar_execucao(ultimas.get(p["id"]))
@@ -660,6 +724,7 @@ def painel(con, agora: datetime | None = None) -> list[dict]:
                       "agenda_texto": descrever_agenda(p["agenda"]), "luz": luz,
                       "rodando": p["id"] in rodando,
                       "na_fila": bool(p.get("pedido_manual_em")),
+                      "setor_parado": _setor(p.get("setor")) in parados,
                       "nome_do_tipo": SCH.NOME_DO_TIPO.get(p["tipo"], p["tipo"]),
                       "robo": robo, "robo_nome": PROC.nome_do_robo(robo)})
     saida.sort(key=lambda linha: (PROC.ordem_do_robo(linha["robo"]), linha["nome"]))
@@ -956,6 +1021,15 @@ def _tique_do_processo(db, p: dict, agora: datetime, lancar, resumo: dict,
             disparo, quem = SCH.AGENDA, "AGENDA"
         else:
             return
+        # A TRAVA GERAL (PR012): setor parado não começa rodada. Fica no
+        # histórico, uma por horário, como a rodada pulada por estar ocupada.
+        parada = setores_parados(con).get(_setor(p.get("setor")))
+        if parada:
+            _criar_execucao(con, p, disparo=disparo, agendada_para=slot, quem=quem,
+                            agora=agora, situacao=SCH.PULADA,
+                            relato=relato_do_setor_parado(parada))
+            resumo["puladas"].append(p["codigo"])
+            return
         execucao_id = _criar_execucao(con, p, disparo=disparo, agendada_para=slot,
                                       quem=quem, agora=agora)
     try:
@@ -1210,6 +1284,40 @@ def cofre_trancado(processo: dict) -> dict:
             "achados": [{"cofre": "trancado"}], "acoes": []}
 
 
+def tentativas_da_rodada(processo: dict) -> int:
+    """Quantas vezes a rodada que deu ERRO roda de novo. Só calcula.
+
+    PR012 (2.3), 02/12/2026: a nova tentativa roda a função INTEIRA outra vez.
+    Para quem só lê, é inofensivo. Para quem age («pode agir»), o erro pode vir
+    DEPOIS de algo ter saído — e a segunda volta mandaria de novo. Quem age
+    roda uma vez; o próximo horário da agenda é a nova tentativa, e a função
+    decide de lá o que já foi feito.
+    """
+    if processo.get("pode_agir"):
+        return 1
+    return max(1, int(processo.get("max_tentativas") or 1))
+
+
+#: O que a rodada pedida à mão num processo desligado diz no relato.
+NOTA_DO_DESLIGADO = ("Processo desligado: o «Rodar agora» rodou só para medir, sem agir. "
+                     "Para agir, ligue o processo e o «pode agir».")
+
+
+def processo_da_rodada(processo: dict, execucao: dict | None) -> dict:
+    """O processo como a rodada o vê. Só calcula.
+
+    PR012 (2.3), 02/12/2026: o «Rodar agora» passava por cima do `ativo=0` e
+    rodava com o «pode agir» gravado. Desligar é a forma de o titular parar um
+    processo; a rodada pedida à mão num processo desligado continua servindo
+    para conferir antes de ligar, mas SÓ MEDE.
+    """
+    if processo.get("ativo") or not processo.get("pode_agir"):
+        return processo
+    if (execucao or {}).get("disparo") != SCH.MANUAL:
+        return processo
+    return {**processo, "pode_agir": 0, "_so_medir_porque_desligado": True}
+
+
 def executar(db, execucao_id: int, *, raiz: Path = RAIZ, pasta_dados: Any = None,
              rodar: Callable[..., dict] = rodar_com_prazo,
              pausa: Callable[[float], None] = time.sleep) -> dict:
@@ -1245,7 +1353,7 @@ def executar(db, execucao_id: int, *, raiz: Path = RAIZ, pasta_dados: Any = None
         # O SEGREDO VAI PELA ENTRADA PADRÃO do script — nunca por argumento nem
         # por variável de ambiente, que outros processos da máquina enxergam.
         entrada = json.dumps({"nome": processo["usa_credencial"], "campos": campos}, ensure_ascii=False)
-    tentativas = max(1, int(processo.get("max_tentativas") or 1))
+    tentativas = tentativas_da_rodada(processo)
     resultado: dict = {}
     for n in range(1, tentativas + 1):
         res = rodar(_comando(processo, execucao_id, raiz), timeout_s=int(processo["timeout_s"]),
@@ -1269,6 +1377,7 @@ def trabalho(db, execucao_id: int, *, raiz: Path = RAIZ, pasta_dados: Any = None
         processo = obter(con, e["processo_id"]) if e else None
     if not processo:
         return {"situacao": SCH.ERRO, "relato": "A rodada não existe.", "erro": "sem rodada"}
+    processo = processo_da_rodada(processo, e)
     ctx = PROC.Contexto(db=db, agora=agora or datetime.now(), pasta_dados=Path(pasta_dados or "."),
                         raiz=raiz, processo=processo, execucao_id=int(execucao_id))
     import automacao_cofre as COFRE
@@ -1296,7 +1405,10 @@ def trabalho(db, execucao_id: int, *, raiz: Path = RAIZ, pasta_dados: Any = None
                 "relato": f"A verificação quebrou antes de medir: {type(erro).__name__}: {erro}"[:600],
                 "erro": f"{type(erro).__name__}: {erro}"[:500],
                 "detalhe_tecnico": traceback.format_exc()[-TETO_DO_DETALHE:]}
-    return normalizar_resultado(bruto)
+    r = normalizar_resultado(bruto)
+    if processo.get("_so_medir_porque_desligado"):
+        r["relato"] = f"{NOTA_DO_DESLIGADO} {r.get('relato') or ''}".strip()
+    return r
 
 
 # ------------------------------------------------------------------ a linha de comando

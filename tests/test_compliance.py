@@ -436,3 +436,228 @@ def test_a_rodada_inteira_roda_numa_casa_vazia(con, tmp_path):
     # o agendador vazio é o único NAO_MEDIU esperado (o teste não lê o Windows)
     assert all("Nenhuma rotina" in t for t in nao_mediu), nao_mediu
     assert resumo["relatorio"]
+
+
+
+# ------------------------------------------------- C003, 02/12/2026: o que faltava medir
+
+HABCAS = "HABCAS000000FICTICIO00000001"
+
+
+def _assento(con, especie="CASAMENTO"):
+    return con.execute("""INSERT INTO rc_assentos (serie, especie, nome, criado_em)
+                          VALUES ('RC_D', ?, 'FULANO EXEMPLO', '2026-10-20T10:00:00')""",
+                       (especie,)).lastrowid
+
+
+def _ato_rc(con, assento, selo):
+    return con.execute("""INSERT INTO rc_atos (assento_id, tipo, data_ato, criado_em, selo)
+                          VALUES (?, 'REGISTRO', '2026-10-20', '2026-10-20T10:00:00', ?)""",
+                       (assento, selo)).lastrowid
+
+
+def _habilitacao(con, proclamas, casamento, selo=HABCAS):
+    return con.execute("""INSERT INTO hc_habilitacoes (data_entrada, tipo, nubente1_nome,
+                              nubente2_nome, criado_em, selo, proclamas_assento_id,
+                              casamento_assento_id)
+                          VALUES ('2026-10-01', 'CIVIL', 'FULANO EXEMPLO', 'BELTRANA EXEMPLO',
+                                  '2026-10-01T09:00:00', ?, ?, ?)""",
+                       (selo, proclamas, casamento)).lastrowid
+
+
+def test_selo_da_habilitacao_espelhado_no_edital_e_no_casamento_nao_e_achado(con):
+    """Item 14.1.1 (LD01): o selo HABCAS vai ao registro do edital e ao do casamento."""
+    edital, casamento = _assento(con, "EDITAL"), _assento(con)
+    _ato_rc(con, edital, HABCAS)
+    _ato_rc(con, casamento, HABCAS)
+    hid = _habilitacao(con, edital, casamento)
+    con.execute("""INSERT INTO sd_selos (numero, tabela, ato_id, atribuicao, obtido_em)
+                   VALUES (?, 'hc_habilitacoes', ?, 'CIVIL', '2026-10-01')""", (HABCAS, hid))
+    assert not CP.regra_selo_em_dois_atos(_ctx(con))
+
+
+def test_selo_da_habilitacao_num_terceiro_ato_continua_achado(con):
+    edital, casamento, outro = _assento(con, "EDITAL"), _assento(con), _assento(con)
+    for assento in (edital, casamento, outro):
+        _ato_rc(con, assento, HABCAS)
+    _habilitacao(con, edital, casamento)
+    achados = CP.regra_selo_em_dois_atos(_ctx(con))
+    assert [a["chave"] for a in achados] == [f"SELO_DOIS:rc_atos:{HABCAS}"]
+    assert "3 atos" in achados[0]["titulo"]
+
+
+def test_selo_em_dois_casamentos_sem_habilitacao_que_os_junte_continua_achado(con):
+    a, b = _assento(con), _assento(con)
+    _ato_rc(con, a, HABCAS)
+    _ato_rc(con, b, HABCAS)
+    _habilitacao(con, a, None)
+    assert [x["gravidade"] for x in CP.regra_selo_em_dois_atos(_ctx(con))] == ["CRITICO"]
+
+
+def test_ia_sem_chave_e_critico_com_o_porque(con):
+    con.execute("""INSERT INTO ge_triagens (expediente_id, hash_dossie, lido_em, erro)
+                   VALUES (1, 'h', '2026-10-09T14:00:00', ?)""",
+                (CP.ERRO_SEM_CHAVE + ": falta a chave do provedor «claude»",))
+    achados = CP.regra_ia_sem_resultado(_ctx(con))
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [("IA:ge_triagens:sem_chave", "CRITICO")]
+    assert "chave" in achados[0]["titulo"]
+
+
+# ---- a central de automação
+
+def _central(con):
+    import automacao_schema
+    automacao_schema.init_automacao_schema(con)
+    for tabela in ("au_execucoes", "au_avisos", "au_processos", "au_trava"):
+        con.execute(f"DELETE FROM {tabela}")      # a casa de teste já vem semeada
+    con.execute("INSERT INTO au_trava (id, ultimo_tique_em) VALUES (1, ?)",
+                (AGORA.isoformat(timespec="seconds"),))
+
+
+def _processo(con, codigo, agenda, *, ativo=1, alerta_desde=None, alerta="ERRO"):
+    return con.execute(
+        """INSERT INTO au_processos (codigo, nome, agenda, ativo, ativado_em, criado_em,
+               alerta_desde, alerta_situacao)
+           VALUES (?, ?, ?, ?, '2026-10-01T08:00:00', '2026-10-01T08:00:00', ?, ?)""",
+        (codigo, f"Rotina {codigo}", json.dumps(agenda), ativo, alerta_desde,
+         alerta if alerta_desde else None)).lastrowid
+
+
+def _rodou(con, pid, quando):
+    con.execute("""INSERT INTO au_execucoes (processo_id, iniciada_em, terminada_em, situacao)
+                   VALUES (?, ?, ?, 'OK')""", (pid, quando, quando))
+
+
+def test_central_processo_que_paga_e_nao_rodou_e_critico(con):
+    _central(con)
+    # 09/10/2026 é sexta; às 15h, com uma hora de folga, o devido é o das 14:00
+    pid = _processo(con, "DESPESAS_PAGAR", {"dias": [0, 1, 2, 3, 4], "intervalo_min": 60,
+                                            "janela": ["08:00", "17:00"]})
+    _rodou(con, pid, "2026-10-09T11:00:05")
+    achados = _regra(CP.regra_central_de_automacao(_ctx(con)), "AUTOMACAO_CENTRAL")
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [
+        ("AUTOMACAO:parado:DESPESAS_PAGAR", "CRITICO")]
+    assert "dinheiro" in achados[0]["titulo"] and "09/10 14:00" in achados[0]["titulo"]
+    _rodou(con, pid, "2026-10-09T14:00:03")
+    assert not CP.regra_central_de_automacao(_ctx(con))
+
+
+def test_central_horario_fixo_e_fim_de_semana(con):
+    _central(con)
+    pid = _processo(con, "RCPN_CRC", {"dias": [0, 1, 2, 3, 4], "horarios": ["08:10"]})
+    _rodou(con, pid, "2026-10-09T08:10:02")
+    assert not CP.regra_central_de_automacao(_ctx(con))
+    # sábado e domingo não têm horário: o devido continua o de sexta
+    domingo = datetime(2026, 10, 11, 20, 0, 0)
+    con.execute("UPDATE au_trava SET ultimo_tique_em=?", (domingo.isoformat(),))
+    assert not CP.regra_central_de_automacao(_ctx(con, agora=domingo))
+
+
+def test_central_processo_desligado_nao_acusa_nada(con):
+    _central(con)
+    _processo(con, "COBRANCA_MAQUINA", {"intervalo_min": 1}, ativo=0,
+              alerta_desde="2026-09-20T08:00:00")
+    con.execute("""INSERT INTO tasks (title, source_type, source_ref, status, sector, created_at,
+                       updated_at)
+                   VALUES ('[Automação] x', 'AUTOMACAO', 'AUTOMACAO:COBRANCA_MAQUINA', 'ABERTA',
+                           'GESTAO', '2026-09-20T08:00:00', '2026-09-20T08:00:00')""")
+    assert CP.regra_central_de_automacao(_ctx(con)) == []
+
+
+def test_central_alerta_velho_e_tarefa_sem_gente(con):
+    _central(con)
+    pid = _processo(con, "RCPN_SIRC", {"horarios": ["08:00"]}, alerta_desde="2026-10-01T08:00:00")
+    _rodou(con, pid, "2026-10-09T08:00:01")
+    tid = con.execute(
+        """INSERT INTO tasks (title, source_type, source_ref, status, sector, created_at, updated_at)
+           VALUES ('[Automação] Rotina RCPN_SIRC', 'AUTOMACAO', 'AUTOMACAO:RCPN_SIRC', 'ABERTA',
+                   'GESTAO', '2026-10-01T08:00:00', '2026-10-01T08:00:00')""").lastrowid
+    con.execute("""INSERT INTO task_history (task_id, ts, user_id, action, note)
+                   VALUES (?, '2026-10-02T08:00:00', NULL, 'NOTA', 'a central de novo')""", (tid,))
+    achados = CP.regra_central_de_automacao(_ctx(con))
+    assert sorted((a["chave"], a["gravidade"]) for a in achados) == [
+        ("AUTOMACAO:alerta:RCPN_SIRC", "ATENCAO"), (f"AUTOMACAO:tarefa:{tid}", "ATENCAO")]
+    # uma nota de gente na tarefa: deixa de ser «sem ação humana»
+    uid = con.execute("SELECT id FROM users WHERE username='mario'").fetchone()[0]
+    con.execute("""INSERT INTO task_history (task_id, ts, user_id, action, note)
+                   VALUES (?, '2026-10-05T08:00:00', ?, 'NOTA', 'vendo')""", (tid, uid))
+    assert [a["chave"] for a in CP.regra_central_de_automacao(_ctx(con))] == [
+        "AUTOMACAO:alerta:RCPN_SIRC"]
+
+
+def test_central_despachante_parado_e_agenda_que_nao_se_le(con):
+    _central(con)
+    con.execute("UPDATE au_trava SET ultimo_tique_em='2026-10-09T13:00:00'")
+    _processo(con, "CASA_DISCO", {"dias": [0], "horarios": ["25:00"]})
+    chaves = {a["chave"]: a["gravidade"] for a in CP.regra_central_de_automacao(_ctx(con))}
+    assert chaves == {"AUTOMACAO:despachante": "CRITICO",
+                      "NAO_MEDIU:AUTOMACAO:agenda:CASA_DISCO": "NAO_MEDIU"}
+
+
+# ---- a réplica da reserva
+
+def _envio_da_replica(resposta_s, state="streaming", nome=CP.PUBLICACAO_DA_RESERVA):
+    return {"application_name": nome, "state": state, "resposta_s": resposta_s}
+
+
+def _replica(slot=None, envios=(), publicacao=True):
+    return {"publicacao": publicacao, "slot": slot, "envios": list(envios)}
+
+
+def test_replica_sem_reserva_configurada_nao_acusa(con):
+    assert CP.avaliar_replicacao(_replica(publicacao=False)) == []
+    # o banco de teste não publica nada: a leitura de verdade roda e não acusa
+    assert CP.regra_replica_da_reserva(_ctx(con)) == []
+
+
+def test_replica_em_dia_nao_acusa_e_resposta_velha_e_critica():
+    slot = {"slot_name": "cg_reserva", "active": True, "wal_status": "reserved"}
+    assert CP.avaliar_replicacao(_replica(slot, [_envio_da_replica(12.0)])) == []
+    achados = CP.avaliar_replicacao(_replica(slot, [_envio_da_replica(3 * 3600 + 17 * 60)]))
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [("REPLICA:resposta_velha", "CRITICO")]
+    assert "197 min" in achados[0]["detalhe"]
+
+
+def test_replica_sem_conexao_do_assinante_e_critica():
+    slot = {"slot_name": "cg_reserva", "active": False, "wal_status": "extended",
+            "inactive_since": "2026-12-02T05:41:46-03:00"}
+    achados = CP.avaliar_replicacao(_replica(slot))
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [("REPLICA:sem_conexao", "CRITICO")]
+    assert "2026-12-02 05:41" in achados[0]["detalhe"]
+    assert [a["chave"] for a in CP.avaliar_replicacao(_replica(None))] == ["REPLICA:sem_slot"]
+    perdido = dict(slot, wal_status="lost")
+    assert "REPLICA:wal_perdido" in [a["chave"] for a in CP.avaliar_replicacao(_replica(perdido))]
+
+
+def test_replica_sem_permissao_e_nao_mediu_nunca_ok():
+    """Sem `pg_read_all_stats`, o PostgreSQL devolve a linha do envio com as colunas nulas."""
+    slot = {"slot_name": "cg_reserva", "active": True, "wal_status": "reserved"}
+    oculto = {"application_name": None, "state": None, "resposta_s": None}
+    for envios in ([oculto], [_envio_da_replica(None, state=None)]):
+        achados = CP.avaliar_replicacao(_replica(slot, envios))
+        assert [(a["chave"], a["gravidade"]) for a in achados] == [
+            ("NAO_MEDIU:REPLICA:permissao", "NAO_MEDIU")]
+
+
+def test_replica_que_nao_se_le_e_nao_mediu(con):
+    def recusa():
+        raise PermissionError("permission denied for view pg_stat_replication")
+    achados = CP.regra_replica_da_reserva(_ctx(con, replicacao=recusa))
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [("NAO_MEDIU:REPLICA:leitura", "NAO_MEDIU")]
+
+
+# ---- o log do serviço (sem próxima execução)
+
+def test_erro_antigo_no_log_do_servico_e_atencao_e_o_recente_e_critico():
+    """O despachante é serviço: um traceback de 29/10 acusava CRITICO por 14 dias."""
+    velho = ("2026-10-29 07:15:02 tique: 3 processos\nTraceback (most recent call last):\n"
+             "psycopg.errors.LockNotAvailable: x\n2026-11-12 08:00:00 tique: 2 processos\n")
+    agora = datetime(2026, 11, 12, 9, 0, 0)
+    gravidade, titulo = CP.gravidade_do_erro_do_servico(velho, agora)
+    assert gravidade == "ATENCAO" and "erro antigo no log do serviço" in titulo
+    assert CP.quando_do_erro_no_log(velho) == datetime(2026, 10, 29, 7, 15, 2)
+    recente = velho + "2026-11-12 08:30:00 tique\nERRO: o banco não respondeu\n"
+    assert CP.gravidade_do_erro_do_servico(recente, agora)[0] == "CRITICO"
+    sem_data = "Traceback (most recent call last):\nKeyError: x\n"
+    gravidade, titulo = CP.gravidade_do_erro_do_servico(sem_data, agora)
+    assert gravidade == "ATENCAO" and "não tem data" in titulo

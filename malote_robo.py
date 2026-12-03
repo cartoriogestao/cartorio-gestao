@@ -50,6 +50,14 @@ O CAMINHO DO CÓDIGO DE DOIS FATORES
     3. A rodada seguinte retoma o MESMO pote, manda o código, apaga-o do cofre
        e segue. Código velho (mais de 15 minutos) não se usa: o malote já o terá
        esquecido, e mandá-lo só gastaria uma tentativa.
+    4. O pedido do código é o próprio formulário de login com mais um campo, e a
+       página guardada pode vir com a senha em branco (o navegador a teria no
+       campo). Por isso login e senha voltam do cofre junto com o código, e só
+       para o endereço do malote (02/12/2026: duas vezes o código foi digitado e
+       o portal tornou a pedi-lo, sem o robô dizer por quê).
+    5. O relato diz o que houve, sem código nem senha: se o código foi enviado ou
+       venceu, que tela o portal devolveu e, na rodada que só conta, por onde o
+       robô entrou — é assim que se mede se o portal lembra deste computador.
 
 O QUE ELE NÃO FAZ
     Não responde, não encaminha, não devolve documento. Não digita senha em
@@ -69,7 +77,7 @@ from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 
 BASE = "https://malote.tjma.jus.br"
 URL_LOGIN = BASE + "/malotedigital/login.jsf"
@@ -94,6 +102,14 @@ TETO_POR_RODADA = 60
 TIMEOUT_S = 60
 
 LOGADO, LOGIN, DOIS_FATORES, DESCONHECIDA = "LOGADO", "LOGIN", "DOIS_FATORES", "DESCONHECIDA"
+
+#: As telas, em palavras de gente, para o relato.
+NOME_DA_TELA = {LOGADO: "a tela de quem entrou", LOGIN: "a tela de login",
+                DOIS_FATORES: "a tela que pede o código", DESCONHECIDA: "uma tela que o robô não reconhece"}
+#: Palavras de recusa procuradas na resposta ao código. Só estas vão ao relato;
+#: o texto do portal, nunca.
+PALAVRAS_DE_RECUSA = (("inválido", r"inv[áa]lid"), ("incorreto", r"incorret"),
+                      ("expirado", r"expirad|vencid"), ("bloqueado", r"bloquead"))
 
 CATALOGO = (
     {"codigo": "MALOTE_CIENCIA_DIARIA", "nome": "Malote — ciência diária e cadastro",
@@ -235,6 +251,16 @@ def campo_do_codigo(leitor: _LeitorDePagina) -> tuple[dict, dict] | None:
     return None
 
 
+def _recusas(html: str) -> list[str]:
+    """Quais das `PALAVRAS_DE_RECUSA` aparecem no texto da página."""
+    texto = _texto(html)
+    return [nome for nome, padrao in PALAVRAS_DE_RECUSA if re.search(padrao, texto, re.IGNORECASE)]
+
+
+def _senha_em_branco(formulario: dict) -> bool:
+    return any(c["name"] == "Senha" and not c["value"] for c in formulario["campos"])
+
+
 def _botao(formulario: dict, *, termina_em: str = "") -> dict | None:
     for c in formulario["campos"]:
         if c["type"] == "submit" and c["name"] and (not termina_em or c["id"].endswith(termina_em)
@@ -339,14 +365,22 @@ class ClienteMalote:
         if not achado:
             return None
         f, campo = achado
-        return {"formulario": f, "campo": campo["name"], "url": self.url_ultima or URL_LOGIN}
+        return {"formulario": f, "campo": campo["name"], "url": self.url_ultima or URL_LOGIN,
+                "recusas": _recusas(self.ultima)}      # o que a página já dizia antes do código
 
-    def mandar_codigo(self, guardado: dict, codigo: str) -> str:
+    def mandar_codigo(self, guardado: dict, codigo: str, usuario: str, senha: str) -> str:
+        """Devolve o formulário do 2FA com o código — e com login e senha, que a
+        página guardada pode trazer em branco."""
         f = guardado["formulario"]
+        destino = urljoin(guardado.get("url") or URL_LOGIN, f["action"].split(";")[0] or URL_LOGIN)
+        partes, casa = urlsplit(destino), urlsplit(BASE)
+        if (partes.scheme, partes.hostname) != (casa.scheme, casa.hostname):
+            raise MaloteRoboError("O formulário guardado do código aponta para fora do endereço do malote; "
+                                  "nada foi enviado.")
         botao = _botao(f)
-        pares = serializar(f, trocar={guardado["campo"]: codigo},
+        pares = serializar(f, trocar={"Login": usuario, "Senha": senha, guardado["campo"]: codigo},
                            extra={botao["name"]: botao["value"]} if botao else None)
-        r = self._post(urljoin(guardado.get("url") or URL_LOGIN, f["action"].split(";")[0] or URL_LOGIN), pares)
+        r = self._post(destino, pares)
         return pagina(r.text)
 
     def abrir_nao_lidos(self) -> tuple[str, list[dict]]:
@@ -419,7 +453,7 @@ def _ler_ou_vazio(COFRE, caminho, nome: str) -> dict:
         return {}
 
 
-def _codigo_valido(COFRE, caminho) -> str | None:
+def _codigo_valido(COFRE, caminho, diario: list[str]) -> str | None:
     """O código digitado pelo oficial, se tiver menos de 15 minutos."""
     try:
         meta = COFRE.metadados(CODIGO, caminho=caminho)
@@ -433,6 +467,7 @@ def _codigo_valido(COFRE, caminho) -> str | None:
     campos = _ler_ou_vazio(COFRE, caminho, CODIGO)
     COFRE.remover(CODIGO, por="robô do malote", caminho=caminho)   # usado ou velho, não fica
     if idade > VALIDADE_DO_CODIGO:
+        diario.append("O código digitado tinha mais de 15 minutos e não foi enviado.")
         return None
     return (campos.get("codigo") or "").strip() or None
 
@@ -462,29 +497,60 @@ def _guardar_pagina_para_conferir(ctx, html: str, nome: str) -> str:
     return str(alvo)
 
 
-def _entrar_com_o_cofre(ctx, cliente: ClienteMalote) -> str:
-    """Entra no malote: retoma o pote de cookies, usa o código se houver, ou entra com a senha."""
+def _credencial(COFRE, caminho) -> tuple[str, str]:
+    cred = _ler_ou_vazio(COFRE, caminho, CREDENCIAL)
+    if not cred.get("usuario") or not cred.get("senha"):
+        raise MaloteRoboError(f"A credencial «{CREDENCIAL}» não está no cofre (campos usuario e senha). "
+                              "Cadastre-a em Administrativo → Automação → Cofre.")
+    return cred["usuario"], cred["senha"]
+
+
+def _anotar_a_recusa(ctx, cliente: ClienteMalote, guardado: dict, situacao: str, diario: list[str]) -> None:
+    """O que o portal fez com o código, sem o código, a senha nem o texto dele."""
+    frase = f"O código foi enviado ao portal, que respondeu com {NOME_DA_TELA[situacao]}"
+    novas = [p for p in _recusas(cliente.ultima) if p not in (guardado.get("recusas") or [])]
+    if novas:
+        frase += " e a palavra " + ", ".join(f"«{p}»" for p in novas)
+    diario.append(frase + ".")
+    try:
+        _guardar_pagina_para_conferir(ctx, cliente.ultima, "depois_do_codigo")
+    except OSError:
+        diario.append("A estrutura dessa tela não pôde ser guardada para conferência.")
+
+
+def _entrar_com_o_cofre(ctx, cliente: ClienteMalote, diario: list[str]) -> str:
+    """Entra no malote: retoma o pote de cookies, usa o código se houver, ou entra com a senha.
+
+    Devolve por onde entrou. `diario` recebe o que houve com o código digitado,
+    também quando a rodada termina em exceção.
+    """
     COFRE, caminho = _cofre(ctx)
     sessao = _ler_ou_vazio(COFRE, caminho, SESSAO)
     if sessao.get("cookies"):
         _importar_cookies(cliente.s, json.loads(sessao["cookies"]))
     guardado = json.loads(sessao["formulario_2fa"]) if sessao.get("formulario_2fa") else None
+    enviou = False
     if guardado:
-        codigo = _codigo_valido(COFRE, caminho)
-        # código recusado ou sessão do 2FA vencida: recomeça pelo login, logo abaixo
-        if codigo and cliente.mandar_codigo(guardado, codigo) == LOGADO:
-            _guardar_sessao(COFRE, caminho, cliente)
-            return LOGADO
+        codigo = _codigo_valido(COFRE, caminho, diario)
+        if codigo:
+            usuario, senha = _credencial(COFRE, caminho)
+            if _senha_em_branco(guardado["formulario"]):
+                diario.append("Como a página guardada vinha sem a senha, o robô a repôs do cofre.")
+            situacao = cliente.mandar_codigo(guardado, codigo, usuario, senha)
+            enviou = True
+            if situacao == LOGADO:
+                _guardar_sessao(COFRE, caminho, cliente)
+                return "o portal aceitou o código digitado"
+            _anotar_a_recusa(ctx, cliente, guardado, situacao, diario)
+            # código recusado ou sessão do 2FA vencida: recomeça pelo login, logo abaixo
     if cliente.estado() == LOGADO:
-        return LOGADO
-    cred = _ler_ou_vazio(COFRE, caminho, CREDENCIAL)
-    if not cred.get("usuario") or not cred.get("senha"):
-        raise MaloteRoboError(f"A credencial «{CREDENCIAL}» não está no cofre (campos usuario e senha). "
-                              "Cadastre-a em Administrativo → Automação → Cofre.")
-    situacao = cliente.entrar(cred["usuario"], cred["senha"])
+        _guardar_sessao(COFRE, caminho, cliente)
+        return "a sessão abriu depois do código" if enviou else "com a sessão guardada, sem senha e sem código"
+    usuario, senha = _credencial(COFRE, caminho)
+    situacao = cliente.entrar(usuario, senha)
     if situacao == LOGADO:
         _guardar_sessao(COFRE, caminho, cliente)
-        return LOGADO
+        return "com a senha, sem o portal pedir código"
     if situacao == DOIS_FATORES:
         formulario = cliente.formulario_do_codigo()
         _guardar_sessao(COFRE, caminho, cliente, formulario)
@@ -516,27 +582,31 @@ def ciencia_diaria(ctx, *, cliente: ClienteMalote | None = None, cadastrar=None,
     import automacao_cofre as COFRE
     import malote_agente as MA
     cliente = cliente or ClienteMalote()
+    diario: list[str] = []          # o que houve com o código digitado, para o relato
     try:
-        _entrar_com_o_cofre(ctx, cliente)
+        como_entrou = _entrar_com_o_cofre(ctx, cliente, diario)
     except PrecisaDoCodigo as aviso:
-        return {"situacao": "AVISO", "relato": str(aviso), "achados": [], "acoes": [],
+        return {"situacao": "AVISO", "relato": " ".join([str(aviso), *diario]), "achados": [], "acoes": [],
                 "erro": "aguardando o código de dois fatores"}
     except COFRE.CofreTrancado:
         return {"situacao": "AVISO", "relato": "O cofre da automação está trancado: o robô do malote não "
                 "tem como ler a senha. Desbloqueie o cofre e peça uma rodada.", "achados": [], "acoes": [],
                 "erro": "cofre trancado"}
     except (MaloteRoboError, COFRE.CofreError) as erro:
-        return {"situacao": "ERRO", "relato": str(erro)[:600], "achados": [], "acoes": [], "erro": str(erro)[:500]}
+        return {"situacao": "ERRO", "relato": " ".join([str(erro), *diario])[:600], "achados": [], "acoes": [],
+                "erro": str(erro)[:500]}
     except Exception as erro:                       # noqa: BLE001 — rede, malote fora do ar
-        return {"situacao": "ERRO", "relato": f"Não deu para entrar no malote: {type(erro).__name__}: {erro}"[:600],
+        falha = f"Não deu para entrar no malote: {type(erro).__name__}: {erro}"
+        return {"situacao": "ERRO", "relato": " ".join([falha, *diario])[:600],
                 "achados": [], "acoes": [], "erro": str(erro)[:500]}
 
     html, linhas = cliente.abrir_nao_lidos()
     if not ctx.processo.get("pode_agir"):
+        contagem = (f"{len(linhas)} documento(s) não lido(s) no malote; nenhum aberto (o processo "
+                    "está sem «pode agir»: abrir é dar ciência)." if linhas
+                    else "Nenhum documento não lido no malote.")
         return {"situacao": "AVISO" if linhas else "OK",
-                "relato": (f"{len(linhas)} documento(s) não lido(s) no malote; nenhum aberto (o processo "
-                           "está sem «pode agir»: abrir é dar ciência)." if linhas
-                           else "Nenhum documento não lido no malote."),
+                "relato": " ".join([contagem, f"Entrada: {como_entrou}.", *diario]),
                 "achados": [{"codigo": l["codigo"], "linha": l["texto"]} for l in linhas], "acoes": []}
 
     # Conferir a autoria ANTES de dar ciência: sem ela o cadastro recusaria os
@@ -645,8 +715,10 @@ def ciencia_diaria(ctx, *, cliente: ClienteMalote | None = None, cadastrar=None,
     if triagem:
         relato += f" Triagem: {triagem.get('triados', 0)} expediente(s), {triagem.get('tarefas', 0)} tarefa(s) de cumprimento."
         if triagem.get("obitos"):
-            relato += (f" {triagem['obitos']} comunicação(ões) de óbito de outra serventia, sem tarefa, "
-                       "marcada(s) para verificar no acervo RCPN.")
+            relato += (f" {triagem['obitos']} comunicação(ões) de óbito de outra serventia: "
+                       f"{triagem.get('obitos_achados', 0)} com assento achado no acervo, "
+                       f"{triagem.get('obitos_arquivados', 0)} arquivada(s) sem achado; as demais, com tarefa "
+                       "para conferir nos livros.")
     if pendentes:
         relato += f" {len(pendentes)} grupo(s) pendente(s) de inclusão: " + \
             "; ".join(f"{g['nome']}: {g['nota'] or g['situacao']}" for g in pendentes[:5]) + "."

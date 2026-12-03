@@ -273,6 +273,9 @@ def test_o_protesto_falimentar_por_edital_pede_a_afirmacao_de_que_a_procura_se_e
     aviso = F._aviso(s, tid)
     F._post(s, f"/protesto/avisos/{aviso['id']}/entrega", "/protesto/avisos", entregue="0", motivo="1",
             quando=F._hoje(s))
+    # O canhoto da tentativa: sem ele o edital fica suspenso (30/11/2026).
+    F._post(s, f"/protesto/avisos/{aviso['id']}/comprovante", "/protesto/avisos",
+            comprovante=F._canhoto(aviso))
     r = F._post(s, f"/protesto/avisos/{aviso['id']}/edital", "/protesto/avisos",
                 justificativa="Devedora mudou-se e não há outro endereço conhecido.")
     assert any("intimação por edital foi lavrada" in a for a in F._avisos(r)), F._avisos(r)

@@ -751,6 +751,9 @@ PAI: dict[str, tuple[str, str]] = {
     "atribuicoes_importar": ("LIVROS", "Importar"),
     "nucleo_livro": ("LIVROS", "Livros e termos"),
     "livro_deposito_previo": ("LIVROS", "Livros obrigatórios"),
+    "livro_deposito_previo_imprimir": ("LIVROS", "Livros obrigatórios"),
+    "livro_deposito_previo_pendencias": ("LIVROS", "Livros obrigatórios"),
+    "livro_deposito_previo_relatorio": ("LIVROS", "Livros obrigatórios"),
     "livro_visitas": ("LIVROS", "Livros obrigatórios"),
     "livro_visitas_imprimir": ("LIVROS", "Livros obrigatórios"),
     # Finanças
@@ -764,6 +767,7 @@ PAI: dict[str, tuple[str, str]] = {
     "despesas_relatorio": ("FIN", "Despesas"),
     "despesas_portal_selo": ("FIN", "Despesas"),
     "despesas_fic": ("FIN", "Despesas"),
+    "despesas_extrato": ("FIN", "Despesas"),
     "gratuidade_comprovantes": ("FIN", "Gratuidades"),
     "selo_portal_remessa": ("FIN", "Gratuidades"),
     "livro_diario_versao": ("FIN", "Livro Diário"),

@@ -46,6 +46,18 @@
   <label>UF <select name="uf">{% for u in ufs %}<option{% if u == f.get('uf') %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
   <label>CEP <input name="cep" value="{{ f.get('cep', '') }}" required></label>
   <label>Mensagem no boleto <textarea name="mensagem" rows="2" maxlength="390">{{ f.get('mensagem', '') }}</textarea></label>
+  {% if repetida %}
+  <div class="card" id="cobranca-repetida">
+    <p class="badge alta">Já há cobrança em aberto deste protocolo com o mesmo valor:
+      {% for o in repetida %}<a href="{{ url_for('cobranca_ficha', cobranca_id=o.id) }}">{{ o.seu_numero or o.id }}</a>
+      ({{ situacoes.get(o.situacao, o.situacao) }}, {{ o.criada_em }}){% if not loop.last %}, {% endif %}{% endfor %}.
+      Se o cliente já pagou, ela se confirma sozinha. Duas cobranças iguais disputam o mesmo pagamento.</p>
+    <label>Motivo para emitir outra (ao menos 10 letras)
+      <input name="repetir_motivo" minlength="10" maxlength="300" value="{{ f.get('repetir_motivo', '') }}" required></label>
+    <label><input type="checkbox" name="repetir_ciencia" value="1" required>
+      Conferi que a anterior não foi paga e quero emitir outra.</label>
+  </div>
+  {% endif %}
   <button type="submit">{% if cfg.cobranca_ligada == '1' %}Cadastrar e emitir{% else %}Cadastrar (a emissão está desligada){% endif %}</button>
 </form>
 {% endblock %}

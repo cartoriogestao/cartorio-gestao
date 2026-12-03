@@ -125,3 +125,39 @@ def test_data_adiante_de_hoje_no_recibo_nao_faz_o_backup_parecer_em_dia(tmp_path
                         lambda p: _recibo(p, banco=amanha, completo=amanha))
     assert [a["titulo"] for a in achados] == ["Nenhum backup encontrado"]
     assert "data adiante de hoje" in achados[0]["detalhe"]
+
+
+def _com_replica(pasta: Path, replica: dict | None) -> Path:
+    alvo = _recibo(pasta, banco=D(0), completo=D(2))
+    corpo = json.loads(alvo.read_text(encoding="utf-8"))
+    if replica is not None:
+        corpo["replica"] = replica
+    alvo.write_text(json.dumps(corpo), encoding="utf-8")
+    return alvo
+
+
+def test_recibo_de_replica_atrasada_acusa_o_backup_velho(tmp_path, monkeypatch):
+    """C003, 02/12/2026: o backup do Mac sai da RÉPLICA; atrasada, o pacote do dia é velho."""
+    replica = {"em_dia": False, "atraso_s": 11820, "dados_ate": "2026-11-26T14:43:00-03:00",
+               "frase": "assinatura: ligada; SEM LIGAÇÃO com o principal"}
+    achados = _conferir(tmp_path, monkeypatch, lambda p: _com_replica(p, replica))
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [("BACKUP:replica_atrasada", "CRITICO")]
+    assert "2026-11-26 14:43" in achados[0]["titulo"]
+    assert "SEM LIGAÇÃO" in achados[0]["detalhe"]
+
+
+def test_recibo_de_replica_em_dia_e_recibo_antigo_nao_acusam(tmp_path, monkeypatch):
+    assert _conferir(tmp_path, monkeypatch,
+                     lambda p: _com_replica(p, {"em_dia": True, "atraso_s": 20})) == []
+    assert _conferir(tmp_path, monkeypatch, lambda p: _com_replica(p, None)) == []
+
+
+def test_recibo_so_com_a_marca_da_lingua_comum_tambem_acusa(tmp_path, monkeypatch):
+    """`replica_atrasada: true` é o que o CASA_BACKUP da central (#642) também lê."""
+    def montar(p):
+        alvo = _recibo(p, banco=D(0), completo=D(2))
+        corpo = json.loads(alvo.read_text(encoding="utf-8"))
+        corpo.update(replica_atrasada=True, avisos=["o backup saiu de uma réplica atrasada"])
+        alvo.write_text(json.dumps(corpo), encoding="utf-8")
+    achados = _conferir(tmp_path, monkeypatch, montar)
+    assert [a["chave"] for a in achados] == ["BACKUP:replica_atrasada"]

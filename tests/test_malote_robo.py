@@ -39,6 +39,20 @@ PAGINA_2FA = """<html><body><p>Informe o código de verificação enviado ao seu
 <input type="hidden" name="javax.faces.ViewState" value="vs2">
 </form></body></html>"""
 
+#: O pedido do código como o portal o mostrou em 13/11/2026 (só os nomes dos
+#: campos foram guardados): o mesmo formulário do login, com `mfa` e o botão
+#: «autenticar», e a senha em branco.
+PAGINA_2FA_DO_PORTAL = """<html><body><p>Informe o código MFA enviado ao seu e-mail.</p>
+<form id="inicial:formLogin" name="inicial:formLogin" method="post" action="/malotedigital/login.jsf">
+<input type="hidden" name="inicial:formLogin" value="inicial:formLogin">
+<input type="hidden" name="csrf" value="abc">
+<input type="text" name="Login" id="Login" value="">
+<input type="password" name="Senha" id="Senha" value="">
+<input type="text" name="mfa" id="mfa" value="">
+<input type="submit" name="inicial:formLogin:cmdAutenticar" value="Autenticar">
+<input type="hidden" name="javax.faces.ViewState" value="vs2">
+</form></body></html>"""
+
 MENU = """<form id="menuLateral:m" method="post" action="/malotedigital/goto.jsf">
 <input type="hidden" name="menuLateral:m" value="menuLateral:m">
 <a href="#" onclick="if(typeof jsfcljs == 'function'){jsfcljs(document.getElementById('menuLateral:m'),{'menuLateral:m:naoLidos':'menuLateral:m:naoLidos'},'');}return false">» Não Lidos</a>
@@ -74,7 +88,9 @@ class Resposta:
 class MaloteFalso:
     """O malote do lado de lá: guarda quem entrou, o que foi lido e o que foi pedido."""
 
-    def __init__(self, nao_lidos, *, pede_codigo=False, codigo_certo="123456", senha_certa="segredo"):
+    def __init__(self, nao_lidos, *, pede_codigo=False, codigo_certo="123456", senha_certa="segredo",
+                 tela_do_portal=False):
+        self.tela_do_portal = tela_do_portal
         self.nao_lidos = dict(nao_lidos)          # id -> codigo
         self.codigos = dict(nao_lidos)
         self.pede_codigo, self.codigo_certo, self.senha_certa = pede_codigo, codigo_certo, senha_certa
@@ -105,12 +121,19 @@ class MaloteFalso:
                 self.cookies.set("aparelho", "lembrado", domain="malote.tjma.jus.br", path="/")
                 return Resposta(PAGINA_INICIAL, url)
             return Resposta(PAGINA_2FA, url)
+        if "mfa" in pares:                        # a tela do portal confere os três juntos
+            if (pares.get("Login"), pares.get("Senha"), pares["mfa"]) == ("robo", self.senha_certa, self.codigo_certo):
+                assert "inicial:formLogin:cmdAutenticar" in pares
+                self.logado = True
+                self.cookies.set("aparelho", "lembrado", domain="malote.tjma.jus.br", path="/")
+                return Resposta(PAGINA_INICIAL, url)
+            return Resposta(PAGINA_2FA_DO_PORTAL.replace("</body>", "<span>Código inválido.</span></body>"), url)
         if "Login" in pares:
             if pares.get("Senha") != self.senha_certa:
                 return Resposta(PAGINA_LOGIN, url)
             if self.pede_codigo:
                 self.cookies.set("JSESSIONID", "sessao-2fa", domain="malote.tjma.jus.br", path="/")
-                return Resposta(PAGINA_2FA, url)
+                return Resposta(PAGINA_2FA_DO_PORTAL if self.tela_do_portal else PAGINA_2FA, url)
             self.logado = True
             return Resposta(PAGINA_INICIAL, url)
         if "menuLateral:m:naoLidos" in pares:
@@ -400,6 +423,80 @@ def test_codigo_velho_nao_e_usado(tmp_path, monkeypatch, arquivos):
     assert MR.CODIGO not in cofre.itens
 
 
+def _ate_o_codigo(tmp_path, monkeypatch, codigo):
+    """Uma rodada que para no pedido do código (a tela do portal) e o código digitado depois."""
+    cofre = CofreNaMemoria({MR.CREDENCIAL: {"usuario": "robo", "senha": "segredo"}})
+    cofre.instalar(monkeypatch)
+    ctx = _ctx(tmp_path, pode_agir=False)
+    r, _ = _rodar(ctx, MaloteFalso({}, pede_codigo=True, tela_do_portal=True))
+    assert r["situacao"] == "AVISO" and "código" not in r["relato"].split("logo depois.")[1]
+    cofre.gravar(MR.CODIGO, {"codigo": codigo})
+    return cofre, ctx
+
+
+def test_o_codigo_vai_com_o_login_e_a_senha_do_cofre(tmp_path, monkeypatch, arquivos):
+    """02/12/2026: duas vezes o código foi digitado e o portal voltou a pedi-lo — o
+    formulário guardado ia de volta com a senha em branco, como veio na página."""
+    cofre, ctx = _ate_o_codigo(tmp_path, monkeypatch, "123456")
+    malote = MaloteFalso({"101": "1"}, pede_codigo=True, tela_do_portal=True)
+    r, _ = _rodar(ctx, malote)
+    assert "1 documento(s) não lido(s)" in r["relato"] and malote.lidos == [], r
+    enviado = next(p for p in malote.posts if "mfa" in p)
+    assert (enviado["Login"], enviado["Senha"], enviado["mfa"]) == ("robo", "segredo", "123456")
+    assert "o portal aceitou o código digitado" in r["relato"]
+    assert "a página guardada vinha sem a senha" in r["relato"]
+    assert "formulario_2fa" not in cofre.itens[MR.SESSAO]["campos"]
+    # o que a rodada dá certo não pode ser lido pelas telas como «esperando o código»
+    assert "dois fatores" not in r["relato"]
+
+
+def test_o_relato_diz_como_entrou_nas_rodadas_seguintes(tmp_path, monkeypatch, arquivos):
+    cofre, ctx = _ate_o_codigo(tmp_path, monkeypatch, "123456")
+    _rodar(ctx, MaloteFalso({}, pede_codigo=True, tela_do_portal=True))
+    # o portal reconhece a sessão guardada
+    malote = MaloteFalso({}, pede_codigo=True, tela_do_portal=True)
+    r, _ = _rodar(ctx, malote)
+    assert r["situacao"] == "OK" and "sessão guardada, sem senha e sem código" in r["relato"], r
+    assert not any("Login" in p for p in malote.posts)
+    # a sessão caiu e o portal deixa entrar só com a senha
+    cofre.itens.pop(MR.SESSAO)
+    r, _ = _rodar(ctx, MaloteFalso({}))
+    assert "com a senha, sem o portal pedir código" in r["relato"], r
+
+
+def test_codigo_recusado_fica_registrado_sem_codigo_nem_senha(tmp_path, monkeypatch, arquivos):
+    cofre, ctx = _ate_o_codigo(tmp_path, monkeypatch, "999999")
+    r, _ = _rodar(ctx, MaloteFalso({}, pede_codigo=True, tela_do_portal=True))
+    assert r["situacao"] == "AVISO" and r["erro"] == "aguardando o código de dois fatores"
+    assert "foi enviado ao portal" in r["relato"] and "a tela que pede o código" in r["relato"]
+    assert "«inválido»" in r["relato"]
+    assert all(s not in json.dumps(r, ensure_ascii=False) for s in ("999999", "segredo"))
+    guardada = list((arquivos / "malote" / "robo").glob("*depois_do_codigo.html"))
+    assert guardada and all(s not in guardada[0].read_text(encoding="utf-8") for s in ("999999", "segredo"))
+    assert MR.CODIGO not in cofre.itens
+
+
+def test_codigo_velho_e_dito_no_relato(tmp_path, monkeypatch, arquivos):
+    cofre, ctx = _ate_o_codigo(tmp_path, monkeypatch, "123456")
+    cofre.itens[MR.CODIGO]["alterado_em"] = (datetime.now() - timedelta(minutes=40)).isoformat(timespec="seconds")
+    malote = MaloteFalso({}, pede_codigo=True, tela_do_portal=True)
+    r, _ = _rodar(ctx, malote)
+    assert "mais de 15 minutos e não foi enviado" in r["relato"], r
+    assert not any("mfa" in p for p in malote.posts)
+
+
+@pytest.mark.parametrize("acao", ["https://outro.example.test/login", "http://malote.tjma.jus.br/malotedigital/login.jsf"])
+def test_a_senha_nao_sai_para_fora_do_malote(tmp_path, monkeypatch, arquivos, acao):
+    cofre, ctx = _ate_o_codigo(tmp_path, monkeypatch, "123456")
+    guardado = json.loads(cofre.itens[MR.SESSAO]["campos"]["formulario_2fa"])
+    guardado["formulario"]["action"] = acao
+    cofre.itens[MR.SESSAO]["campos"]["formulario_2fa"] = json.dumps(guardado)
+    malote = MaloteFalso({}, pede_codigo=True, tela_do_portal=True)
+    r, _ = _rodar(ctx, malote)
+    assert r["situacao"] == "ERRO" and "fora do endereço do malote" in r["relato"], r
+    assert malote.posts == []
+
+
 def test_cofre_trancado_e_aviso(tmp_path, monkeypatch, arquivos):
     def trancado(*a, **k):
         raise COFRE.CofreTrancado("trancado")
@@ -539,7 +636,7 @@ def test_fluxo_com_triagem_retorna_pendencia_e_retoma_sem_novo_documento(tmp_pat
     assert chamadas == [{'somente_malote': True}]
 
 
-def test_relato_da_rodada_conta_o_obito_marcado_sem_erro(tmp_path, monkeypatch, arquivos):
+def test_relato_da_rodada_conta_o_obito_sem_erro(tmp_path, monkeypatch, arquivos):
     import malote_fluxo as FL
     import malote_agente as MA
     cofre = CofreNaMemoria({MR.CREDENCIAL: {'usuario': '00011122233', 'senha': 'segredo'}})
@@ -548,10 +645,12 @@ def test_relato_da_rodada_conta_o_obito_marcado_sem_erro(tmp_path, monkeypatch, 
     monkeypatch.setattr(MA, 'medir', lambda *a: {'cadastrados': 0, 'grupos': [], 'erros': []})
     ctx = _ctx(tmp_path)
     ctx.processo['parametros'] = {'triar_recebidos': True}
-    triagem = lambda *a, **kw: {'triados': 1, 'tarefas': 0, 'obitos': 1, 'pendentes': 0}
+    triagem = lambda *a, **kw: {'triados': 1, 'tarefas': 0, 'obitos': 1, 'pendentes': 0,
+                               'obitos_achados': 0, 'obitos_arquivados': 1}
     r = MR.ciencia_diaria(ctx, cliente=MR.ClienteMalote(MaloteFalso({})), triar=triagem)
     assert r['situacao'] == 'OK'
-    assert '1 comunicação(ões) de óbito' in r['relato'] and 'acervo RCPN' in r['relato']
+    assert '1 comunicação(ões) de óbito' in r['relato']
+    assert '1 arquivada(s) sem achado' in r['relato']
 
 
 def test_distribuicao_incompleta_para_antes_da_ciencia(tmp_path, monkeypatch, arquivos):

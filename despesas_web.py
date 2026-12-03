@@ -41,6 +41,7 @@ import csv_seguro as CSVS
 import despesas as DP
 import despesas_comprovante as DC
 import despesas_documento as DD
+import despesas_extrato as DX
 import despesas_fluxo as DF
 import despesas_inter as INTER
 import despesas_previsao as DV
@@ -133,6 +134,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 [d for d in DP.listar(con, situacao=DP.AGUARDANDO) if d["origem"] == RC.ORIGEM])
             a_autorizar = DP.para_autorizar(con)
             em_duvida = DP.recebedor_em_duvida(con)
+            debitos_sem_despesa = DX.pendentes(con, _ambiente_do_banco(con))
             quadro, quadro_falhou = None, False
             quadro_trancado = not TP.esta_aberto(db)
             # O quadro é conta de outros módulos: se ele quebrar, a tela de autorizar
@@ -153,7 +155,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                balanco=balanco, em_duvida=em_duvida, quadro=quadro,
                                quadro_falhou=quadro_falhou, quadro_trancado=quadro_trancado,
                                formas=DP.FORMAS, revisao_pagamento=DF.revisao,
-                               conferencia_portal=conferencia_portal)
+                               conferencia_portal=conferencia_portal,
+                               debitos_sem_despesa=debitos_sem_despesa)
 
     @app.route('/administrativo/despesas/faturamento-portal',methods=['POST'])
     @login_required
@@ -768,6 +771,50 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         flash(f"{len(r['conciliadas'])} despesa(s) conferida(s) no extrato; "
               f"{len(r['sem_despesa'])} débito(s) sem despesa cadastrada.", "info")
         return redirect(url_for("despesas_lista"))
+
+    def _ambiente_do_banco(con) -> str:
+        return DP.configuracao(con).get("despesas_ambiente") or "sandbox"
+
+    @app.route("/administrativo/despesas/extrato")
+    @login_required
+    @roles_required("ADMIN")
+    @so_o_titular
+    def despesas_extrato():
+        """Os débitos do extrato que o sistema não conhecia, para o oficial dizer o que foram."""
+        with db.connect() as con:
+            ambiente = _ambiente_do_banco(con)
+            pendentes = DX.pendentes(con, ambiente)
+            for p in pendentes:
+                p["candidatas"] = DX.candidatas(con, int(p["valor"]))
+            feitos = DX.ja_reconhecidos(con, ambiente)
+        return render_template("despesas_extrato.html", pendentes=pendentes, feitos=feitos,
+                               classes=DX.CLASSES, situacoes=DP.SITUACOES, reais=DP.reais,
+                               ambiente=ambiente, ambientes=DP.AMBIENTES)
+
+    @app.route("/administrativo/despesas/extrato/reconhecer", methods=["POST"])
+    @login_required
+    @roles_required("ADMIN")
+    @so_o_titular
+    def despesas_extrato_reconhecer():
+        extrato_id = (request.form.get("extrato_id") or "").strip()
+        try:
+            with db.transaction() as con:
+                linha = DX.reconhecer(
+                    con, extrato_id, ambiente=_ambiente_do_banco(con),
+                    classe=request.form.get("classe"), motivo=request.form.get("motivo"),
+                    despesa_id=request.form.get("despesa_id") or None, agora=_agora(),
+                    hoje=date.today().isoformat(), por=usuario_nome(), papel=usuario_papel())
+        except DP.DespesaError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("despesas_extrato"))
+        audit("DESPESA_DEBITO_RECONHECIDO", "dp_debitos_extrato", int(linha["id"]),
+              {"extrato_id": linha["extrato_id"], "ambiente": linha["ambiente"],
+               "data": linha["data"], "valor": int(linha["valor"]), "classe": linha["classe"],
+               "despesa_id": linha["despesa_id"], "motivo": linha["motivo"]})
+        flash(f"Débito de R$ {DP.reais(int(linha['valor']))} reconhecido: "
+              f"{DX.CLASSES[linha['classe']]}. A próxima conferência do extrato não o avisa mais.",
+              "success")
+        return redirect(url_for("despesas_extrato"))
 
     @app.route("/administrativo/despesas/pagar-autorizadas", methods=["POST"])
     @login_required

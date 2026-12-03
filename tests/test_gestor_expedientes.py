@@ -331,3 +331,18 @@ def test_tarefa_aberta_continua_segurando_mesmo_com_documento_novo(con, com_chav
     GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([PEDE]))
     _anexo(con, eid, "2026-10-08T09:00:00")
     assert eid not in _ids(con)
+
+
+def test_triagem_sem_chave_deixa_uma_linha_de_erro(con, monkeypatch, tmp_path):
+    """C003, 02/12/2026: como a leitura do texto, a triagem sem chave voltava calada."""
+    import agente_provedores as AP
+    import compliance as CP
+    monkeypatch.setattr(AP, "tem_chave", lambda pasta, prov=None: False)
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([]))
+    assert r["registrado"] is False and "sem_chave" in r
+    _exp(con, "Mandado de averbação")
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([]))
+    assert r["registrado"] is True and r["triados"] == 0
+    linhas = con.execute("SELECT erro FROM ge_triagens").fetchall()
+    assert len(linhas) == 1 and linhas[0][0].startswith(GX.ERRO_SEM_CHAVE + ":")
+    assert CP.ERRO_SEM_CHAVE == GX.ERRO_SEM_CHAVE

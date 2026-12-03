@@ -894,12 +894,24 @@ def montar_titulo(con, ato_id: int, *,
     reg_do_devedor = _registro_do_devedor(bd, titulo, reg, acervo)
     intimado, edital = _intimacao(bd, titulo["id"])
     entrada = _data_de_entrada(bd, titulo)
+    emissao = _txt(titulo.get("data_emissao"))[:10]
+    # O VENCIMENTO É OBRIGATÓRIO NO LAYOUT (02/12/2026, PR006): a Central
+    # recusou o P-20261202-01 inteiro — «Element "data_vencimento": "" is not
+    # a valid value of the atomic type "data"». A CDA da CRA chega sem
+    # vencimento (é à vista). O E-Ofício a mandava com o vencimento IGUAL à
+    # emissão: assim estão as CDAs do acervo, nenhuma com o vencimento vazio.
+    # Só no XML: o título no banco continua sem vencimento.
+    vencimento = _txt(titulo.get("data_vencimento"))[:10] or emissao
+    if not vencimento:
+        raise CenprotXmlError(
+            "o título não tem vencimento nem data de emissão, e o layout da "
+            "CENPROT exige o vencimento")
     t = {"id": chave, "cedente": cedente, "sacador": sacador,
          "nosso_numero": _txt(titulo.get("nosso_numero")),
          "especie": _txt(titulo.get("especie")),
          "numero_titulo": _txt(titulo.get("numero_titulo")),
-         "data_emissao": _txt(titulo.get("data_emissao"))[:10],
-         "data_vencimento": _txt(titulo.get("data_vencimento"))[:10],
+         "data_emissao": emissao,
+         "data_vencimento": vencimento,
          "tipo_moeda": (_so_digitos(titulo.get("tipo_moeda")) or "1").zfill(3),
          "valor": valor(titulo.get("valor_centavos")),
          "saldo": valor(titulo.get("saldo_centavos")),

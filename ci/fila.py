@@ -1,14 +1,14 @@
 """A FILA DE MERGE — um PR por vez, testado exatamente como vai entrar (10/11/2026).
 
-Decisão do proprietário: todo PR aberto pela conta proprietária, pronto (não
-rascunho), com a suíte e o anti-leak verdes **e atualizado com o main** entra
-sozinho, em squash. O repositório é de conta pessoal e não tem a «merge queue»
+Decisão do proprietário: o PR do bloco do dia (ver «SÓ O BLOCO DO DIA»), aberto
+pela conta proprietária, pronto (não rascunho), com a suíte e o anti-leak verdes
+**e atualizado com o main** entra sozinho. O repositório é de conta pessoal e não tem a «merge queue»
 do GitHub; esta é a versão dela que cabe aqui.
 
 COMO ANDA (cada rodada faz no máximo UM passo e sai — a próxima rodada vem do
 fim da suíte, do horário de 10 em 10 minutos, ou de um PR novo):
 
-  1. PR elegível e verde, cujo teste ainda vale → merge em squash (e repete o 1)
+  1. PR elegível e verde, cujo teste ainda vale → merge commit (e repete o 1)
   2. alguma suíte ainda correndo, ou na fila do executor → espera
   3. o mais antigo elegível ainda não testado:
        teste vencido  → pede a suíte de novo, sem mexer na branch
@@ -40,6 +40,14 @@ job em `suite.yml`): a vermelha antiga fica no PR para sempre, o GitHub responde
 (19/11/2026). Agora `unstable` entra quando a única pendência fora da regra do main
 é essa verificação velha e o status `suite` mais novo é verde — ver `mesclavel`.
 
+SÓ O BLOCO DO DIA (02/12/2026, ordem do titular: «as suítes só rodem em um bloco
+único uma vez por dia às 20h, com autofix ligado e auto merge»). Às 20h o workflow
+`bloco.yml` (ci/bloco.py) junta todo PR pronto num ramo `bloco-AAAAMMDD`, com merge
+commit de cada um, e abre o PR do bloco. A fila só cuida desse PR: pede a suíte
+quando ele ainda não tem resultado (inclusive depois de um conserto empurrado no
+bloco) e o mescla por merge commit — assim cada PR de dentro fecha como mesclado.
+PR comum não ganha suíte própria nem entra sozinho: espera o bloco das 20h.
+
 O QUE O TOKEN DESTA RODADA FAZ NÃO DISPARA OUTRO WORKFLOW (regra do GitHub):
 por isso a suíte e o anti-leak são pedidos por `workflow_dispatch`, que é a
 exceção permitida.
@@ -58,6 +66,8 @@ import urllib.request
 from dataclasses import dataclass, field
 
 ROTULO_FORA_DA_FILA = "nao-mesclar"
+# O ramo do bloco do dia (ci/bloco.py). Só PR deste ramo anda na fila.
+PREFIXO_DO_BLOCO = "bloco-"
 ROTULO_CONFLITO = "conflito"
 CONTEXTO_DA_SUITE = "suite"
 CONTEXTO_DO_MAIN_TESTADO = "suite-main"
@@ -110,6 +120,7 @@ def sobrepoe(do_main: list[str] | None, do_pr: list[str] | None) -> bool:
 
 def elegivel(pr: Pr, dono: str) -> bool:
     return (not pr.rascunho and pr.autor == dono and pr.mesmo_repositorio
+            and pr.branch.startswith(PREFIXO_DO_BLOCO)
             and ROTULO_FORA_DA_FILA not in pr.rotulos)
 
 
@@ -287,7 +298,7 @@ class GitHub:
 
     def mesclar(self, pr: Pr) -> None:
         self.pedir("PUT", f"/pulls/{pr.numero}/merge",
-                   {"merge_method": "squash", "sha": pr.head})
+                   {"merge_method": "merge", "sha": pr.head})
 
     def atualizar(self, pr: Pr) -> None:
         self.pedir("PUT", f"/pulls/{pr.numero}/update-branch", {"expected_head_sha": pr.head})

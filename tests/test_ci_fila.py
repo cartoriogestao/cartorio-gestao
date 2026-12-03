@@ -15,7 +15,7 @@ DONO = "dono-exemplo"
 def pr(n, **kw):
     base = dict(numero=n, criado_em=f"2026-11-10T10:{n:02d}:00Z", rascunho=False, autor=DONO,
                 mesmo_repositorio=True, estado_merge="clean", suite="success", anti_leak="success",
-                head=f"sha{n}", branch=f"b{n}")
+                head=f"sha{n}", branch=f"bloco-2026120{n % 10}")
     base.update(kw)
     return F.Pr(**base)
 
@@ -246,3 +246,12 @@ def test_completar_com_unstable_apura_as_pendencias_e_julga_o_teste():
     assert p.pendencias == {F.VERIFICACAO_DA_SUITE}
     assert p.teste_vencido is False
     assert F.decidir([p], DONO) == [("mesclar", 1)]
+
+
+def test_pr_comum_nao_anda_na_fila_so_o_bloco_do_dia():
+    """02/12/2026: a suíte só roda no bloco das 20h; PR comum espera o bloco."""
+    comum = pr(1, branch="feat/qualquer", suite=None, anti_leak=None)
+    assert F.decidir([comum], DONO) == []
+    verde_comum = pr(2, branch="fix/outro")
+    assert F.decidir([verde_comum], DONO) == []
+    assert F.decidir([comum, pr(3, suite=None)], DONO) == [("disparar", 3)]

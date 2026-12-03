@@ -1,4 +1,4 @@
-# A SUÍTE COMPLETA em todo PR — no executor do servidor reserva, num contêiner sem rede.
+# A SUÍTE COMPLETA no PR do bloco do dia (20h) — no executor do servidor reserva, num contêiner sem rede.
 #
 # SEGURANÇA, POR QUE É ASSIM (10/11/2026):
 # - `pull_request_target`: os PASSOS vêm do `main` (confiável). Um PR não consegue
@@ -15,10 +15,12 @@ name: suite
 # rodadas que esperam o executor e não pede outra por cima (ci/fila.py, `na_fila`).
 run-name: "suite #${{ github.event.pull_request.number || inputs.pr }}"
 
+# SÓ O BLOCO DO DIA (02/12/2026, ordem do titular: «as suítes só rodem em um bloco
+# único uma vez por dia às 20h, com autofix ligado e auto merge»). A suíte não
+# roda mais a cada push de PR: às 20h o `bloco.yml` junta os PRs prontos no ramo
+# `bloco-AAAAMMDD` e a pede para o PR do bloco; a fila (ci/fila.py) a pede de novo
+# só quando um conserto é empurrado no bloco. PR de outro ramo é recusado.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [main]
   workflow_dispatch:
     inputs:
       pr:
@@ -74,12 +76,19 @@ jobs:
           print(f"mesmo={str((p['head']['repo'] or {}).get('full_name') == '${{ github.repository }}').lower()}")
           print(f"rascunho={str(p['draft']).lower()}")
           print(f"revisado={str(any(l['name'] == 'ci-revisado' for l in p['labels'])).lower()}")
+          print(f"bloco={str(p['head']['ref'].startswith('bloco-')).lower()}")
           EOF
 
       - name: Recusa o que não é da conta proprietária
         if: steps.pr.outputs.autor != github.repository_owner || steps.pr.outputs.mesmo != 'true' || steps.pr.outputs.rascunho == 'true'
         run: |
           echo "::error::Só PR pronto, da conta proprietária e do próprio repositório roda no executor."
+          exit 1
+
+      - name: Recusa o que não é o bloco do dia
+        if: steps.pr.outputs.bloco != 'true'
+        run: |
+          echo "::error::A suíte só roda no PR do bloco (ramo bloco-AAAAMMDD), às 20h. Este PR entra no bloco de hoje."
           exit 1
 
       - name: Status «suite» pendente no commit do PR

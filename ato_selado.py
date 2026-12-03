@@ -2055,7 +2055,33 @@ def total_previsto_do_selo(con, *, caminho: Any, dados: Any) -> dict | None:
     if not faixa:
         return None
     return {"total": centavos(faixa.get("total")), "faixa": faixa.get("codigo_tj"),
-            "tabela": tabela, "base": base, "codigo": codigo}
+            "tabela": tabela, "base": base, "codigo": codigo,
+            "vigencia": faixa.get("vigencia")}
+
+
+def totais_da_base_em_outras_vigencias(con, previsto: dict) -> list[int]:
+    """O Total da mesma base e tabela nas OUTRAS vigências importadas. Só LÊ.
+
+    A VIRADA DA TABELA DE CUSTAS (revisão do #685, 03/12/2026): o registro pago
+    em dezembro e selado em janeiro tem o item pela tabela velha e o Total
+    previsto pela nova. A trava aceita o Total de qualquer vigência que a casa
+    tenha importado — o que ela barra é a base errada, não a virada.
+    """
+    import emolumentos as EMOL
+    from caixa_schema import centavos, reais
+    bd = banco(con)
+    if not previsto or not bd.tem_tabela("cx_faixas"):
+        return []
+    saida = []
+    for v in bd.ler(
+            """SELECT DISTINCT vigencia FROM cx_faixas
+                WHERE tabela = %s AND vigencia <> %s ORDER BY vigencia""",
+            (previsto["tabela"], previsto.get("vigencia") or -1)):
+        faixa = EMOL.faixa_por_valor(bd, reais(previsto["base"]), previsto["tabela"],
+                                     vigencia=v["vigencia"])
+        if faixa and str(faixa.get("total") or "").strip():
+            saida.append(centavos(faixa.get("total")))
+    return saida
 
 
 def valor_do_item_por_selo(item: Any) -> int:
@@ -2108,6 +2134,10 @@ def total_diverge_do_item(con, *, caminho: Any, dados: Any, item_id: Any) -> str
         return ""
     valores = valores_que_pagam_o_selo(con, item)
     if any(abs(previsto["total"] - v) <= TOLERANCIA_DO_TOTAL for _, v in valores):
+        return ""
+    if any(abs(t - v) <= TOLERANCIA_DO_TOTAL
+           for t in totais_da_base_em_outras_vigencias(con, previsto)
+           for _, v in valores):
         return ""
     proto = f" do protocolo {item['protocolo_numero']}" if item.get("protocolo_numero") else ""
     pagos = " ou ".join(f"{it.get('codigo_ato') or ''} de R$ {reais(v)}"
@@ -4667,6 +4697,22 @@ def selos_em_retificacao(bd, numeros: Any) -> set[str]:
         """SELECT selo_antigo FROM sd_selos_retificacoes
             WHERE selo_antigo = ANY(%s) AND situacao = ANY(%s)""",
         (lista, list(RETIFICACAO_ABERTA)))}
+
+
+def selos_trocados_pelo_retificador(bd, numeros: Any) -> set[str]:
+    """Dos selos dados, os que o retificador já substituiu e esperam o portal. Só LÊ.
+
+    O carimbo (ficha e certidão) mostra só o retificador: o antigo ainda está
+    vivo no razão, mas não é mais o selo do ato. Enquanto o pedido está
+    EMITINDO, o antigo continua sendo o selo do ato.
+    """
+    lista = [str(n) for n in (numeros or []) if str(n or "").strip()]
+    if not lista or not bd.tem_tabela("sd_selos_retificacoes"):
+        return set()
+    return {r["selo_antigo"] for r in bd.ler(
+        """SELECT selo_antigo FROM sd_selos_retificacoes
+            WHERE selo_antigo = ANY(%s) AND situacao = %s""",
+        (lista, RETIFICACAO_A_RETIFICAR))}
 
 
 def registrar_cancelamento_no_portal(con, *, numero: Any, motivo: Any,

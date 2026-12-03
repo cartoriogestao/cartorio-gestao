@@ -70,6 +70,18 @@ def _total_do_texto(texto: Any) -> int | None:
     return None if total is None else int(round(float(total) * 100))
 
 
+def frase_dos_valores(texto: Any) -> str | None:
+    """«Total R$ … Emol R$ …» lidos do texto do selo, como o ato guarda. Só calcula."""
+    import selo as SELO
+    from caixa_schema import reais
+    lido = SELO.ler_texto(texto) if str(texto or "").strip() else {}
+    partes = []
+    for rotulo, chave in (("Total", "total"), ("Emol", "emolumentos")):
+        if lido.get(chave) is not None:
+            partes.append(f"{rotulo} R$ {reais(int(round(float(lido[chave]) * 100)))}")
+    return " ".join(partes) or None
+
+
 def retificacoes_do_ato(con, tabela: str, ato_id: int) -> list[dict]:
     """As retificações do ato, da mais nova para a mais velha. Só LÊ."""
     bd = banco(con)
@@ -168,6 +180,25 @@ def _resolver_pedido_velho(con, linha: dict, *, agora: str) -> None:
                erro="o pedido do selo retificador caiu no meio")
 
 
+def pedido_parado(linha: dict | None, agora: str | None = None) -> bool:
+    """O pedido está EMITINDO há mais que o prazo (o processo caiu no meio)? Só calcula."""
+    return bool(linha and linha.get("situacao") == AS.RETIFICACAO_EMITINDO
+                and _velho(linha, agora or _agora()))
+
+
+def liberar_pedido_parado(con, *, tabela: str, ato_id: int, agora: str) -> dict | None:
+    """Resolve o pedido EMITINDO parado: conclui se o selo saiu, senão falhou. ESCREVE.
+
+    Devolve a linha como ficou, ou None quando não havia pedido parado.
+    """
+    aberta = pendente_do_ato(con, tabela, ato_id)
+    if not pedido_parado(aberta, agora):
+        return None
+    _resolver_pedido_velho(con, aberta, agora=agora)
+    return dict(banco(con).um("SELECT * FROM sd_selos_retificacoes WHERE id = %s",
+                              (int(aberta["id"]),)))
+
+
 def _velho(linha: dict, agora: str) -> bool:
     try:
         feito = datetime.fromisoformat(str(linha.get("pedido_em") or "")[:19])
@@ -231,7 +262,17 @@ def preparar(con, *, tabela: str, ato_id: int, motivo: Any, usuario: Any,
         raise RetificacaoRecusada(
             f"O selo {antigo['numero']} está amarrado a outro ato no razão.")
     cobertura = cobertura_do_selo(con, antigo)
-    if cobertura and cobertura.get("situacao") == AS.RESERVADA:
+    # SEM COBERTURA GRAVADA NÃO HÁ RETIFICADOR (revisão do #685, 03/12/2026):
+    # selo de antes da LX16 não tem pagamento ligado ao ato, e então a
+    # cobertura do selo novo seria feita do zero — podendo gastar o item ou o
+    # depósito de OUTRO cliente que esteja em atendimento.
+    if not cobertura:
+        raise RetificacaoRecusada(
+            f"Ato sem pagamento registrado no sistema: o selo {antigo['numero']} "
+            "não tem item do caixa ligado a ele. Regularize o pagamento antes "
+            "(fale com o administrador); o retificador nunca usa item de outro "
+            "atendimento.")
+    if cobertura.get("situacao") == AS.RESERVADA:
         raise RetificacaoRecusada(
             "Há um pedido de selo deste ato em andamento: espere terminar.")
     item = item_da_cobertura(con, cobertura)
@@ -272,9 +313,11 @@ def concluir(con, *, retificacao_id: int, selo_novo: Any, agora: str) -> dict:
     # não pode sair com o QR de um selo que está sendo retificado.
     bd.escrever(f"UPDATE {tabela} SET {coluna} = %s WHERE id = %s", (numero, ato_id))
     if tabela == "ri_atos":
+        # Os emolumentos do ato passam a ser os do selo novo (o «Livro de
+        # selos» lê esta coluna): sem eles, mostrava R$ 0.
         bd.escrever("""UPDATE ri_atos SET selo_qr=NULL, selo_qr_mime=NULL,
-                           selo_qr_2=NULL, selo_qr_2_mime=NULL, emolumentos=NULL
-                        WHERE id=%s""", (ato_id,))
+                           selo_qr_2=NULL, selo_qr_2_mime=NULL, emolumentos=%s
+                        WHERE id=%s""", (frase_dos_valores(novo.get("texto")), ato_id))
     return dict(linha)
 
 

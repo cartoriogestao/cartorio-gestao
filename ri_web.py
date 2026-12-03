@@ -1799,11 +1799,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # — ele já sai no carimbo próprio de arquivamento.
             _arq_do_ato = {int(x["id"]): str(x["selo_arquivamento"] or "").strip()
                            for x in atos}
-            for r in q(f"""SELECT ato_id, numero, texto FROM sd_selos
+            _vivos = q(f"""SELECT ato_id, numero, texto FROM sd_selos
                             WHERE tabela='ri_atos' AND ato_id IN ({lugares})
                               AND cancelado_em IS NULL
                             ORDER BY id""",
-                       [int(x["id"]) for x in atos]):
+                       [int(x["id"]) for x in atos])
+            # O SELO RETIFICADOR (03/12/2026): o antigo que espera a retificação
+            # no portal ainda está vivo no razão, mas o carimbo é o do novo —
+            # sem isto a certidão saía com os dois selos.
+            with db.connect() as _cr:
+                _trocados = AS.selos_trocados_pelo_retificador(
+                    banco(_cr), [str(r["numero"] or "").strip() for r in _vivos])
+            for r in _vivos:
+                if str(r["numero"] or "").strip() in _trocados:
+                    continue
                 _arq = _arq_do_ato.get(int(r["ato_id"]))
                 if _arq and str(r["numero"] or "").strip() == _arq:
                     continue
@@ -1919,6 +1928,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         # oferece, e a prévia vista fica na sessão.
         _retif: dict[int, dict] = {}
         _item_do_selo: dict[int, dict] = {}
+        from selo_retificador import pedido_parado as SRET_parado
         if atos:
             _ids = [int(x["id"]) for x in atos]
             with db.connect() as _cr:
@@ -1942,6 +1952,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         atos = [dict(a) | {"carimbo": carimbo_da_tela(a),
                            "ja_selado": motivo_ja_selado(a, _n_razao.get(int(a["id"]), 0)),
                            "retificacao": _retif.get(int(a["id"])),
+                           "retificacao_parada": SRET_parado(_retif.get(int(a["id"]))),
                            "item_do_selo": _item_do_selo.get(int(a["id"])),
                            "previa_retificador": session.get(
                                f"ri_selo_retificador:{int(a['id'])}")}
@@ -6268,6 +6279,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             with db.transaction() as con:
                 SRET.falhou(con, retificacao_id=pedido["id"], agora=agora,
                             erro=saiu.get("recado"))
+                # O ATO VOLTA AO QUE ERA: a base, a natureza e o item gravados
+                # antes do pedido são do selo que não saiu.
+                banco(con).escrever(
+                    """UPDATE ri_atos SET natureza_titulo=%s, codigo_tj=%s,
+                           base_calculo_centavos=%s WHERE id=%s""",
+                    (a["natureza_titulo"], a["codigo_tj"], a["base_calculo_centavos"],
+                     ato_id))
             audit("RI_SELO_RETIFICADOR_NAO_SAIU", "RI_ATO", ato_id,
                   {"ato": rotulo, "selo_antigo": antigo_numero,
                    "motivo": str(saiu.get("recado") or "")[:400]})
@@ -6290,6 +6308,42 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
               f"informando {novo} como retificador, e depois confirme aqui em "
               f"«Retificação confirmada no portal». Até lá o selo {antigo_numero} "
               "continua nas contas.", "success")
+        return volta
+
+    @app.route("/registro-imoveis/ato/<int:ato_id>/selo-retificador/liberar",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_selo_retificador_liberar(ato_id):
+        """O pedido do retificador ficou parado (o processo caiu no meio). ESCREVE.
+
+        Passado o prazo da reserva, confere se o selo saiu pela referência: se
+        saiu, conclui; se não, dá o pedido por falho e o selo antigo continua
+        sendo o do ato. Antes do prazo, não mexe (o pedido pode estar no ar).
+        """
+        import selo_retificador as SRET
+        a = q1("SELECT * FROM ri_atos WHERE id=%s", (ato_id,))
+        if not a:
+            abort(404)
+        volta = redirect(url_for("ri_ficha", matricula_id=a["matricula_id"])
+                         + f"#retificar-selo-{ato_id}")
+        with db.transaction() as con:
+            feito = SRET.liberar_pedido_parado(
+                con, tabela="ri_atos", ato_id=ato_id,
+                agora=datetime.now().isoformat(timespec="seconds"))
+        if not feito:
+            flash("O pedido ainda está dentro do prazo (ou já terminou): espere "
+                  "alguns minutos e abra a ficha de novo.", "warning")
+            return volta
+        audit("RI_SELO_RETIFICADOR_LIBERADO", "RI_ATO", ato_id,
+              {"selo_antigo": feito["selo_antigo"], "selo_novo": feito.get("selo_novo"),
+               "situacao": feito["situacao"]})
+        if feito["situacao"] == AS.RETIFICACAO_A_RETIFICAR:
+            flash(f"O selo retificador {feito['selo_novo']} tinha saído: retifique o "
+                  f"selo {feito['selo_antigo']} no Portal e confirme aqui.", "success")
+        else:
+            flash(f"O pedido parado foi encerrado sem selo novo: o selo "
+                  f"{feito['selo_antigo']} continua sendo o do ato, e o retificador "
+                  "pode ser pedido de novo.", "info")
         return volta
 
     @app.route("/registro-imoveis/ato/<int:ato_id>/selo-retificado", methods=["POST"])
@@ -8681,11 +8735,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # — ele já sai no carimbo próprio de arquivamento.
             _arq_do_ato = {int(a["id"]): str(a["selo_arquivamento"] or "").strip()
                            for a in atos}
-            for r in q(f"""SELECT ato_id, numero, texto FROM sd_selos
+            _vivos = q(f"""SELECT ato_id, numero, texto FROM sd_selos
                             WHERE tabela='ri_atos' AND ato_id IN ({lugares})
                               AND cancelado_em IS NULL
                             ORDER BY id""",
-                       [int(a["id"]) for a in atos]):
+                       [int(a["id"]) for a in atos])
+            # O SELO RETIFICADOR (03/12/2026): o antigo que espera a retificação
+            # no portal ainda está vivo no razão, mas o carimbo é o do novo —
+            # sem isto a certidão saía com os dois selos.
+            with db.connect() as _cr:
+                _trocados = AS.selos_trocados_pelo_retificador(
+                    banco(_cr), [str(r["numero"] or "").strip() for r in _vivos])
+            for r in _vivos:
+                if str(r["numero"] or "").strip() in _trocados:
+                    continue
                 _arq = _arq_do_ato.get(int(r["ato_id"]))
                 if _arq and str(r["numero"] or "").strip() == _arq:
                     continue

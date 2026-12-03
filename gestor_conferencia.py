@@ -718,6 +718,31 @@ def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
         if any(abs(declarado - v) <= TOLERANCIA_DO_TOTAL_DO_SELO for _, v in valores):
             continue
         pago = valores[0][1]
+        # A LIGAÇÃO TROCADA (revisão do #685, atos 4815/4817): o Total do selo
+        # bate com OUTRO item do mesmo protocolo — o selo está certo, a
+        # cobertura é que pegou o item do vizinho. Retificador não resolve (a
+        # própria trava o barraria); o que se confere é a ligação do pagamento.
+        trocado = None
+        if r["protocolo_id"] is not None:
+            for outro in bd.ler(
+                    """SELECT * FROM cx_protocolo_atos
+                        WHERE protocolo_id = %s AND id <> %s ORDER BY id""",
+                    (int(r["protocolo_id"]), int(r["item_id"]))):
+                if abs(declarado - AS.valor_do_item_por_selo(outro)) <= TOLERANCIA_DO_TOTAL_DO_SELO:
+                    trocado = outro
+                    break
+        if trocado:
+            o_que_fazer = (
+                f"O Total do selo bate com outro item do mesmo protocolo "
+                f"({trocado.get('codigo_ato') or ''} de R$ "
+                f"{reais(AS.valor_do_item_por_selo(trocado))}): confira a ligação do "
+                f"pagamento (qual item cobre qual ato). O selo parece certo; não "
+                f"emita retificador por isso.")
+        else:
+            o_que_fazer = (
+                "Confira a base de cálculo do ato e o item do caixa. Se a base do "
+                "selo está errada, emita o selo retificador na ficha do ato e "
+                "retifique no Portal do Selo.")
         saida.append(_achado(
             f"SELO_TOTAL:{r['numero']}", "SELO_TOTAL_DIVERGE_DO_COBRADO", "CRITICO",
             setor_da_tabela(r["tabela"]),
@@ -725,9 +750,7 @@ def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
             f"{r['codigo_ato'] or ''} que o pagou é de R$ {reais(pago)}",
             f"{r['tabela']} {r['ato_id']}, selo de {_d(r['obtido_em'])}. O Tribunal "
             f"recebeu um Total diferente do que o cliente pagou (diferença de R$ "
-            f"{reais(abs(declarado - pago))}): confira a base de cálculo do ato e o "
-            f"item do caixa. Se o selo está errado, emita o selo retificador na "
-            f"ficha do ato e retifique no Portal do Selo.",
+            f"{reais(abs(declarado - pago))}). {o_que_fazer}",
             None, "Lei 9.109/2009 (tabela de emolumentos) — selo de fiscalização"))
     return saida
 

@@ -566,3 +566,135 @@ def test_o_retificador_e_so_de_administrador_e_gerente(casa):
                data={"csrf_token": _token(html), "acao": "prever"})
     assert r.status_code in (302, 403)
     assert _ler(casa, "SELECT count(*) AS n FROM sd_selos_retificacoes")["n"] == 0
+
+
+# ------------------------------------------------- 7. a revisão do #685 (03/12)
+
+
+def test_o_carimbo_mostra_so_o_retificador_e_o_ato_guarda_os_emolumentos_novos(
+        casa, aparelho):
+    """Ponto 1 e 5: com a retificação pendente, a ficha e a certidão não saem
+    com os dois selos; os emolumentos do ato passam a ser os do selo novo."""
+    ato_id = _selado_errado(casa)
+    antes = _ficha(casa)
+    assert antes.count("11.977,56") >= 1
+    with casa["db"].transaction() as con:
+        pedido = SRET.preparar(
+            con, tabela="ri_atos", ato_id=ato_id, usuario=QUEM, agora=AGORA,
+            motivo="base enviada cem vezes maior", codigo_tj="16.22.4.1",
+            base_nova_centavos=55329887)
+    r = _selar(casa, ato_id, 553298.87)
+    with casa["db"].transaction() as con:
+        SRET.concluir(con, retificacao_id=pedido["id"], selo_novo=r["numero"],
+                      agora=AGORA)
+        assert AS.selos_trocados_pelo_retificador(banco(con), [ANTIGO]) == {ANTIGO}
+    assert _ler(casa, "SELECT emolumentos FROM ri_atos WHERE id=%s",
+                (ato_id,))["emolumentos"] == "Total R$ 2.795,50 Emol R$ 1,00"
+    depois = _ficha(casa)
+    # o antigo só aparece no aviso («declarou R$ 11.977,56»), não no carimbo
+    assert depois.count("11.977,56") == 1, depois.count("11.977,56")
+    assert "2.795,50" in depois
+
+
+def test_o_ato_sem_pagamento_gravado_nao_tem_retificador(casa):
+    """Ponto 2: selo de antes da LX16, sem cobertura — o retificador não pode
+    cobrir do zero e gastar o item de outro atendimento."""
+    ato_id = _selado_errado(casa)
+    with casa["db"].transaction() as con:
+        banco(con).escrever("DELETE FROM cx_selo_coberturas")
+    with casa["db"].transaction() as con:
+        with pytest.raises(SRET.RetificacaoRecusada, match="sem pagamento registrado"):
+            SRET.preparar(con, tabela="ri_atos", ato_id=ato_id, usuario=QUEM,
+                          agora=AGORA, motivo="base enviada cem vezes maior",
+                          codigo_tj="16.22.4.1", base_nova_centavos=55329887)
+    assert _ler(casa, "SELECT count(*) AS n FROM sd_selos_retificacoes")["n"] == 0
+
+
+def test_o_pedido_parado_se_libera_na_tela(casa):
+    """Ponto 3: o processo caiu entre o pedido e o fim — a ficha oferece a saída."""
+    ato_id = _selado_errado(casa)
+    with casa["db"].transaction() as con:
+        SRET.preparar(con, tabela="ri_atos", ato_id=ato_id, usuario=QUEM,
+                      agora=AGORA, motivo="base enviada cem vezes maior",
+                      codigo_tj="16.22.4.1", base_nova_centavos=55329887)
+    html = _ficha(casa)
+    assert "está sendo pedido" in html and "Liberar o pedido parado" in html
+    r = casa["c"].post(f"/registro-imoveis/ato/{ato_id}/selo-retificador/liberar",
+                       follow_redirects=True, data={"csrf_token": _token(html)})
+    html = r.get_data(as_text=True)
+    assert "encerrado sem selo novo" in html
+    assert _ler(casa, "SELECT situacao FROM sd_selos_retificacoes WHERE ato_id=%s",
+                (ato_id,))["situacao"] == AS.RETIFICACAO_FALHOU
+    assert "Emitir selo retificador" in html
+    # dentro do prazo, não é parado: o pedido pode estar no ar
+    assert not SRET.pedido_parado(
+        {"situacao": AS.RETIFICACAO_EMITINDO, "pedido_em": AGORA}, AGORA)
+
+
+def test_a_virada_da_tabela_nao_barra_o_item_pago_na_tabela_velha(casa):
+    """Ponto 4: pago em dezembro pela tabela velha, selado em janeiro pela nova."""
+    with casa["db"].transaction() as con:
+        bd = banco(con)
+        bd.escrever("""INSERT INTO cx_vigencias (codigo, descricao, vigente)
+                       VALUES (99000, 'teste velha', 0)
+                       ON CONFLICT (codigo) DO UPDATE SET vigente = 0""")
+        bd.escrever("DELETE FROM cx_faixas WHERE vigencia = 99000")
+        for de, ate, cod, total in (
+                ("0,01", "341.618,50", "16.9.19", "2.700,00"),
+                ("341.618,51", "999.999.999.999,99", "16.9.36", "11.500,00")):
+            bd.escrever(
+                """INSERT INTO cx_faixas (tabela, vigencia, de, ate, codigo_tj, total)
+                   VALUES (6, 99000, %s, %s, %s, %s)""", (de, ate, cod, total))
+        bd.escrever("UPDATE cx_protocolo_atos SET valor_total='2.700,00' WHERE id=%s",
+                    (casa["item"],))
+        assert AS.total_diverge_do_item(
+            con, caminho=COM_VALOR, dados=_envelope(553298.87),
+            item_id=casa["item"]) == ""
+        # a base cem vezes maior continua barrada nas duas vigências
+        assert "NÃO foi pedido" in AS.total_diverge_do_item(
+            con, caminho=COM_VALOR, dados=_envelope(55329887.00),
+            item_id=casa["item"])
+
+
+def test_o_retificador_que_nao_sai_devolve_o_ato_como_era(casa, aparelho):
+    """Ponto 5: base, natureza e item gravados antes do pedido voltam se o
+    selo não sair."""
+    ato_id = _selado_errado(casa)
+    html = _ficha(casa)
+    url = f"/registro-imoveis/ato/{ato_id}/selo-retificador"
+    campos = {"motivo": "base enviada cem vezes maior", "codigo_tj": "16.22.4.1",
+              "natureza_titulo": "Outra natureza", "base_calculo": "553.298,87",
+              "csrf_token": _token(html)}
+    casa["c"].post(url, data=campos | {"acao": "prever"})
+    # o item muda entre a prévia e a emissão: a trava barra o selo
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE cx_protocolo_atos SET valor_total='9,99' WHERE id=%s",
+                            (casa["item"],))
+    r = casa["c"].post(url, follow_redirects=True,
+                       data=campos | {"acao": "emitir", "total_visto": "279550",
+                                      "confirmo_previa": "1"})
+    assert "NÃO saiu" in r.get_data(as_text=True) and aparelho == []
+    ato = _ler(casa, "SELECT * FROM ri_atos WHERE id=%s", (ato_id,))
+    assert ato["base_calculo_centavos"] == 5532988700
+    assert ato["natureza_titulo"] == "Retificação de área"
+    assert ato["codigo_tj"] == "16.22.4.1" and ato["selo_texto"] == ANTIGO
+
+
+def test_a_cobertura_trocada_pede_a_ligacao_do_pagamento_e_nao_retificador(casa):
+    """Ponto 6 (atos 4815/4817): o Total do selo bate com OUTRO item do mesmo
+    protocolo — o selo está certo, a ligação é que está trocada."""
+    import gestor_conferencia as GC
+    _selado_errado(casa)
+    with casa["db"].connect() as con:
+        sem = GC.regra_selo_total_diverge_do_cobrado(con, date(2026, 11, 17))
+    assert "emita o selo retificador" in sem[0]["detalhe"]
+    with casa["db"].transaction() as con:
+        banco(con).escrever(
+            """INSERT INTO cx_protocolo_atos (protocolo_id, descricao, codigo_ato,
+                   quantidade, valor_total, quitado)
+               VALUES (%s, 'Registro do vizinho', '16.9.36', 1, '11.977,56', 1)""",
+            (casa["protocolo"]["protocolo_id"],))
+    with casa["db"].connect() as con:
+        com = GC.regra_selo_total_diverge_do_cobrado(con, date(2026, 11, 17))
+    assert "confira a ligação do pagamento" in com[0]["detalhe"]
+    assert "emita o selo retificador" not in com[0]["detalhe"]

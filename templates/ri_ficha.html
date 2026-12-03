@@ -2458,7 +2458,19 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
       {% elif _ret and _ret.situacao == 'EMITINDO' %}
       <div id="retificar-selo-{{ a.id }}" class="notice small" style="margin-top:6px">
         O selo retificador do selo {{ _ret.selo_antigo }} está sendo pedido
-        ({{ (_ret.pedido_em or '')[:16]|replace('T', ' ') }}). Recarregue a ficha em instantes.
+        ({{ (_ret.pedido_em or '')[:16]|replace('T', ' ') }}).
+        {% if a.retificacao_parada %}
+        O pedido está parado há mais de cinco minutos (o processo caiu no meio).
+        <form method="post" style="display:inline"
+              action="{{ url_for('ri_selo_retificador_liberar', ato_id=a.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit">Liberar o pedido parado</button>
+        </form>
+        O sistema confere se o selo saiu: se saiu, ele fica como retificador; se não,
+        o pedido se encerra e o selo {{ _ret.selo_antigo }} continua sendo o do ato.
+        {% else %}
+        Recarregue a ficha em instantes.
+        {% endif %}
       </div>
       {% elif not a.isento %}
       {% set _prev = a.previa_retificador %}

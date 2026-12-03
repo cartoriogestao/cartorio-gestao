@@ -665,6 +665,102 @@ def regra_selo_cancelado_so_no_sistema(con, hoje: date) -> list[dict]:
     return saida
 
 
+#: Diferença tolerada entre o Total do selo e o item que o pagou (R$ 1,00).
+TOLERANCIA_DO_TOTAL_DO_SELO = 100
+#: Prazo da restituição do selo retificado (art. 28-A da Lei 9.109/2009): até
+#: 180 dias da geração do selo.
+PRAZO_DA_RESTITUICAO_DO_SELO = 180
+
+
+def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
+    """O Total declarado no selo contra o valor do item que o cobriu, ato a ato.
+
+    O selo 27717 (AV-5 da matrícula 2874, 17/11/2026) declarou R$ 11.977,56
+    ao Tribunal com um item pago de R$ 2.795,50, e isso só apareceu no
+    fechamento do mês. As travas de antes do selo (`ato_selado`) barram o que
+    elas enxergam; esta é o alarme do que escapar, no mesmo dia. Só o selo do
+    Registro de Imóveis com valor declarado, vivo, coberto por item de
+    protocolo; o selo que está sendo retificado já tem quem cuide dele.
+    """
+    import ato_selado as AS
+    import selo as SELO
+    from caixa_schema import reais
+    bd = banco(con)
+    if not all(bd.tem_tabela(t) for t in ("sd_selos", "cx_selo_coberturas",
+                                          "cx_protocolo_atos")):
+        return []
+    em_retificacao = ""
+    if bd.tem_tabela("sd_selos_retificacoes"):
+        em_retificacao = """ AND NOT EXISTS (SELECT 1 FROM sd_selos_retificacoes r
+                                 WHERE r.selo_antigo = s.numero
+                                   AND r.situacao IN ('EMITINDO',
+                                       'A_RETIFICAR_NO_PORTAL', 'RETIFICADO'))"""
+    saida = []
+    for r in bd.ler(
+            f"""SELECT s.numero, s.texto, s.tabela, s.ato_id, s.obtido_em,
+                       i.id AS item_id, i.codigo_ato, i.valor_total, i.quantidade,
+                       i.protocolo_id
+                  FROM sd_selos s
+                  JOIN cx_selo_coberturas c ON c.referencia = s.referencia
+                  JOIN cx_protocolo_atos i ON i.id = c.item_id
+                 WHERE s.cancelado_em IS NULL AND s.atribuicao = 'IMOVEL'
+                   AND s.caminho LIKE %s AND s.obtido_em >= %s{em_retificacao}
+                 ORDER BY s.id""", ("%com-valor%", IMPLANTACAO)):
+        total = SELO.ler_texto(r["texto"]).get("total") if r["texto"] else None
+        if total is None or str(r["valor_total"] or "").strip() == "":
+            continue
+        declarado = int(round(float(total) * 100))
+        item = {k: r[k] for k in ("codigo_ato", "valor_total", "quantidade",
+                                  "protocolo_id")} | {"id": r["item_id"]}
+        # O cabeçalho de R$ 0,00 conta pelo item de faixa irmão, onde está o
+        # dinheiro (`ato_selado.valores_que_pagam_o_selo`).
+        valores = AS.valores_que_pagam_o_selo(con, item)
+        if any(abs(declarado - v) <= TOLERANCIA_DO_TOTAL_DO_SELO for _, v in valores):
+            continue
+        pago = valores[0][1]
+        saida.append(_achado(
+            f"SELO_TOTAL:{r['numero']}", "SELO_TOTAL_DIVERGE_DO_COBRADO", "CRITICO",
+            setor_da_tabela(r["tabela"]),
+            f"Selo {r['numero']} declarou R$ {reais(declarado)} e o item "
+            f"{r['codigo_ato'] or ''} que o pagou é de R$ {reais(pago)}",
+            f"{r['tabela']} {r['ato_id']}, selo de {_d(r['obtido_em'])}. O Tribunal "
+            f"recebeu um Total diferente do que o cliente pagou (diferença de R$ "
+            f"{reais(abs(declarado - pago))}): confira a base de cálculo do ato e o "
+            f"item do caixa. Se o selo está errado, emita o selo retificador na "
+            f"ficha do ato e retifique no Portal do Selo.",
+            None, "Lei 9.109/2009 (tabela de emolumentos) — selo de fiscalização"))
+    return saida
+
+
+def regra_selo_retificador_pendente(con, hoje: date) -> list[dict]:
+    """O selo retificador emitido que ainda espera a retificação no Portal do Selo.
+
+    Até a confirmação, o selo antigo continua nas contas (`selo_retificador`).
+    O prazo que conta é o da restituição: 180 dias da geração do selo antigo.
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("sd_selos_retificacoes"):
+        return []
+    saida = []
+    for r in bd.ler(
+            """SELECT r.*, s.obtido_em AS antigo_obtido_em
+                 FROM sd_selos_retificacoes r
+                 LEFT JOIN sd_selos s ON s.numero = r.selo_antigo
+                WHERE r.situacao = 'A_RETIFICAR_NO_PORTAL' ORDER BY r.id"""):
+        gerado = _dia(r["antigo_obtido_em"])
+        prazo = (gerado + timedelta(days=PRAZO_DA_RESTITUICAO_DO_SELO)) if gerado else None
+        saida.append(_achado(
+            f"SELO_RETIFICADOR:{r['selo_antigo']}", "SELO_RETIFICADOR_PENDENTE",
+            "ATENCAO", setor_da_tabela(r["tabela"]),
+            f"Selo {r['selo_antigo']}: retificar no Portal do Selo pelo selo "
+            f"{r['selo_novo']}",
+            f"Retificador emitido em {_d(r['emitido_em'])} ({r['tabela']} "
+            f"{r['ato_id']}). Retifique no Portal do Selo e confirme na ficha do ato "
+            f"(«Retificação confirmada no portal»); até lá o selo antigo continua nas "
+            f"contas.", prazo, "Lei 9.109/2009, art. 28-A — restituição do selo"))
+    return saida
+
+
 # ------------------------------------------------------- Registro de Imóveis
 
 def regra_prenotacao_vencida(con, hoje: date) -> list[dict]:
@@ -1968,6 +2064,8 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("DOI", regra_doi),
     ("ATO_SEM_SELO", regra_atos_sem_selo),
     ("SELO_CANCELADO_LOCAL", regra_selo_cancelado_so_no_sistema),
+    ("SELO_TOTAL_DIVERGE_DO_COBRADO", regra_selo_total_diverge_do_cobrado),
+    ("SELO_RETIFICADOR_PENDENTE", regra_selo_retificador_pendente),
     ("PRENOTACAO_VENCIDA", regra_prenotacao_vencida),
     ("PRENOTACAO_A_VENCER", regra_prenotacao_a_vencer),
     ("DIGITALIZACAO_DA_FICHA", regra_digitalizacao_da_ficha),

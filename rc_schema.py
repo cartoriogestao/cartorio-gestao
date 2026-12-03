@@ -431,6 +431,35 @@ CREATE TABLE IF NOT EXISTS rc_termos_paternidade (
     remessa_processo TEXT,                  -- o número no PJe
     remetido_por TEXT
 );
+
+-- O FUNDAMENTO DA PATERNIDADE (RC013, 03/12/2026) — em que se apoia o nome do
+-- pai quando quem declara não é ele (LRP art. 54, § 2º; CNN art. 488, §§ 3º e
+-- 4º). É PROVA guardada na serventia, e por isso mora fora de `rc_assentos`:
+-- nada daqui vai ao termo, à certidão ou à CRC (Lei 8.560/1992, arts. 5º e
+-- 6º). Só a lavratura nova o grava (`rc_fundamento_paternidade`); o assento
+-- antigo não tem linha, e não precisa ter.
+CREATE TABLE IF NOT EXISTS rc_fundamento_paternidade (
+    assento_id INTEGER PRIMARY KEY REFERENCES rc_assentos(id),
+    fundamento TEXT NOT NULL,       -- PAI_DECLARA | INSTRUMENTO | PRESUNCAO | OUTRO
+    descricao TEXT,
+    -- a certidão de casamento da presunção (CC art. 1.597; CNN art. 488, § 3º)
+    certidao_matricula TEXT,
+    casamento_cartorio TEXT,
+    casamento_lugar TEXT,
+    certidao_livro TEXT,
+    certidao_folha TEXT,
+    certidao_termo TEXT,
+    casamento_data TEXT,
+    certidao_expedicao TEXT,        -- posterior ao nascimento
+    dissolucao_data TEXT,           -- se a certidão a traz averbada (art. 1.597, II)
+    separacao_de_fato TEXT,         -- NAO; «SIM» recusa a presunção (§ 4º)
+    anexo_id INTEGER,               -- a digitalização, em `attachments` (rc_assento)
+    avisos_json TEXT,               -- as janelas do art. 1.597, I e II: só avisam
+    criado_em TEXT NOT NULL,
+    criado_por TEXT,
+    alterado_em TEXT,
+    alterado_por TEXT
+);
 """
 
 MIGRACOES: tuple[tuple[str, str, str], ...] = (
@@ -787,6 +816,10 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     ("rc_assentos", "pacto_data", "TEXT"),                  # VII
     ("rc_assentos", "pacto_serventia", "TEXT"),             # VII
     # NASCIMENTO — art. 54, 7º: «lugar e cartório onde se casaram» os pais.
+    # DEIXARAM DE SER ESCRITAS em 03/12/2026 (RC013): a Lei 8.560/1992, art.
+    # 5º, veda o dado no registro, e o lugar e o cartório do casamento viraram
+    # parte da PROVA da presunção, em `rc_fundamento_paternidade`. As colunas
+    # ficam para o que já estivesse gravado (0 na produção, RC012).
     ("rc_assentos", "pais_casamento_lugar", "TEXT"),
     ("rc_assentos", "pais_casamento_cartorio", "TEXT"),
     # ------------------------------------------------------------ o LIVRO E

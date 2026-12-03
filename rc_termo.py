@@ -104,7 +104,16 @@ def especies_com_termo() -> tuple[str, ...]:
 
 
 def qualificacao(pessoa: dict | None) -> str:
-    """A qualificação de uma pessoa, com o que houver. Só calcula."""
+    """A qualificação de uma pessoa, com o que houver. Só calcula.
+
+    **NÃO É A DO TERMO, E NÃO SERVE AO NASCIMENTO** (RC013, 03/12/2026). O termo
+    do livro qualifica por `rc_modelos_do_livro.qualificacao_inteira` (o papel
+    `RC_QUALIFICACAO`), que não escreve o estado civil. Esta escreve, e fica
+    porque os papéis avulsos a usam (`rc_modelos_livres`, o claro
+    `*_qualificacao`). A RC012 a tinha por morta; não está. Não a chame no termo
+    nem na certidão do nascimento: o estado civil dos pais é vedado no registro
+    (Lei 8.560/1992, art. 5º) e na certidão (art. 6º, § 1º).
+    """
     if not pessoa:
         return ""
     p = dict(pessoa)

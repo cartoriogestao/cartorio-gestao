@@ -134,6 +134,14 @@ def nascimento(con, nome="JOÃO DA SILVA", **kw):
             import rc_paternidade as RP
             if RP.exige_termo("NASCIMENTO", kw["pessoas"], "MANUAL"):
                 kw["paternidade"] = {"tipo": "NEGATIVO"}
+        # O PAI COM NOME E O DECLARANTE QUE NÃO É ELE EXIGE O FUNDAMENTO (RC013,
+        # 03/12/2026): quem não diz qual, leva «o pai declara». Quem quer ver a
+        # recusa passa `fundamento_paternidade={}`.
+        if "fundamento_paternidade" not in kw:
+            import rc_fundamento_paternidade as RFP
+            if RFP.exige_fundamento("NASCIMENTO", kw["pessoas"], "MANUAL"):
+                kw["fundamento_paternidade"] = {
+                    "paternidade_fundamento": RFP.PAI_DECLARA}
     return RC.lavrar_assento(con, especie="NASCIMENTO", nome=nome, sv=SV,
                              agora=AGORA, data_extenso=EXTENSO, **kw)
 

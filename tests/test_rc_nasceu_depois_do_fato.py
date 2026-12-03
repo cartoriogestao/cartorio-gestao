@@ -109,6 +109,8 @@ def _nascimento(con) -> int:
         data_fato="2026-10-01", dados={"sexo": "M"}, teor="",
         ibge={"dnv": "30-12345678-9", "local_nascimento": 1},
         termo_dados={"local_fato_nome": "Hospital Municipal", "hora_fato": "08:46"},
+        # RC013: a mãe declara e o pai tem nome — o pai declara junto.
+        fundamento_paternidade={"paternidade_fundamento": "PAI_DECLARA"},
         pessoas=[{"papel": "REGISTRADO", "nome": "JOÃO EXEMPLO DA SILVA", "sexo": "M"},
                  {"papel": "MAE", "nome": "MARIA EXEMPLO DA SILVA", "sexo": "F"},
                  {"papel": "PAI", "nome": "JOSÉ EXEMPLO DA SILVA", "sexo": "M"},

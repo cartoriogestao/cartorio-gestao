@@ -52,7 +52,8 @@
   <section class="panel" style="grid-column:1/-1" data-passo="{{ chave }}">
     <div class="panel-head"><span>{{ titulo }}</span></div>
     <div class="grid2" style="padding:14px">{% endmacro %}
-<form method="post" class="grid2" style="padding:0" id="form-da-correcao">
+<form method="post" class="grid2" style="padding:0" id="form-da-correcao"
+      enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
   <section class="panel" style="grid-column:1/-1">
@@ -210,11 +211,15 @@
      «tela corrigir registro é importante fazer». São os campos que a tela de
      lavrar ganhou no mesmo dia; sem eles aqui, um dado esquecido na lavratura
      não tinha volta. Só aparecem os da espécie (`campos_termo`). #}
-  {% if 'pais_casamento_lugar' in campos_termo or 'obito_conjuge_nome' in campos_termo
+  {% if 'registro_tardio' in campos_termo or 'obito_conjuge_nome' in campos_termo
         or 'nubente1_conjuge_anterior' in campos_termo or assento.especie in ('CASAMENTO', 'CASAMENTO_RELIGIOSO') %}
   <section class="panel" style="grid-column:1/-1" data-passo="termo">
+    {# O RÓTULO ANTIGO («o que estiver vazio não sai no papel») fazia crer que
+       o preenchido saía — e o casamento dos pais, que estava aqui, não sai em
+       caso nenhum (Lei 8.560/1992, art. 5º; RC012, F5). Ele saiu daqui (RC013),
+       e a correção não reescreve o termo já lavrado. #}
     <div class="panel-head"><span>O que a lei pede</span>
-      <small>todos opcionais; o que estiver vazio não sai no papel</small></div>
+      <small>todos opcionais; corrigir aqui não reescreve o termo já lavrado, que só muda por averbação</small></div>
     <div class="grid2" style="padding:14px">
       {% if 'registro_tardio' in campos_termo %}
       <label>Registro tardio <small>(art. 46 da Lei 6.015/1973; art. 249)</small>
@@ -224,12 +229,6 @@
         </select></label>
       <label>Número do requerimento autuado
         <input name="tardio_requerimento" value="{{ form.get('tardio_requerimento','') }}"></label>
-      {% endif %}
-      {% if 'pais_casamento_lugar' in campos_termo %}
-      <label>Lugar do casamento dos pais <small>(art. 54, 7º)</small>
-        <input name="pais_casamento_lugar" value="{{ form.get('pais_casamento_lugar','') }}"></label>
-      <label>Cartório do casamento dos pais
-        <input name="pais_casamento_cartorio" value="{{ form.get('pais_casamento_cartorio','') }}"></label>
       {% endif %}
       {% if 'obito_conjuge_nome' in campos_termo %}
       <label>Cônjuge do falecido <small>(art. 80, 4º)</small>
@@ -341,8 +340,8 @@
       {% if assento.especie in ('NASCIMENTO', 'NATIMORTO') %}
         {{ pessoa('pessoa', 'Registrado', '', false, form, true, 'completo') }}
         {% if cg_passos %}{{ outra_parte('filiacao', 'Filiação') }}{% endif %}
-        {{ pessoa('filiacao1', 'Filiação 1 — mãe', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
-        {{ pessoa('filiacao2', 'Filiação 2 — pai', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
+        {{ pessoa('filiacao1', 'Filiação 1 — mãe', '', false, form, false, 'completo', false, true, pode_retirar=true, estado_civil_de_conferencia='F') }}
+        {{ pessoa('filiacao2', 'Filiação 2 — pai', '', false, form, false, 'completo', false, true, pode_retirar=true, estado_civil_de_conferencia='M') }}
         {% if assento.especie == 'NASCIMENTO' %}
           {{ progenitores('prog1f1', 'prog2f1',
                           'Progenitores da filiação 1 — avós maternos',
@@ -352,6 +351,8 @@
                           'Progenitores da filiação 2 — avós paternos',
                           'Os pais de quem está na filiação 2.', form,
                           pode_retirar=true) }}
+          {% from '_fundamento_paternidade.html' import fundamento_paternidade %}
+          {{ fundamento_paternidade(form, na_correcao=true) }}
         {% endif %}
         {% if cg_passos %}{{ outra_parte('declarante', 'Declarante e testemunhas') }}{% endif %}
         {{ pessoa('declarante', 'Declarante', '', false, form, pode_retirar=true) }}

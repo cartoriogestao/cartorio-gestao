@@ -1,4 +1,4 @@
-"""A triagem do malote: cópia só com prova, setor inválido à vista e óbito sem tarefa.
+"""A triagem do malote: cópia só com prova, setor inválido à vista e óbito conferido no acervo.
 
 Todos os nomes, remetentes e documentos daqui são fictícios.
 """
@@ -94,6 +94,19 @@ def _triagem(con, eid) -> dict:
     return json.loads(linha["resultado_json"])
 
 
+def test_a_classificacao_pede_resposta_longa_e_espera_por_ela(con, textos, tmp_path):
+    """Com 4.000 o raciocínio do modelo comeu o limite e o JSON veio cortado."""
+    pedidos = []
+
+    def ia(pasta, **pedido):
+        pedidos.append(pedido)
+        return {"texto": json.dumps(_resposta()), "modelo": "x"}
+
+    _exp(con, "Ofício")
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia)
+    assert (pedidos[0]["maximo_de_saida"], pedidos[0]["prazo"]) == (16000, 300)
+
+
 # ---------------------------------------------------------------- cópia
 
 def test_assunto_igual_de_outro_expediente_tem_tarefa_propria(con, textos, tmp_path):
@@ -175,60 +188,256 @@ def test_setor_valido_nao_ganha_aviso(con, textos, tmp_path):
 
 # ---------------------------------------------------------------- óbito
 
-def test_comunicacao_de_obito_nao_gera_tarefa_e_fica_marcada(con, textos, tmp_path):
+FULANO = {"nome": "Fulano Exemplo de Tal", "mae": "Sicrana Exemplo",
+          "registro_nesta_serventia": False, "assentos": []}
+
+
+def _assento(con, titular, mae=None, *, papel="REGISTRADO", especie="NASCIMENTO") -> int:
+    aid = con.execute(
+        """INSERT INTO rc_assentos (serie, especie, numero, nome, livro_volume, origem, criado_em)
+           VALUES ('RC_A', ?, 100, ?, 'A-3', 'ARQUIVO', '2026-11-01') RETURNING id""",
+        (especie, titular)).fetchone()[0]
+    for ordem, (quem, nome) in enumerate(((papel, titular), ("MAE", mae)), start=1):
+        if nome:
+            con.execute("""INSERT INTO rc_pessoas (assento_id, papel, nome, ordem, criado_em)
+                           VALUES (?, ?, ?, ?, '2026-11-01')""", (aid, quem, nome, ordem))
+    con.commit()
+    return aid
+
+
+def _obito(con, textos, tmp_path, *falecidos, **campos):
     eid = _exp(con, "Comunicação de óbito", notas="Observação do balcão")
     textos[eid] = COMUNICACAO
     r = GX.triar_pendentes(con, tmp_path, HOJE, somente_malote=True, conversar=_IA(
-        _resposta(tipo="CUMPRIMENTO", comunicacao_obito=True)))
-    assert (r["obitos"], r["tarefas"], r["pendentes"]) == (1, 0, 0)
+        _resposta(comunicacao_obito=True, falecidos=list(falecidos), **campos)))
+    return eid, r
+
+
+def _expediente(con, eid):
+    return con.execute("SELECT * FROM expedientes WHERE id = ?", (eid,)).fetchone()
+
+
+@pytest.mark.parametrize("assentos", [
+    [],
+    [{"especie": None, "livro": None, "folha": None, "termo": None}],
+    [{"especie": "NASCIMENTO", "livro": "", "folha": "", "termo": ""}],
+])
+def test_obito_sem_livro_nem_folha_e_nao_achado_fica_sem_tarefa(con, textos, tmp_path, assentos):
+    """«Esses não são nossos»: procura com o que tem e não cria tarefa."""
+    _assento(con, "Outra Pessoa Qualquer", "Mae Qualquer")
+    eid, r = _obito(con, textos, tmp_path, {**FULANO, "assentos": assentos}, tipo="CIENCIA")
+    assert (r["obitos"], r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0, 1)
+    assert (r["tarefas"], r["ciencias"], r["pendentes"]) == (0, 0, 0)
     assert _tarefas(con, eid) == []
-    expediente = con.execute("SELECT * FROM expedientes WHERE id = ?", (eid,)).fetchone()
-    assert expediente["stage"] == "RECEBIDO"
-    assert expediente["notes"].startswith("Observação do balcão\n\n" + GX.MARCA_OBITO)
-    assert "/rcpn/pesquisa" in expediente["notes"]
-    assert [c["id"] for c in GX.para_verificar_obito(con)] == [eid]
-    assert GX.para_ciencia(con) == []
-
-
-def test_comunicacao_lida_como_ciencia_nao_abre_item_do_oficial(con, textos, tmp_path):
-    eid = _exp(con, "Comunicação de óbito")
-    textos[eid] = COMUNICACAO
-    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(
-        _resposta(tipo="CIENCIA", comunicacao_obito=True)))
-    assert _tarefas(con, eid) == []
+    expediente = _expediente(con, eid)
+    assert expediente["stage"] == "RECEBIDO" and not expediente["completed_at"]
+    assert GX.MARCA_ARQUIVADO in expediente["notes"] and "Confira e arquive" in expediente["notes"]
     assert GX.para_ciencia(con) == []
     assert [c["id"] for c in GX.para_verificar_obito(con)] == [eid]
 
 
-def test_marca_nao_devolve_o_expediente_a_ia(con, textos, tmp_path):
-    eid = _exp(con, "Comunicação de óbito", notas="Observação do balcão")
-    textos[eid] = COMUNICACAO
-    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta(comunicacao_obito=True)))
-    def nao_chama(*a, **kw):
-        raise AssertionError("o expediente marcado voltou à IA")
-    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=nao_chama, somente_malote=True)
-    assert (r["triados"], r["pendentes"]) == (0, 0)
-    notas = con.execute("SELECT notes FROM expedientes WHERE id = ?", (eid,)).fetchone()["notes"]
-    assert notas.count(GX.MARCA_OBITO) == 1
+@pytest.mark.parametrize("veio", [
+    "o assento referente ao óbito de FULANO EXEMPLO DE TAL",
+    "O ASSENTO REFERENTE AO ÓBITO DE FULANO EXEMPLO DE TAL",
+    "Comunico o óbito do Sr. Fulano Exemplo de Tal, falecido",
+])
+def test_nome_que_volta_dentro_de_uma_frase_e_procurado_pelo_nome(con, textos, tmp_path, veio):
+    """Sem limpar, o prenome procurado era «o» e o óbito era dado por não achado."""
+    _assento(con, "Fulano Exemplo de Tal")
+    _, r = _obito(con, textos, tmp_path, {**FULANO, "nome": veio})
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0)
 
 
-def test_expediente_verificado_e_arquivado_sai_da_lista(con, textos, tmp_path):
-    eid = _exp(con, "Comunicação de óbito")
-    textos[eid] = COMUNICACAO
-    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta(comunicacao_obito=True)))
-    con.execute("UPDATE expedientes SET stage = 'ARQUIVADO' WHERE id = ?", (eid,))
-    con.commit()
-    assert GX.para_verificar_obito(con) == []
+def test_sobrenome_a_mais_no_assento_sem_a_mae_e_homonimo(con, textos, tmp_path):
+    _assento(con, "Fulano Exemplo de Tal Diverso Outro")
+    _, r = _obito(con, textos, tmp_path, {**FULANO, "mae": None})
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (0, 1)
 
 
-def test_despacho_do_oficial_mostra_o_obito(con, textos, tmp_path):
-    eid = _exp(con, "Comunicação de óbito")
-    textos[eid] = COMUNICACAO
-    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(
-        _resposta(resumo="Óbito comunicado por outra serventia", comunicacao_obito=True)))
+@pytest.mark.parametrize("caso", ["grafia", "livro_errado", "so_no_assento"])
+def test_o_que_a_busca_deixa_passar_chega_ao_oficial(con, textos, tmp_path, caso):
+    """Revisão independente: a pessoa está no acervo e a busca não a vê. Não se
+    arquiva, e o despacho do oficial mostra — sem tarefa."""
+    _trecho(con)
+    citado = [{"especie": "NASCIMENTO", "livro": "A-4", "termo": "100"}]
+    if caso == "grafia":
+        _assento(con, "Luis Exemplo de Tal")
+    else:
+        con.execute("UPDATE rc_assentos SET nome = 'Luiz Exemplo de Tal' WHERE numero = 100")
+        con.commit()
+    if caso == "so_no_assento":
+        citado = []
+    textos_ = {"nome": "Luiz Exemplo de Tal", "assentos": citado}
+    eid, r = _obito(con, textos, tmp_path, textos_)
+    assert (r["obitos_nao_localizados"], _tarefas(con, eid)) == (1, [])
+    assert _expediente(con, eid)["stage"] == "RECEBIDO"
+    assert con.execute("SELECT count(*) FROM audit_logs WHERE action = 'EXPEDIENTE_STAGE'").fetchone()[0] == 0
     texto = GR.despacho_do_oficial(con, HOJE, {}, GR.inferir_responsaveis(con)["GESTAO"]["titular"])
     assert "VERIFICAR NO ACERVO RCPN (1)" in texto
-    assert "Óbito comunicado por outra serventia" in texto
+
+
+@pytest.mark.parametrize("titular, veio", [
+    ("Maria Ficticia do Nascimento", "Maria Ficticia do Nascimento"),
+    ("Maria do Nascimento Ficticia", "o óbito de MARIA DO NASCIMENTO FICTICIA"),
+    ("Joao Pessoa Ficticio Santos", "Joao Pessoa Ficticio Santos"),
+    ("Ana Ficticia do Casamento", "ANA FICTICIA DO CASAMENTO"),
+    ("Fulano Exemplo de Tal", "O ASSENTO DE NASCIMENTO DE FULANO EXEMPLO DE TAL"),
+    ("Fulano Exemplo de Tal", "REGISTRO DE CASAMENTO DE FULANO EXEMPLO DE TAL"),
+])
+def test_sobrenome_que_parece_palavra_de_frase_nao_e_cortado(con, textos, tmp_path, titular, veio):
+    _assento(con, titular)
+    _, r = _obito(con, textos, tmp_path, {"nome": veio, "assentos": []})
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0)
+
+
+@pytest.mark.parametrize("titular, mae", [
+    ("FULANO EXEMPLO DE TAL", "SICRANA EXEMPLO"),         # igual, sem acento nem caixa
+    ("Fulano Exemplo", None),                              # sobrenome a menos, mãe ignorada
+    ("Fulano Outro Nome", "Sicrana Exemplo"),              # nome mudou; prenome e mãe iguais
+])
+def test_obito_achado_no_acervo_vira_tarefa_do_rcpn(con, textos, tmp_path, titular, mae):
+    aid = _assento(con, titular, mae)
+    eid, r = _obito(con, textos, tmp_path, FULANO)
+    assert (r["obitos"], r["obitos_achados"], r["tarefas"]) == (1, 1, 0)
+    [tarefa] = _tarefas(con, eid)
+    assert "anotar no assento" in tarefa["title"]
+    assert tarefa["sector"] == GR.NOME_DO_SETOR["RCPN"]
+    assert titular in tarefa["description"] and aid
+    assert _expediente(con, eid)["stage"] == "RECEBIDO"
+
+
+def _trecho(con, especie="NASCIMENTO", de=50, ate=150, faltam=()):
+    for numero in range(de, ate + 1):
+        if numero not in faltam:
+            con.execute("""INSERT INTO rc_assentos (serie, especie, numero, nome, origem, criado_em)
+                           VALUES ('RC_A', ?, ?, 'Outra Pessoa Qualquer', 'ARQUIVO', '2026-11-01')""",
+                        (especie, numero))
+    con.commit()
+
+
+def _citando(termo="100", especie="NASCIMENTO", **campos):
+    return {**FULANO, "assentos": [{"especie": especie, "livro": "A-3", "folha": "1", "termo": termo}],
+            **campos}
+
+
+def test_nao_achado_em_trecho_completo_fica_sem_tarefa(con, textos, tmp_path):
+    _trecho(con, faltam=(60, 61, 62))
+    eid, r = _obito(con, textos, tmp_path, _citando(), tipo="CIENCIA")
+    assert (r["obitos"], r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0, 1)
+    assert (r["tarefas"], r["ciencias"], r["pendentes"]) == (0, 0, 0)
+    assert _tarefas(con, eid) == []
+    expediente = _expediente(con, eid)
+    assert expediente["stage"] == "RECEBIDO" and not expediente["completed_at"]
+    assert expediente["notes"].startswith("Observação do balcão\n\n" + GX.MARCA_ARQUIVADO)
+    # Já conferido, não volta à IA.
+    def nao_chama(*a, **kw):
+        raise AssertionError("o expediente já conferido voltou à IA")
+    assert GX.triar_pendentes(con, tmp_path, HOJE, conversar=nao_chama, somente_malote=True)["triados"] == 0
+
+
+@pytest.mark.parametrize("falecido, faltam", [
+    (_citando(), (100,)),                                  # o próprio termo citado não está
+    (_citando(), tuple(range(120, 130))),                  # buraco no trecho
+    (_citando(termo="5000"), ()),                          # trecho que o sistema não tem
+    (_citando(especie="CASAMENTO"), ()),                   # só o nascimento está completo
+    (_citando(termo=None), ()),
+    (_citando(registro_nesta_serventia=True), ()),
+])
+def test_nao_achado_sem_trecho_completo_vira_tarefa(con, textos, tmp_path, falecido, faltam):
+    _trecho(con, faltam=faltam)
+    eid, r = _obito(con, textos, tmp_path, falecido)
+    assert r["obitos_nao_localizados"] == 0 and len(_tarefas(con, eid)) == 1
+    assert _expediente(con, eid)["stage"] == "RECEBIDO"
+
+
+def test_achado_em_trecho_completo_continua_tarefa(con, textos, tmp_path):
+    _trecho(con)
+    _assento(con, "Fulano Exemplo de Tal")
+    eid, r = _obito(con, textos, tmp_path, _citando())
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0) and len(_tarefas(con, eid)) == 1
+
+
+def test_homonimo_de_outra_mae_nao_conta_como_achado(con, textos, tmp_path):
+    _assento(con, "Fulano Exemplo de Tal", "Beltrana Diversa")
+    _, r = _obito(con, textos, tmp_path, FULANO)
+    assert r["obitos_achados"] == 0
+
+
+def test_assento_cancelado_nao_conta(con, textos, tmp_path):
+    aid = _assento(con, "Fulano Exemplo de Tal")
+    con.execute("UPDATE rc_assentos SET situacao = 'CANCELADO' WHERE id = ?", (aid,))
+    con.commit()
+    _, r = _obito(con, textos, tmp_path, FULANO)
+    assert r["obitos_achados"] == 0
+
+
+def test_um_achado_e_outro_nao_vao_na_mesma_tarefa(con, textos, tmp_path):
+    _assento(con, "Segundo Exemplo Silva")
+    eid, r = _obito(con, textos, tmp_path, {**FULANO, "registro_nesta_serventia": True},
+                    {"nome": "Segundo Exemplo Silva"})
+    [tarefa] = _tarefas(con, eid)
+    assert r["obitos_achados"] == 1
+    assert "Segundo Exemplo Silva" in tarefa["description"]
+    assert f"{FULANO['nome']}: nada no acervo" in tarefa["description"]
+
+
+@pytest.mark.parametrize("falecidos, motivo", [
+    ([], "separar o nome"),
+    ([{"nome": "Fulano"}], "separar o nome"),
+    ([{"nome": "PESSOA_99 Exemplo"}], "separar o nome"),
+    ([{**FULANO, "registro_nesta_serventia": True}], "desta serventia"),
+])
+def test_busca_que_nao_decide_vira_tarefa_em_vez_de_arquivo(con, textos, tmp_path, falecidos, motivo):
+    eid, r = _obito(con, textos, tmp_path, *falecidos)
+    assert (r["obitos"], r["obitos_achados"]) == (1, 0)
+    [tarefa] = _tarefas(con, eid)
+    assert "conferir no acervo" in tarefa["title"] and motivo in tarefa["description"]
+    assert _expediente(con, eid)["stage"] == "RECEBIDO"
+
+
+def test_obito_conferido_nao_volta_a_ia(con, textos, tmp_path):
+    _assento(con, "Fulano Exemplo de Tal")
+    eid, _ = _obito(con, textos, tmp_path, FULANO)
+    con.execute("UPDATE tasks SET status = 'CONCLUIDA', completed_at = '2026-11-24' WHERE linked_expediente_id = ?",
+                (eid,))
+    con.commit()
+
+    def nao_chama(*a, **kw):
+        raise AssertionError("o expediente já conferido voltou à IA")
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=nao_chama, somente_malote=True)
+    assert r["triados"] == 0 and len(_tarefas(con, eid)) == 1
+
+
+@pytest.mark.parametrize("achado", [True, False])
+def test_obito_marcado_pela_regra_antiga_e_conferido_uma_vez(con, textos, tmp_path, achado):
+    eid, _ = _obito(con, textos, tmp_path, FULANO)
+    # O estado que a regra de 18/11/2026 deixava: marcado, em RECEBIDO, sem tarefa.
+    con.execute("DELETE FROM task_history WHERE task_id IN (SELECT id FROM tasks WHERE linked_expediente_id = ?)",
+                (eid,))
+    con.execute("DELETE FROM tasks WHERE linked_expediente_id = ?", (eid,))
+    con.execute("UPDATE expedientes SET stage = 'RECEBIDO', notes = ? WHERE id = ?",
+                (f"Observação do balcão\n\n{GX.MARCA_OBITO} Triagem: sem tarefa.", eid))
+    con.execute("UPDATE ge_triagens SET resultado_json = ? WHERE expediente_id = ?",
+                (json.dumps({"tipo": "PROVIDENCIA", "destino": GX.DESTINO_OBITO}), eid))
+    con.commit()
+    assert [c["id"] for c in GX.para_verificar_obito(con)] == [eid]
+    if achado:
+        _assento(con, "Fulano Exemplo de Tal")
+    ia = _IA(_resposta(comunicacao_obito=True, falecidos=[FULANO]))
+    # A rodada do gestor (sem `somente_malote`) não mexe no marcado.
+    assert GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia)["triados"] == 0
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia, somente_malote=True)
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia, somente_malote=True)
+    assert len(ia.sistemas) == 1
+    # Achado vira tarefa; não achado CONTINUA no despacho.
+    assert [c["id"] for c in GX.para_verificar_obito(con)] == ([] if achado else [eid])
+    assert GX.MARCA_OBITO not in _expediente(con, eid)["notes"]
+    if achado:
+        [tarefa] = _tarefas(con, eid)
+        assert "anotar no assento" in tarefa["title"]
+    else:
+        assert _tarefas(con, eid) == []
+    assert _expediente(con, eid)["stage"] == "RECEBIDO"
 
 
 @pytest.mark.parametrize("campos, documento, remetente, prazo", [

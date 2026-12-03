@@ -519,6 +519,13 @@ def semear_molduras(con) -> dict:
         "hash_teor, criado_em) VALUES (4, 2026, %s, %s, '2026-09-12', %s, 'h', "
         "'2026-09-12T10:00:00') RETURNING id",
         (semeado["avisos"]["magro"], tid, "EDITAL DE EXEMPLO\n\nlinha 2"))[0]["id"]
+    # O CANHOTO DA TENTATIVA no aviso do edital: sem ele o edital fica
+    # suspenso (regra do oficial, 30/11/2026) e não sai na folha do dia.
+    bd.escrever(
+        "INSERT INTO attachments(entity_type, entity_id, original_name, stored_name, "
+        "stored_path, sha256, size_bytes, uploaded_at) VALUES ('PT_AVISO', %s, "
+        "'canhoto.pdf', 'canhoto.pdf', 'canhoto.pdf', 'canhoto-do-edital', 9, "
+        "'2026-09-12T09:00:00')", (semeado["avisos"]["magro"],))
     return {**semeado, "certidao": certidao, "cancelada": cancelada,
             "instrumento": instrumento, "edital": edital}
 

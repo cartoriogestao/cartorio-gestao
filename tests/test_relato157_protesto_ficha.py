@@ -124,7 +124,10 @@ def test_upload_do_aviso_volta_para_a_ficha_e_mantem_vinculo(s):
 def test_upload_cenprot_na_ficha_anexa_ao_dia_correspondente(s):
     tid=intimado(s)
     with _con(s) as con:
-        edital=con.execute('SELECT id,publicado_em FROM pt_editais WHERE titulo_id=?',(tid,)).fetchone()
+        edital=con.execute('SELECT id,publicado_em,aviso_id FROM pt_editais WHERE titulo_id=?',(tid,)).fetchone()
+        # O canhoto da tentativa: sem ele o edital fica suspenso (30/11/2026).
+        if edital['aviso_id'] and not con.execute("SELECT 1 FROM attachments WHERE entity_type='PT_AVISO' AND entity_id=?",(edital['aviso_id'],)).fetchone():
+            con.execute("INSERT INTO attachments(entity_type,entity_id,original_name,stored_name,stored_path,sha256,size_bytes,uploaded_at) VALUES ('PT_AVISO',?,'canhoto.pdf','canhoto.pdf','canhoto.pdf','canhoto-relato157',9,?)",(edital['aviso_id'],edital['publicado_em']))
     html=s['c'].get(f'/protesto/{tid}').get_data(as_text=True)
     r=s['c'].post('/protesto/editais/comprovante-cenprot',data={'csrf_token':_token(html),'titulo_id':str(tid),'dia':edital['publicado_em'],'comprovante':(io.BytesIO(b'%PDF-1.4 envio cenprot separado'),'envio.pdf')},content_type='multipart/form-data')
     assert r.status_code==302 and r.location.endswith(f'/protesto/{tid}#comprovantes-intimacao')

@@ -226,6 +226,12 @@ def _por_edital(con, numero="7001/1") -> tuple[int, dict]:
     aviso = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
     AV.registrar_entrega(con, aviso["aviso_id"], entregue=False, motivo=11,
                          agora=AGORA)
+    # O CANHOTO DA TENTATIVA: sem ele o edital fica suspenso (30/11/2026) e
+    # não recebe o comprovante do envio à CENPROT.
+    AV.guardar_comprovante(
+        con, aviso["aviso_id"], nome="tentativa.pdf",
+        conteudo=PDF_DE_TESTE + f"tentativa {aviso['aviso_id']}".encode(),
+        pasta_de_arquivos=pasta(), agora=AGORA)
     edital = AV.publicar_edital(con, aviso["aviso_id"], sv=SV, hoje=HOJE,
                                 agora=AGORA)
     return tid, edital

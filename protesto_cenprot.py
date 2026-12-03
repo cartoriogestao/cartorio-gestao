@@ -1350,7 +1350,14 @@ def gerar_edital_eletronico(con: Any, *, dia: str,
 
     bd = banco(con)
     linhas, fora = [], []
-    for e in PA.editais_do_dia(con, dia):
+    # O EDITAL SUSPENSO NAO SOBE (regra do oficial, 30/11/2026): sem o
+    # comprovante da tentativa de entrega, a entrega infrutifera nao esta
+    # provada. Sai da lista com o motivo, como o titulo sem devedor.
+    livres, suspensos = PA.separar_suspensos(con, PA.editais_do_dia(con, dia))
+    for e in suspensos:
+        fora.append({"edital": e["numero"], "titulo_id": e["titulo_id"],
+                     "motivo": e["motivo_da_suspensao"], "suspenso": True})
+    for e in livres:
         t = bd.um(
             """SELECT id, numero_titulo, especie, protocolo, valor_centavos,
                       data_emissao, data_vencimento, cedente_nome,

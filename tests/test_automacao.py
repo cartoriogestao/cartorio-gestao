@@ -1580,3 +1580,59 @@ def test_roteiro_nasce_desligado_nos_horarios_do_papel():
     assert s["agenda"]["horarios"] == ["08:00", "10:30", "13:30", "17:00"]
     assert PROC.CATALOGO[s["alvo"]] is PROC.verificar_roteiro_do_protesto
     assert "ativo" not in s and "pode_agir" not in s
+
+
+# ------------------------------------------- o agendador (PR012, 2.3, 02/12/2026)
+
+
+def test_quem_age_nao_tenta_de_novo_a_rodada_inteira(casa):
+    """A segunda volta de quem age mandaria de novo o que saiu antes do erro."""
+    db = casa["db"]
+    p = _processo(db, "CASA_DISCO")
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_processos SET max_tentativas=3, pode_agir=1 WHERE id=%s",
+                            (p["id"],))
+        e = AU._criar_execucao(con, AU.obter(con, p["id"]), disparo=SCH.MANUAL,
+                               agendada_para=None, quem="mario", agora=SEG)
+    voltas = []
+
+    def rodar(*a, **k):
+        voltas.append(1)
+        return {"codigo": 1, "saida": "", "erro": "caiu", "esgotou": False, "segundos": 0}
+
+    final = AU.executar(db, e, rodar=rodar, pausa=lambda s: None)
+    assert final["situacao"] == SCH.ERRO and len(voltas) == 1 and final["tentativas"] == 1
+
+
+def test_quem_so_le_ainda_tenta_de_novo():
+    assert AU.tentativas_da_rodada({"max_tentativas": 3, "pode_agir": 0}) == 3
+    assert AU.tentativas_da_rodada({"max_tentativas": 3, "pode_agir": 1}) == 1
+    assert AU.tentativas_da_rodada({"max_tentativas": None}) == 1
+
+
+def test_rodar_agora_no_desligado_so_mede(casa, tmp_path, monkeypatch):
+    import automacao_processos as PROC_
+    db = casa["db"]
+    p = _processo(db, "CASA_DISCO")
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_processos SET ativo=0, pode_agir=1 WHERE id=%s", (p["id"],))
+        e = AU._criar_execucao(con, AU.obter(con, p["id"]), disparo=SCH.MANUAL,
+                               agendada_para=None, quem="mario", agora=SEG)
+    visto = {}
+
+    def verificacao(ctx):
+        visto["pode_agir"] = ctx.pode_agir
+        return {"situacao": "OK", "relato": "medi"}
+
+    monkeypatch.setattr(PROC_, "verificar_disco", verificacao)
+    r = AU.trabalho(db, e, pasta_dados=tmp_path)
+    assert visto["pode_agir"] is False
+    assert r["relato"].startswith("Processo desligado") and "medi" in r["relato"]
+
+
+def test_rodar_agora_no_ligado_age_como_sempre():
+    ligado = {"ativo": 1, "pode_agir": 1}
+    assert AU.processo_da_rodada(ligado, {"disparo": SCH.MANUAL}) is ligado
+    desligado = {"ativo": 0, "pode_agir": 1}
+    assert AU.processo_da_rodada(desligado, {"disparo": SCH.AGENDA}) is desligado
+    assert AU.processo_da_rodada(desligado, {"disparo": SCH.MANUAL})["pode_agir"] == 0

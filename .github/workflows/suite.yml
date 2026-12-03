@@ -17,9 +17,10 @@ run-name: "suite #${{ github.event.pull_request.number || inputs.pr }}"
 
 # SÓ O BLOCO DO DIA (02/12/2026, ordem do titular: «as suítes só rodem em um bloco
 # único uma vez por dia às 20h, com autofix ligado e auto merge»). A suíte não
-# roda mais a cada push de PR: às 20h o `bloco.yml` junta os PRs prontos no ramo
-# `bloco-AAAAMMDD` e a pede para o PR do bloco; a fila (ci/fila.py) a pede de novo
-# só quando um conserto é empurrado no bloco. PR de outro ramo é recusado.
+# roda mais a cada push de PR: às 20h a tarefa agendada do Mac roda ci/bloco.py,
+# que junta os PRs no ramo `bloco-AAAAMMDD` e a pede para o PR do bloco; a fila
+# (ci/fila.py) a pede de novo só quando um conserto é empurrado no bloco. PR de
+# outro ramo é recusado.
 on:
   workflow_dispatch:
     inputs:

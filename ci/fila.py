@@ -41,9 +41,10 @@ job em `suite.yml`): a vermelha antiga fica no PR para sempre, o GitHub responde
 é essa verificação velha e o status `suite` mais novo é verde — ver `mesclavel`.
 
 SÓ O BLOCO DO DIA (02/12/2026, ordem do titular: «as suítes só rodem em um bloco
-único uma vez por dia às 20h, com autofix ligado e auto merge»). Às 20h o workflow
-`bloco.yml` (ci/bloco.py) junta todo PR pronto num ramo `bloco-AAAAMMDD`, com merge
-commit de cada um, e abre o PR do bloco. A fila só cuida desse PR: pede a suíte
+único uma vez por dia às 20h, com autofix ligado e auto merge»). Às 20h a tarefa
+agendada do Mac roda ci/bloco.py, que junta os PRs num ramo `bloco-AAAAMMDD`, com
+merge commit de cada um, e abre o PR do bloco com a conta. O «auto merge» do bloco
+é esta fila, e não o do GitHub: ela respeita o teste vencido e o `unstable`. A fila só cuida desse PR: pede a suíte
 quando ele ainda não tem resultado (inclusive depois de um conserto empurrado no
 bloco) e o mescla por merge commit — assim cada PR de dentro fecha como mesclado.
 PR comum não ganha suíte própria nem entra sozinho: espera o bloco das 20h.

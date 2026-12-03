@@ -90,6 +90,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import despesas as DP
+import despesas_extrato as DX
 from bd_nativo import banco
 from caixa_schema import reais
 
@@ -1026,6 +1027,8 @@ def conciliar(db, *, cliente: ClienteInter, por: str, agora: datetime | None = N
             "SELECT * FROM dp_despesas WHERE situacao IN ('ENVIADA', 'PAGA') ORDER BY id")
         ja = {r["extrato_id"] for r in banco(con).ler(
             "SELECT extrato_id FROM dp_despesas WHERE extrato_id IS NOT NULL")}
+        # O débito que o oficial já disse o que foi (`despesas_extrato`) não volta ao aviso.
+        ja |= DX.reconhecidos(con, ambiente)
     recente = (hoje - timedelta(days=dias)).isoformat()
     inicio = _inicio_do_extrato(abertas, hoje, dias, ambiente)
     transacoes = cliente.extrato(inicio.isoformat(), hoje.isoformat())
@@ -1076,11 +1079,17 @@ def conciliar(db, *, cliente: ClienteInter, por: str, agora: datetime | None = N
                        por, DP._carimbo(quando))
         conciliadas.append(int(d["id"]))
     _completar_as_conciliadas(db, transacoes, por=por, quando=quando)
-    sem_despesa = [{"data": str(t.get("dataTransacao") or "")[:10],
+    sem_despesa = [{"id": str(t.get("idTransacao") or ""),
+                    "data": str(t.get("dataTransacao") or "")[:10],
                     "valor": _centavos(t.get("valor")),
                     "descricao": str(t.get("descricao") or t.get("titulo") or "")[:120],
                     "tipo": t.get("tipoTransacao")}
                    for t in transacoes if str(t.get("idTransacao")) not in usadas
                    and (not _dia_do_debito(t) or _dia_do_debito(t) >= recente)]
+    # O DÉBITO SEM DESPESA FICA ANOTADO (02/12/2026): antes ele só sumia do aviso quando saía
+    # da janela, sem registro do que era. Anotar não é reconhecer: a classe é do oficial.
+    if sem_despesa:
+        with db.transaction() as con:
+            DX.anotar_vistos(con, sem_despesa, ambiente=ambiente, quando=quando)
     return {"conciliadas": conciliadas, "sem_despesa": sem_despesa,
             "lidas": len(transacoes)}

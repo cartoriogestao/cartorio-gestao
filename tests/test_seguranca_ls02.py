@@ -1020,6 +1020,9 @@ INSERTS_DE_ANEXO = {
     "protesto_repasse_portal.py": "pt_repasse_guias",
     # o PDF que chega pelo Malote, junto ao alerta de fraude (#386), na tela `fraudes`
     "malote_documentos.py": "MALOTE_FRAUDE",
+    # a certidão de casamento da presunção (RC013), recebida na tela de lavrar;
+    # lavrado, o mesmo arquivo vira `rc_assento`, na ficha
+    "rc_fundamento_paternidade.py": "RC_PROVA_PATERNIDADE",
 }
 
 # O QUE SÓ A PRODUÇÃO TEM (LD14, 21/10/2026). `protesto_cra_imagens.py` veio

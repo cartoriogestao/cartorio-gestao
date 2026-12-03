@@ -16,7 +16,8 @@
 {% macro pessoa(prefixo, titulo, explicacao='', com_nome_pos=false, form={},
                  nome_obrigatorio=false, perfil='completo',
                  data_obrigatoria=false, pode_declarar_ausente=false,
-                 copiar_de=[], pode_retirar=false) %}
+                 copiar_de=[], pode_retirar=false,
+                 estado_civil_de_conferencia='') %}
 <details class="panel" style="grid-column:1/-1"
          {% if nome_obrigatorio or form.get(prefixo ~ '_nome') or form.get('retirar_' ~ prefixo) %}open{% endif %}>
   <summary class="panel-head" style="cursor:pointer">
@@ -91,10 +92,37 @@
              {% if data_obrigatoria %}required{% endif %}></label>
 
     {% if perfil == 'completo' %}
+    {# O ESTADO CIVIL DA MÃE E DO PAI NO NASCIMENTO É SÓ CONFERÊNCIA — RC013,
+       03/12/2026. A Lei 8.560/1992, art. 5º, veda o dado no registro, e ele não
+       sai no termo, na certidão nem na CRC; serve para o balcão conferir a
+       presunção de paternidade. Lista, e não texto livre: o «SOLTEIRA» gravado
+       num pai (RC012, F7) não tem como acontecer. O valor antigo que não está
+       na lista continua à vista, para não se perder ao corrigir. #}
+    {% if estado_civil_de_conferencia in ('F', 'M') %}
+    {% set _ec = (form.get(prefixo ~ '_estado_civil','') or '')|trim %}
+    {% set _f = estado_civil_de_conferencia == 'F' %}
+    {% set _opcoes = [('solteira' if _f else 'solteiro'), ('casada' if _f else 'casado'),
+                      ('divorciada' if _f else 'divorciado'), ('viúva' if _f else 'viúvo'),
+                      ('separada judicialmente' if _f else 'separado judicialmente'),
+                      'em união estável'] %}
+    <label>Estado civil
+      <select name="{{ prefixo }}_estado_civil">
+        <option value="">— não informado —</option>
+        {% for o in _opcoes %}
+        <option value="{{ o }}" {% if _ec|lower == o %}selected{% endif %}>{{ o }}</option>
+        {% endfor %}
+        {% if _ec and _ec|lower not in _opcoes %}
+        <option value="{{ _ec }}" selected>{{ _ec }} (gravado antes; escolha da lista)</option>
+        {% endif %}
+      </select>
+      <small>Dado de conferência: não sai no termo nem na certidão (Lei
+        8.560/1992, art. 5º).</small></label>
+    {% else %}
     <label>Estado civil
       <input name="{{ prefixo }}_estado_civil"
              value="{{ form.get(prefixo ~ '_estado_civil','') }}"
              placeholder="solteiro, viúvo, divorciado…"></label>
+    {% endif %}
 
     <label>Profissão
       <input name="{{ prefixo }}_profissao"

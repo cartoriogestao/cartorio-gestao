@@ -110,6 +110,14 @@ BLOCO_DE_TERCEIROS_DO_RECIBO = (
     "R$ {{ total_terceiros }}.</p>\n")
 
 
+def _outro_pagamento_do_form() -> str | None:
+    """O «é outro pagamento, não o da cobrança» do depósito à mão (G020): o
+    motivo só vale com a caixa marcada."""
+    if request.form.get("outro_pagamento") != "1":
+        return None
+    return (request.form.get("outro_pagamento_motivo") or "").strip() or None
+
+
 def html_do_recibo(con, r, *, settings, emitido_por, funcao, data_extenso,
                    agora, acompanhamento=None) -> str:
     """O recibo como ele sai no papel, em HTML. SÓ LÊ.
@@ -883,7 +891,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                             atribuicao=request.form.get("atribuicao"),
                             servico_codigo=(request.form.get("servico_codigo")
                                             or None),
-                            data_do_deposito=data_do_deposito)
+                            data_do_deposito=data_do_deposito,
+                            outro_pagamento_motivo=_outro_pagamento_do_form())
                     except ValueError as erro:
                         flash(str(erro), "danger")
                         return redirect(url_for("caixa_depositos"))
@@ -891,7 +900,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                       {"numero": feito["numero"], "depositante": depositante,
                        "valor": feito["valor"], "data": feito["data"],
                        "atribuicao": feito["atribuicao"],
-                       "servico": feito["servico_codigo"]})
+                       "servico": feito["servico_codigo"],
+                       **({"outro_pagamento": feito["outro_pagamento"]}
+                          if feito.get("outro_pagamento") else {})})
                 # A data informada aparece na frase: quem registra o papel de
                 # sexta na segunda precisa ver que o sistema entendeu, e não
                 # que gravou a data de hoje.
@@ -2045,7 +2056,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         with db.connect() as con:
             terceiros_do_protocolo = RMR.do_protocolo(con, protocolo_id)
+            import cobranca as CB
+            # A cobrança que paga o protocolo sozinha (G020): a tela avisa ao
+            # lado do «quitar», e a rota recusa a baixa à mão como Boleto.
+            cobrancas_do_protocolo = CB.cobrancas_que_pagam(con, protocolo_id)
         return render_template("caixa_protocolo.html", p=p, atos=atos,
+                               cobrancas_do_protocolo=cobrancas_do_protocolo,
                                terceiros_do_protocolo=terceiros_do_protocolo,
                                terceiros_sem_recibo=[t for t in terceiros_do_protocolo
                                                      if t["lancamento_vivo"]
@@ -2875,13 +2891,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     raise CaixaError(SEM_FORMA_DE_PAGAMENTO)
                 anterior = pagamento_anterior(forma, agora[:10])
                 ciencia = _ciencia_do_por_fora(forma)
+                outro_pagamento = request.form.get("outro_pagamento") == "1"
                 with db.transaction() as con:
                     r = cobrar_item_do_protocolo(
                         con, item_id,
                         caixa_id=int(aberto["id"]) if aberto else 0,
                         agora=agora, hoje=agora[:10], hora=agora[11:16],
                         forma_pagamento=forma,
-                        usuario=usuario_nome(), pagamento_anterior=anterior)
+                        usuario=usuario_nome(), pagamento_anterior=anterior,
+                        outro_pagamento=outro_pagamento)
                     _atualizar_situacao(con, protocolo_id)
             except CaixaError as erro:
                 flash(str(erro), "danger")
@@ -2889,7 +2907,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                         protocolo_id=protocolo_id))
             audit("PROTOCOLO_ITEM_QUITADO", "PROTOCOLO", protocolo_id,
                   {"item": item_id, "lancamento": r["lancamento_id"],
-                   **auditoria_do_pagamento(anterior, agora[:10])})
+                   **auditoria_do_pagamento(anterior, agora[:10]),
+                   **({"outro_pagamento_fora_da_cobranca": True} if outro_pagamento else {})})
             if ciencia:
                 audit("AFIRMACAO_EXPRESSA", "PROTOCOLO", protocolo_id, {
                     "regra": "PAGAMENTO_POR_FORA", "forma": forma,
@@ -2898,7 +2917,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     "instituicao": ciencia["instituicao"]})
             flash(f"Item quitado e lançado no caixa: R$ {r['valor']}."
                   + (f" Pago em {fmt_date(anterior['data_pagamento'])}, registrado hoje."
-                     if anterior else ""), "success")
+                     if anterior else "")
+                  + (f" Baixa ligada à cobrança {r['cobranca']}: informada, aguardando a "
+                     f"compensação do banco." if r.get("cobranca") else ""), "success")
             return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
 
         if acao == "quitar_todos":
@@ -2961,6 +2982,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash(str(erro), "danger")
                     return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
                 quitados, soma_quitada, recusados = 0, 0, []
+                ligada = None
                 for item_id in pendentes_id:
                     try:
                         with db.transaction() as con:
@@ -2969,7 +2991,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                 caixa_id=int(aberto["id"]),
                                 agora=agora, hoje=agora[:10], hora=agora[11:16],
                                 forma_pagamento=forma, usuario=usuario_nome(),
-                                pagamento_anterior=anterior)
+                                pagamento_anterior=anterior,
+                                outro_pagamento=request.form.get("outro_pagamento") == "1")
                             _atualizar_situacao(con, protocolo_id)
                     except CaixaError as erro:
                         recusados.append((item_id, str(erro)))
@@ -2993,9 +3016,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     # ele entrou sem um clique proprio.
                     audit("PROTOCOLO_ITEM_QUITADO", "PROTOCOLO", protocolo_id,
                           {"item": item_id, "lancamento": r["lancamento_id"],
-                           "em_lote": True, **auditoria_do_pagamento(anterior, agora[:10])})
+                           "em_lote": True, **auditoria_do_pagamento(anterior, agora[:10]),
+                           **({"outro_pagamento_fora_da_cobranca": True}
+                              if request.form.get("outro_pagamento") == "1" else {})})
                     quitados += 1
                     soma_quitada += centavos(r["valor"])
+                    ligada = r.get("cobranca") or ligada
                 if quitados and ciencia_lote:
                     audit("AFIRMACAO_EXPRESSA", "PROTOCOLO", protocolo_id, {
                         "regra": "PAGAMENTO_POR_FORA", "forma": forma,
@@ -3007,7 +3033,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash(f"{quitados} "
                           f"{'item quitado' if quitados == 1 else 'itens quitados'}"
                           f" e lançado{'s' if quitados > 1 else ''} no caixa — "
-                          f"R$ {reais(soma_quitada)}.", "success")
+                          f"R$ {reais(soma_quitada)}."
+                          + (f" Baixa ligada à cobrança {ligada}: informada, aguardando a "
+                             f"compensação do banco." if ligada else ""), "success")
                 # O QUE NAO ENTROU APARECE COM O MOTIVO, e nao como uma lista de
                 # numeros soltos: e' o motivo que diz o que fazer.
                 for item_id, motivo in recusados[:5]:

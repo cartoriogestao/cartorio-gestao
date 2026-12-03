@@ -966,7 +966,8 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
                              forma_pagamento: Any = None,
                              usuario_id: Any = None,
                              usuario: str | None = None,
-                             pagamento_anterior: dict | None = None) -> dict:
+                             pagamento_anterior: dict | None = None,
+                             outro_pagamento: bool = False) -> dict:
     """Quita o item do protocolo E lanca no caixa. ESCREVE.
 
     UM LANCAMENTO POR ITEM, e nao um pelo protocolo inteiro: e o item que tem
@@ -1017,6 +1018,19 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
             f"Receba o que falta (R$ {reais(max(0, centavos(item['valor_total']) - ja_pago))})"
             f" como depósito prévio do protocolo ou numa cobrança: o item quita quando "
             f"a soma fechar.")
+    # A BAIXA À MÃO DO QUE A COBRANÇA PAGA (G020, tarefa 846, 03/12/2026, e o
+    # ajuste do titular do mesmo dia). Em novembro/2026 três protocolos com
+    # boleto da Parcela tiveram os itens quitados à mão como «Boleto», e o
+    # mesmo boleto entrou de novo como depósito: R$ 13,4 mil de receita
+    # contados duas vezes. A baixa continua possível — o ato não espera a
+    # compensação —, mas fica LIGADA à cobrança, «informada, aguardando
+    # compensação», e a cobrança a reconhece quando o banco confirmar.
+    import cobranca as CB
+    try:
+        da_cobranca = CB.baixa_manual_da_cobranca(bd, item["protocolo_id"], forma_pagamento,
+                                                  outro_pagamento=outro_pagamento)
+    except CB.CobrancaError as erro:
+        raise CaixaError(str(erro)) from erro
     if not caixa_id:
         raise CaixaError(
             "Você não tem caixa aberto, e sem caixa o lançamento não aparece "
@@ -1091,9 +1105,15 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
         """UPDATE cx_protocolo_atos SET quitado=1, quitado_em=%s, quitado_por=%s,
                lancamento_id=%s WHERE id=%s""",
         (agora, usuario, lancamento_id, int(item_id)))
+    if da_cobranca:
+        CB.ligar_baixa_informada(bd, int(da_cobranca["id"]), lancamento_id=lancamento_id,
+                                 item=item, por=usuario or "", agora=agora)
     return {"lancamento_id": lancamento_id, "item_id": int(item_id),
             "valor": item["valor_total"], "data_pagamento": anterior.get("data_pagamento") or hoje,
-            "registrado_em": hoje}
+            "registrado_em": hoje,
+            # A cobrança a que a baixa ficou ligada, aguardando compensação.
+            "cobranca": (da_cobranca or {}).get("seu_numero") or (
+                da_cobranca["id"] if da_cobranca else None)}
 
 
 def itens_do_protocolo(con, protocolo_id: int) -> list[dict]:

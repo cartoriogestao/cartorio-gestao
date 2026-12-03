@@ -40,7 +40,7 @@ Nada do ramo e importado nem executado.
 USO
     python ci/anti_vazamento_commits.py --repo CAMINHO --base origin/main [--head HEAD]
         [--denylist-local ARQUIVO] [--autor-bloqueia]
-Sai com 0 (limpo), 1 (achado) ou 2 (erro de uso ou do git).
+Sai com 0 (limpo), 1 (achado) ou 2 (erro de uso, do git ou interno).
 """
 from __future__ import annotations
 
@@ -143,8 +143,9 @@ def _tipos_e_tamanhos(repo: Path, shas: list[str]) -> dict[str, tuple[str, int]]
     out = {}
     for linha in _texto(saida).splitlines():
         partes = linha.split()
-        if len(partes) == 3:
-            out[partes[0]] = (partes[1], int(partes[2]))
+        if len(partes) != 3:   # `<sha> missing`: objeto ausente nao passa calado
+            raise ErroDoGit("git cat-file devolveu objeto ausente")
+        out[partes[0]] = (partes[1], int(partes[2]))
     return out
 
 
@@ -271,6 +272,17 @@ def varrer_intervalo(repo: Path, base: str, head: str = "HEAD", *,
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except SystemExit:
+        raise
+    except Exception:  # noqa: BLE001
+        # Sem a mensagem nem o traceback: podem repetir trecho ou caminho.
+        print("ERRO: erro interno da varredura (sem detalhe, o log e publico)")
+        return 2
+
+
+def _main(argv: list[str] | None) -> int:
     for fluxo in (sys.stdout, sys.stderr):
         try:
             fluxo.reconfigure(encoding="utf-8", errors="replace")
@@ -307,7 +319,8 @@ def main(argv: list[str] | None = None) -> int:
         achados = [ach for ach in achados if ach.lugar not in LUGARES_DE_PESSOA]
         if de_pessoa:
             contagem = Counter(ach.tipo for ach in de_pessoa)
-            print(f"AVISO (nao reprova sem --autor-bloqueia): "
+            # `::warning::` vira anotacao no resumo do run; so contagens.
+            print(f"::warning::AVISO (nao reprova sem --autor-bloqueia): "
                   f"{len({ach.objeto for ach in de_pessoa})} commit(s) com achado em "
                   f"autor/committer — " + ", ".join(f"{k}={v}" for k, v in sorted(contagem.items())))
     for ach in achados:

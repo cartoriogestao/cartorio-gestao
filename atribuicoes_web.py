@@ -6705,6 +6705,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         }
         if retiradas:
             detalhe_audit["retiradas"] = retiradas
+        # O NOME DE ANTES (RC009, 02/12/2026): a correção sobrescreve o nome no
+        # banco, e sem ele aqui a pesquisa ampla não acharia mais a pessoa pelo
+        # nome que ela tinha. Ver `rc_busca.nomes_sobrescritos`.
+        nomes_antes = RCB.nomes_sobrescritos(mudancas)
+        if nomes_antes:
+            detalhe_audit["nomes_antes"] = nomes_antes
         audit("RCPN_ASSENTO_CORRIGIDO", "rc_assentos", assento_id,
               detalhe_audit)
         flash(

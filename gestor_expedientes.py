@@ -145,7 +145,10 @@ não diga de onde são; nunca o assento de óbito lavrado por quem comunica. Sem
 #   mais: o que ainda está assim volta uma vez à triagem, para a busca no acervo.
 DESTINO_OBITO = "VERIFICAR_OBITO_RCPN"
 DESTINO_OBITO_TAREFA = "OBITO_COM_TAREFA"
-DESTINO_OBITO_ARQUIVO = "OBITO_ARQUIVADO"
+#: Não achado: NÃO ARQUIVA (suspenso em 02/12/2026). A revisão independente provou
+#   que a busca deixa passar quem está no acervo (grafia do prenome, livro citado
+#   errado, sobrenome a mais). Só volta a arquivar com a busca corrigida e revista.
+DESTINO_OBITO_PARADO = "OBITO_NAO_LOCALIZADO"
 #: As marcas na observação do expediente, que é o que a equipe vê na tela.
 MARCA_OBITO = "[VERIFICAR NO ACERVO RCPN]"
 MARCA_ARQUIVADO = "[ÓBITO NÃO LOCALIZADO NO ACERVO]"
@@ -548,7 +551,7 @@ def _citados(pessoa: dict) -> list[dict]:
 
 def _conferir_no_acervo(con, falecidos) -> tuple[list[str], str | None]:
     """(assentos achados, o que uma pessoa precisa conferir à mão). Os dois
-    vazios arquiva.
+    vazios deixam o expediente parado, sem tarefa.
 
     SEM LIVRO NEM FOLHA, PROCURA COM O QUE TEM (ordem do titular): não achou,
     não é desta serventia, e não vira tarefa. Fica com uma pessoa só o que o
@@ -621,33 +624,19 @@ def _item_do_obito(con, e: dict, r: dict, hoje: date) -> int:
     return tarefa_id
 
 
-def _arquivar_obito(con, e: dict, r: dict, hoje: date) -> None:
-    """Não localizado: arquiva com a nota do que se pesquisou e a trilha do agente."""
-    import identidade_do_robo as IDR
+def _anotar_nao_localizado(con, e: dict, r: dict, hoje: date) -> None:
+    """Não localizado: anota o que se pesquisou. Sem tarefa e sem mudar a etapa."""
     bd = banco(con)
     atual = bd.um("SELECT notes FROM expedientes WHERE id = %s", (e["id"],))
     notas = _notas_sem_marca((atual["notes"] if atual else "") or "") or ""
-    porque = ("o trecho citado está completo no sistema e a pessoa não está nele"
-              if any(_citados(p) for p in r.get("falecidos") or [] if isinstance(p, dict))
-              else "o ofício não cita livro nem folha e a pessoa não foi localizada")
     nota = (f"{MARCA_ARQUIVADO} Triagem de {hoje:%d/%m/%Y}: comunicação de óbito de outra serventia. "
-            f"Pesquisado no acervo do RCPN por nome, mãe e livro/folha/termo citados: {porque}. "
-            "Arquivado sem tarefa, por ordem do titular de 02/12/2026.")
+            "A busca automática por nome, mãe e livro/termo citados não achou assento; ela não prova "
+            "que não existe (grafia diferente passa). Sem tarefa. Confira e arquive.")
     if r.get("lido_por_imagem"):
         nota += " O documento é imagem e o nome foi lido pela IA: confira no original."
-    dono = _dono_do_oficial(con)
-    usuario = bd.valor("SELECT username FROM users WHERE id = %s", (dono,))
-    agora = datetime.now().isoformat(timespec="seconds")
-    mudou = bd.escrever(
-        """UPDATE expedientes SET stage = 'ARQUIVADO', completed_at = %s, completed_by = %s,
-                  notes = %s, updated_at = %s WHERE id = %s AND stage = 'RECEBIDO' RETURNING id""",
-        (agora, dono, f"{notas}\n\n{nota}" if notas else nota, agora, e["id"]))
-    if mudou:
-        IDR.registrar(bd, ts=agora, user_id=dono, username=usuario, action="EXPEDIENTE_STAGE",
-                      entity_type="EXPEDIENTE", entity_id=e["id"],
-                      details={"stage": "ARQUIVADO", "origem": "AGENTE MALOTE",
-                               "motivo": "óbito comunicado e não localizado no acervo"},
-                      agente="agente do malote (gestor_expedientes.py)")
+    bd.escrever("UPDATE expedientes SET notes = %s, updated_at = %s WHERE id = %s AND stage = 'RECEBIDO'",
+                (f"{notas}\n\n{nota}" if notas else nota,
+                 datetime.now().isoformat(timespec="seconds"), e["id"]))
 
 
 def _obito_da_regra_antiga(bd, expediente_id: int, hash_dossie: str) -> bool:
@@ -910,11 +899,11 @@ def _mesmo_assunto(con, e: dict) -> str | None:
 def despachar(con: sqlite3.Connection, e: dict, r: dict, hoje: date) -> int | None:
     """Cria a tarefa do expediente: a de quem cumpre, se ele pede algo; o item
     «só ciência — confira» na fila do oficial, se a IA o leu como ciência. A
-    comunicação de óbito confirmada vira tarefa do RCPN ou é arquivada, conforme
-    a busca no acervo."""
+    comunicação de óbito confirmada vira tarefa do RCPN ou fica anotada, sem
+    tarefa, conforme a busca no acervo."""
     import gestor_rotina as GR
-    if r.get("destino") == DESTINO_OBITO_ARQUIVO:
-        _arquivar_obito(con, e, r, hoje)
+    if r.get("destino") == DESTINO_OBITO_PARADO:
+        _anotar_nao_localizado(con, e, r, hoje)
         return None
     # O MESMO OFÍCIO CHEGA DUAS VEZES PELO MALOTE (06/10/2026: a DECISÃO-COGEx
     # 1635/2026 entrou como expedientes 7 e 8). A segunda cópia não abre outra
@@ -1004,7 +993,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
     feitos = int(bd.valor("SELECT count(*) FROM ge_triagens WHERE lido_em ILIKE %s",
                           (hoje.isoformat() + "%",)))
     triados = tarefas = ciencias = obitos = erros = sem_leitura = 0
-    obitos_achados = obitos_arquivados = 0
+    obitos_achados = obitos_parados = 0
     # O QUE JÁ TEM LEITURA VÁLIDA NÃO É PENDÊNCIA: a cópia e a comunicação de óbito
     # ficam em RECEBIDO sem tarefa própria, e o robô acusaria erro em toda rodada.
     resolvidos: set[int] = set()
@@ -1075,7 +1064,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
             if _e_comunicacao_de_obito(con, e, r, anexos=lido):
                 r["acervo"], r["motivo_da_tarefa"] = _conferir_no_acervo(con, r.get("falecidos"))
                 r["destino"] = (DESTINO_OBITO_TAREFA if r["acervo"] or r["motivo_da_tarefa"]
-                                else DESTINO_OBITO_ARQUIVO)
+                                else DESTINO_OBITO_PARADO)
                 r["tipo"] = "PROVIDENCIA"
             elif r["tipo"] != "CIENCIA":
                 r["pesquisa"] = pesquisa_nos_indices(con, texto)
@@ -1107,17 +1096,17 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
         resolvidos.add(e["id"])
         # «tarefas» continua sendo as de quem cumpre (o despacho as conta assim);
         # o item de ciência do oficial e o óbito marcado contam à parte.
-        if r.get("destino") in (DESTINO_OBITO_TAREFA, DESTINO_OBITO_ARQUIVO):
+        if r.get("destino") in (DESTINO_OBITO_TAREFA, DESTINO_OBITO_PARADO):
             obitos += 1
             obitos_achados += bool(r.get("acervo"))
-            obitos_arquivados += r["destino"] == DESTINO_OBITO_ARQUIVO
+            obitos_parados += r["destino"] == DESTINO_OBITO_PARADO
         elif r["tipo"] == "CIENCIA":
             ciencias += 1
         else:
             tarefas += tarefa is not None
     resultado = {"triados": triados, "tarefas": tarefas, "ciencias": ciencias, "obitos": obitos,
                  "erros": erros, "sem_leitura": sem_leitura, "provedor": provedor,
-                 "obitos_achados": obitos_achados, "obitos_arquivados": obitos_arquivados}
+                 "obitos_achados": obitos_achados, "obitos_nao_localizados": obitos_parados}
     if somente_malote:
         resultado["pendentes"] = sum(e.get("source") == "Malote Digital" and e["id"] not in resolvidos
                                      for e in candidatos(con))

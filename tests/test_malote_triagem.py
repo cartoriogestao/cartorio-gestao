@@ -222,16 +222,16 @@ def _expediente(con, eid):
     [{"especie": None, "livro": None, "folha": None, "termo": None}],
     [{"especie": "NASCIMENTO", "livro": "", "folha": "", "termo": ""}],
 ])
-def test_obito_sem_livro_nem_folha_e_nao_achado_e_arquivado(con, textos, tmp_path, assentos):
+def test_obito_sem_livro_nem_folha_e_nao_achado_fica_sem_tarefa(con, textos, tmp_path, assentos):
     """«Esses não são nossos»: procura com o que tem e não cria tarefa."""
     _assento(con, "Outra Pessoa Qualquer", "Mae Qualquer")
     eid, r = _obito(con, textos, tmp_path, {**FULANO, "assentos": assentos}, tipo="CIENCIA")
-    assert (r["obitos"], r["obitos_achados"], r["obitos_arquivados"]) == (1, 0, 1)
+    assert (r["obitos"], r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0, 1)
     assert (r["tarefas"], r["ciencias"], r["pendentes"]) == (0, 0, 0)
     assert _tarefas(con, eid) == []
     expediente = _expediente(con, eid)
-    assert expediente["stage"] == "ARQUIVADO"
-    assert "não cita livro nem folha" in expediente["notes"]
+    assert expediente["stage"] == "RECEBIDO" and not expediente["completed_at"]
+    assert GX.MARCA_ARQUIVADO in expediente["notes"] and "Confira e arquive" in expediente["notes"]
     assert GX.para_ciencia(con) == [] and GX.para_verificar_obito(con) == []
 
 
@@ -244,13 +244,23 @@ def test_nome_que_volta_dentro_de_uma_frase_e_procurado_pelo_nome(con, textos, t
     """Sem limpar, o prenome procurado era «o» e o óbito era dado por não achado."""
     _assento(con, "Fulano Exemplo de Tal")
     _, r = _obito(con, textos, tmp_path, {**FULANO, "nome": veio})
-    assert (r["obitos_achados"], r["obitos_arquivados"]) == (1, 0)
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0)
 
 
 def test_sobrenome_a_mais_no_assento_sem_a_mae_e_homonimo(con, textos, tmp_path):
     _assento(con, "Fulano Exemplo de Tal Diverso Outro")
     _, r = _obito(con, textos, tmp_path, {**FULANO, "mae": None})
-    assert (r["obitos_achados"], r["obitos_arquivados"]) == (0, 1)
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (0, 1)
+
+
+def test_o_agente_nao_arquiva_obito_de_grafia_diferente(con, textos, tmp_path):
+    """Revisão independente: «Luis» no assento e «Luiz» no ofício passavam por não achado."""
+    _trecho(con)
+    _assento(con, "Luis Exemplo de Tal")
+    citado = [{"especie": "NASCIMENTO", "livro": "A-4", "termo": "100"}]
+    eid, _ = _obito(con, textos, tmp_path, {"nome": "Luiz Exemplo de Tal", "assentos": citado})
+    assert _expediente(con, eid)["stage"] == "RECEBIDO"
+    assert con.execute("SELECT count(*) FROM audit_logs WHERE action = 'EXPEDIENTE_STAGE'").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("titular, mae", [
@@ -283,22 +293,16 @@ def _citando(termo="100", especie="NASCIMENTO", **campos):
             **campos}
 
 
-def test_nao_achado_em_trecho_completo_e_arquivado(con, textos, tmp_path):
+def test_nao_achado_em_trecho_completo_fica_sem_tarefa(con, textos, tmp_path):
     _trecho(con, faltam=(60, 61, 62))
     eid, r = _obito(con, textos, tmp_path, _citando(), tipo="CIENCIA")
-    assert (r["obitos"], r["obitos_achados"], r["obitos_arquivados"]) == (1, 0, 1)
+    assert (r["obitos"], r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0, 1)
     assert (r["tarefas"], r["ciencias"], r["pendentes"]) == (0, 0, 0)
     assert _tarefas(con, eid) == []
     expediente = _expediente(con, eid)
-    assert expediente["stage"] == "ARQUIVADO" and expediente["completed_at"]
+    assert expediente["stage"] == "RECEBIDO" and not expediente["completed_at"]
     assert expediente["notes"].startswith("Observação do balcão\n\n" + GX.MARCA_ARQUIVADO)
-    trilha = con.execute("""SELECT details FROM audit_logs WHERE action = 'EXPEDIENTE_STAGE'
-                             AND entity_id = ?""", (str(eid),)).fetchone()
-    assert "AGENTE MALOTE" in trilha["details"]
-    # Reaberto por alguém, não volta à IA nem é arquivado de novo.
-    con.execute("UPDATE expedientes SET stage = 'RECEBIDO' WHERE id = ?", (eid,))
-    con.commit()
-
+    # Já conferido, não volta à IA.
     def nao_chama(*a, **kw):
         raise AssertionError("o expediente já conferido voltou à IA")
     assert GX.triar_pendentes(con, tmp_path, HOJE, conversar=nao_chama, somente_malote=True)["triados"] == 0
@@ -315,7 +319,7 @@ def test_nao_achado_em_trecho_completo_e_arquivado(con, textos, tmp_path):
 def test_nao_achado_sem_trecho_completo_vira_tarefa(con, textos, tmp_path, falecido, faltam):
     _trecho(con, faltam=faltam)
     eid, r = _obito(con, textos, tmp_path, falecido)
-    assert r["obitos_arquivados"] == 0 and len(_tarefas(con, eid)) == 1
+    assert r["obitos_nao_localizados"] == 0 and len(_tarefas(con, eid)) == 1
     assert _expediente(con, eid)["stage"] == "RECEBIDO"
 
 
@@ -323,7 +327,7 @@ def test_achado_em_trecho_completo_continua_tarefa(con, textos, tmp_path):
     _trecho(con)
     _assento(con, "Fulano Exemplo de Tal")
     eid, r = _obito(con, textos, tmp_path, _citando())
-    assert (r["obitos_achados"], r["obitos_arquivados"]) == (1, 0) and len(_tarefas(con, eid)) == 1
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0) and len(_tarefas(con, eid)) == 1
 
 
 def test_homonimo_de_outra_mae_nao_conta_como_achado(con, textos, tmp_path):
@@ -405,7 +409,7 @@ def test_obito_marcado_pela_regra_antiga_e_conferido_uma_vez(con, textos, tmp_pa
         assert "anotar no assento" in tarefa["title"]
     else:
         assert _tarefas(con, eid) == []
-    assert _expediente(con, eid)["stage"] == ("RECEBIDO" if achado else "ARQUIVADO")
+    assert _expediente(con, eid)["stage"] == "RECEBIDO"
 
 
 @pytest.mark.parametrize("campos, documento, remetente, prazo", [

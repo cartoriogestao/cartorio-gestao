@@ -646,11 +646,11 @@ def test_relato_da_rodada_conta_o_obito_sem_erro(tmp_path, monkeypatch, arquivos
     ctx = _ctx(tmp_path)
     ctx.processo['parametros'] = {'triar_recebidos': True}
     triagem = lambda *a, **kw: {'triados': 1, 'tarefas': 0, 'obitos': 1, 'pendentes': 0,
-                               'obitos_achados': 0, 'obitos_arquivados': 1}
+                               'obitos_achados': 0, 'obitos_nao_localizados': 1}
     r = MR.ciencia_diaria(ctx, cliente=MR.ClienteMalote(MaloteFalso({})), triar=triagem)
     assert r['situacao'] == 'OK'
     assert '1 comunicação(ões) de óbito' in r['relato']
-    assert '1 arquivada(s) sem achado' in r['relato']
+    assert '1 não localizada(s), em Recebido sem tarefa' in r['relato']
 
 
 def test_distribuicao_incompleta_para_antes_da_ciencia(tmp_path, monkeypatch, arquivos):

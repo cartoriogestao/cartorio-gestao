@@ -717,7 +717,7 @@ def ciencia_diaria(ctx, *, cliente: ClienteMalote | None = None, cadastrar=None,
         if triagem.get("obitos"):
             relato += (f" {triagem['obitos']} comunicação(ões) de óbito de outra serventia: "
                        f"{triagem.get('obitos_achados', 0)} com assento achado no acervo, "
-                       f"{triagem.get('obitos_arquivados', 0)} arquivada(s) sem achado; as demais, com tarefa "
+                       f"{triagem.get('obitos_nao_localizados', 0)} não localizada(s), em Recebido sem tarefa; as demais, com tarefa "
                        "para conferir nos livros.")
     if pendentes:
         relato += f" {len(pendentes)} grupo(s) pendente(s) de inclusão: " + \

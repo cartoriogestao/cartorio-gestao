@@ -23,7 +23,7 @@ NA DÚVIDA, NÃO USA — e diz por quê, em `aviso`:
 COMO A CASA LIGA A HABILITAÇÃO AO ASSENTO
     `hc_habilitacoes.casamento_assento_id` (a celebração amarrada) e
     `habilitacao_id` no `dados_json` do assento (a tela de lavrar). A ligação
-    sozinha não basta: a 1/2026 já foi amarrada a um nascimento, por engano. Os dois
+    sozinha não basta: já houve habilitação amarrada ao assento errado. Os dois
     nomes têm de bater, e o nascimento não pode contradizer. SEM ligação, os dois
     nomes e os dois nascimentos iguais, e uma habilitação só.
 

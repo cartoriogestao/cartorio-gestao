@@ -616,6 +616,29 @@ def _regravar_triagem(bd, expediente_id, hash_dossie, lido_em, provedor, *, mode
          tarefa_id))
 
 
+#: O começo do erro da triagem que não falou com a IA por falta de chave — o mesmo
+#: da leitura do texto (`gestor_leitura.ERRO_SEM_CHAVE`); o compliance procura por ele.
+ERRO_SEM_CHAVE = "SemChave"
+
+
+def _registrar_sem_chave(con, provedor: str, *, somente_malote: bool = False) -> bool:
+    """Grava UMA linha de erro no primeiro expediente pendente. ESCREVE. Sem pendente, nada."""
+    bd = banco(con)
+    for e in candidatos(con):
+        if somente_malote and e.get("source") != "Malote Digital":
+            continue
+        h = _hash(dossie(con, e))
+        if bd.um("""SELECT 1 AS um FROM ge_triagens WHERE expediente_id=%s AND hash_dossie=%s
+                       AND erro IS NULL LIMIT 1""", (e["id"], h)):
+            continue
+        _regravar_triagem(bd, e["id"], h, datetime.now().isoformat(timespec="seconds"), provedor,
+                          erro=f"{ERRO_SEM_CHAVE}: falta a chave do provedor «{provedor}»; "
+                               "a triagem não foi tentada")
+        con.commit()
+        return True
+    return False
+
+
 def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | None = None,
                     *, teto: int = TETO_POR_DIA, conversar=None, somente_malote: bool = False) -> dict:
     """Lê e despacha o que chegou. FALA COM A REDE, fora de transação."""
@@ -632,7 +655,10 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
     con.commit()
     provedor = next((p for p in PROVEDORES if AP.tem_chave(pasta_dados, p)), None)
     if provedor is None:
-        return {"triados": 0, "sem_chave": PROVEDORES[0]}
+        # A TENTATIVA SEM CHAVE DEIXA RASTRO (C003, 02/12/2026), como na leitura
+        # do texto: com expediente à espera, o primeiro ganha a linha de erro.
+        registrado = _registrar_sem_chave(con, PROVEDORES[0], somente_malote=somente_malote)
+        return {"triados": 0, "sem_chave": PROVEDORES[0], "registrado": registrado}
     bd = banco(con)
     feitos = int(bd.valor("SELECT count(*) FROM ge_triagens WHERE lido_em ILIKE %s",
                           (hoje.isoformat() + "%",)))

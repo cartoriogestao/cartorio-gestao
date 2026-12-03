@@ -369,3 +369,21 @@ def test_sincronizar_devolve_o_codigo_da_situacao():
     texto = (Path(__file__).resolve().parent.parent / "installer" / "macos" / "sincronizar.sh").read_text()
     assert 'situacao --estado "$PASTA/replica-ligada.txt"' in texto
     assert texto.rstrip().endswith('exit "$CODIGO_DA_SITUACAO"')
+
+
+def test_bloco_do_recibo_do_backup_usa_o_criterio_da_tela():
+    """C003, 02/12/2026: o `backup_mac.py` grava no recibo se a réplica estava em dia."""
+    from datetime import datetime, timezone
+    agora = datetime(2026, 12, 2, 21, 0, tzinfo=timezone.utc)
+    em_dia = R.replica_para_o_recibo(_medir(), agora)
+    assert em_dia["em_dia"] is True and em_dia["atraso_s"] is not None
+    sem = R.replica_para_o_recibo(_medir(com_ligacao=False, atraso_com_ligacao_s=None,
+                                         ligada_ate=None), agora)
+    assert sem["em_dia"] is False and sem["atraso_s"] is None and "SEM LIGAÇÃO" in sem["frase"]
+    assert R.replica_para_o_recibo(None, agora)["em_dia"] is False
+    # a língua comum com o CASA_BACKUP (#642): `replica_atrasada` e a frase em `avisos`
+    recibo = R.marcar_o_recibo({"banco": {}}, sem)
+    assert recibo["replica_atrasada"] is True and recibo["replica"]["atrasada"] is True
+    assert len(recibo["avisos"]) == 1 and "réplica atrasada" in recibo["avisos"][0]
+    ok = R.marcar_o_recibo({"banco": {}}, em_dia)
+    assert ok["replica_atrasada"] is False and "avisos" not in ok

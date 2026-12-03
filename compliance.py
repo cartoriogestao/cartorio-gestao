@@ -112,6 +112,8 @@ class Contexto:
     agendador: list[dict] | None = None
     #: a resposta do /saude; None = perguntar ao servidor
     saude: Callable[[], dict] | None = None
+    #: a leitura da replicação para a reserva; None = ler do PostgreSQL do principal
+    replicacao: Callable[[], dict] | None = None
     versao_instalada: str | None = None
     #: False no ensaio contra o banco de produção aberto só para leitura: as
     #: regras que fotografam não fotografam.
@@ -390,6 +392,41 @@ def ultimo_bloco_do_log(texto: str) -> str:
     return partes[-1] if partes else ""
 
 
+#: Erro no log de um SERVIÇO (tarefa sem próxima execução, como o despachante da
+#: central) mais velho que isto é erro antigo: o serviço não escreve separador a cada
+#: rodada, e um traceback de 29/10 ficou acusando CRITICO por 14 dias com a central
+#: rodando (C003, 02/12/2026).
+HORAS_DO_ERRO_DO_SERVICO = 24
+_CARIMBO = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)")
+_ERRO_NO_LOG = re.compile(r"^\s*(ERRO|Traceback)", re.M)
+
+
+def quando_do_erro_no_log(bloco: str) -> datetime | None:
+    """A hora do ÚLTIMO erro do bloco: o último carimbo de data e hora escrito até a
+    linha do erro (inclusive). Sem carimbo, None — nunca uma hora inventada."""
+    erros = list(_ERRO_NO_LOG.finditer(bloco))
+    if not erros:
+        return None
+    ultimo = erros[-1]
+    fim_da_linha = bloco.find("\n", ultimo.start())
+    ate = bloco[:fim_da_linha if fim_da_linha >= 0 else len(bloco)]
+    carimbos = list(_CARIMBO.finditer(ate))
+    if not carimbos:
+        return None
+    return _dt(f"{carimbos[-1].group(1)}T{carimbos[-1].group(2)}")
+
+
+def gravidade_do_erro_do_servico(bloco: str, agora: datetime) -> tuple[str, str]:
+    """(gravidade, título) do erro no log de um serviço: CRITICO só o recente; o
+    antigo, ou o que não se data, ATENCAO com «erro antigo no log do serviço»."""
+    quando = quando_do_erro_no_log(bloco)
+    if quando is not None and agora - quando <= timedelta(hours=HORAS_DO_ERRO_DO_SERVICO):
+        return "CRITICO", f"registrou erro às {quando:%d/%m %H:%M}"
+    if quando is not None:
+        return "ATENCAO", f"tem erro antigo no log do serviço ({quando:%d/%m/%Y %H:%M})"
+    return "ATENCAO", "tem erro antigo no log do serviço (a linha do erro não tem data)"
+
+
 def regra_log_das_rotinas(ctx: Contexto) -> list[dict]:
     """O log que fica ao lado do .cmd de cada rotina: o código de saída e os
     avisos da ÚLTIMA rodada. «Código de saída 0» com AVISO dentro é a falha
@@ -422,7 +459,15 @@ def regra_log_das_rotinas(ctx: Contexto) -> list[dict]:
                 f"O último registro de «{nome}» não diz como terminou",
                 "Sem a linha do código de saída: a rodada foi interrompida no meio.",
                 evidencia=str(log)))
-        if re.search(r"^\s*(ERRO|Traceback)", bloco, re.M):
+        if re.search(r"^\s*(ERRO|Traceback)", bloco, re.M) and not t.get("proxima"):
+            # SERVIÇO (sem próxima execução): o «último bloco» é o log inteiro desde
+            # que ele subiu; só o erro recente é CRITICO.
+            gravidade, como = gravidade_do_erro_do_servico(bloco, ctx.agora)
+            achados.append(_achado(
+                f"LOG:{nome}:erro", "AGENTES", "LOG_DA_ROTINA", gravidade,
+                f"O serviço «{nome}» {como}",
+                _trecho(bloco, r"^\s*(ERRO|Traceback)"), evidencia=str(log)))
+        elif re.search(r"^\s*(ERRO|Traceback)", bloco, re.M):
             achados.append(_achado(
                 f"LOG:{nome}:erro", "AGENTES", "LOG_DA_ROTINA", "CRITICO",
                 f"A última rodada de «{nome}» registrou erro",
@@ -481,6 +526,13 @@ FONTES_DE_IA = (
 )
 
 
+#: O começo do erro que a leitura e a triagem gravam quando falta a chave do
+#: provedor — copiado de `gestor_leitura.ERRO_SEM_CHAVE`, e não importado; o
+#: teste exige os dois iguais. Sem essa linha, a IA parada por falta de chave não
+#: deixava tentativa nenhuma, e esta regra não via nada (C003, 02/12/2026).
+ERRO_SEM_CHAVE = "SemChave"
+
+
 def regra_ia_sem_resultado(ctx: Contexto) -> list[dict]:
     con = ctx.con
     desde = (ctx.agora - timedelta(hours=HORAS_DA_IA)).isoformat(timespec="seconds")
@@ -493,6 +545,16 @@ def regra_ia_sem_resultado(ctx: Contexto) -> list[dict]:
         erros = [str(r["falha"]) for r in linhas if r["falha"] not in (None, "", 0)]
         certos = len(linhas) - len(erros)
         if not erros:
+            continue
+        ultima = str(linhas[-1]["falha"] or "")
+        if ultima.startswith(ERRO_SEM_CHAVE + ":"):
+            achados.append(_achado(
+                f"IA:{tabela}:sem_chave", "AGENTES", "IA_SEM_RESULTADO", "CRITICO",
+                f"{nome} parou: falta a chave do provedor de IA",
+                f"A última tentativa não falou com a IA. {ultima[:200]}",
+                evidencia=f"{tabela}.{falha} desde {desde}",
+                o_que_fazer="Cadastrar de novo a chave do provedor na tela do agente; a rodada "
+                            "seguinte lê o que ficou pendente."))
             continue
         mais = Counter(e[:160] for e in erros).most_common(1)[0][0]
         if certos == 0:
@@ -780,6 +842,292 @@ def regra_servidor(ctx: Contexto) -> list[dict]:
             "e quem atende o balcão é outra.",
             o_que_fazer="Reiniciar o servidor pelo caminho de atualização."))
     return achados
+
+
+# ------------------------------------------------------- a central de automação
+#
+# A CENTRAL TEM ALERTA PRÓPRIO, E NINGUÉM O MEDIA DE NOVO (relatório C003 de
+# 02/12/2026): 33 processos ligados em `au_processos`, entre eles o que PAGA
+# (`DESPESAS_PAGAR`), e nenhuma regra lendo `au_execucoes`. Se o despachante
+# para, o alerta dele para junto. A agenda é lida aqui pelo próprio caminho —
+# na forma que `automacao.normalizar_agenda` grava, e não importada.
+
+#: Depois do horário da agenda, quanto se espera a rodada antes de acusar.
+MINUTOS_DE_FOLGA_DA_CENTRAL = 60
+#: O despachante bate a cada minuto; parado há mais que isto, nada roda.
+MINUTOS_DO_DESPACHANTE = 15
+#: Alerta da central aberto há mais que isto, sem normalizar.
+DIAS_DO_ALERTA_DA_CENTRAL = 3
+#: Tarefa aberta pela central sem nenhuma ação humana há mais que isto.
+DIAS_DA_TAREFA_DA_CENTRAL = 3
+#: Os processos que mexem com dinheiro (pelo começo do código).
+CODIGOS_DE_DINHEIRO = ("DESPESAS_", "CAIXA_", "COBRANCA_", "PROTESTO_PIX", "PROTESTO_REPASSE",
+                       "PROTESTO_CRA_CUSTAS")
+_HHMM = re.compile(r"^(\d{1,2}):(\d{2})$")
+
+
+def _na_hora(dia: date, texto) -> datetime:
+    m = _HHMM.match(str(texto or "").strip())
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise ValueError(f"horário «{texto}» não se lê")
+    return datetime(dia.year, dia.month, dia.day, int(m.group(1)), int(m.group(2)))
+
+
+def horarios_do_dia(agenda: dict, dia: date) -> list[datetime]:
+    """Os horários em que a agenda manda rodar neste dia. As duas formas da central:
+    `{"dias", "horarios"}` e `{"dias", "intervalo_min", "janela"}`; sem `dias`, todo dia."""
+    dias = agenda.get("dias")
+    dias = set(range(7)) if dias in (None, "", []) else {int(d) for d in dias}
+    if dia.weekday() not in dias:
+        return []
+    janela = agenda.get("janela") or None
+    inicio = _na_hora(dia, janela[0]) if janela else _na_hora(dia, "00:00")
+    fim = _na_hora(dia, janela[1]) if janela else _na_hora(dia, "23:59")
+    if agenda.get("horarios"):
+        return sorted(h for h in (_na_hora(dia, x) for x in agenda["horarios"])
+                      if inicio <= h <= fim)
+    passo = int(agenda.get("intervalo_min") or 0)
+    if passo < 1:
+        raise ValueError("a agenda não tem horários nem intervalo")
+    saida, atual = [], inicio
+    while atual <= fim:
+        saida.append(atual)
+        atual += timedelta(minutes=passo)
+    return saida
+
+
+def ultimo_horario_devido(agenda: dict, ate: datetime) -> datetime | None:
+    """O último horário da agenda que já chegou até `ate` (olhando oito dias para trás)."""
+    for atras in range(0, 9):
+        dia = (ate - timedelta(days=atras)).date()
+        chegaram = [h for h in horarios_do_dia(agenda, dia) if h <= ate]
+        if chegaram:
+            return max(chegaram)
+    return None
+
+
+def _mexe_com_dinheiro(codigo: str) -> bool:
+    return str(codigo or "").upper().startswith(CODIGOS_DE_DINHEIRO)
+
+
+def regra_central_de_automacao(ctx: Contexto) -> list[dict]:
+    """A central de automação rodou o que está ligado, e alguém trata o que ela acusa.
+
+    - processo LIGADO que não rodou no horário que a agenda dele manda (com a folga
+      de `MINUTOS_DE_FOLGA_DA_CENTRAL`): CRITICO — o que paga ou cobra, com o aviso
+      de dinheiro no título;
+    - o despachante sem bater há mais de `MINUTOS_DO_DESPACHANTE`: CRITICO;
+    - alerta da central aberto há mais de `DIAS_DO_ALERTA_DA_CENTRAL` dias: ATENCAO;
+    - tarefa aberta pela central sem nenhuma ação humana em `task_history` há mais de
+      `DIAS_DA_TAREFA_DA_CENTRAL` dias: ATENCAO.
+
+    Processo DESLIGADO não acusa nada: nasce desligado, e desligar é decisão."""
+    con = ctx.con
+    if not _tem_tabela(con, "au_processos"):
+        return []
+    achados = []
+    ligados = _linhas(con, """SELECT id, codigo, nome, agenda, ativado_em, alerta_desde,
+                                     alerta_situacao
+                                FROM au_processos WHERE ativo = 1 ORDER BY codigo""")
+    if not ligados:
+        return []
+    trava = (_linhas(con, "SELECT ultimo_tique_em FROM au_trava WHERE id = 1")
+             if _tem_tabela(con, "au_trava") else [])
+    tique = _dt(trava[0]["ultimo_tique_em"]) if trava else None
+    if tique is None or ctx.agora - tique > timedelta(minutes=MINUTOS_DO_DESPACHANTE):
+        achados.append(_achado(
+            "AUTOMACAO:despachante", "AGENTES", "AUTOMACAO_CENTRAL", "CRITICO",
+            f"O despachante da central de automação não bate há mais de "
+            f"{MINUTOS_DO_DESPACHANTE} min — {len(ligados)} processo(s) ligado(s) sem rodar",
+            f"Último tique: {tique:%d/%m/%Y %H:%M}." if tique else "Nenhum tique registrado.",
+            evidencia="au_trava.ultimo_tique_em",
+            o_que_fazer="Conferir a tarefa CartorioGestao-Automacao no Agendador do servidor "
+                        "e o log do despachante."))
+    ultimas = ({r["processo_id"]: _dt(r["ultima"]) for r in _linhas(
+        con, "SELECT processo_id, max(iniciada_em) AS ultima FROM au_execucoes GROUP BY processo_id")}
+        if _tem_tabela(con, "au_execucoes") else {})
+    ate = ctx.agora - timedelta(minutes=MINUTOS_DE_FOLGA_DA_CENTRAL)
+    for p in ligados:
+        codigo = p["codigo"]
+        try:
+            agenda = json.loads(p["agenda"] or "{}")
+            if not isinstance(agenda, dict):
+                raise ValueError("a agenda não é um dicionário")
+            devido = ultimo_horario_devido(agenda, ate)
+        except (ValueError, TypeError) as erro:
+            achados.append(_achado(
+                f"NAO_MEDIU:AUTOMACAO:agenda:{codigo}", "AGENTES", "AUTOMACAO_CENTRAL", "NAO_MEDIU",
+                f"A agenda do processo {codigo} não se lê: não sei quando ele devia rodar",
+                f"{type(erro).__name__}: {str(erro)[:200]}", evidencia="au_processos.agenda"))
+            continue
+        ligado_em = _dt(p["ativado_em"])
+        if devido is None or (ligado_em is not None and devido < ligado_em):
+            continue
+        ultima = ultimas.get(p["id"])
+        if ultima is not None and ultima >= devido:
+            continue
+        dinheiro = _mexe_com_dinheiro(codigo)
+        achados.append(_achado(
+            f"AUTOMACAO:parado:{codigo}", "AGENTES", "AUTOMACAO_CENTRAL", "CRITICO",
+            f"{'Processo que mexe com dinheiro parou' if dinheiro else 'Processo ligado parou'}: "
+            f"{p['nome']} ({codigo}) não rodou às {devido:%d/%m %H:%M}",
+            (f"Última rodada: {ultima:%d/%m/%Y %H:%M}." if ultima else "Nenhuma rodada registrada.")
+            + f" A agenda manda rodar e a folga é de {MINUTOS_DE_FOLGA_DA_CENTRAL} min.",
+            evidencia=f"au_processos.codigo={codigo} × au_execucoes.iniciada_em",
+            o_que_fazer="Abrir a central de automação: ver se o despachante está de pé e "
+                        "se a última rodada deste processo travou."))
+    for p in ligados:
+        desde = _dt(p["alerta_desde"])
+        if desde is None or ctx.agora - desde <= timedelta(days=DIAS_DO_ALERTA_DA_CENTRAL):
+            continue
+        achados.append(_achado(
+            f"AUTOMACAO:alerta:{p['codigo']}", "AGENTES", "AUTOMACAO_CENTRAL", "ATENCAO",
+            f"Alerta da central aberto há {(ctx.agora - desde).days} dias: {p['nome']} "
+            f"({p['alerta_situacao'] or '?'})",
+            f"Aberto em {desde:%d/%m/%Y %H:%M} e não normalizou.",
+            evidencia=f"au_processos.alerta_desde, codigo={p['codigo']}",
+            o_que_fazer="Ler a última rodada do processo na central e tratar a causa."))
+    if _tem_tabela(con, "tasks") and _tem_tabela(con, "task_history"):
+        por_ref = {f"AUTOMACAO:{p['codigo']}": p for p in ligados}
+        corte = (ctx.agora - timedelta(days=DIAS_DA_TAREFA_DA_CENTRAL)).isoformat(timespec="seconds")
+        for t in _linhas(con, """SELECT t.id, t.source_ref, t.created_at FROM tasks t
+                                  WHERE t.source_type = 'AUTOMACAO'
+                                    AND t.status NOT IN ('CONCLUIDA', 'CANCELADA')
+                                    AND t.created_at < %s
+                                    AND NOT EXISTS (SELECT 1 FROM task_history h
+                                                     WHERE h.task_id = t.id
+                                                       AND h.user_id IS NOT NULL)
+                                  ORDER BY t.id""", (corte,)):
+            p = por_ref.get(t["source_ref"])
+            if p is None:
+                continue
+            criada = _dt(t["created_at"])
+            dias = (ctx.agora - criada).days if criada else DIAS_DA_TAREFA_DA_CENTRAL
+            achados.append(_achado(
+                f"AUTOMACAO:tarefa:{t['id']}", "AGENTES", "AUTOMACAO_CENTRAL", "ATENCAO",
+                f"Tarefa #{t['id']} da central ({p['nome']}) aberta há {dias} dias sem "
+                "nenhuma ação de gente",
+                "Nenhuma linha de task_history com usuário: ninguém pôs nota, mudou a "
+                "situação nem a assumiu.",
+                evidencia=f"tasks.id={t['id']} × task_history.user_id",
+                o_que_fazer="Quem responde pelo processo trata a tarefa ou registra por que espera."))
+    return achados
+
+
+# ------------------------------------------------------- a réplica da reserva
+#
+# O PRINCIPAL PUBLICA, A RESERVA ASSINA (`tools/reserva.py`). Em 02/12/2026 a
+# reserva ficou 3 h 17 min sem dados e só a tela da reserva soube. A conta é
+# feita aqui, no principal, pelo que ele mesmo vê do assinante.
+
+#: O nome da publicação, da assinatura e do slot — copiado de `tools/reserva.py`.
+PUBLICACAO_DA_RESERVA = "cg_reserva"
+#: A última resposta do assinante mais velha que isto: a reserva não está recebendo.
+MINUTOS_DA_REPLICA = 10
+
+_SEM_PERMISSAO_DA_REPLICA = (
+    "O compliance não tem permissão de ler a última resposta da reserva",
+    "pg_stat_replication volta sem as colunas do assinante para esta conta.",
+    "Conceder `pg_read_all_stats` (ou `pg_monitor`) à conta do sistema no PostgreSQL "
+    "do principal.")
+
+
+def ler_replicacao(con) -> dict:
+    """O que o principal vê da reserva. **SÓ LÊ.** `pg_replication_slots` e
+    `pg_publication` se leem com qualquer conta; `pg_stat_replication` mostra as
+    colunas do assinante só a quem tem `pg_read_all_stats` — sem ela, `state` volta
+    nulo, e a avaliação diz NAO_MEDIU."""
+    bd = banco(con)
+    publicacao = bool(bd.valor("SELECT count(*) FROM pg_publication WHERE pubname = %s",
+                               (PUBLICACAO_DA_RESERVA,)))
+    slot = bd.um("""SELECT to_jsonb(s)::text AS linha FROM pg_replication_slots s
+                     WHERE s.slot_name = %s""", (PUBLICACAO_DA_RESERVA,))
+    envios = bd.ler("""SELECT r.application_name, r.state,
+                              extract(epoch FROM now() - r.reply_time)::float8 AS resposta_s
+                         FROM pg_stat_replication r""")
+    return {"publicacao": publicacao,
+            "slot": json.loads(slot["linha"]) if slot else None,
+            "envios": [dict(e) for e in envios]}
+
+
+def _sem_permissao_da_replica() -> dict:
+    titulo, detalhe, fazer = _SEM_PERMISSAO_DA_REPLICA
+    return _achado("NAO_MEDIU:REPLICA:permissao", "AGENTES", "REPLICA_RESERVA", "NAO_MEDIU",
+                   titulo, detalhe, evidencia="pg_stat_replication", o_que_fazer=fazer)
+
+
+def avaliar_replicacao(leitura: dict) -> list[dict]:
+    """Só calcula. Sem publicação nem slot, a casa não tem reserva: nada a medir."""
+    slot, envios = leitura.get("slot"), leitura.get("envios") or []
+    if not leitura.get("publicacao") and slot is None:
+        return []
+    o_que_fazer = ("Na reserva: `reserva.py situacao` e o sincronia.log. No principal: o "
+                   "serviço do PostgreSQL, o firewall e o caminho de rede até a porta do banco "
+                   "(docs/SERVIDOR_RESERVA_MACOS.md).")
+    if slot is None:
+        return [_achado("REPLICA:sem_slot", "AGENTES", "REPLICA_RESERVA", "CRITICO",
+                        "A publicação para a reserva existe, mas não há slot: a reserva não assina",
+                        f"Sem `{PUBLICACAO_DA_RESERVA}` em pg_replication_slots.",
+                        evidencia="pg_replication_slots", o_que_fazer=o_que_fazer)]
+    achados = []
+    wal = str(slot.get("wal_status") or "")
+    if wal == "lost":
+        achados.append(_achado(
+            "REPLICA:wal_perdido", "AGENTES", "REPLICA_RESERVA", "CRITICO",
+            "A reserva ficou para trás além do teto do log: a réplica se perdeu",
+            "pg_replication_slots.wal_status = lost. É preciso remontar (`montar --refazer`).",
+            evidencia="pg_replication_slots.wal_status", o_que_fazer=o_que_fazer))
+    elif wal == "unreserved":
+        achados.append(_achado(
+            "REPLICA:wal_no_limite", "AGENTES", "REPLICA_RESERVA", "ATENCAO",
+            "A reserva está perto de perder a réplica (log no teto)",
+            "pg_replication_slots.wal_status = unreserved.",
+            evidencia="pg_replication_slots.wal_status", o_que_fazer=o_que_fazer))
+    if not slot.get("active"):
+        desde = slot.get("inactive_since")
+        achados.append(_achado(
+            "REPLICA:sem_conexao", "AGENTES", "REPLICA_RESERVA", "CRITICO",
+            "A reserva não está conectada ao principal: a réplica não recebe dados",
+            "O slot da reserva está inativo"
+            + (f" desde {str(desde)[:16].replace('T', ' ')}." if desde else "."),
+            evidencia="pg_replication_slots.active", o_que_fazer=o_que_fazer))
+        return achados
+    do_assinante = [e for e in envios if e.get("application_name") == PUBLICACAO_DA_RESERVA]
+    if not do_assinante:
+        if any(e.get("state") is None for e in envios):
+            return achados + [_sem_permissao_da_replica()]
+        achados.append(_achado(
+            "REPLICA:sem_conexao", "AGENTES", "REPLICA_RESERVA", "CRITICO",
+            "O slot da reserva está ativo, mas nenhum envio para ela aparece",
+            "Sem linha de pg_stat_replication para o assinante.",
+            evidencia="pg_stat_replication", o_que_fazer=o_que_fazer))
+        return achados
+    envio = do_assinante[0]
+    if envio.get("state") is None:
+        return achados + [_sem_permissao_da_replica()]
+    resposta = envio.get("resposta_s")
+    if resposta is None or float(resposta) > MINUTOS_DA_REPLICA * 60:
+        quanto = (f"há {int(float(resposta)) // 60} min" if resposta is not None
+                  else "nunca respondeu")
+        achados.append(_achado(
+            "REPLICA:resposta_velha", "AGENTES", "REPLICA_RESERVA", "CRITICO",
+            f"A reserva não responde ao principal há mais de {MINUTOS_DA_REPLICA} min",
+            f"Última resposta do assinante: {quanto} (situação {envio.get('state')}).",
+            evidencia="pg_stat_replication.reply_time", o_que_fazer=o_que_fazer))
+    return achados
+
+
+def regra_replica_da_reserva(ctx: Contexto) -> list[dict]:
+    """A saúde da replicação para a reserva, medida no principal. Sem permissão de
+    leitura, NAO_MEDIU — nunca o OK calado."""
+    try:
+        leitura = ctx.replicacao() if ctx.replicacao else ler_replicacao(ctx.con)
+    except Exception as erro:                            # noqa: BLE001 — vai ao relatório
+        return [_achado("NAO_MEDIU:REPLICA:leitura", "AGENTES", "REPLICA_RESERVA", "NAO_MEDIU",
+                        "O compliance não conseguiu ler a replicação para a reserva",
+                        f"{type(erro).__name__}: {str(erro)[:300]}",
+                        evidencia="pg_publication × pg_replication_slots × pg_stat_replication")]
+    return avaliar_replicacao(leitura)
 
 
 #: O banco que roda e o acervo morto não são cópia.
@@ -1118,6 +1466,38 @@ COLUNAS_DE_SELO = (
 _CODIGO_DE_SELO = re.compile(r"\b[A-Z]{6}\d{6}[A-Z0-9]{16}\b")
 
 
+def _espelho_da_habilitacao(con, codigo: str, ids: set) -> bool:
+    """O selo da habilitação de casamento espelhado DE PROPÓSITO em dois `rc_atos`.
+
+    Pelo desenho (item 14.1.1; LD01, 21/10/2026), o selo HABCAS que a habilitação
+    comprou é anotado no registro do edital (Livro D, `proclamas_assento_id`) e no
+    registro do casamento (`casamento_assento_id`): um selo só, dois atos. Não é
+    achado quando TODOS os atos que dividem o código são desses dois assentos de UMA
+    mesma habilitação cujo `selo` é esse código. Um terceiro ato com o código
+    continua sendo achado."""
+    if not _tem_tabela(con, "hc_habilitacoes"):
+        return False
+    cols = _colunas(con, "hc_habilitacoes")
+    if not {"selo", "proclamas_assento_id", "casamento_assento_id"} <= cols:
+        return False
+    if "assento_id" not in _colunas(con, "rc_atos"):
+        return False
+    marcas = ",".join(["%s"] * len(ids))
+    assentos = {r["id"]: r["assento_id"] for r in _linhas(
+        con, f"SELECT id, assento_id FROM rc_atos WHERE id IN ({marcas})", tuple(sorted(ids)))}
+    if len(assentos) != len(ids) or any(a is None for a in assentos.values()):
+        return False
+    for h in _linhas(con, """SELECT selo, proclamas_assento_id, casamento_assento_id
+                               FROM hc_habilitacoes
+                              WHERE upper(COALESCE(selo,'')) LIKE %s""", (f"%{codigo}%",)):
+        if codigo not in _CODIGO_DE_SELO.findall(str(h["selo"]).upper()):
+            continue
+        dela = {h["proclamas_assento_id"], h["casamento_assento_id"]} - {None}
+        if set(assentos.values()) <= dela:
+            return True
+    return False
+
+
 def regra_selo_em_dois_atos(ctx: Contexto) -> list[dict]:
     """O mesmo selo em dois atos é a fraude que o selo existe para impedir —
     e o erro de digitação que faz parecer fraude. Dois casos, os dois dentro
@@ -1159,6 +1539,8 @@ def regra_selo_em_dois_atos(ctx: Contexto) -> list[dict]:
                     recentes.add(codigo)
         for codigo, ids in donos.items():
             if codigo not in recentes:
+                continue
+            if len(ids) > 1 and tabela == "rc_atos" and _espelho_da_habilitacao(con, codigo, ids):
                 continue
             if len(ids) > 1:
                 achados.append(_achado(
@@ -1721,6 +2103,8 @@ REGRAS: tuple[tuple[str, Callable[[Contexto], list[dict]]], ...] = (
     ("AGENTE_MEXEU", regra_agente_mexeu),
     ("TRIAGEM_DUVIDOSA", regra_triagem_duvidosa),
     ("SERVIDOR", regra_servidor),
+    ("AUTOMACAO_CENTRAL", regra_central_de_automacao),
+    ("REPLICA_RESERVA", regra_replica_da_reserva),
     ("COPIAS_DO_BANCO", regra_copias_do_banco),
     ("ENVIO_SEM_PROVA", regra_envio_sem_prova),
     ("QUANTOS_NAO_FECHA", regra_quantos_nao_fecha),
@@ -1740,6 +2124,7 @@ AREA_DA_REGRA = {
     "CONFIG_SEM_RASTRO": "AGENTES", "FECHOU_SEM_MEDIR": "AGENTES",
     "FECHOU_E_REABRIU": "AGENTES", "COPIA_DIVERGENTE": "AGENTES", "AGENTE_MEXEU": "AGENTES",
     "TRIAGEM_DUVIDOSA": "AGENTES", "SERVIDOR": "AGENTES", "COPIAS_DO_BANCO": "AGENTES",
+    "AUTOMACAO_CENTRAL": "AGENTES", "REPLICA_RESERVA": "AGENTES",
     "ENVIO_SEM_PROVA": "INFORMACOES", "QUANTOS_NAO_FECHA": "INFORMACOES",
     "ENVIO_FORA_DO_PRAZO": "INFORMACOES",
     "NUMERO_REPETIDO": "ATOS", "CORRENTE_RI": "ATOS", "SELO_EM_DOIS_ATOS": "ATOS",

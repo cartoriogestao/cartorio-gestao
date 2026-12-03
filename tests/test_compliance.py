@@ -661,3 +661,49 @@ def test_erro_antigo_no_log_do_servico_e_atencao_e_o_recente_e_critico():
     sem_data = "Traceback (most recent call last):\nKeyError: x\n"
     gravidade, titulo = CP.gravidade_do_erro_do_servico(sem_data, agora)
     assert gravidade == "ATENCAO" and "não tem data" in titulo
+
+
+# ---- G018: o log contínuo do despachante (tem próxima execução e nunca recebe separador)
+
+_DESPACHANTE = {"nome": "CartorioGestao-Automacao", "estado": "Ready", "resultado": 0,
+                "proxima": "2026-12-03T08:01:00", "diario": False}
+
+
+def test_traceback_velho_no_log_do_despachante_nao_e_critico_e_o_novo_e():
+    """Tarefa 859 (03/12/2026): o traceback de 29/10, sem data, era «a última
+    rodada registrou erro» em todo relatório — o log do despachante é um só,
+    e o trecho mostrado era sempre o do primeiro erro."""
+    velho = ('28/10 23:58:13 {"lancadas": [1]}\n'
+             "Traceback (most recent call last):\n"
+             '  File "banco_pg.py", line 1748, in _comecar\n'
+             '    self._cru("SELECT pg_advisory_xact_lock(%s)", (self._chave_trava,))\n'
+             "sqlite3.OperationalError: database is locked\n"
+             '29/10 00:05:13 {"lancadas": [2]}\n'
+             '2026-12-03 07:59:13 {"lancadas": [5]}\n')
+    agora = datetime(2026, 12, 3, 8, 0, 0)
+    achados = CP.achados_do_log("CartorioGestao-Automacao", velho, _DESPACHANTE, agora)
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [
+        ("LOG:CartorioGestao-Automacao:erro", "ATENCAO")]
+    assert "erro antigo no log contínuo" in achados[0]["titulo"]
+    recente = (velho + "ERRO 2026-12-03 07:30:02 tique: KeyError: 'x'\n"
+               "Traceback (most recent call last):\nKeyError: 'x'\n")
+    [achado] = CP.achados_do_log("CartorioGestao-Automacao", recente, _DESPACHANTE, agora)
+    assert achado["gravidade"] == "CRITICO"
+    assert "registrou erro às 03/12 07:30" in achado["titulo"]
+    assert "KeyError" in achado["detalhe"] and "pg_advisory" not in achado["detalhe"]
+
+
+def test_rotina_diaria_continua_lida_pela_ultima_rodada():
+    sep = "=" * 64 + "\n"
+    texto = sep + "Conferência 09/10\nTraceback (most recent call last):\nKeyError: x\n"
+    diaria = {"nome": "CartorioGestao-X", "proxima": "2026-10-10T07:30:00", "diario": True}
+    agora = datetime(2026, 10, 9, 8, 0)
+    [a] = CP.achados_do_log("CartorioGestao-X", texto, diaria, agora)
+    assert a["gravidade"] == "CRITICO" and a["titulo"].startswith("A última rodada")
+    # a diária sem separador também continua como antes
+    [a] = CP.achados_do_log("CartorioGestao-X", texto.replace(sep, ""), diaria, agora)
+    assert a["gravidade"] == "CRITICO" and a["titulo"].startswith("A última rodada")
+    # e o serviço (sem próxima) segue a regra da C003
+    servico = dict(diaria, proxima=None, diario=False)
+    [a] = CP.achados_do_log("CartorioGestao-X", texto, servico, agora)
+    assert a["gravidade"] == "ATENCAO" and a["titulo"].startswith("O serviço")

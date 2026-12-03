@@ -1,20 +1,18 @@
 # A FILA DE MERGE (ci/fila.py) — nos executores do GitHub, que em repositório
 # público não custam nada e não tocam no servidor reserva.
 #
-# Acorda quando a suíte termina, quando um PR é aberto ou fica pronto, e de 10
-# em 10 minutos como rede de segurança. Cada rodada dá um passo e sai.
+# Acorda quando a suíte ou o anti-leak termina, e de 10 em 10 minutos como rede
+# de segurança. Cada rodada dá um passo e sai.
 #
-# `pull_request_target` aqui só ACORDA a fila: nenhum código do PR é baixado
-# nem executado — o checkout é do main.
+# Sem `pull_request_target` (03/12/2026): o GitHub passou a recusá-lo em
+# repositório público, e cada push de PR deixava uma rodada em `startup_failure`.
+# A fila só cuida do bloco do dia, e o bloco pede a suíte e o anti-leak ao abrir.
 name: fila
 
 on:
   workflow_run:
     workflows: [suite, anti-leak]
     types: [completed]
-  pull_request_target:
-    types: [opened, reopened, ready_for_review, synchronize, unlabeled]
-    branches: [main]
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:

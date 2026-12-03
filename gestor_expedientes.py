@@ -507,9 +507,20 @@ def _livro_linear(con, citado: dict) -> bool:
     return bool(linha["o_termo"]) and linha["tem"] >= LINEAR_MINIMO * (ate - de + 1)
 
 
+def _citados(pessoa: dict) -> list[dict]:
+    """Os assentos que o ofício aponta de verdade: com livro, folha ou termo."""
+    return [c for c in pessoa.get("assentos") or [] if isinstance(c, dict)
+            and any(str(c.get(k) or "").strip() for k in ("livro", "folha", "termo"))]
+
+
 def _conferir_no_acervo(con, falecidos) -> tuple[list[str], str | None]:
     """(assentos achados, o que uma pessoa precisa conferir à mão). Os dois
-    vazios é o único caso que arquiva."""
+    vazios arquiva.
+
+    SEM LIVRO NEM FOLHA, PROCURA COM O QUE TEM (ordem do titular): não achou,
+    não é desta serventia, e não vira tarefa. Fica com uma pessoa só o que o
+    ofício aponta para cá — diz que o assento é desta serventia, ou cita livro
+    de um trecho que o sistema não tem inteiro — e o nome que não se separou."""
     pessoas = [p for p in falecidos or [] if isinstance(p, dict)] if isinstance(falecidos, list) else []
     if not pessoas or any(len(_palavras(p.get("nome"))) < 2 or _MARCA_SOLTA.search(str(p.get("nome")))
                           for p in pessoas):
@@ -519,15 +530,14 @@ def _conferir_no_acervo(con, falecidos) -> tuple[list[str], str | None]:
     for p in pessoas:
         dela = _procurar_pessoa(con, p)
         achados += [x for x in dela if x not in achados]
-        citados = [c for c in p.get("assentos") or [] if isinstance(c, dict)]
-        seguro = (citados and p.get("registro_nesta_serventia") is not True
-                  and all(_livro_linear(con, c) for c in citados))
-        if not dela and not seguro:
+        daqui = (p.get("registro_nesta_serventia") is True
+                 or not all(_livro_linear(con, c) for c in _citados(p)))
+        if not dela and daqui:
             sem_achado.append(p)
     if not sem_achado:
         return achados, None
-    motivo = (f"{', '.join(str(p['nome']) for p in sem_achado)}: nada no acervo do sistema, e o "
-              "ofício não cita livro e termo de um trecho completo no sistema. Procurar nos livros")
+    motivo = (f"{', '.join(str(p['nome']) for p in sem_achado)}: nada no acervo do sistema, mas o "
+              "ofício aponta assento desta serventia que o sistema não alcança. Procurar nos livros")
     if any(p.get("registro_nesta_serventia") is True for p in sem_achado):
         motivo += "; o ofício diz que o assento é desta serventia"
     return achados, motivo
@@ -582,10 +592,12 @@ def _arquivar_obito(con, e: dict, r: dict, hoje: date) -> None:
     bd = banco(con)
     atual = bd.um("SELECT notes FROM expedientes WHERE id = %s", (e["id"],))
     notas = _notas_sem_marca((atual["notes"] if atual else "") or "") or ""
+    porque = ("o trecho citado está completo no sistema e a pessoa não está nele"
+              if any(_citados(p) for p in r.get("falecidos") or [] if isinstance(p, dict))
+              else "o ofício não cita livro nem folha e a pessoa não foi localizada")
     nota = (f"{MARCA_ARQUIVADO} Triagem de {hoje:%d/%m/%Y}: comunicação de óbito de outra serventia. "
-            "Pesquisado no acervo do RCPN por nome, mãe e livro/termo citados: o trecho citado está "
-            "completo no sistema e a pessoa não está nele. Arquivado sem tarefa, por ordem do titular "
-            "de 02/12/2026.")
+            f"Pesquisado no acervo do RCPN por nome, mãe e livro/folha/termo citados: {porque}. "
+            "Arquivado sem tarefa, por ordem do titular de 02/12/2026.")
     if r.get("lido_por_imagem"):
         nota += " O documento é imagem e o nome foi lido pela IA: confira no original."
     dono = _dono_do_oficial(con)

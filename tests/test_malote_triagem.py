@@ -217,15 +217,21 @@ def _expediente(con, eid):
     return con.execute("SELECT * FROM expedientes WHERE id = ?", (eid,)).fetchone()
 
 
-def test_obito_sem_citacao_e_nao_achado_vira_tarefa(con, textos, tmp_path):
+@pytest.mark.parametrize("assentos", [
+    [],
+    [{"especie": None, "livro": None, "folha": None, "termo": None}],
+    [{"especie": "NASCIMENTO", "livro": "", "folha": "", "termo": ""}],
+])
+def test_obito_sem_livro_nem_folha_e_nao_achado_e_arquivado(con, textos, tmp_path, assentos):
+    """«Esses não são nossos»: procura com o que tem e não cria tarefa."""
     _assento(con, "Outra Pessoa Qualquer", "Mae Qualquer")
-    eid, r = _obito(con, textos, tmp_path, FULANO, tipo="CIENCIA")
-    assert (r["obitos"], r["obitos_achados"], r["tarefas"], r["ciencias"], r["pendentes"]) == (1, 0, 0, 0, 0)
-    [tarefa] = _tarefas(con, eid)
-    assert "conferir no acervo" in tarefa["title"] and "Procurar nos livros" in tarefa["description"]
-    assert FULANO["nome"] in tarefa["description"]
-    assert tarefa["sector"] == GR.NOME_DO_SETOR["RCPN"]
-    assert _expediente(con, eid)["stage"] == "RECEBIDO"
+    eid, r = _obito(con, textos, tmp_path, {**FULANO, "assentos": assentos}, tipo="CIENCIA")
+    assert (r["obitos"], r["obitos_achados"], r["obitos_arquivados"]) == (1, 0, 1)
+    assert (r["tarefas"], r["ciencias"], r["pendentes"]) == (0, 0, 0)
+    assert _tarefas(con, eid) == []
+    expediente = _expediente(con, eid)
+    assert expediente["stage"] == "ARQUIVADO"
+    assert "não cita livro nem folha" in expediente["notes"]
     assert GX.para_ciencia(con) == [] and GX.para_verificar_obito(con) == []
 
 
@@ -318,7 +324,8 @@ def test_assento_cancelado_nao_conta(con, textos, tmp_path):
 
 def test_um_achado_e_outro_nao_vao_na_mesma_tarefa(con, textos, tmp_path):
     _assento(con, "Segundo Exemplo Silva")
-    eid, r = _obito(con, textos, tmp_path, FULANO, {"nome": "Segundo Exemplo Silva"})
+    eid, r = _obito(con, textos, tmp_path, {**FULANO, "registro_nesta_serventia": True},
+                    {"nome": "Segundo Exemplo Silva"})
     [tarefa] = _tarefas(con, eid)
     assert r["obitos_achados"] == 1
     assert "Segundo Exemplo Silva" in tarefa["description"]
@@ -340,6 +347,7 @@ def test_busca_que_nao_decide_vira_tarefa_em_vez_de_arquivo(con, textos, tmp_pat
 
 
 def test_obito_conferido_nao_volta_a_ia(con, textos, tmp_path):
+    _assento(con, "Fulano Exemplo de Tal")
     eid, _ = _obito(con, textos, tmp_path, FULANO)
     con.execute("UPDATE tasks SET status = 'CONCLUIDA', completed_at = '2026-11-24' WHERE linked_expediente_id = ?",
                 (eid,))
@@ -374,9 +382,12 @@ def test_obito_marcado_pela_regra_antiga_e_conferido_uma_vez(con, textos, tmp_pa
     assert len(ia.sistemas) == 1
     assert GX.para_verificar_obito(con) == []
     assert GX.MARCA_OBITO not in _expediente(con, eid)["notes"]
-    [tarefa] = _tarefas(con, eid)
-    assert ("anotar no assento" if achado else "conferir no acervo") in tarefa["title"]
-    assert _expediente(con, eid)["stage"] == "RECEBIDO"
+    if achado:
+        [tarefa] = _tarefas(con, eid)
+        assert "anotar no assento" in tarefa["title"]
+    else:
+        assert _tarefas(con, eid) == []
+    assert _expediente(con, eid)["stage"] == ("RECEBIDO" if achado else "ARQUIVADO")
 
 
 @pytest.mark.parametrize("campos, documento, remetente, prazo", [

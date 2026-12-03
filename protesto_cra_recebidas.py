@@ -109,6 +109,22 @@ def medir(con, raiz_dos_arquivos: Any, *, agora: datetime, dias: int = DIAS) -> 
     leitor não abriu — e portanto ninguém recebeu). `sem_copia`: downloads com
     conteúdo que não deixaram nada na casa.
     """
+    return _medir(con, raiz_dos_arquivos, agora=agora, dias=dias, com_token=False)
+
+
+def por_receber(con, raiz_dos_arquivos: Any, *, agora: datetime, dias: int = DIAS) -> dict:
+    """A mesma medida, e cada cópia não recebida com o `token` inteiro. SÓ LÊ.
+
+    É o que a rotina que recebe sozinha (`protesto_remessa_automacao`) usa: a
+    régua de «falta receber» é uma só, a desta medida, e o `token` (o sha256
+    da cópia) é o nome com que `protesto_cra_imagens.caminho_xml` a acha.
+    Fora daqui o relato mostra só o começo dele.
+    """
+    return _medir(con, raiz_dos_arquivos, agora=agora, dias=dias, com_token=True)
+
+
+def _medir(con, raiz_dos_arquivos: Any, *, agora: datetime, dias: int,
+           com_token: bool) -> dict:
     desde = agora - timedelta(days=int(dias))
     pasta = pasta_das_copias(raiz_dos_arquivos)
     downloads = _downloads_com_conteudo(con, desde)
@@ -128,6 +144,8 @@ def medir(con, raiz_dos_arquivos: Any, *, agora: datetime, dias: int = DIAS) -> 
     for quando, arquivo in copias:
         achado = {"copia": arquivo.stem[:12], "baixada_em": quando.isoformat(timespec="minutes"),
                   "minutos": _minutos(agora, quando)}
+        if com_token:
+            achado["token"] = arquivo.stem
         try:
             bruto = PCIMG.caminho_xml(raiz_dos_arquivos, arquivo.stem).read_bytes()
             if _NAO_E_REMESSA.match(bruto[:2000]):      # «sem remessa» guardado: nada a receber

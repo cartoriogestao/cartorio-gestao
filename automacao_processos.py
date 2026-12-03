@@ -1651,7 +1651,9 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          "sirc_envio_auto",
                          # as desistências da CRA várias vezes por dia útil, sem
                          # esperar o clique; nasce sem «pode agir» (T040, 02/12/2026)
-                         "protesto_desistencia_rotina")
+                         "protesto_desistencia_rotina",
+                         # a remessa da CRA já baixada entra sozinha (PR012, 02/12/2026)
+                         "protesto_remessa_automacao")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

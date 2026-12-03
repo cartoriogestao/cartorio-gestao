@@ -6,6 +6,14 @@
 #
 # A deny-list nominal NÃO está no repo: é o secret CG_DENYLIST_LOCAL
 # (conteúdo de ci/denylist.local.txt), cadastrado pelo oficial na publicação.
+#
+# DOIS JOBS (T045, 03/12/2026):
+#   - `varredura-anti-vazamento`: o ÚNICO que recebe o segredo. Só roda código
+#     da main (checkout em `_detector_main/`); o ramo testado (PR, bloco ou a
+#     própria main) é só DADO, lido por `git`. Varre a árvore e cada commit.
+#   - `anti-leak` (o check exigido pela regra da main): `needs` a varredura e
+#     só fica verde se ela passou. Roda o código do ramo (pytest do motor) e o
+#     gitleaks, SEM o segredo no job: nem env, nem arquivo, nem memória do runner.
 name: anti-leak
 
 on:
@@ -15,17 +23,36 @@ on:
   # A fila de merge (ci/fila.py) o pede depois de atualizar a branch de um PR:
   # o que o token da fila faz não dispara o `pull_request` (10/11/2026).
   workflow_dispatch:
+    inputs:
+      base:
+        description: >-
+          Varredura retroativa: SHA da main a partir do qual conferir cada
+          commit (base..ref). Vazio = só o que o ref tem a mais que a main.
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
-  anti-leak:
+  # Com o segredo; nada do ramo testado é executado aqui.
+  varredura-anti-vazamento:
     runs-on: ubuntu-latest
     steps:
+      # O ramo testado: só dado.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      # O detector: script e padrões da main, nunca os do ramo testado.
+      - name: Detector da main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: _detector_main
+          fetch-depth: 1
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -34,11 +61,14 @@ jobs:
       - name: Deny-list local a partir do secret
         env:
           CG_DENYLIST_LOCAL: ${{ secrets.CG_DENYLIST_LOCAL }}
+          EVENTO: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
+          mkdir -p "$RUNNER_TEMP/cg-anti-leak"
           if [ -n "$CG_DENYLIST_LOCAL" ]; then
-            printf '%s\n' "$CG_DENYLIST_LOCAL" > ci/denylist.local.txt
+            ( umask 077; printf '%s\n' "$CG_DENYLIST_LOCAL" > "$RUNNER_TEMP/cg-anti-leak/denylist.local.txt" )
             echo "deny-list local carregada do secret"
-          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+          elif [ "$EVENTO" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
             # 23/10/2026: sem a lista, a varredura diz «limpo» sobre os nomes
             # que não procurou. Na main isso não pode passar como verde.
             echo "::error::secret CG_DENYLIST_LOCAL ausente — a main não se publica sem a deny-list"
@@ -48,21 +78,94 @@ jobs:
           fi
 
       - name: Varredura anti-vazamento (arquivos versionados)
-        run: python ci/anti_vazamento.py --modo git
+        run: >-
+          python -I _detector_main/ci/anti_vazamento.py --raiz "$GITHUB_WORKSPACE"
+          --modo git --denylist-local "$RUNNER_TEMP/cg-anti-leak/denylist.local.txt"
+
+      # Cada commit de base..HEAD: blobs novos (intermediários e de merge),
+      # mensagem, autor/committer e caminhos novos. Ver ci/anti_vazamento_commits.py.
+      # tests/test_anti_vazamento_commits.py roda este bloco de shell tal como está.
+      - name: Varredura anti-vazamento (cada commit do intervalo)
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE_MANUAL: ${{ inputs.base }}
+          ANTES: ${{ github.event.before }}
+        run: |
+          DETECTOR=_detector_main/ci/anti_vazamento_commits.py
+          if [ ! -f "$DETECTOR" ]; then
+            # Só no primeiro PR, antes de o script existir na main. O do ramo
+            # nunca roda aqui: sem ele na main, o passo avisa e passa.
+            echo "::warning::ci/anti_vazamento_commits.py ainda não está na main — varredura por commit pulada"
+            exit 0
+          fi
+          base=origin/main
+          if [ "$EVENTO" = "workflow_dispatch" ] && [ -n "$BASE_MANUAL" ]; then
+            # Varredura retroativa. A entrada só pode ALARGAR o intervalo: tem
+            # de ser um SHA de commit da main (ancestral de origin/main), e
+            # então base..HEAD contém origin/main..HEAD. Sem echo da entrada
+            # antes de validar (o log é público e lê `::comando::`).
+            if ! [[ "$BASE_MANUAL" =~ ^[0-9a-f]{7,40}$ ]]; then
+              echo "::error::base precisa ser um SHA (7 a 40 hexadecimais)"
+              exit 2
+            fi
+            if ! git merge-base --is-ancestor "$BASE_MANUAL" origin/main 2>/dev/null; then
+              echo "::error::base precisa ser um commit da main (ancestral de origin/main)"
+              exit 2
+            fi
+            base="$BASE_MANUAL"
+          elif [ "$EVENTO" = "push" ]; then
+            # Push na main: o que o push trouxe. Sem `before` utilizável
+            # (primeiro push, force-push), não vira intervalo vazio calado.
+            if [[ "$ANTES" =~ ^[0-9a-f]{40}$ ]] && ! [[ "$ANTES" =~ ^0+$ ]] \
+               && git cat-file -e "$ANTES^{commit}" 2>/dev/null; then
+              base="$ANTES"
+            else
+              echo "::error::push sem 'before' utilizável — rode o workflow_dispatch com a entrada base"
+              exit 2
+            fi
+          fi
+          echo "base do intervalo: $base"
+          python -I "$DETECTOR" --repo "$GITHUB_WORKSPACE" --base "$base" --head HEAD \
+            --denylist-local "$RUNNER_TEMP/cg-anti-leak/denylist.local.txt"
+
+      - name: Apagar a deny-list local do runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/cg-anti-leak"
+
+  # O check exigido. Sem o segredo: aqui roda código do ramo (pytest) e o gitleaks.
+  anti-leak:
+    needs: [varredura-anti-vazamento]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      # Job pulado ou cancelado não pode deixar o check exigido verde.
+      - name: A varredura anti-vazamento passou?
+        env:
+          RESULTADO: ${{ needs.varredura-anti-vazamento.result }}
+        run: |
+          if [ "$RESULTADO" != "success" ]; then
+            echo "::error::a varredura anti-vazamento não passou ($RESULTADO)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Testes do motor anti-vazamento
         env:
           CG_ANTI_VAZAMENTO_ESTRITO: "1"
         run: |
-          pip install pytest
+          pip install "pytest==9.2.0"
           # --noconftest: o conftest do projeto abre o banco (psycopg, PostgreSQL desde a
           # 3.7.0), e o motor anti-vazamento nao precisa dele. Sem isto a v3.7.1 falhou
           # aqui (ModuleNotFoundError: psycopg) e o gitleaks nem rodou (23/10/2026).
-          python -m pytest --noconftest -p no:cacheprovider -o addopts="" tests/test_anti_vazamento.py -q
-
-      - name: Apagar a deny-list local do runner
-        if: always()
-        run: rm -f ci/denylist.local.txt
+          python -m pytest --noconftest -p no:cacheprovider -o addopts="" tests/test_anti_vazamento*.py -q
 
       - name: gitleaks
         uses: gitleaks/gitleaks-action@v2

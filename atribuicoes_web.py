@@ -17126,7 +17126,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             if not PI.instrumento(con, instrumento_id):
                 abort(404)
         try:
-            r = _assinar_um_instrumento(instrumento_id)
+            pelo_pin = _pin_da_tela()
+            r = _assinar_um_instrumento(instrumento_id, pelo_pin=pelo_pin)
         except PI.InstrumentoError as erro:
             flash(str(erro), "danger")
             return redirect(volta)
@@ -17154,11 +17155,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         volta = destino_interno(request.form.get("voltar"),
                                 url_for("protesto_instrumentos"))
         try:
-            r = PI.assinar_lote(escolhidos,
-                                preparar=_pdf_do_instrumento_a_assinar,
-                                assinar_varios=_assinar_varios_no_a3,
-                                guardar=_guardar_instrumento_assinado,
-                                assinar_um=_assinar_um_instrumento)
+            pelo_pin = _pin_da_tela()
+            r = PI.assinar_lote(
+                escolhidos, preparar=_pdf_do_instrumento_a_assinar,
+                assinar_varios=(_lote_com_pin if pelo_pin
+                                else _assinar_varios_no_a3),
+                guardar=_guardar_instrumento_assinado,
+                assinar_um=lambda i: _assinar_um_instrumento(i, pelo_pin=pelo_pin))
         except PI.InstrumentoError as erro:
             flash(str(erro), "warning")
             return redirect(volta)
@@ -17182,7 +17185,101 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                   "warning")
         return redirect(volta)
 
-    def _assinar_um_instrumento(instrumento_id: int) -> dict:
+    # O PIN NA TELA (02/12/2026, ordem do oficial: «pra eu assinar daqui»). O
+    # botão de sempre abre a janela do token na sessão do Windows do SERVIDOR, que
+    # quem está noutra máquina não vê. Com o PIN digitado, o PDF vai à rota
+    # `/assinar/pdf` do serviço A3 do servidor, que devolve o mesmo CAdES-BES com
+    # o PDF dentro, e só com o certificado do titular (`A3.certificado_de`, do
+    # encerramento mensal). O PIN não vai a banco, auditoria nem log. Só o
+    # administrador; sem PIN, nada muda.
+    #
+    # DUAS TRAVAS (02/12/2026, leitura do 07 no bloco F):
+    #   1. O sistema atende sem TLS (waitress na 8765). O PIN do A3 do titular
+    #      só se aceita por HTTPS ou vindo do próprio servidor (loopback); fora
+    #      disso, quem estiver na rede o leria. A tela nem mostra o campo.
+    #   2. PIN errado repetido bloqueia o token (e a CENPROT para). Depois de
+    #      PIN_DA_TELA_MAXIMO_DE_ERROS seguidos, a tela não manda mais PIN: o
+    #      titular confere e assina um pela janela do token no servidor, que
+    #      zera a conta do token e a daqui. A conta fica em `settings`, para
+    #      não se zerar quando o serviço reinicia.
+    PIN_DA_TELA_MAXIMO_DE_ERROS = 2
+    CHAVE_ERROS_DO_PIN_DA_TELA = "protesto_a3_pin_da_tela_erros"
+
+    def _conexao_aceita_pin() -> bool:
+        """HTTPS, ou o pedido nasceu no próprio servidor. Só LÊ."""
+        if request.is_secure:
+            return True
+        origem = (request.remote_addr or "").strip().lower()
+        if origem.startswith("::ffff:"):
+            origem = origem[len("::ffff:"):]
+        return origem == "::1" or origem.startswith("127.")
+
+    app.add_template_global(_conexao_aceita_pin, "conexao_aceita_pin")
+
+    def _erros_do_pin_da_tela() -> int:
+        try:
+            return int(db.get_setting(CHAVE_ERROS_DO_PIN_DA_TELA, "0") or 0)
+        except ValueError:
+            return PIN_DA_TELA_MAXIMO_DE_ERROS
+
+    def _anotar_erros_do_pin_da_tela(n: int) -> None:
+        db.set_settings({CHAVE_ERROS_DO_PIN_DA_TELA: str(n)})
+
+    def _pin_recusado_pelo_token(texto: str) -> str | None:
+        """'bloqueado', 'errado' ou None, pelo texto do serviço A3 (PKCS#11:
+        CKR_PIN_INCORRECT 0xA0, CKR_PIN_LOCKED 0xA4). Falha de login sem
+        código conhecido conta como errado: pode ter gasto uma tentativa."""
+        t = (texto or "").lower()
+        if "pin bloqueado" in t or "0x000000a4" in t:
+            return "bloqueado"
+        if "pin incorreto" in t or "0x000000a0" in t or "c_login" in t:
+            return "errado"
+        return None
+
+    def _pin_da_tela() -> dict | None:
+        """`{"pin", "thumbprint"}` se veio PIN da tela; None se não veio. Recusa
+        (`InstrumentoError`) a conexão sem HTTPS de fora do servidor, quem não
+        é administrador, a tela já parada por PIN errado e o certificado que
+        não é o do titular, antes de qualquer coisa ir ao token."""
+        import assinar_com_a3 as A3
+        pin = request.form.get("pin") or ""
+        if not pin.strip():
+            return None
+        if not _conexao_aceita_pin():
+            raise PI.InstrumentoError(
+                "O PIN só é aceito por conexão segura (endereço que começa com "
+                "https://) ou no próprio servidor. Esta conexão não é segura, e "
+                "o PIN não foi enviado ao token. Assine pela janela do token no "
+                "servidor, ou abra o sistema pelo endereço https://.")
+        if _papel_atual() != "ADMIN":
+            raise PI.InstrumentoError(
+                "Só o administrador assina com o PIN digitado na tela. O PIN não "
+                "foi enviado.")
+        if _erros_do_pin_da_tela() >= PIN_DA_TELA_MAXIMO_DE_ERROS:
+            raise PI.InstrumentoError(
+                f"O token recusou o PIN {PIN_DA_TELA_MAXIMO_DE_ERROS} vezes "
+                "seguidas pela tela, e a tela parou para não bloquear o token. "
+                "Confira o PIN e assine um instrumento pela janela do token no "
+                "próprio servidor; depois disso o PIN da tela volta a valer. O "
+                "PIN não foi enviado.")
+        try:
+            return {"pin": pin,
+                    "thumbprint": A3.certificado_de(sv().get("serventia_titular") or "")}
+        except A3.AssinarComA3Error as erro:
+            raise PI.InstrumentoError(str(erro)) from erro
+        except OSError as erro:
+            raise PI.InstrumentoError(
+                "O serviço de assinatura A3 do servidor não respondeu. O PIN não "
+                "foi enviado.") from erro
+
+    def _lote_com_pin(pdfs: list[bytes]) -> dict:
+        """Com o PIN da tela o lote vai um por um, pela rota que recebe o PIN:
+        `assinar_um_por_um` para na primeira falha do token."""
+        raise PI.LoteIndisponivel(
+            "Com o PIN digitado, os instrumentos vão ao token um de cada vez.")
+
+    def _assinar_um_instrumento(instrumento_id: int, *,
+                                pelo_pin: dict | None = None) -> dict:
         """Assina UM instrumento com o A3: o papel da impressão vira PDF, vai ao
         serviço local e volta assinado, e se guarda na sua própria transação.
         ESCREVE. Serve o botão de cada linha e a queda do lote para o serviço
@@ -17197,9 +17294,27 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         import assinar_com_a3 as A3
         pdf = _pdf_do_instrumento_a_assinar(instrumento_id)
         try:
-            resposta = A3.assinar_pdf_pelo_windows(pdf)
+            if pelo_pin:
+                resposta = A3.assinar_pdf(pdf, pelo_pin["pin"],
+                                          thumbprint=pelo_pin["thumbprint"])
+            else:
+                resposta = A3.assinar_pdf_pelo_windows(pdf)
         except A3.AssinarComA3Error as erro:
-            raise PI.AssinaturaInterrompida(str(erro)) from erro
+            texto = str(erro)
+            recusa = _pin_recusado_pelo_token(texto) if pelo_pin else None
+            if recusa:
+                erros = (PIN_DA_TELA_MAXIMO_DE_ERROS if recusa == "bloqueado"
+                         else _erros_do_pin_da_tela() + 1)
+                _anotar_erros_do_pin_da_tela(erros)
+                if erros >= PIN_DA_TELA_MAXIMO_DE_ERROS:
+                    texto += (". A tela parou de mandar PIN para não bloquear o "
+                              "token: confira o PIN e assine um instrumento pela "
+                              "janela do token no próprio servidor.")
+                else:
+                    texto += (f". Tentativa {erros} de "
+                              f"{PIN_DA_TELA_MAXIMO_DE_ERROS} pela tela: confira "
+                              "o PIN antes de tentar de novo.")
+            raise PI.AssinaturaInterrompida(texto) from erro
         except OSError as erro:
             raise PI.AssinaturaInterrompida(
                 "O serviço de assinatura A3 não respondeu. Abra o serviço "
@@ -17209,8 +17324,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if not cms:
             raise PI.AssinaturaInterrompida(
                 "O serviço de assinatura não devolveu o arquivo assinado.")
+        _zerar_erros_do_pin_da_tela()
         return _guardar_instrumento_assinado(instrumento_id, pdf,
                                              _b64.b64decode(cms))
+
+    def _zerar_erros_do_pin_da_tela() -> None:
+        """O token aceitou um PIN (da tela ou da janela do servidor), e a conta
+        dele se zerou: a daqui também. Só escreve se havia erro anotado."""
+        if _erros_do_pin_da_tela():
+            _anotar_erros_do_pin_da_tela(0)
 
     def _pdf_do_instrumento_a_assinar(instrumento_id: int) -> bytes:
         """O PDF do papel da impressão, de instrumento ainda sem assinatura.
@@ -17248,6 +17370,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 "O serviço de assinatura A3 não respondeu. Abra o serviço "
                 "(a3_servico_local) nesta máquina, com o token plugado, e "
                 "tente de novo.") from erro
+        if resposta.get("itens"):
+            _zerar_erros_do_pin_da_tela()
         return {"assinados": {int(item["indice"]): _b64.b64decode(item["cms_b64"])
                               for item in resposta.get("itens") or ()},
                 "falha": resposta.get("falha")}

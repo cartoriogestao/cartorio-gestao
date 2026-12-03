@@ -14,7 +14,9 @@ O QUE ESTES TESTES GUARDAM
       - **assinatura que embrulha outro papel não entra**, e nada se grava;
       - a rota liga os fios: o PDF da impressão vai ao serviço, e a recusa
         do serviço volta como frase, e não como HTTP 500;
-      - **o PIN não passa pelo sistema**: a tela não tem campo de PIN;
+      - **sem PIN digitado, o PIN não passa pelo sistema**: o campo de PIN da
+        tela é opcional e só vale de outro computador (02/12/2026,
+        `test_protesto_instrumento_pin_na_tela.py`);
       - o serviço local responde na rota nova, e só com certificado
         ICP-Brasil (o filtro mora no PowerShell — o teste confere que ele
         está lá).
@@ -206,11 +208,13 @@ def test_servico_fora_do_ar_diz_onde_abrir(s, monkeypatch):
     assert "não respondeu" in html
 
 
-def test_a_tela_nao_pede_pin(s):
+def test_a_tela_nao_exige_pin(s):
+    """Sem PIN, a janela do token no servidor, como sempre. O campo só serve a
+    quem assina de outro computador (02/12/2026), e não é obrigatório."""
     _instrumento(s)
     html = s["c"].get("/protesto/instrumentos").get_data(as_text=True)
     assert "Assinar com o A3" in html
-    assert 'name="pin"' not in html
+    assert 'name="pin" required' not in html
 
 
 # ------------------------------------------- o assinador pelo Windows

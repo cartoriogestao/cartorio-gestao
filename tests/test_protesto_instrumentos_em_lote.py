@@ -24,7 +24,7 @@ O QUE ESTES TESTES GUARDAM
       - **o serviço local antigo cai no um por um**, com aviso;
       - o já assinado não vai ao token de novo;
       - a tela manda o `csrf_token`, tem «marcar todos» e diz como o PIN
-        funciona; e continua sem campo de PIN.
+        funciona; o PIN da tela é opcional (02/12/2026).
 
 Dados fictícios (LGPD): a lista de `tests/fixtures/anti_vazamento`.
 """
@@ -458,14 +458,14 @@ def test_lote_sem_nada_marcado_volta_com_frase(s):
     assert "Marque os protestos" in r.get_data(as_text=True)
 
 
-def test_a_tela_diz_como_o_pin_funciona_e_nao_pede_pin(s):
+def test_a_tela_diz_como_o_pin_funciona_e_nao_exige_pin(s):
     _instrumento(s)
     html = s["c"].get("/protesto/instrumentos").get_data(as_text=True)
     assert "Instrumentos a assinar" in html
     assert "Assinar os marcados com o A3" in html
     assert "aparece no começo do lote" in html
     assert "uma vez para cada instrumento" not in html
-    assert 'name="pin"' not in html
+    assert 'name="pin" required' not in html
 
 
 def _servico_de_lote(chave_e_cert, vistos, *, falha_em=None, outro_em=None):

@@ -56,6 +56,36 @@
 </section>
 {% endif %}
 
+{# A TRAVA GERAL POR SETOR (PR012, 02/12/2026): o freio de um setor inteiro. #}
+<section class="panel" id="trava-geral">
+  <div class="panel-head"><h2>Trava geral</h2></div>
+  <p class="small muted">Parar um setor faz o despachante não começar rodada nenhuma dele — nem a da agenda,
+    nem o «Rodar agora». A rodada que já estava de pé termina. Parar: oficial ou gerente; retomar: só o oficial.</p>
+  <div class="table-wrap"><table><thead><tr><th>Setor</th><th>Situação</th><th></th></tr></thead><tbody>
+  {% for setor in setores %}{% set parada = parados.get(setor) %}
+  <tr>
+    <td><strong>{{ setor }}</strong></td>
+    <td>{% if parada %}<span class="badge critica">parado</span>
+      <span class="small">desde {{ (parada.parado_em or '')[:16]|replace('T', ' ') }}, por {{ parada.parado_por or '—' }}: {{ parada.motivo }}</span>
+      {% else %}<span class="badge ok">rodando</span>{% endif %}</td>
+    <td>{% if parada %}{% if user.role == 'ADMIN' %}
+      <form method="post" action="{{ url_for('automacao_setor_retomar') }}" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="setor" value="{{ setor }}">
+        <button class="button small" type="submit">Retomar a automação do setor {{ setor }}</button>
+      </form>{% endif %}
+      {% else %}
+      <form method="post" action="{{ url_for('automacao_setor_parar') }}" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="setor" value="{{ setor }}">
+        <input type="text" name="motivo" placeholder="motivo da parada" required minlength="5" size="28">
+        <button class="button small danger" type="submit">Parar a automação do setor {{ setor }}</button>
+      </form>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="3">Nenhum processo cadastrado.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>Processos</h2></div>
   <p class="small muted">Todo processo nasce <strong>desligado</strong>, agrupado pelo robô da casa.
@@ -70,7 +100,7 @@
     <td>{% if l.luz == 'ok' %}<span class="badge ok">ok</span>{% elif l.luz == 'atencao' %}<span class="badge media">atenção</span>{% elif l.luz == 'problema' %}<span class="badge critica">problema</span>{% elif l.luz == 'rodando' %}<span class="badge">rodando</span>{% else %}<span class="badge">nunca rodou</span>{% endif %}</td>
     <td><a href="{{ url_for('automacao_processo', processo_id=l.id) }}">{{ l.nome }}</a>
       <div class="small muted">{{ l.nome_do_tipo }}{% if l.pode_agir %} · <strong>pode agir</strong>{% endif %}{% if l.na_fila %} · vai rodar no próximo minuto{% endif %}</div></td>
-    <td class="small">{{ l.setor }}</td>
+    <td class="small">{{ l.setor }}{% if l.setor_parado %} <span class="badge critica">parado</span>{% endif %}</td>
     <td class="small">{{ l.agenda_texto }}</td>
     <td class="small">{% if l.ultima %}<a href="{{ url_for('automacao_execucao', execucao_id=l.ultima.id) }}">{{ (l.ultima.iniciada_em or '')[:16]|replace('T', ' ') }}</a>
       <span class="badge {{ l.ultima.selo.classe }}">{{ l.ultima.selo.texto }}</span>{% else %}—{% endif %}</td>

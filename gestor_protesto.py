@@ -139,12 +139,23 @@ REGRAS_SEM_TAREFA = frozenset({
     # A pasta legada que não se acha não é tarefa de escrevente: o dia da CRA
     # se mede no banco, e a pasta é configuração (do titular).
     "PROTESTO_PASTA_CRA",
+    # A AUTORIZAÇÃO DE DESISTÊNCIA (AD) ABERTA é aviso, sem tarefa: ela não
+    # trava o título («Só o DP trava», o titular, 02/12/2026) e não há ato a
+    # praticar até o devedor pagar as custas (Lei 9.492/1997, art. 16).
+    "PROTESTO_AUTORIZACAO_DE_DESISTENCIA",
+    # O «A RECEBER PELA CRA» PARADO (T041, 02/12/2026): é aviso ao oficial e
+    # ao gerente, que cobram a Central e dão a baixa — não é ato de escrevente.
+    "PROTESTO_CRA_A_RECEBER",
 })
 
 ROTULOS = {
     "PROTESTO_SEM_RESPOSTA": "Protesto — títulos com o tríduo vencido e sem resposta à CRA",
     "PROTESTO_REMESSA_SEM_CONFIRMACAO": "Protesto — títulos recebidos da CRA e não apontados",
     "PROTESTO_DESISTENCIA_SEM_BAIXA": "Protesto — desistências recebidas sem baixa na Central",
+    "PROTESTO_DESISTENCIA_DA_FICHA": ("Protesto — pedidos de desistência registrados na ficha "
+                                      "e não resolvidos"),
+    "PROTESTO_AUTORIZACAO_DE_DESISTENCIA": ("Protesto — autorizações de desistência da CRA "
+                                            "esperando o devedor (aviso; não trava)"),
     "PROTESTO_INDEVIDO": "Protesto — protestos que não deviam ter saído",
     "PROTESTO_DOCUMENTO_DO_DEVEDOR": "Protesto — devedor com CPF/CNPJ que não fecha",
     "PROTESTO_EDITAL_SEM_DILIGENCIA": "Protesto — edital sem tentativa de entrega registrada",
@@ -162,6 +173,7 @@ ROTULOS = {
     "PROTESTO_PASTA_CRA": "Protesto — pasta dos arquivos da CRA inacessível",
     "PROTESTO_CRA": "Protesto — o fluxo da CRA não foi medido",
     "PROTESTO_ATO_SEM_SELO": "Protesto — atos lavrados sem selo",
+    "PROTESTO_CRA_A_RECEBER": "Protesto — desistências da CRA a receber há mais de 30 dias",
 }
 
 #: A VIRADA DO PROTESTO: o fluxo da CRA se mede no banco a partir dela. É a de
@@ -171,7 +183,8 @@ VIRADA = "2026-10-14"
 
 #: As regras do fluxo da CRA — as que o banco mede desde a virada.
 REGRAS_DA_CRA = ("PROTESTO_SEM_RESPOSTA", "PROTESTO_REMESSA_SEM_CONFIRMACAO",
-                 "PROTESTO_DESISTENCIA_SEM_BAIXA", "PROTESTO_RETORNO_TARDIO")
+                 "PROTESTO_DESISTENCIA_SEM_BAIXA", "PROTESTO_RETORNO_TARDIO",
+                 "PROTESTO_AUTORIZACAO_DE_DESISTENCIA")
 
 #: O que só a pasta legada mede (o acervo de antes da virada), pela chave: é o
 #: que fica seguro quando a pasta está configurada e não se acha.
@@ -695,9 +708,13 @@ def _cra_remessa_sem_confirmacao(con, hoje: date, feriados) -> list[dict]:
 
 
 def _cra_desistencia_sem_baixa(con, hoje: date, feriados) -> list[dict]:
-    """A desistência que a CRA mandou (`pt_cra_pedidos`, DP/AD) e ainda está
+    """A desistência que a CRA mandou (`pt_cra_pedidos`, DP) e ainda está
     aberta depois do dia útil seguinte. Sem a baixa, o título continua na fila
     e pode ser protestado contra quem o credor desistiu de protestar.
+
+    A AD SAIU DAQUI (02/12/2026, «Só o DP trava»): a autorização de
+    desistência depende de o devedor pagar as custas, e sem o pagamento o
+    título segue — ela é aviso, em `_cra_autorizacao_de_desistencia`.
 
     A desistência APLICADA que não foi à CRA é ato final sem retorno — quem a
     cobra é `PROTESTO_SEM_RESPOSTA`, pelo ato."""
@@ -709,7 +726,7 @@ def _cra_desistencia_sem_baixa(con, hoje: date, feriados) -> list[dict]:
                        p.estado, p.recebido_em, t.situacao, t.apresentante_codigo
                   FROM pt_cra_pedidos p
                   LEFT JOIN pt_titulos t ON t.id = p.titulo_id
-                 WHERE p.tipo IN ('DP', 'AD') AND p.recebido_em >= %s
+                 WHERE p.tipo = 'DP' AND p.recebido_em >= %s
                    AND p.estado IN ({','.join(['%s'] * len(abertos))})
                  ORDER BY p.id""", (VIRADA, *abertos)):
         r = dict(r)
@@ -731,6 +748,43 @@ def _cra_desistencia_sem_baixa(con, hoje: date, feriados) -> list[dict]:
             "de protestar. Aplique na ficha (com o caixa, se houver custas) ou "
             "registre por que não se aplica em Protesto → Pedidos da CRA.",
             limite, "Lei 9.492/1997, art. 16; Roteiro das Centrais"))
+    return saida
+
+
+def _cra_autorizacao_de_desistencia(con, hoje: date, feriados) -> list[dict]:
+    """A autorização de desistência (AD) da CRA em aberto. SÓ AVISO.
+
+    «Só o DP trava» (o titular, 02/12/2026): na AD o credor autorizou, mas a
+    desistência depende de o devedor pagar as custas (Lei 9.492/1997, art.
+    16). Sem o pagamento não houve desistência, e o título segue — intima,
+    vai a edital e protesta. Por isso ATENCAO, sem prazo e sem tarefa: o
+    gestor mostra que ela existe, e nada mais. O título que já ficou
+    DESISTIDO fecha o pedido pela situação (`_pedidos_abertos`)."""
+    import protesto_cra_pedidos as PCP
+    abertos = PCP.ESTADOS_ABERTOS
+    saida = []
+    for r in banco(con).ler(
+            f"""SELECT p.id, p.protocolo, p.numero_titulo, p.titulo_id,
+                       p.estado, p.recebido_em, t.situacao, t.apresentante_codigo
+                  FROM pt_cra_pedidos p
+                  LEFT JOIN pt_titulos t ON t.id = p.titulo_id
+                 WHERE p.tipo = 'AD' AND p.recebido_em >= %s
+                   AND p.estado IN ({','.join(['%s'] * len(abertos))})
+                   AND COALESCE(t.situacao, '') <> 'DESISTIDO'
+                 ORDER BY p.id""", (VIRADA, *abertos)):
+        r = dict(r)
+        saida.append(GC._achado(
+            f"PT_AUTORIZ_DESIST:{r['protocolo'] or 'pedido-' + str(r['id'])}",
+            "PROTESTO_AUTORIZACAO_DE_DESISTENCIA", "ATENCAO", SETOR,
+            f"Autorização de desistência da CRA de {_br(_d(r['recebido_em']))} "
+            f"esperando o devedor — {_rotulo_do_titulo(r)}",
+            f"Pedido {r['id']}; o título está "
+            f"{str(r['situacao'] or 'sem cadastro aqui').lower()}. A autorização "
+            "NÃO trava: o título segue (intima e protesta) até o devedor pagar "
+            "as custas da desistência no caixa. Pago, lance a desistência na "
+            "ficha; se ela não vai se fazer, registre por que em Protesto → "
+            "Pedidos da CRA.",
+            None, "Lei 9.492/1997, art. 16"))
     return saida
 
 
@@ -779,7 +833,48 @@ def _regras_da_cra_no_banco(con, hoje: date, feriados) -> list[dict]:
     return (_cra_sem_resposta(con, hoje, feriados)
             + _cra_remessa_sem_confirmacao(con, hoje, feriados)
             + _cra_desistencia_sem_baixa(con, hoje, feriados)
-            + _cra_retorno_tardio(con, hoje, feriados))
+            + _cra_retorno_tardio(con, hoje, feriados)
+            + _cra_autorizacao_de_desistencia(con, hoje, feriados))
+
+
+# ------------------------- o pedido de desistência registrado na ficha
+
+def _desistencias_da_ficha(con, hoje: date, feriados) -> list[dict]:
+    """O pedido de desistência que NÃO veio pela CRA — balcão, e-mail,
+    CENPROT —, registrado na ficha e ainda sem resolver (aplicado ou
+    recusado) depois do dia útil seguinte ao dia em que chegou. SÓ LÊ.
+
+    O MESMO PRAZO DE `PROTESTO_DESISTENCIA_SEM_BAIXA` (T040, ajustes de
+    02/12/2026). O pedido da ficha trava o título — ele sai do «a intimar» e
+    do «a protestar» —, e com a rotina das desistências desligada ninguém o
+    cobrava: o título podia ficar parado sem ninguém ver. A lista é a de
+    `protesto_desistencia_recebida.pendentes` (título já DESISTIDO não
+    entra: o pedido se cumpriu pelo ato)."""
+    if not (_tem_tabela(con, "pt_titulos")
+            and _tem_tabela(con, "pt_desistencias_recebidas")):
+        return []
+    import protesto_desistencia_recebida as DSR
+    saida = []
+    for r in DSR.pendentes(con, limite=100000):
+        dia = _d(r["recebido_em"])
+        if dia is None:
+            continue
+        limite = _uteis(dia, 1, feriados)
+        if hoje <= limite:
+            continue
+        como = DSR.CANAIS.get(str(r.get("canal") or ""), "por outro meio")
+        saida.append(GC._achado(
+            f"PT_DESIST_FICHA:{r['id']}", "PROTESTO_DESISTENCIA_DA_FICHA",
+            "VENCIDO", SETOR,
+            f"Pedido de desistência recebido {como} em {_br(dia)} e não "
+            f"resolvido — {_rotulo_do_titulo(r)}",
+            f"Pedido {r['id']}, registrado na ficha; o título está "
+            f"{str(r['situacao'] or '?').lower()} e não se intima nem se "
+            "protesta enquanto o pedido estiver pendente. Aplique a desistência "
+            "na ficha do título (formulário «Desistência», com o caixa aberto) "
+            "ou registre ali, no pedido, por que ela não se aplica.",
+            limite, "Lei 9.492/1997, art. 16"))
+    return saida
 
 
 # ------------------------------------------- o selo dos atos de protesto
@@ -824,6 +919,33 @@ def _atos_sem_selo(con, hoje: date) -> list[dict]:
             "quem lavra: na ficha do título («o selo que faltou») ou na lista das "
             "intimações sem selo. O robô não sela.",
             None, "Código de Normas do TJMA — selo de fiscalização"))
+    return saida
+
+
+# ------------------------------------- o «a receber pela CRA» parado (T041)
+
+def _cra_a_receber_vencido(con, hoje: date) -> list[dict]:
+    """A desistência do banco lavrada com a forma «a receber pela CRA» cujo
+    dinheiro não chegou em `protesto_a_receber_cra.DIAS_PARA_O_AVISO` dias.
+    Um aviso por recebível. SÓ LÊ."""
+    if not (_tem_tabela(con, "pt_atos") and _tem_tabela(con, "cx_lancamentos")):
+        return []
+    import protesto_a_receber_cra as PAR
+    saida = []
+    for r in PAR.vencidos(con, hoje=hoje):
+        retorno = (f"no retorno {r['retorno']['nome_arquivo']}"
+                   if r["retorno"] else "ainda sem retorno gerado")
+        saida.append(GC._achado(
+            f"PT_A_RECEBER:{r['ato_id']}", "PROTESTO_CRA_A_RECEBER", "ATENCAO", SETOR,
+            f"Desistência da CRA a receber há {r['dias']} dias — "
+            f"{_rotulo_do_titulo(r)}",
+            f"Lançada em {r['data_br']} na forma «a receber pela CRA», "
+            f"R$ {r['valor_centavos'] // 100},{r['valor_centavos'] % 100:02d}, "
+            f"{retorno}. O dinheiro não chegou em {PAR.DIAS_PARA_O_AVISO} dias: "
+            "confira o repasse da Central e, se chegou, registre a baixa em "
+            "Protesto → Pedidos da CRA → A receber pela CRA. Os fundos só se "
+            "repassam depois do recebimento.",
+            PAR.prazo_do_aviso(r), "CNN art. 370, § 2º"))
     return saida
 
 
@@ -1125,8 +1247,13 @@ def conferir(con, hoje: date, *, pasta_cra: Path | None = None) -> list[dict]:
              CHAVES_DO_SISTEMA),
             ("PROTESTO_ATO_SEM_SELO", lambda: _atos_sem_selo(con, hoje),
              ("PROTESTO_ATO_SEM_SELO",)),
+            ("PROTESTO_DESISTENCIA_DA_FICHA",
+             lambda: _desistencias_da_ficha(con, hoje, feriados),
+             ("PROTESTO_DESISTENCIA_DA_FICHA",)),
             ("PROTESTO_MODELO_DO_TERMO", lambda: _modelo_do_termo(con),
-             ("PROTESTO_MODELO_DO_TERMO",))):
+             ("PROTESTO_MODELO_DO_TERMO",)),
+            ("PROTESTO_CRA_A_RECEBER", lambda: _cra_a_receber_vencido(con, hoje),
+             ("PROTESTO_CRA_A_RECEBER",))):
         try:
             achados.extend(parte())
         except Exception as erro:                       # noqa: BLE001

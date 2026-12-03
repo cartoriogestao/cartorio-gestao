@@ -30,10 +30,12 @@ import portal_cliente as PORTAL
 import contato_do_cliente as CONTATO
 import protocolo_documentos as PDOC
 import modelos_da_casa as MODELOS
+import protesto_a_receber_cra as PAR
 import rc_materializacao_repasse as RMR
 from bd_nativo import banco
 from caixa_import import importar as importar_caixa
 from caixa_schema import (FORMAS_PAGAMENTO, FUNCOES, NATUREZAS,
+                          FORMAS_SO_DO_SISTEMA, FRASE_DA_FORMA_SO_DO_SISTEMA,
                           NATUREZAS_DO_BALCAO, NATUREZAS_SO_DO_SISTEMA,
                           PECA_DO_AVISO_ORCAMENTO,
                           TIPOS_DOCUMENTO, TIPOS_PROTOCOLO, CaixaError,
@@ -446,6 +448,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 if valor <= 0:
                     flash("Informe um valor maior que zero.", "danger")
                     return redirect(url_for("caixa"))
+                # O «A RECEBER PELA CRA» NÃO SE LANÇA AVULSO (T041): ele só
+                # nasce na desistência da CRA, ligado ao ato.
+                if (request.form.get("forma_pagamento") or "").strip().upper() \
+                        in FORMAS_SO_DO_SISTEMA:
+                    flash(f"{FRASE_DA_FORMA_SO_DO_SISTEMA} Lançamento não feito.",
+                          "danger")
+                    return redirect(url_for("caixa"))
                 # Duas coisas diferentes que ja se chamaram "numero" aqui: o do
                 # protocolo, que o usuario digita, e o de ordem do lancamento,
                 # que o sistema gera. Nomes distintos para nao trocar um pelo outro.
@@ -521,7 +530,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         return redirect(url_for("caixa"))
                     # O VALOR DE TERCEIRO JÁ REPASSADO não se estorna (F010):
                     # o dinheiro já está no outro cartório.
-                    recusa = RMR.recusa_ao_desfazer(con, lid)
+                    recusa = (RMR.recusa_ao_desfazer(con, lid)
+                              or PAR.recusa_do_estorno(con, orig))
                     if recusa:
                         flash(recusa, "danger")
                         return redirect(url_for("caixa"))
@@ -549,6 +559,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         """UPDATE cx_lancamentos SET estornado=1, estornado_por_id=%s,
                            motivo_estorno=%s WHERE id=%s""",
                         (int(estorno_id), motivo, lid))
+                    # O DEVIDO VOLTA (T041): o devido a posteriori que este
+                    # lançamento fechou (`pt_emolumentos_diferidos`) volta a
+                    # PENDENTE — o título deve de novo o que o caixa devolveu.
+                    devidos_devolvidos = PAR.devolver_o_devido(con, lid)
                     # F13: o estorno desfaz a quitacao do item e devolve o
                     # protocolo a A_PAGAR quando ainda houver item em aberto.
                     bd.escrever(
@@ -570,6 +584,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                 (orig["protocolo_id"],))
                 audit("CAIXA_ESTORNO", "CAIXA", aberto["id"],
                       {"lancamento": lid, "motivo": motivo,
+                       "devidos_devolvidos": devidos_devolvidos,
                        "caixa_do_lancamento": orig["caixa_id"],
                        "aprovador": (request.form.get("aprovador") or "").strip() or None})
                 flash("Estornado. A quitação do item foi desfeita; o lançamento "
@@ -608,6 +623,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash("Valor de terceiro não se altera no caixa: estorne-o e "
                           "receba de novo na tela da materialização. Alteração não "
                           "feita.", "danger")
+                    return redirect(url_for("caixa"))
+                # O «A RECEBER PELA CRA» (T041) não se cria nem se desfaz por
+                # edição: ele é do ato, e o devido que ele fechou só volta pelo
+                # estorno.
+                if ((l["forma_pagamento"] or "") in FORMAS_SO_DO_SISTEMA
+                        or (request.form.get("forma_pagamento") or "").strip().upper()
+                        in FORMAS_SO_DO_SISTEMA):
+                    flash("«A receber pela CRA» não se altera no caixa: a correção "
+                          "é por estorno, que devolve o devido ao título. "
+                          "Alteração não feita.", "danger")
                     return redirect(url_for("caixa"))
                 receita_titular = None
                 if natureza == "OUTRA_ENTRADA":
@@ -665,6 +690,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 if l["recibo_id"]:
                     flash("Este lançamento tem recibo emitido. Cancele o recibo antes — "
                           "o cliente tem uma via na mão.", "danger")
+                    return redirect(url_for("caixa"))
+                if (l["forma_pagamento"] or "") in FORMAS_SO_DO_SISTEMA:
+                    flash("«A receber pela CRA» não se exclui: a correção é por "
+                          "estorno, que devolve o devido ao título.", "danger")
                     return redirect(url_for("caixa"))
                 with db.connect() as con:
                     recusa = RMR.recusa_ao_desfazer(con, lid)
@@ -1624,6 +1653,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                          # põe no convite quem atendeu — e quem atendeu é este.
                          db.now(), usuario_id()))
                     pid = int(novo[0]["id"])
+                    # A chave do acompanhamento nasce aqui também, como em
+                    # CXP.abrir: impressa no recibo, é a prova do cliente no WhatsApp.
+                    CXP.chave_de_acompanhamento(bd, pid)
                     # Ponte com a prenotacao do RI: so quando o balcao escolheu.
                     # Sem escolha, a coluna fica vazia — lavrar nao adivinha.
                     ri_pid = (request.form.get("ri_protocolo_id") or "").strip()

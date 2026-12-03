@@ -133,12 +133,14 @@
         {% for f, nome in fundos %}<th>{{ nome }}</th>{% endfor %}</tr>
     {% for r in d.receitas %}
     <tr><td>{{ r.especialidade }}</td><td>{{ r.ato or '—' }}{% if r.descricao %} — {{ r.descricao }}{% endif %}</td>
-        <td class="small">{{ r.selo }}</td><td>{{ r.tipo }}</td><td class="small">{{ r.referencia or '—' }}</td>
+        <td class="small">{{ r.selo }}</td><td>{{ r.tipo }}{% if r.fundos_na_baixa %}<br><small>Fundos fora do total do mês: entram no mês da baixa da CRA (CNN art. 370, § 2º).</small>{% endif %}</td><td class="small">{{ r.referencia or '—' }}</td>
         <td>{{ em_reais(r.emolumentos) }}</td>
         {% for f, nome in fundos %}<td>{{ em_reais(r.fundos.get(f)) }}</td>{% endfor %}</tr>
     {% endfor %}
   </table></div>
   {% endif %}
+  {% for x in d.fundos_da_baixa or [] %}<p class="small">Fundos que entram na baixa do «a receber pela CRA»
+     (CNN art. 370, § 2º): selo {{ x.selo }} de {{ x.uso }} —{% for f, nome in fundos %} {{ nome }} {{ em_reais(x.fundos.get(f)) }}{% endfor %}</p>{% endfor %}
   {% for x in d.despesas %}<p class="small">Despesa: {{ x.descricao }} ({{ x.documento }}) — R$ {{ em_reais(x.valor) }}</p>{% endfor %}
   <p class="small">Receita do dia R$ {{ em_reais(d.receita_dia) }} · despesa do dia R$ {{ em_reais(d.despesa_dia) }} ·
      acumulado: receita R$ {{ em_reais(d.receita_acumulada) }}, despesa R$ {{ em_reais(d.despesa_acumulada) }} ·

@@ -11,8 +11,12 @@ QR o PDF dos avisos que VOLTARAM; este emite os que vão SAIR.
 O LOTE FAZ MENOS QUE A FICHA, de propósito. Ele só serve ao caso comum — título
 apontado, sem aviso nenhum, com o endereço inteiro. Tudo o que pede decisão
 (segunda tentativa, outro endereço, endereço incompleto, apontado antigo, título
-sustado, pedido da CRA em aberto, pago por liquidação na CENPROT) ele recusa e
-manda para a ficha, onde se vê o caso.
+sustado, pedido da CRA em aberto, desistência registrada na ficha, pago por
+liquidação na CENPROT) ele recusa e manda para a ficha, onde se vê o caso.
+
+O IMPEDIDO APARECE, SEM CAIXA E COM O MOTIVO (#604): não some da tela. Vale
+também para a desistência pendente, que as outras filas do «a intimar»
+escondem (T040).
 
 CADA TÍTULO NA SUA TRANSAÇÃO, e quem abre a transação é a rota: o que falha não
 derruba os outros.
@@ -66,7 +70,8 @@ def faltas_do_endereco(devedor: Any) -> list[str]:
 
 
 def impedimentos(con: sqlite3.Connection, titulo_id: int,
-                 pagos: dict[int, str] | None = None) -> list[str]:
+                 pagos: dict[int, str] | None = None,
+                 desistencias: dict[int, dict] | None = None) -> list[str]:
     """O que a ficha mostra em vermelho e o lote não pode emitir por cima. Só LÊ.
 
     Na ficha se emite diante do aviso; no lote o aviso sumiria, e o papel
@@ -81,6 +86,12 @@ def impedimentos(con: sqlite3.Connection, titulo_id: int,
 
     `pagos` é `cenprot_conferencia.pagos_por_liquidacao`, calculado uma vez por
     quem chama: monta o contexto inteiro da conferência.
+
+    A DESISTÊNCIA PENDENTE vem da régua única (`PT.desistencias_pendentes`):
+    o DP da CRA tem a frase do pedido da CRA; o pedido registrado na ficha, a
+    sua, que diz por onde chegou. A AD não é desistência e não entra.
+    `desistencias` é a régua já lida para a lista inteira, numa consulta; sem
+    ela, lê-se a deste título.
     """
     import protesto_cra_pedidos as PCP
     bd = banco(con)
@@ -89,13 +100,25 @@ def impedimentos(con: sqlite3.Connection, titulo_id: int,
     if ordem:
         saida.append("protesto sustado por ordem judicial"
                      + (f" ({ordem['juizo']})" if ordem.get("juizo") else ""))
+    if desistencias is None:
+        desistencias = PT.desistencias_pendentes(bd, [titulo_id])
+    pendentes = (desistencias.get(int(titulo_id)) or {}).get("todas", [])
+    tipos = {p["tipo"] for p in pendentes if p["tipo"] != "FICHA"}
     if bd.tem_tabela("pt_cra_pedidos"):
-        tipos = sorted({p["tipo"] for p in PCP.do_titulo(bd, titulo_id)["abertos"]})
-        if tipos:
-            nomes = {"DP": "desistência", "AD": "autorização de desistência",
-                     "CP": "cancelamento", "AC": "autorização de cancelamento"}
-            saida.append("pedido da CRA em aberto: "
-                         + ", ".join(nomes.get(t, t) for t in tipos))
+        tipos |= {p["tipo"] for p in PCP.do_titulo(bd, titulo_id)["abertos"]}
+    # «SÓ O DP TRAVA» (T040): a AD a ficha mostra como nota, não em vermelho.
+    tipos = sorted(tipos - {"AD"})
+    if tipos:
+        nomes = {"DP": "desistência", "CP": "cancelamento",
+                 "AC": "autorização de cancelamento"}
+        saida.append("pedido da CRA em aberto: "
+                     + ", ".join(nomes.get(t, t) for t in tipos))
+    for p in pendentes:
+        if p["tipo"] == "FICHA":
+            como = PT.CANAIS_DA_DESISTENCIA.get(str(p["origem"] or ""),
+                                                "por outro meio")
+            saida.append(f"pedido de desistência registrado na ficha: "
+                         f"recebido {como} em {PT._dia_br(p['recebido_em'])}")
     if pagos and int(titulo_id) in pagos:
         saida.append("a CENPROT dá o título por pago por liquidação")
     return saida
@@ -108,14 +131,20 @@ def a_emitir(con: sqlite3.Connection, hoje: str,
     É a mesma lista da tela dos avisos (`apontados_sem_aviso`), com o endereço
     que iria no papel — o mesmo `_devedor` da emissão, para a tela não mostrar
     um e o aviso levar outro.
+
+    COM A DESISTÊNCIA PENDENTE, que a tela dos avisos esconde: aqui o título
+    aparece impedido, como o sustado (#604). A régua se lê uma vez só.
     """
     bd = banco(con)
     saida = []
-    for t in AV.apontados_sem_aviso(bd, hoje):
+    lista = AV.apontados_sem_aviso(bd, hoje, com_desistencia_pendente=True)
+    desistencias = PT.desistencias_pendentes(bd, [t["titulo_id"] for t in lista])
+    for t in lista:
         dev = AV._devedor(bd, t["titulo_id"])
         saida.append({**t, "devedor": dev, "faltas": (
             faltas_do_endereco(dev) if dev else ["devedor"]),
-            "impedimentos": impedimentos(bd, t["titulo_id"], pagos)})
+            "impedimentos": impedimentos(bd, t["titulo_id"], pagos,
+                                         desistencias)})
     return saida
 
 
@@ -199,6 +228,7 @@ def a_imprimir(con: sqlite3.Connection, hoje: str,
               AND ts >= %s AND entity_id = ANY(%s)
             GROUP BY entity_id""",
         (desde, [int(a["id"]) for a in abertos]))}
+    desistencias = PT.desistencias_pendentes(bd, [a["titulo_id"] for a in abertos])
     saida = []
     for a in sorted(abertos, key=lambda x: (x["ano"], x["numero"])):
         a["impresso_em"] = impressos.get(int(a["id"]))
@@ -208,7 +238,8 @@ def a_imprimir(con: sqlite3.Connection, hoje: str,
         # lista diz, e quem imprime decide.
         a["titulo_situacao"] = bd.valor(
             "SELECT situacao FROM pt_titulos WHERE id=%s", (a["titulo_id"],))
-        a["impedimentos"] = impedimentos(bd, a["titulo_id"])
+        a["impedimentos"] = impedimentos(bd, a["titulo_id"],
+                                         desistencias=desistencias)
         saida.append(a)
     return saida
 

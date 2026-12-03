@@ -97,6 +97,9 @@ def criar(con, *, valor_centavos: int, depositante: str,
     depositante = (depositante or "").strip()
     if not depositante:
         raise ValueError("Informe quem está depositando.")
+    # O «A RECEBER PELA CRA» NÃO É DEPÓSITO (T041): não entrou dinheiro.
+    from caixa_schema import recusar_forma_so_do_sistema
+    recusar_forma_so_do_sistema(forma_pagamento)
 
     qual = (str(atribuicao or "").strip().upper()) or None
     if qual and qual not in ATRIBUICOES:

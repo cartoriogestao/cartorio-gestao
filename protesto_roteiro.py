@@ -1291,6 +1291,12 @@ def _cobrar_entregas(con, ctx: dict) -> list[dict]:
 # ------------------------------------------------------------ 5. os editais
 
 
+def _sem_desistencia_pendente(sql: str) -> str:
+    """Põe na consulta a régua de `protesto.SQL_SEM_DESISTENCIA_PENDENTE`."""
+    import protesto as PT
+    return sql.replace("{SEM_DESISTENCIA}", PT.SQL_SEM_DESISTENCIA_PENDENTE)
+
+
 def _cobrar_editais(con, ctx: dict) -> list[dict]:
     """Edital publicado -> arquivo do dia -> CENPROT -> comprovante anexado.
 
@@ -1310,13 +1316,17 @@ def _cobrar_editais(con, ctx: dict) -> list[dict]:
                        tela="protesto_titulo",
                        args={"titulo_id": a["titulo_id"]})
                  for a in banco(con).ler(
-                     """SELECT a.id, a.numero, a.ano, a.entrega_em,
+                     # SEM A DESISTÊNCIA PENDENTE (T040): o edital lavraria a
+                     # intimação, e ela não se faz.
+                     _sem_desistencia_pendente(
+                         """SELECT a.id, a.numero, a.ano, a.entrega_em,
                                a.titulo_id, t.numero_titulo, t.protocolo
                           FROM pt_avisos a
                           JOIN pt_titulos t ON t.id = a.titulo_id
                          WHERE a.situacao = 'NAO_ENTREGUE'
                            AND t.situacao IN ('APONTADO', 'INTIMADO')
-                         ORDER BY a.id""")]
+                           AND {SEM_DESISTENCIA}
+                         ORDER BY a.id"""))]
         saida.append(_obrigacao(chave, rotulo, itens, regra=regra,
                                 tem_prazo=False,
                                 feito="nenhum aviso esperando edital"))

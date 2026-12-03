@@ -148,16 +148,23 @@ def carregar_denylist(texto_ou_caminho) -> list[Entrada]:
     return entradas
 
 
-def carregar_ficticios(caminho: Path) -> set[str]:
-    """Documentos FICTICIOS permitidos (so digitos). `#` comenta."""
-    if not caminho.is_file():
-        return set()
+def ficticios_do_texto(texto: str) -> set[str]:
+    """Documentos FICTICIOS permitidos (so digitos), a partir do TEXTO da lista.
+    `#` comenta. Usado tambem pela varredura por commit, que le a lista de um
+    blob do git e nao do disco."""
     out = set()
-    for linha in caminho.read_text(encoding="utf-8").splitlines():
+    for linha in str(texto or "").splitlines():
         bruto = linha.split("#", 1)[0].strip()
         if bruto:
             out.add(so_digitos(bruto) or bruto.upper())
     return out
+
+
+def carregar_ficticios(caminho: Path) -> set[str]:
+    """Documentos FICTICIOS permitidos (so digitos). `#` comenta."""
+    if not caminho.is_file():
+        return set()
+    return ficticios_do_texto(caminho.read_text(encoding="utf-8"))
 
 
 # ------------------------------------------------------------ detectores

@@ -47,7 +47,37 @@ FORMAS_PAGAMENTO = {
     "DEPOSITO_PREVIO": "Depósito prévio",
     "PG_ONR": "PG feito pela ONR",
     "PG_CRC": "PG feito pela CRC",
+    "A_RECEBER_CRA": "A receber pela CRA (desistência do banco)",
 }
+
+# A RECEBER PELA CRA (T041, 02/12/2026) — a desistência que o banco pede pela
+# CRA se cobra pelo arquivo de retorno, e não no balcão (CNN art. 370). O
+# lançamento com esta forma NÃO é dinheiro: não entra no saldo, nem no
+# esperado × contado, nem pede contagem no fechamento. Ele fica na lista «a
+# receber da CRA» até o dinheiro chegar (`protesto_a_receber_cra`).
+FORMA_A_RECEBER_CRA = "A_RECEBER_CRA"
+#: As formas que só nascem pelo caminho que as liga ao que elas são — aqui, a
+#: desistência da CRA na ficha do título. Os outros caminhos as recusam.
+FORMAS_SO_DO_SISTEMA = frozenset({FORMA_A_RECEBER_CRA})
+#: As formas que o balcão escolhe nas telas do caixa e dos depósitos.
+FORMAS_DO_BALCAO = {k: v for k, v in FORMAS_PAGAMENTO.items()
+                    if k not in FORMAS_SO_DO_SISTEMA}
+#: O que entra na lista do caixa sem ser dinheiro que entrou.
+FORMAS_QUE_NAO_SAO_DINHEIRO = frozenset({FORMA_A_RECEBER_CRA})
+FRASE_DA_FORMA_SO_DO_SISTEMA = (
+    "«A receber pela CRA» só serve para a desistência pedida pelo banco pela "
+    "CRA (DP), lançada na ficha do título que veio da CRA. Aqui não: escolha a "
+    "forma em que o dinheiro entrou de verdade.")
+
+
+def recusar_forma_so_do_sistema(forma: Any) -> None:
+    """Recusa, no balcão, a forma que só nasce na desistência da CRA. Só calcula.
+
+    Sobe `ValueError` (quem chama já trata: `CaixaError` e o `ValueError` do
+    depósito prévio são filhos dele).
+    """
+    if str(forma or "").strip().upper() in FORMAS_SO_DO_SISTEMA:
+        raise ValueError(FRASE_DA_FORMA_SO_DO_SISTEMA)
 
 # Natureza do lancamento. ENTRADA e SAIDA movimentam; ESTORNO desfaz.
 NATUREZAS = {
@@ -951,6 +981,10 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
     anterior. O lançamento continua com a data de hoje; a do pagamento vai ao lado (03/11/2026).
     """
     anterior = pagamento_anterior or {}
+    # O «A RECEBER PELA CRA» NÃO QUITA ITEM DE PROTOCOLO (T041): ele só nasce
+    # na desistência da CRA, pela ficha do título.
+    if str(forma_pagamento or "").strip().upper() in FORMAS_SO_DO_SISTEMA:
+        raise CaixaError(FRASE_DA_FORMA_SO_DO_SISTEMA)
     bd = banco(con)
     # Le e grava a mesma linha (a marca `lancamento_id`): FOR UPDATE, para
     # duas cobrancas do mesmo item nao passarem juntas pela conferencia.
@@ -1077,8 +1111,11 @@ def resumo_caixa(lancamentos: list[dict], saldo_inicial: Any = 0) -> dict:
 
     Lancamento estornado nao entra na conta — nem ele, nem o estorno. Os dois
     continuam visiveis na tela; o que sai e o efeito, nao o registro.
+
+    O QUE NAO E DINHEIRO (T041) — o «a receber pela CRA» — fica em `a_receber`
+    e em `por_forma`, e fora das entradas, do saldo e da especie.
     """
-    entradas = saidas = 0
+    entradas = saidas = a_receber = 0
     por_forma: dict[str, int] = {}
     for l in lancamentos:
         # Fora da conta: o estornado, o proprio estorno e o excluido. Os tres
@@ -1088,6 +1125,9 @@ def resumo_caixa(lancamentos: list[dict], saldo_inicial: Any = 0) -> dict:
         v = centavos(l.get("valor"))
         if l.get("sentido") == "SAIDA":
             saidas += v
+        elif (l.get("forma_pagamento") or "") in FORMAS_QUE_NAO_SAO_DINHEIRO:
+            a_receber += v
+            por_forma[l["forma_pagamento"]] = por_forma.get(l["forma_pagamento"], 0) + v
         else:
             entradas += v
             forma = l.get("forma_pagamento") or "OUTROS"
@@ -1102,6 +1142,7 @@ def resumo_caixa(lancamentos: list[dict], saldo_inicial: Any = 0) -> dict:
         # contando cédula.
         "em_especie": inicial + por_forma.get("DINHEIRO", 0) - saidas,
         "por_forma": por_forma,
+        "a_receber": a_receber,
     }
 
 

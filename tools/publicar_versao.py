@@ -6,7 +6,8 @@ antes eram passos à mão:
 
     python tools/publicar_versao.py --versao 3.7.15 --desde v3.7.14 --chave E:\\chave_cartorio.pem
 
-1. monta o pacote a partir da etiqueta `v<versão>` (uma cópia limpa dela, e não a pasta de trabalho);
+1. monta o pacote a partir da etiqueta `v<versão>` (uma cópia limpa dela, e não a pasta de trabalho),
+   e o manifesto assinado leva o commit dela em `source_commit` — a etiqueta tem de estar no GitHub;
 2. `--desde`: só o que mudou desde a versão anterior — o atualizador da 3.7.8 recusa o pacote completo;
 3. assina com a chave do oficial: **a senha da chave é pedida aqui, e só ele a digita**;
 4. publica a «Release» `v<versão>` com o `.cgu` e o `.cgu.sha256`, e as novidades da versão como texto.
@@ -19,9 +20,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+import json
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -52,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     etiqueta = f"v{args.versao}"
-    _rodar("git", "rev-parse", "--verify", f"{etiqueta}^{{commit}}", cwd=RAIZ)
+    commit_da_etiqueta = _rodar("git", "rev-parse", "--verify", f"{etiqueta}^{{commit}}", cwd=RAIZ).strip()
     _rodar("git", "rev-parse", "--verify", f"{args.desde}^{{commit}}", cwd=RAIZ)
     # AS DEPENDÊNCIAS NOVAS VÃO JUNTO (25/11/2026). A 3.7.22 trouxe o Pillow 13 e a `geographiclib`,
     # e o pacote de ensaio saiu com `run_pip: false`: o servidor copiaria o `requirements.txt`
@@ -68,7 +71,11 @@ def main(argv: list[str] | None = None) -> int:
     pacote = saida / f"CartorioGestao-{args.versao}.cgu"
     with tempfile.TemporaryDirectory(prefix="etiqueta_") as td:
         copia = Path(td) / "copia"
-        _rodar("git", "worktree", "add", "--detach", str(copia), etiqueta, cwd=RAIZ)
+        # SEM `autocrlf` (03/12/2026): o pacote tem de ser, byte a byte, o commit da etiqueta — é o
+        # que a reserva confere quando monta pelo `source_commit`. Um Windows com `core.autocrlf=true`
+        # poria CRLF nos arquivos da cópia, e o empacotador os recusaria (com razão).
+        _rodar("git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "worktree", "add", "--detach",
+               str(copia), etiqueta, cwd=RAIZ)
         try:
             comando = [sys.executable, str(copia / "tools" / "criar_atualizacao.py"), str(copia),
                        "--version", args.versao, "--min-version", args.desde.lstrip("v"),
@@ -83,6 +90,13 @@ def main(argv: list[str] | None = None) -> int:
                                             args.versao)
         finally:
             _rodar("git", "worktree", "remove", "--force", str(copia), cwd=RAIZ)
+    # O PACOTE DIZ O COMMIT DA ETIQUETA (03/12/2026). O empacotador o lê da cópia e prova arquivo a
+    # arquivo; aqui se confere que é o desta etiqueta, e não outro, antes de mandar ao GitHub.
+    with zipfile.ZipFile(pacote) as z:
+        declarado = json.loads(z.read("update_manifest.json")).get("source_commit")
+    if declarado != commit_da_etiqueta:
+        raise SystemExit(f"o pacote declara source_commit {declarado!r}, e {etiqueta} é o commit "
+                         f"{commit_da_etiqueta}; nada foi publicado")
     sha = hashlib.sha256(pacote.read_bytes()).hexdigest()
     arquivo_sha = pacote.with_name(pacote.name + ".sha256")
     arquivo_sha.write_text(f"{sha}  {pacote.name}\n", encoding="ascii")

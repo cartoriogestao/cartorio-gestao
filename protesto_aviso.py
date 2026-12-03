@@ -302,6 +302,9 @@ def emitir(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
             f"{tit['situacao']} — só se emite aviso de título apontado. O "
             f"apontamento é o primeiro ato, e é ele que dá o protocolo que vai "
             f"no aviso.")
+    # O AVISO É A INTIMAÇÃO A CAMINHO (T040, 02/12/2026): com desistência
+    # pendente — da CRA ou registrada na ficha — ele não sai.
+    _recusar_se_desistencia_pendente(bd, titulo_id, tit["numero_titulo"])
 
     dev = _devedor(bd, titulo_id)
     if dev is None:
@@ -797,6 +800,10 @@ def publicar_edital(con: sqlite3.Connection, aviso_id: int, *, sv: dict,
     # esgotados todos os meios de localização razoavelmente disponíveis». Onde
     # a Intimação Digital cabe e não foi tentada, ou ainda está correndo, o
     # edital pede o motivo escrito; onde ela confirmou, o edital não cabe.
+    # O EDITAL LAVRA A INTIMAÇÃO: com desistência pendente, não se publica
+    # (T040). `lancar_intimacao` recusaria de qualquer jeito; aqui a recusa
+    # vem antes de o número do edital ser reservado.
+    _recusar_se_desistencia_pendente(bd, int(aviso["titulo_id"]))
     caminho = depois_da_nao_entrega(bd, aviso)
     if caminho["edital"] == "RECUSADO":
         raise AvisoError(caminho["frase"])
@@ -852,6 +859,18 @@ def publicar_edital(con: sqlite3.Connection, aviso_id: int, *, sv: dict,
             "aviso_id": int(aviso_id)}
 
 
+def _recusar_se_desistencia_pendente(con: Any, titulo_id: int,
+                                     numero: Any = None) -> None:
+    """A régua de `protesto.desistencia_pendente`, com o erro do aviso."""
+    d = PT.desistencia_pendente(con, titulo_id)
+    if d:
+        if numero is None:
+            numero = (PT.titulo(con, int(titulo_id)) or {}).get(
+                "numero_titulo") or titulo_id
+        raise AvisoError(PT.frase_da_desistencia_pendente(numero, d,
+                                                          "INTIMACAO"))
+
+
 # --------------------------------------------------------------- consultas
 
 
@@ -905,12 +924,20 @@ def esperando_entrega(con: sqlite3.Connection, limite: int = 200, *,
     Com `hoje`, deixa de fora o aviso de titulo APONTADO HA MAIS DE
     `ANTIGO_DIAS` — esse vai para «apontados antigos», porque aviso de 2022
     sem desfecho nao esta na rua: e pendencia velha a decidir (21/10/2026).
+
+    SEM DESISTENCIA PENDENTE (T040, ajustes de 02/12/2026): a entrega lavra a
+    intimacao, e `lancar_intimacao` a recusaria — a fila nao convida a
+    registrar o que o dominio vai recusar. A regua e a das outras filas
+    (`protesto.SQL_SEM_DESISTENCIA_PENDENTE`); o titulo aparece na lista do
+    protesto com o passo «desistencia».
     """
     bd = banco(con)
     linhas = [dict(r) for r in bd.ler(
-        """SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
+        f"""SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
              FROM pt_avisos a JOIN pt_titulos t ON t.id = a.titulo_id
-            WHERE a.situacao='EMITIDO' ORDER BY a.id LIMIT %s""",
+            WHERE a.situacao='EMITIDO'
+              AND {PT.SQL_SEM_DESISTENCIA_PENDENTE}
+            ORDER BY a.id LIMIT %s""",
         (int(limite),))]
     if hoje is None:
         return linhas
@@ -972,15 +999,25 @@ def _apontados(con: sqlite3.Connection) -> list[dict]:
     return saida
 
 
-def apontados_sem_aviso(con: sqlite3.Connection, hoje: str) -> list[dict]:
+def apontados_sem_aviso(con: sqlite3.Connection, hoje: str, *,
+                        com_desistencia_pendente: bool = False) -> list[dict]:
     """Apontados recentes SEM aviso vivo — a lista que faltava (21/10/2026).
 
     Antes dela, titulo apontado sem aviso so aparecia na propria ficha, e os
     que vieram do E-Oficio sumiram da vista. So LE.
+
+    `com_desistencia_pendente` é do lote de emissão (`protesto_emissao_lote`),
+    que mostra o título impedido, sem caixa e com o motivo, em vez de sumir
+    com ele.
     """
     corte = _corte_dos_antigos(hoje)
-    return [t for t in _apontados(con)
-            if not t["avisos_vivos"] and (t["apontado_em"] or "") >= corte]
+    recentes = [t for t in _apontados(con)
+                if not t["avisos_vivos"] and (t["apontado_em"] or "") >= corte]
+    if com_desistencia_pendente:
+        return recentes
+    # A DESISTÊNCIA PENDENTE SAI DA FILA DO «A INTIMAR» (T040): não se intima.
+    com_desistencia = PT.desistencias_pendentes(con)
+    return [t for t in recentes if int(t["titulo_id"]) not in com_desistencia]
 
 
 def apontados_antigos(con: sqlite3.Connection, hoje: str) -> list[dict]:
@@ -1000,10 +1037,12 @@ def esperando_edital(con: sqlite3.Connection, limite: int = 200) -> list[dict]:
     nao espera edital, e ficar na lista convidaria a publicar um edital que
     nao cabe.
     """
+    # E SEM DESISTÊNCIA PENDENTE (T040): o edital lavraria a intimação.
     return [dict(r) for r in banco(con).ler(
-        """SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
+        f"""SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
              FROM pt_avisos a JOIN pt_titulos t ON t.id = a.titulo_id
             WHERE a.situacao='NAO_ENTREGUE' AND t.situacao='APONTADO'
+              AND {PT.SQL_SEM_DESISTENCIA_PENDENTE}
             ORDER BY a.entrega_em NULLS FIRST, a.id
             LIMIT %s""", (int(limite),))]
 

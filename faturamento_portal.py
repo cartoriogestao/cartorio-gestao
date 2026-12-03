@@ -232,6 +232,13 @@ def _registrar(con, r: dict, conteudo: bytes, *, chave: str, nome: str, acao: st
 def conferencia(con, comp: str, *, cns: str) -> dict:
     local=LD.apurar(con,comp); ref=referencia(con,comp,cns=cns)
     bruto=int(local['receita_bruta']); ferj=int(local['fundos']['FERJ'])
+    # O PORTAL CONTA O SELO NO MES DO USO (verificacao do #652, B6). O livro
+    # leva o FERJ do selo «a receber pela CRA» para o mes da baixa (T041;
+    # CNN art. 370, par. 2); aqui se compara o mes do uso com o mes do uso.
+    ferj+=sum(int(r['fundos'].get(LD.FERJ) or 0) for d in local['dias'] for r in d['receitas']
+              if r.get('fundos_na_baixa') and r['tipo']==LD.NORMAL)
+    ferj-=sum(int(r['fundos'].get(LD.FERJ) or 0) for d in local['dias']
+              for r in d.get('fundos_da_baixa') or [] if r['tipo']==LD.NORMAL)
     return {'competencia':comp,'local_bruto':bruto,'local_ferj':ferj,'local_liquido':bruto-ferj,
             'referencia':ref,'sem_valor':local['sem_valor'],
             'diferenca_bruto':ref['bruto']-bruto if ref else None,

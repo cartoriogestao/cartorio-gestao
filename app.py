@@ -3343,6 +3343,9 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         # ou na da certidão.
         "PT_GRATUIDADE_MANDADO_ATO": ("protesto_titulo",),
         "PT_GRATUIDADE_MANDADO_CERTIDAO": ("protesto_certidao",),
+        # O PAPEL DO PEDIDO DE DESISTÊNCIA QUE NÃO VEIO PELA CRA (T040,
+        # 02/12/2026): abre na ficha do título, onde o pedido se registra.
+        "PT_DESISTENCIA_RECEBIDA": ("protesto_titulo",),
         "SELO_GRATUIDADE": ("gratuidade_comprovantes", "selo_gratuidades_portal"),
         "SELO_GRATUIDADE_CERTIDAO": ("selo_gratuidades_portal",),
         "ONR_CERTIDAO": ("onr_certidao_ficha",),
@@ -3684,6 +3687,11 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     import protesto_pix_web
     protesto_pix_web.registrar_rotas(app, db, login_required,
                                      roles_required, audit)
+    # O A RECEBER PELA CRA (T041, 02/12/2026): a desistência do banco lavrada
+    # sem pagamento prévio fica numa lista até o dinheiro chegar, com a baixa.
+    import protesto_a_receber_cra_web
+    protesto_a_receber_cra_web.registrar_rotas(app, db, login_required,
+                                               roles_required, audit)
     # O PAINEL DAS CENTRAIS — fila generica, ultimas falhas e o cofre (so
     # «informada/nao informada»). Marco (a) da base comum, 05/10/2026. Vem
     # depois da CRA e da CENPROT porque e o painel comum delas; so le, e o

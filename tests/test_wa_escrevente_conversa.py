@@ -539,7 +539,7 @@ def test_a_lista_sugerida_cabe_no_formato_da_lista_de_valores():
     itens = AT.ler_valores(MANUAL.VALORES_SUGERIDOS)
     assert len(itens) == len(MANUAL.VALORES_SUGERIDOS.strip().splitlines())
     assert {i["codigo_tj"] for i in itens if FERR.tabela_de_faixa(i["codigo_tj"])} == {
-        "13.1", "16.3", "17.4"}
+        "13.1", "16.3"}
 
 
 def test_a_tela_mostra_o_manual_de_fabrica_ate_ele_ser_aprovado(casa):

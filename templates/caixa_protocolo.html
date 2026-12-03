@@ -419,7 +419,7 @@
       <label class="small">Forma de pagamento do lote
         <select name="forma_pagamento" required>
           <option value="">— escolha —</option>
-          {% for cod, rotulo in FORMAS.items() %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
+          {% for cod, rotulo in FORMAS.items() if cod != 'A_RECEBER_CRA' %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
         </select></label>
       {% include "_caixa_pagamento_anterior.html" %}
       {% include "_pagamento_por_fora.html" %}
@@ -496,7 +496,7 @@
                 pelo depósito, falta R$ {{ a.falta_parcial_rs }}</span>{% endif %}
               <select name="forma_pagamento" class="small" required aria-label="Forma de pagamento deste item">
                 <option value="">forma…</option>
-                {% for cod, rotulo in FORMAS.items() %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
+                {% for cod, rotulo in FORMAS.items() if cod != 'A_RECEBER_CRA' %}<option value="{{ cod }}">{{ rotulo }}</option>{% endfor %}
               </select>
               <button class="small" name="acao" value="quitar">quitar</button>
               {% include "_caixa_pagamento_anterior.html" %}

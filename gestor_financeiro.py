@@ -264,6 +264,7 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
             nome = {"PIX": "PIX", "DINHEIRO": "Dinheiro", "GRATUITO": "Marcado gratuito",
                     "PG_ONR": "PG feito pela ONR",
                     "PG_CRC": "PG feito pela CRC",
+                    "A_RECEBER_CRA": "A receber pela CRA (desistência do banco)",
                     "": "Forma não informada"}.get(forma, forma.title())
             r["entrou"][nome] = r["entrou"].get(nome, 0.0) + valor
     r["depositos_no_mes"] = int(bd.valor(
@@ -280,8 +281,27 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
     # selos: o que cada ato declara, e os fundos
     s = {"qtd": 0, "total": 0.0, "emol": 0.0, "fundos": {f: 0.0 for f in FUNDOS},
          "por_atr": {}, "isentos": [0, 0.0], "diferidos": 0}
+    # O «A RECEBER PELA CRA» (T041; CNN art. 370, § 2º): os fundos do selo
+    # pago a receber saem do mês do uso e entram no mês da baixa.
+    import protesto_a_receber_cra as PAR
+    a_receber = PAR.selos_a_receber(bd)
+    recebidos = [sid for sid, dia in a_receber.items() if dia and dia.startswith(comp)]
+    if recebidos:
+        for selo in bd.ler(
+                f"""SELECT id, texto FROM sd_selos
+                     WHERE id IN ({",".join(["%s"] * len(recebidos))})
+                       AND cancelado_em IS NULL ORDER BY id""", recebidos):
+            lido = SL.ler_texto(selo["texto"] or "")
+            # Os mesmos filtros da soma principal, abaixo (verificação do
+            # #652, B5): isento, diferido ou sem total não soma fundo.
+            marcas = " ".join(lido.get("marcas") or []).upper()
+            if ("ISENT" in marcas or "DIFERID" in marcas
+                    or lido.get("total") is None):
+                continue
+            for f in FUNDOS:
+                s["fundos"][f] += (lido.get("fundos") or {}).get(f, 0.0)
     for selo in bd.ler(
-            """SELECT texto, atribuicao FROM sd_selos
+            """SELECT id, texto, atribuicao FROM sd_selos
                 WHERE usado_em ILIKE %s AND cancelado_em IS NULL ORDER BY id""", (comp + "%",)):
         texto, atr = selo["texto"], selo["atribuicao"]
         lido = SL.ler_texto(texto or "")
@@ -298,8 +318,9 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
         s["qtd"] += 1
         s["total"] += lido["total"]
         s["emol"] += lido.get("emolumentos") or 0.0
-        for f in FUNDOS:
-            s["fundos"][f] += (lido.get("fundos") or {}).get(f, 0.0)
+        if int(selo["id"]) not in a_receber:
+            for f in FUNDOS:
+                s["fundos"][f] += (lido.get("fundos") or {}).get(f, 0.0)
         g = _ATRIB_DO_SELO.get(atr or "", atr or "?")
         s["por_atr"][g] = s["por_atr"].get(g, 0.0) + lido["total"]
     r["selos"] = s

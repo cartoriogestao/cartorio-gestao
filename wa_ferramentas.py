@@ -5,7 +5,7 @@ escrevente responsável», «recebe documentos e dá protocolo (criando tarefa)
 quando o cliente expressamente requerer» e «prepara encaminhamentos no sistema,
 deixando para o escrevente revisar e finalizar».
 
-SÃO TRÊS, E NENHUMA LAVRA
+SÃO QUATRO, E NENHUMA LAVRA
     `abrir_pedido`     grava ou completa o pedido (`wa_pedido`) e a tarefa do
                        escrevente do setor; com `protocolo`, devolve o número do
                        protocolo de atendimento. Não abre protocolo do Caixa,
@@ -14,9 +14,12 @@ SÃO TRÊS, E NENHUMA LAVRA
                        o item da lista que o oficial aprovou. O número sai do
                        cálculo de custas, e nunca do modelo.
     `consultar_norma`  os artigos da base normativa da casa, com a citação.
+    `pedir_urgencia`   (02/12/2026) aviso URGENTE ao responsável de um protocolo
+                       já identificado nesta conversa (`wa_andamento`).
 
 O QUE A FERRAMENTA ALCANÇA É SÓ ESTA CONVERSA
-    Nenhuma recebe número de conversa, de cliente ou de protocolo por argumento:
+    Nenhuma recebe número de conversa ou de cliente por argumento; o número de
+    protocolo de `pedir_urgencia` só vale se estiver em `Contexto.protocolos`:
     o alcance vem do `Contexto`, montado por quem atende. O pior que um texto
     malicioso consegue é abrir pedido nesta conversa — que uma pessoa lê.
 
@@ -42,6 +45,7 @@ import wa_horario as HORARIO
 import wa_oficio as OFICIO
 import wa_pedido as PEDIDO
 import wa_schema as WA
+import wa_valores as VALORES
 import wa_vocabulario as VOCAB
 
 LOG = logging.getLogger("cartorio.wa_ferramentas")
@@ -55,6 +59,7 @@ ARTIGOS = 3
 ABRIR_PEDIDO = "abrir_pedido"
 CONSULTAR_VALOR = "consultar_valor"
 CONSULTAR_NORMA = "consultar_norma"
+PEDIR_URGENCIA = "pedir_urgencia"
 
 
 def definicoes() -> list[dict]:
@@ -100,19 +105,42 @@ def definicoes() -> list[dict]:
          }},
         {"nome": CONSULTAR_VALOR,
          "descricao": (
-             "Calcula a estimativa de um ato pela tabela de emolumentos da casa. `item` é o "
-             "número da LISTA DE VALORES. Item marcado «pelo valor do negócio» precisa de "
-             "`valor_do_negocio`, em reais: pergunte ao cliente antes, se ele não disse. "
-             "Compra de imóvel soma dois itens: a escritura e o registro. Nunca escreva "
-             "valor em dinheiro que não tenha saído desta ferramenta nesta conversa."),
+             "Calcula a estimativa de um ato pela tabela de emolumentos, do jeito que o "
+             "cartório cobra aquele ato (todos os itens dele: prenotação, folhas, dois "
+             "selos da certidão de ônus etc.). `ato` é a chave da lista ATOS COM "
+             "ESTIMATIVA; `item`, o número da LISTA DE VALORES, só quando o ato não está "
+             "naquela lista. Ato que pede o valor do negócio precisa de `valor_do_negocio`, "
+             "em reais: pergunte ao cliente antes, se ele não disse. `quantidade` são "
+             "assinaturas, páginas ou destinatários; `folhas`, as da certidão. Nunca "
+             "escreva valor em dinheiro que não tenha saído desta ferramenta nesta "
+             "conversa."),
          "schema": {
              "type": "object",
              "properties": {
+                 "ato": {"type": "string", "enum": [a.chave for a in VALORES.ATOS]},
                  "item": {"type": "integer"},
                  "valor_do_negocio": {"type": "number"},
                  "quantidade": {"type": "integer", "minimum": 1, "maximum": 50},
+                 "folhas": {"type": "integer", "minimum": 1, "maximum": 50},
              },
-             "required": ["item"],
+         }},
+        {"nome": PEDIR_URGENCIA,
+         "descricao": (
+             "Avisa como URGENTE o escrevente responsável por um protocolo do Caixa. Só "
+             "para protocolo que o ESTADO mostra como identificado nesta conversa (pelo "
+             "telefone cadastrado ou pelo número com a chave do recibo). Use quando a "
+             "pessoa pede pressa; pergunte o motivo antes, se ela não disse. Não promete "
+             "prazo. Um aviso por protocolo por dia."),
+         "schema": {
+             "type": "object",
+             "properties": {
+                 "protocolo": {"type": "string",
+                               "description": "O número do protocolo, como está no ESTADO."},
+                 "motivo": {"type": "string",
+                            "description": "Por que é urgente, nas palavras da pessoa, "
+                                           "sem dado pessoal."},
+             },
+             "required": ["protocolo"],
          }},
         {"nome": CONSULTAR_NORMA,
          "descricao": (
@@ -145,6 +173,8 @@ class Contexto:
     arquivos: int = 0              # quantos arquivos ela mandou neste atendimento
     rotina: dict = field(default_factory=dict)
     abertos: list[dict] = field(default_factory=list)   # o que ESTA resposta abriu
+    protocolos: list[str] = field(default_factory=list)  # identificados nesta conversa
+    urgencias: list[str] = field(default_factory=list)  # pedidas nesta resposta
     valores: list[str] = field(default_factory=list)    # as estimativas desta resposta
 
 
@@ -338,7 +368,7 @@ def valores_para_o_modelo(valores: list[dict]) -> str:
     for v in valores:
         faixa = " (pelo valor do negócio)" if tabela_de_faixa(v["codigo_tj"]) else ""
         linhas.append(f"{v['id']} | {v['nome']}{faixa}")
-    return "\n".join(linhas) or "(vazia — nenhum valor aprovado: encaminhe a pergunta de preço)"
+    return "\n".join(linhas) or "(vazia — use os ATOS COM ESTIMATIVA)"
 
 
 def estimar(con: Any, item: dict, *, hoje: str, valor_do_negocio: Any = None,
@@ -381,11 +411,21 @@ def estimar(con: Any, item: dict, *, hoje: str, valor_do_negocio: Any = None,
 
 
 def consultar_valor(ctx: Contexto, args: dict) -> tuple[str, bool]:
+    if args.get("ato"):
+        with ctx.db.connect() as con:
+            texto, porque = VALORES.estimar(
+                con, str(args.get("ato")), hoje=ctx.agora,
+                valor_do_negocio=args.get("valor_do_negocio"),
+                quantidade=args.get("quantidade") or 1, folhas=args.get("folhas") or 1)
+        if not texto:
+            return (f"Não deu para estimar: {porque}.", True)
+        ctx.valores.append(texto)
+        return (texto, False)
     item = next((v for v in ctx.cfg.get("valores") or []
                  if str(v["id"]) == str(args.get("item"))), None)
     if not item:
-        return ("Esse item não está na LISTA DE VALORES. Sem item que sirva, não informe "
-                "valor: encaminhe a pergunta ao escrevente.", True)
+        return ("Esse ato não está nos ATOS COM ESTIMATIVA nem na LISTA DE VALORES. Sem "
+                "ato que sirva, não informe valor: encaminhe a pergunta ao escrevente.", True)
     with ctx.db.connect() as con:
         texto, porque = estimar(con, item, hoje=ctx.agora,
                                 valor_do_negocio=args.get("valor_do_negocio"),
@@ -419,7 +459,47 @@ def consultar_norma(ctx: Contexto, args: dict) -> tuple[str, bool]:
     return (achado, False)
 
 
+# ------------------------------------------------------------- pedir_urgencia
+
+
+def pedir_urgencia(ctx: Contexto, args: dict) -> tuple[str, bool]:
+    numero = _texto(args.get("protocolo"), 40)
+    if numero not in ctx.protocolos:
+        return ("Esse protocolo não está identificado nesta conversa: urgência só para "
+                "protocolo do ESTADO (telefone cadastrado ou número com a chave do recibo). "
+                "Diga à pessoa como se identificar.", True)
+    motivo = _sem_dado(_texto(args.get("motivo"), 300))
+    if ctx.ensaio:
+        ctx.urgencias.append(numero)
+        return (f"(ensaio) A urgência do protocolo {numero} seria avisada. Nada foi "
+                "gravado.", False)
+    import wa_andamento as ANDAMENTO
+    try:
+        with ctx.db.transaction() as con:
+            r = ANDAMENTO.pedir_urgencia(con, numero, motivo=motivo,
+                                         conversa_id=int(ctx.conversa["id"]), agora=ctx.agora)
+            if r.get("ok") and not r.get("repetido"):
+                FILA.registrar_evento(con, int(ctx.conversa["id"]), FILA.EV_PEDIDO,
+                                      quando=ctx.agora, por=POR,
+                                      nota=f"Urgência pedida no protocolo {numero}")
+    except Exception:                               # noqa: BLE001
+        LOG.exception("a urgência do protocolo %s não foi avisada", numero)
+        return ("O aviso de urgência não pôde sair agora. Abra o pedido ao escrevente "
+                "com abrir_pedido, marcado urgente.", True)
+    if not r.get("ok"):
+        return ("Não há quem receba a urgência deste protocolo. Abra o pedido ao "
+                "escrevente com abrir_pedido, marcado urgente.", True)
+    ctx.urgencias.append(numero)
+    quem = r.get("nome") or "o escrevente responsável"
+    if r.get("repetido"):
+        return (f"A urgência do protocolo {numero} já foi avisada hoje a {quem}. Diga isso "
+                "à pessoa, sem prometer prazo.", False)
+    return (f"Urgência do protocolo {numero} avisada a {quem}, como aviso urgente na tela. "
+            "Diga isso à pessoa, sem prometer prazo: quem decide é o escrevente.", False)
+
+
 EXECUTORES: dict[str, Callable[[Contexto, dict], tuple[str, bool]]] = {
+    PEDIR_URGENCIA: pedir_urgencia,
     ABRIR_PEDIDO: abrir_pedido,
     CONSULTAR_VALOR: consultar_valor,
     CONSULTAR_NORMA: consultar_norma,

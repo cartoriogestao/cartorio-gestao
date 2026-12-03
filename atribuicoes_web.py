@@ -56,6 +56,7 @@ from bd_nativo import banco
 import acervo_eo_vivo as EO_VIVO
 import importar_padrao as IMPP
 import ato_selado as AS
+import protesto_a_receber_cra as PAR
 # O SELO DE BUSCA QUE VAI JUNTO COM A CERTIDÃO — pedido do oficial,
 # 15/10/2026. As faixas e o envelope moram num lugar só para as atribuições.
 import buscas as BU
@@ -139,6 +140,9 @@ import protesto_desistencia as DS
 # OS PEDIDOS DA CRA NO CLIQUE DO DIA (29/10/2026): desistência, cancelamento e
 # autorização, trazidos no mesmo clique da remessa.
 import protesto_cra_pedidos as PCP
+# O PEDIDO DE DESISTÊNCIA QUE NÃO VEM PELA CRA (T040, 02/12/2026): balcão,
+# e-mail, CENPROT — registrado na ficha, trava até ser aplicado ou recusado.
+import protesto_desistencia_recebida as DSR
 import protesto_imagens as PIMG
 import protesto_instrumento as PI
 import protesto_remessa as PRM
@@ -824,6 +828,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         from caixa_schema import reais
         return ja_pago + (f" A posteriori: R$ {reais(r['total_centavos'])} cobrado(s) pela "
                 f"tabela de {cobranca['data_da_tabela']}.")
+
+    def _cobrar_a_retirada_da_cra(con, ato_id: int) -> str:
+        """Lança, «a receber pela CRA», a custa do retorno da desistência.
+        ESCREVE. Sem caixa aberto não se lança, como em `_cobrar_se_pedido`."""
+        caixa = _caixa_aberto(con)
+        if not caixa:
+            raise AS.AtoError(
+                "Você não tem caixa aberto, e sem caixa o valor a receber pela "
+                "CRA não aparece na conferência do dia. Abra o caixa em "
+                "Administrativo → Caixa e lance o ato de novo.")
+        try:
+            r = PAR.cobrar_a_retirada(
+                con, ato_id=ato_id, caixa_id=int(caixa["id"]), agora=agora(),
+                hoje=hoje(), hora=agora()[11:16],
+                pagador=_campo("pagador") or None, usuario=usuario_nome())
+        except PAR.AReceberError as erro:
+            raise AS.AtoError(str(erro)) from None
+        from caixa_schema import reais
+        return (f" A receber pela CRA: R$ {reais(r['total_centavos'])}, a custa do "
+                f"retorno, em {len(r['itens'])} item(ns).")
 
     def _fraudes_de(con, pessoas: list[dict]) -> list[dict]:
         """A lista de atenção, conferida sobre as partes do ato. Só LÊ.
@@ -3719,6 +3743,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if SR.lancamento_vedado_ao_robo(ato):
             abort(403)
         voltar = redirect(url_for("protesto_titulo", titulo_id=titulo_id))
+        # O «A RECEBER PELA CRA» SÓ NA DESISTÊNCIA (T041, 02/12/2026): a forma
+        # existe para lavrar a desistência que o banco pediu pela CRA sem
+        # pagamento prévio no caixa. No pagamento, no cancelamento ou em
+        # qualquer outro ato ela é recusada aqui, antes de abrir a transação;
+        # o resto (origem CRA, pedido DP) o domínio confere ao cobrar.
+        if (_campo("forma_pagamento") or "").upper() == PAR.FORMA and ato != "DESISTENCIA":
+            flash(PAR.FRASE_DO_QUE_FAZER, "danger")
+            return voltar
         # A CENPROT CONFERIDA ANTES DO ATO — 29/10/2026, ordem do oficial
         # depois do 350574/1 (pago na Central por Liquidação no portal e
         # protestado aqui no dia seguinte). No PROTESTO a Central é consultada
@@ -3961,13 +3993,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 if cobranca and cobranca["diferir"]:
                     aviso += _diferir_se_pedido(con, titulo_id, r["ato_id"], ato)
                 else:
-                    aviso += _cobrar_se_pedido(
-                        con, "pt_atos", r["ato_id"], ato,
-                        data_do_ato=(cobranca or {}).get("data_da_tabela"))
+                    # A DESISTÊNCIA «A RECEBER PELA CRA» (T041) lança a custa do
+                    # retorno, item por item, e fecha com ela o devido que a
+                    # retirada paga: os itens marcados e o «a posteriori» de
+                    # sempre não entram, para não cobrar duas vezes.
+                    a_receber_cra = (ato == "DESISTENCIA" and (
+                        _campo("forma_pagamento") or "").upper() == PAR.FORMA)
+                    if a_receber_cra:
+                        aviso += _cobrar_a_retirada_da_cra(con, r["ato_id"])
+                    else:
+                        aviso += _cobrar_se_pedido(
+                            con, "pt_atos", r["ato_id"], ato,
+                            data_do_ato=(cobranca or {}).get("data_da_tabela"))
                     # Desistência e cancelamento cobram o que ficou devido
                     # sempre: o checkbox não dispensa o caixa.
                     cobra_o_devido = (
-                        cobranca and cobranca["cobra_diferidos"]
+                        not a_receber_cra
+                        and cobranca and cobranca["cobra_diferidos"]
                         and (ato in PT.ATOS_SO_DEPOIS_DO_CAIXA
                              or request.form.get("cobrar_diferidos")))
                     if cobra_o_devido:
@@ -4069,6 +4111,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
         if motivo_selo:
             situacao_restaurada = None
+            a_receber_desfeitos = 0
             with db.transaction() as con:
                 # A LINHA DO TÍTULO PRESA PRIMEIRO (FOR UPDATE), na mesma ordem
                 # do lançamento — título, depois o ato —, e lida de novo: é a
@@ -4080,6 +4123,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         WHERE id=%s""",
                     (f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
                      r["ato_id"]))
+                # O «A RECEBER PELA CRA» DO ATO QUE NÃO EXISTIU (T041) sai
+                # junto: não é dinheiro na gaveta, e o órfão somaria ao
+                # recebível da nova tentativa. As outras formas não mudam.
+                a_receber_desfeitos = PAR.desfazer_com_o_ato(
+                    con, r["ato_id"],
+                    motivo=f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
+                    agora=agora(), usuario=usuario_nome())
                 # O TÍTULO VOLTA À SITUAÇÃO DE ANTES (LT04, 20/10/2026). Até
                 # aqui só o ato se anulava, e o título ficava PROTESTADO, PAGO
                 # ou CANCELADO por um ato que não existiu: o «tente de novo» do
@@ -4102,7 +4152,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     situacao_restaurada = situacao_antes
             audit("PROTESTO_ATO_NAO_LAVRADO_SELO_FALHOU", "pt_atos",
                   r["ato_id"], {"ato": ato, "motivo": motivo_selo,
-                                "situacao_restaurada": situacao_restaurada})
+                                "situacao_restaurada": situacao_restaurada,
+                                **({"a_receber_desfeitos": a_receber_desfeitos}
+                                   if a_receber_desfeitos else {})})
             # A FALHA DO APARELHO VIRA OBRIGAÇÃO (29/10/2026): o ato desfeito
             # fica como «ato a refazer» na ficha e no painel até ser lançado
             # de novo (`protesto_selo_previo.pendencias_do_selo`).
@@ -4684,6 +4736,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # OS PEDIDOS DA CRA (29/10/2026): desistência, cancelamento e
             # autorização que vieram da Central e ainda esperam a casa.
             pedidos_cra = PCP.do_titulo(_c, titulo_id)
+            # A DESISTÊNCIA PENDENTE, VENHA DE ONDE VIER (T040, 02/12/2026):
+            # a da CRA e a registrada aqui. Ela tira da ficha a intimação, o
+            # aviso e o protesto — e o domínio os recusa de qualquer jeito.
+            desistencia_pendente = PT.desistencia_pendente(_c, titulo_id)
+            desistencias_recebidas = DSR.do_titulo(_c, titulo_id)
+            # O «A RECEBER PELA CRA» (T041): a opção só aparece na desistência
+            # de título da CRA com pedido DP do banco.
+            a_receber_cra = PAR.pode_usar(_c, titulo_id)
             # A AVERBAÇÃO DE RETIFICAÇÃO (29/10/2026) — Lei 9.492/1997, art. 25:
             # os atos com texto lavrado, o registro que diz um credor diferente
             # do cadastro (ou nenhum), e as averbações já lavradas de cada ato.
@@ -4738,6 +4798,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         elif situacao == "PROTESTADO":
             cabem.append("EFEITO_SUSPENSIVO")
 
+        # COM DESISTÊNCIA PENDENTE NÃO SE INTIMA NEM SE PROTESTA (T040). A
+        # tela tira por educação; o domínio recusa por dever.
+        if desistencia_pendente:
+            cabem = [x for x in cabem
+                     if x not in PT.ATOS_QUE_A_DESISTENCIA_PENDENTE_BLOQUEIA]
+
         # AS FASES SÓ SE CALCULAM NO LAYOUT NOVO: quem está no antigo não paga por elas.
         def abas_da_ficha(admin: bool = False) -> dict:
             return PFASES.fases_do_titulo(
@@ -4775,7 +4841,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                protocolos=protocolos,
                                avisos=avisos, fraudes=fraudes,
                                cabe_aviso=(situacao in
-                                           AV.SITUACOES_QUE_ACEITAM_AVISO),
+                                           AV.SITUACOES_QUE_ACEITAM_AVISO
+                                           and not desistencia_pendente),
+                               situacoes_do_aviso=AV.SITUACOES_QUE_ACEITAM_AVISO,
+                               desistencia_pendente=desistencia_pendente,
+                               desistencias_recebidas=desistencias_recebidas,
+                               cabe_registrar_desistencia=(
+                                   situacao in DSR.SITUACOES_QUE_ACEITAM),
+                               canais_da_desistencia=DSR.CANAIS,
+                               minimo_da_recusa=DSR.MINIMO_DE_LETRAS,
                                cobranca_no_aviso=cobranca_no_aviso,
                                motivos_aviso=AV.motivos_para_escolher(),
                                entregadores=AV.ENTREGADORES,
@@ -4789,6 +4863,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                falimentar_por_edital=falimentar_por_edital,
                                dobrados=dobrados,
                                prova=prova, pedidos_cra=pedidos_cra,
+                               a_receber_cra=a_receber_cra,
                                edital_comprovante=edital_comprovante,
                                preparo_protesto=preparo_protesto,
                                dados_protesto=(request.form if request.method == "POST"
@@ -4797,6 +4872,86 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                     if preparo_protesto else request.form)),
                                minimo_do_motivo_cra=PCP.MINIMO_DE_LETRAS,
                                quem_encerra_o_grave=PCP.QUEM_ENCERRA_O_GRAVE)
+
+    @app.route("/protesto/<int:titulo_id>/desistencia-recebida",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_desistencia_recebida(titulo_id: int):
+        """Registra na ficha o pedido de desistência que NÃO veio pela CRA —
+        balcão, e-mail, CENPROT. ESCREVE (T040, 02/12/2026).
+
+        Ele não lavra nada: fica PENDENTE e trava a intimação, o aviso, o
+        edital e o protesto do título até a desistência ser aplicada (o ato
+        DESISTENCIA desta mesma ficha, com o caixa) ou recusada com motivo. O
+        papel do pedido, se houver, vai como anexo — depois do registro, numa
+        gravação própria: o anexo que falhar não desfaz o pedido.
+        """
+        voltar = redirect(url_for("protesto_titulo", titulo_id=titulo_id)
+                          + "#desistencia-recebida")
+        try:
+            with db.transaction() as con:
+                r = DSR.registrar(
+                    con, titulo_id, recebido_em=_campo("recebido_em"),
+                    quem_pediu=_campo("quem_pediu"), canal=_campo("canal"),
+                    observacao=_campo("observacao") or None, agora=agora(),
+                    usuario=usuario_nome())
+        except (DSR.DesistenciaRecebidaError, PT.ProtestoError) as erro:
+            flash(str(erro), "danger")
+            return voltar
+        anexo_id = None
+        arquivo = request.files.get("anexo")
+        if arquivo and arquivo.filename:
+            from storage import save_upload
+            try:
+                info = save_upload(arquivo, pasta_dos_arquivos() / "Protesto"
+                                   / "Desistencias" / str(int(titulo_id)))
+                anexo_id = db.add_attachment(
+                    DSR.ENTIDADE_DO_ANEXO, int(r["pedido_id"]), info,
+                    usuario_id_do_sistema(),
+                    "Pedido de desistência recebido fora da CRA")
+            except OSError as erro:
+                flash(f"O pedido foi registrado, mas o anexo não foi gravado: "
+                      f"{erro}. Anexe de novo pela ficha.", "warning")
+        # `audit` abre transação própria: FORA do `with`. O nome de quem
+        # pediu fica na linha do pedido, e não na auditoria.
+        audit("PROTESTO_DESISTENCIA_RECEBIDA", "pt_desistencias_recebidas",
+              r["pedido_id"], {"titulo_id": int(titulo_id),
+                               "recebido_em": r["recebido_em"],
+                               "canal": r["canal"], "anexo": anexo_id})
+        flash(f"Pedido de desistência registrado. O título "
+              f"{r['numero_titulo']} não se intima nem se protesta até a "
+              f"desistência ser aplicada ou recusada.", "success")
+        return voltar
+
+    @app.route("/protesto/desistencia-recebida/<int:pedido_id>/recusar",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_desistencia_recebida_recusar(pedido_id: int):
+        """Registra por que o pedido de desistência da ficha não se aplica.
+        ESCREVE. O título volta a poder ser intimado e protestado."""
+        try:
+            with db.transaction() as con:
+                r = DSR.recusar(con, pedido_id, motivo=_campo("motivo"),
+                                agora=agora(), usuario=usuario_nome())
+        except DSR.DesistenciaRecebidaError as erro:
+            flash(str(erro), "danger")
+            with db.connect() as con:
+                linha = banco(con).um(
+                    "SELECT titulo_id FROM pt_desistencias_recebidas "
+                    "WHERE id = %s", (int(pedido_id),))
+            if linha:
+                return redirect(url_for("protesto_titulo",
+                                        titulo_id=int(linha["titulo_id"]))
+                                + "#desistencia-recebida")
+            return redirect(url_for("protesto_titulos"))
+        audit("PROTESTO_DESISTENCIA_RECUSADA", "pt_desistencias_recebidas",
+              pedido_id, {"titulo_id": int(r["titulo_id"]),
+                          "motivo": r["motivo"]})
+        flash("Registrado: o pedido de desistência foi recusado, com o seu "
+              "motivo.", "success")
+        return redirect(url_for("protesto_titulo",
+                                titulo_id=int(r["titulo_id"]))
+                        + "#desistencia-recebida")
 
     @app.route("/protesto/<int:titulo_id>/ordem/<int:ato_id>/marcar",
                methods=["POST"])
@@ -13419,6 +13574,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                   f"consultados: {erro}", "danger")
             return []
         for r in linhas:
+            # A VEZ ERA DE OUTRA CONSULTA (T040, ajustes de 02/12/2026): a
+            # rotina das desistências, ou outra aba, estava chamando a mesma
+            # operação, e este clique NÃO chamou. Não é `cra_baixar` — quem
+            # chamou é que registra a consulta, e o roteiro lê a dele.
+            if r["resultado"] == PCP.EM_ANDAMENTO:
+                flash(r["frase"], r["cor"])
+                continue
             detalhe = {"o_que": r["o_que"], "nome": r["nome"],
                        "tamanho": r["tamanho"], "resultado": r["resultado"],
                        "codigo": r["codigo"], "titulos": r["titulos"],
@@ -13785,18 +13947,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # E FALHAR AQUI NÃO DESFAZ O RECEBIMENTO: os títulos entraram e foram
         # apontados, e isso é ato lavrado. O que não sair fica pendente, e a
         # tela do retorno o alcança.
-        andamentos, sem_andamento = [], []
-        for codigo in dict.fromkeys(l["apresentante_codigo"]
-                                    for l in r["lotes"]):
-            try:
-                with db.transaction() as con:
-                    a = PRE.gerar_andamento(
-                        con, apresentante_codigo=codigo, dia=hoje(),
-                        agora=agora(), marca=_campo("marca") or None,
-                        usuario=usuario_nome())
-                andamentos.append((codigo, a))
-            except (PRE.RetornoError, PA.ArquivoError) as erro:
-                sem_andamento.append((codigo, str(erro)))
+        #
+        # A ROTINA QUE RECEBE SOZINHA FAZ O MESMO (PR012, 02/12/2026): a conta
+        # mora em `protesto_remessa_automacao.andamentos_do_recebimento`.
+        import protesto_remessa_automacao as PRAUTO
+        andamentos, sem_andamento = PRAUTO.andamentos_do_recebimento(
+            db.transaction, r, dia=hoje(), agora=agora(),
+            marca=_campo("marca") or None, usuario=usuario_nome())
         for codigo, a in andamentos:
             # `audit` abre transação própria: FORA do `with`.
             audit("PROTESTO_ANDAMENTO", "pt_retornos", a["andamento_id"],
@@ -17022,7 +17179,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             if not PI.instrumento(con, instrumento_id):
                 abort(404)
         try:
-            r = _assinar_um_instrumento(instrumento_id)
+            pelo_pin = _pin_da_tela()
+            r = _assinar_um_instrumento(instrumento_id, pelo_pin=pelo_pin)
         except PI.InstrumentoError as erro:
             flash(str(erro), "danger")
             return redirect(volta)
@@ -17050,11 +17208,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         volta = destino_interno(request.form.get("voltar"),
                                 url_for("protesto_instrumentos"))
         try:
-            r = PI.assinar_lote(escolhidos,
-                                preparar=_pdf_do_instrumento_a_assinar,
-                                assinar_varios=_assinar_varios_no_a3,
-                                guardar=_guardar_instrumento_assinado,
-                                assinar_um=_assinar_um_instrumento)
+            pelo_pin = _pin_da_tela()
+            r = PI.assinar_lote(
+                escolhidos, preparar=_pdf_do_instrumento_a_assinar,
+                assinar_varios=(_lote_com_pin if pelo_pin
+                                else _assinar_varios_no_a3),
+                guardar=_guardar_instrumento_assinado,
+                assinar_um=lambda i: _assinar_um_instrumento(i, pelo_pin=pelo_pin))
         except PI.InstrumentoError as erro:
             flash(str(erro), "warning")
             return redirect(volta)
@@ -17078,7 +17238,101 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                   "warning")
         return redirect(volta)
 
-    def _assinar_um_instrumento(instrumento_id: int) -> dict:
+    # O PIN NA TELA (02/12/2026, ordem do oficial: «pra eu assinar daqui»). O
+    # botão de sempre abre a janela do token na sessão do Windows do SERVIDOR, que
+    # quem está noutra máquina não vê. Com o PIN digitado, o PDF vai à rota
+    # `/assinar/pdf` do serviço A3 do servidor, que devolve o mesmo CAdES-BES com
+    # o PDF dentro, e só com o certificado do titular (`A3.certificado_de`, do
+    # encerramento mensal). O PIN não vai a banco, auditoria nem log. Só o
+    # administrador; sem PIN, nada muda.
+    #
+    # DUAS TRAVAS (02/12/2026, leitura do 07 no bloco F):
+    #   1. O sistema atende sem TLS (waitress na 8765). O PIN do A3 do titular
+    #      só se aceita por HTTPS ou vindo do próprio servidor (loopback); fora
+    #      disso, quem estiver na rede o leria. A tela nem mostra o campo.
+    #   2. PIN errado repetido bloqueia o token (e a CENPROT para). Depois de
+    #      PIN_DA_TELA_MAXIMO_DE_ERROS seguidos, a tela não manda mais PIN: o
+    #      titular confere e assina um pela janela do token no servidor, que
+    #      zera a conta do token e a daqui. A conta fica em `settings`, para
+    #      não se zerar quando o serviço reinicia.
+    PIN_DA_TELA_MAXIMO_DE_ERROS = 2
+    CHAVE_ERROS_DO_PIN_DA_TELA = "protesto_a3_pin_da_tela_erros"
+
+    def _conexao_aceita_pin() -> bool:
+        """HTTPS, ou o pedido nasceu no próprio servidor. Só LÊ."""
+        if request.is_secure:
+            return True
+        origem = (request.remote_addr or "").strip().lower()
+        if origem.startswith("::ffff:"):
+            origem = origem[len("::ffff:"):]
+        return origem == "::1" or origem.startswith("127.")
+
+    app.add_template_global(_conexao_aceita_pin, "conexao_aceita_pin")
+
+    def _erros_do_pin_da_tela() -> int:
+        try:
+            return int(db.get_setting(CHAVE_ERROS_DO_PIN_DA_TELA, "0") or 0)
+        except ValueError:
+            return PIN_DA_TELA_MAXIMO_DE_ERROS
+
+    def _anotar_erros_do_pin_da_tela(n: int) -> None:
+        db.set_settings({CHAVE_ERROS_DO_PIN_DA_TELA: str(n)})
+
+    def _pin_recusado_pelo_token(texto: str) -> str | None:
+        """'bloqueado', 'errado' ou None, pelo texto do serviço A3 (PKCS#11:
+        CKR_PIN_INCORRECT 0xA0, CKR_PIN_LOCKED 0xA4). Falha de login sem
+        código conhecido conta como errado: pode ter gasto uma tentativa."""
+        t = (texto or "").lower()
+        if "pin bloqueado" in t or "0x000000a4" in t:
+            return "bloqueado"
+        if "pin incorreto" in t or "0x000000a0" in t or "c_login" in t:
+            return "errado"
+        return None
+
+    def _pin_da_tela() -> dict | None:
+        """`{"pin", "thumbprint"}` se veio PIN da tela; None se não veio. Recusa
+        (`InstrumentoError`) a conexão sem HTTPS de fora do servidor, quem não
+        é administrador, a tela já parada por PIN errado e o certificado que
+        não é o do titular, antes de qualquer coisa ir ao token."""
+        import assinar_com_a3 as A3
+        pin = request.form.get("pin") or ""
+        if not pin.strip():
+            return None
+        if not _conexao_aceita_pin():
+            raise PI.InstrumentoError(
+                "O PIN só é aceito por conexão segura (endereço que começa com "
+                "https://) ou no próprio servidor. Esta conexão não é segura, e "
+                "o PIN não foi enviado ao token. Assine pela janela do token no "
+                "servidor, ou abra o sistema pelo endereço https://.")
+        if _papel_atual() != "ADMIN":
+            raise PI.InstrumentoError(
+                "Só o administrador assina com o PIN digitado na tela. O PIN não "
+                "foi enviado.")
+        if _erros_do_pin_da_tela() >= PIN_DA_TELA_MAXIMO_DE_ERROS:
+            raise PI.InstrumentoError(
+                f"O token recusou o PIN {PIN_DA_TELA_MAXIMO_DE_ERROS} vezes "
+                "seguidas pela tela, e a tela parou para não bloquear o token. "
+                "Confira o PIN e assine um instrumento pela janela do token no "
+                "próprio servidor; depois disso o PIN da tela volta a valer. O "
+                "PIN não foi enviado.")
+        try:
+            return {"pin": pin,
+                    "thumbprint": A3.certificado_de(sv().get("serventia_titular") or "")}
+        except A3.AssinarComA3Error as erro:
+            raise PI.InstrumentoError(str(erro)) from erro
+        except OSError as erro:
+            raise PI.InstrumentoError(
+                "O serviço de assinatura A3 do servidor não respondeu. O PIN não "
+                "foi enviado.") from erro
+
+    def _lote_com_pin(pdfs: list[bytes]) -> dict:
+        """Com o PIN da tela o lote vai um por um, pela rota que recebe o PIN:
+        `assinar_um_por_um` para na primeira falha do token."""
+        raise PI.LoteIndisponivel(
+            "Com o PIN digitado, os instrumentos vão ao token um de cada vez.")
+
+    def _assinar_um_instrumento(instrumento_id: int, *,
+                                pelo_pin: dict | None = None) -> dict:
         """Assina UM instrumento com o A3: o papel da impressão vira PDF, vai ao
         serviço local e volta assinado, e se guarda na sua própria transação.
         ESCREVE. Serve o botão de cada linha e a queda do lote para o serviço
@@ -17093,9 +17347,27 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         import assinar_com_a3 as A3
         pdf = _pdf_do_instrumento_a_assinar(instrumento_id)
         try:
-            resposta = A3.assinar_pdf_pelo_windows(pdf)
+            if pelo_pin:
+                resposta = A3.assinar_pdf(pdf, pelo_pin["pin"],
+                                          thumbprint=pelo_pin["thumbprint"])
+            else:
+                resposta = A3.assinar_pdf_pelo_windows(pdf)
         except A3.AssinarComA3Error as erro:
-            raise PI.AssinaturaInterrompida(str(erro)) from erro
+            texto = str(erro)
+            recusa = _pin_recusado_pelo_token(texto) if pelo_pin else None
+            if recusa:
+                erros = (PIN_DA_TELA_MAXIMO_DE_ERROS if recusa == "bloqueado"
+                         else _erros_do_pin_da_tela() + 1)
+                _anotar_erros_do_pin_da_tela(erros)
+                if erros >= PIN_DA_TELA_MAXIMO_DE_ERROS:
+                    texto += (". A tela parou de mandar PIN para não bloquear o "
+                              "token: confira o PIN e assine um instrumento pela "
+                              "janela do token no próprio servidor.")
+                else:
+                    texto += (f". Tentativa {erros} de "
+                              f"{PIN_DA_TELA_MAXIMO_DE_ERROS} pela tela: confira "
+                              "o PIN antes de tentar de novo.")
+            raise PI.AssinaturaInterrompida(texto) from erro
         except OSError as erro:
             raise PI.AssinaturaInterrompida(
                 "O serviço de assinatura A3 não respondeu. Abra o serviço "
@@ -17105,8 +17377,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if not cms:
             raise PI.AssinaturaInterrompida(
                 "O serviço de assinatura não devolveu o arquivo assinado.")
+        _zerar_erros_do_pin_da_tela()
         return _guardar_instrumento_assinado(instrumento_id, pdf,
                                              _b64.b64decode(cms))
+
+    def _zerar_erros_do_pin_da_tela() -> None:
+        """O token aceitou um PIN (da tela ou da janela do servidor), e a conta
+        dele se zerou: a daqui também. Só escreve se havia erro anotado."""
+        if _erros_do_pin_da_tela():
+            _anotar_erros_do_pin_da_tela(0)
 
     def _pdf_do_instrumento_a_assinar(instrumento_id: int) -> bytes:
         """O PDF do papel da impressão, de instrumento ainda sem assinatura.
@@ -17144,6 +17423,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 "O serviço de assinatura A3 não respondeu. Abra o serviço "
                 "(a3_servico_local) nesta máquina, com o token plugado, e "
                 "tente de novo.") from erro
+        if resposta.get("itens"):
+            _zerar_erros_do_pin_da_tela()
         return {"assinados": {int(item["indice"]): _b64.b64decode(item["cms_b64"])
                               for item in resposta.get("itens") or ()},
                 "falha": resposta.get("falha")}

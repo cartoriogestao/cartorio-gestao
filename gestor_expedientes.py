@@ -22,10 +22,12 @@ O QUE O AGENTE FAZ
         resumo, E desde o LX13 vira um item «só ciência — confira» na fila
         dele. É a classificação que faz o documento sumir, e quem a escreve é
         a IA lendo um PDF que veio de fora (achado A5 da auditoria LS03);
-      - COMUNICAÇÃO DE ÓBITO de outra serventia → não vira tarefa (regra do
-        oficial de 18/11/2026): o expediente fica marcado para a verificação
-        no acervo do RCPN e aparece no despacho. Só com a IA E o texto do
-        documento de acordo; na dúvida, segue o caminho normal, com tarefa;
+      - COMUNICAÇÃO DE ÓBITO de outra serventia → o agente procura a pessoa no
+        acervo do RCPN do sistema (ordem do oficial de 02/12/2026): achou, abre
+        tarefa para o RCPN. Não achou, ARQUIVA SÓ SE o livro e termo citados
+        caem num trecho que o sistema tem em sequência (`_livro_linear`);
+        senão, tarefa para conferir nos livros. Só com a IA E o texto do
+        documento de acordo; na dúvida, segue o caminho normal;
       - PDF SÓ DE IMAGEM na rodada do Malote → o Claude Sonnet transcreve o
         documento (inteiro e SEM máscara: página em imagem não se mascara;
         ordem do oficial de 02/12/2026) e a triagem segue, mascarada;
@@ -33,8 +35,8 @@ O QUE O AGENTE FAZ
         «PDF sem leitura — confira» na fila do oficial.
 
 O QUE ELE NÃO FAZ
-    Não responde ao juízo, não arquiva, não muda a etapa do expediente: isso
-    é de quem cumpre. O rascunho de resposta, quando a IA o escreve, vai DENTRO
+    Não responde ao juízo; não arquiva nem muda a etapa do expediente, salvo a
+    comunicação de óbito não localizada num trecho completo do acervo. O rascunho de resposta, quando a IA o escreve, vai DENTRO
     da tarefa, para quem cumpre revisar.
 
 UMA VEZ POR VERSÃO: o mesmo expediente com os mesmos anexos não volta à IA
@@ -54,7 +56,10 @@ from bd_nativo import banco
 
 TETO_POR_DIA = 30
 LIMITE_DO_TEXTO = 18000
-MAXIMO_DE_SAIDA = 4000
+# O LIMITE VALE PARA O RACIOCÍNIO E A RESPOSTA JUNTOS: com 4.000 o JSON de uma
+# comunicação de óbito veio cortado. O prazo acompanha, que resposta longa demora.
+MAXIMO_DE_SAIDA = 16000
+PRAZO_DA_CLASSIFICACAO = 300
 PROVEDORES = ("claude",)
 
 TIPOS = ("CUMPRIMENTO", "RESPOSTA", "PROVIDENCIA", "CIENCIA")
@@ -124,12 +129,33 @@ Acrescente ao JSON o campo "comunicacao_obito": true | false.
 - true SÓ quando o documento for comunicação de óbito enviada por OUTRA serventia \
 de registro civil, para anotação ou conhecimento.
 - false para mandado, ordem judicial, pedido de certidão ou de informação, ou \
-qualquer documento que peça outra coisa. Na dúvida, false."""
+qualquer documento que peça outra coisa. Na dúvida, false.
 
-#: O destino gravado na triagem do expediente que não vira tarefa.
+Quando "comunicacao_obito" for true, acrescente também "falecidos": uma lista, com um \
+item por pessoa falecida:
+{"nome": "...", "mae": "..." ou null, "registro_nesta_serventia": true | false, \
+"assentos": [{"especie": "NASCIMENTO" | "CASAMENTO" | null, "livro": "...", "folha": "...", "termo": "..."}]}
+- Copie as marcas dos nomes exatamente como aparecem.
+- "registro_nesta_serventia": true SÓ quando o documento disser que o nascimento ou o \
+casamento da pessoa foi lavrado na serventia DESTINATÁRIA. Se não disser onde, false.
+- "assentos": só os de nascimento ou casamento que o documento atribua à destinatária ou \
+não diga de onde são; nunca o assento de óbito lavrado por quem comunica. Sem citação, []."""
+
+#: O destino da regra de 18/11/2026 (marcar e esperar uma pessoa). Não se grava
+#   mais: o que ainda está assim volta uma vez à triagem, para a busca no acervo.
 DESTINO_OBITO = "VERIFICAR_OBITO_RCPN"
-#: A marca na observação do expediente, que é o que a equipe vê na tela.
+DESTINO_OBITO_TAREFA = "OBITO_COM_TAREFA"
+#: Não achado: NÃO ARQUIVA (suspenso em 02/12/2026). A revisão independente provou
+#   que a busca deixa passar quem está no acervo (grafia do prenome, livro citado
+#   errado, sobrenome a mais). Só volta a arquivar com a busca corrigida e revista.
+DESTINO_OBITO_PARADO = "OBITO_NAO_LOCALIZADO"
+#: As marcas na observação do expediente, que é o que a equipe vê na tela.
 MARCA_OBITO = "[VERIFICAR NO ACERVO RCPN]"
+MARCA_ARQUIVADO = "[ÓBITO NÃO LOCALIZADO NO ACERVO]"
+#: LIVRO EM SEQUÊNCIA: o termo citado e quase todos os vizinhos estão no sistema.
+#   Medido em 02/12/2026: o nascimento passa em 92% dos termos; o casamento, em nenhum.
+TRECHO_DO_LIVRO = 50
+LINEAR_MINIMO = 0.95
 #: O título da tarefa cujo setor a IA não soube dizer.
 CONFERIR_SETOR = "Conferir setor"
 
@@ -290,11 +316,12 @@ def dossie(con, e: dict, anexos: str | None = None) -> str:
 
 
 def _notas_sem_marca(notas: str | None) -> str | None:
-    """A observação sem a marca do óbito: a marca é do agente e, no dossiê, mudaria
-    o hash e devolveria à IA o expediente que ela acabou de ler."""
-    if not notas or MARCA_OBITO not in notas:
-        return notas
-    return re.sub(r"\n*" + re.escape(MARCA_OBITO) + r"[^\n]*", "", notas)
+    """A observação sem as marcas do óbito: são do agente e, no dossiê, mudariam
+    o hash e devolveriam à IA o expediente que ela acabou de ler."""
+    for marca in (MARCA_OBITO, MARCA_ARQUIVADO):
+        if notas and marca in notas:
+            notas = re.sub(r"\n*" + re.escape(marca) + r"[^\n]*", "", notas)
+    return notas
 
 
 def mascarar(texto: str) -> tuple[str, dict[str, str]]:
@@ -389,21 +416,244 @@ def _e_comunicacao_de_obito(con, e: dict, r: dict, anexos: str | None = None) ->
     return not _remetente_e_a_casa(con, remetente)
 
 
-def _marcar_obito(con, e: dict, hoje: date) -> None:
-    """Deixa o expediente marcado, sem tarefa e sem mudar a etapa: quem verifica
-    anota o resultado e o arquiva, e é isso que o tira do despacho."""
+_PARTICULAS = frozenset({"de", "da", "do", "das", "dos", "e"})
+_TITULARES = ("REGISTRADO", "FALECIDO", "NUBENTE1", "NUBENTE2", "COMPANHEIRO1", "COMPANHEIRO2")
+#: Marca da máscara que voltou sem o nome: não é nome que se procure.
+_MARCA_SOLTA = re.compile(r"\b[A-Z]{3,}_\d+\b")
+
+
+def _palavras(nome) -> list[str]:
+    from pt_schema import normalizar_nome
+    return [w for w in re.findall(r"[a-z]+", normalizar_nome(nome) or "") if w not in _PARTICULAS]
+
+
+#: Palavra de frase que a máscara, na volta, traz grudada no nome.
+_FORA_DO_NOME = frozenset(
+    "o a os as ao aos no na em referente relativo assento registro obito falecimento falecido "
+    "falecida cujus senhor senhora sr sra nome comunicacao".split())
+#: «Nascimento» e «Casamento» são sobrenomes comuns: só são palavra de frase logo
+#   depois de «assento de», «registro de», «certidão de»…
+_DO_PAPEL = frozenset(("assento", "registro", "certidao", "termo", "ato"))
+
+
+def _nome_limpo(nome) -> str:
+    """Só o nome, de dentro do que voltou da máscara.
+
+    Medido em 02/12/2026: veio «o assento … ao óbito de FULANO DA SILVA», a busca
+    procurou pelo prenome «o» e respondeu que não havia ninguém. Fica o maior
+    trecho de palavras com inicial maiúscula que não são de frase; sem trecho,
+    devolve vazio, que é «não consegui separar o nome»."""
+    from pt_schema import normalizar_nome
+    trechos: list[list[str]] = [[]]
+    antes = ["", ""]
+    for bruta in str(nome or "").split():
+        palavra = bruta.strip(".,;:()\"'«»“”-–")
+        chave = (normalizar_nome(palavra) or "").lower()
+        da_frase = chave in _FORA_DO_NOME or (
+            chave in ("nascimento", "casamento") and antes[1] == "de" and antes[0] in _DO_PAPEL)
+        antes = [antes[1], chave]
+        if chave in _PARTICULAS and trechos[-1]:
+            trechos[-1].append(palavra)
+        elif palavra[:1].isupper() and not da_frase and chave not in _PARTICULAS:
+            trechos[-1].append(palavra)
+        else:
+            trechos.append([])
+        if bruta.rstrip().endswith((",", ";", ":", ".")) and len(palavra) > 2:
+            trechos.append([])
+    # Empate no tamanho: o último, que o nome costuma vir depois de «óbito de».
+    melhor = max(reversed(trechos), key=lambda t: len(_palavras(" ".join(t))))
+    while melhor and (normalizar_nome(melhor[-1]) or "").lower() in _PARTICULAS:
+        melhor = melhor[:-1]
+    return " ".join(melhor)
+
+
+def _mesmo_nome(a: list[str], b: list[str]) -> bool:
+    """Mesmo prenome e um nome contido no outro: sobrenome a mais ou a menos."""
+    return min(len(a), len(b)) >= 2 and a[0] == b[0] and (set(a) <= set(b) or set(b) <= set(a))
+
+
+def _linha_do_assento(a: dict) -> str:
+    partes = [str(a["especie"]), str(a["nome"] or "")]
+    if a.get("livro_volume"):
+        partes.append(f"livro {a['livro_volume']}")
+    if a.get("numero"):
+        partes.append(f"nº {a['numero']}")
+    if a.get("matricula"):
+        partes.append(f"matrícula {a['matricula']}")
+    return " · ".join(partes)
+
+
+def _procurar_pessoa(con, pessoa: dict) -> list[str]:
+    """Os assentos do acervo que podem ser da pessoa. Só lê.
+
+    Entra o titular de mesmo nome ou com sobrenome a menos que o do ofício (o de
+    casado se acrescenta), salvo se as duas mães são conhecidas e nada têm em
+    comum; o de mesmo prenome e mesma mãe; e o do livro e termo citados.
+    Sobrenome A MAIS no assento, sem a mãe a confirmar, é homônimo: com nome
+    curto trazia dezenas, e cada uma virava conferência."""
+    bd = banco(con)
+    nome, mae = _palavras(pessoa.get("nome")), _palavras(pessoa.get("mae"))
+    achados: dict[int, str] = {}
+    linhas = bd.ler(
+        """SELECT s.id, s.especie, s.livro_volume, s.numero, s.matricula, p.papel, p.nome
+             FROM rc_pessoas p JOIN rc_assentos s ON s.id = p.assento_id
+            WHERE s.situacao <> 'CANCELADO' AND p.papel = ANY(%s)
+              AND COALESCE(NULLIF(p.nome_norm, ''), nome_da_casa(p.nome)) ILIKE %s
+            ORDER BY s.id""", (list(_TITULARES), nome[0] + " %"))
+    maes: dict[tuple[int, str], list[str]] = {}
+    if linhas:
+        for p in bd.ler("SELECT assento_id, papel, nome FROM rc_pessoas "
+                        "WHERE assento_id = ANY(%s) AND papel LIKE %s",
+                        (sorted({int(a["id"]) for a in linhas}), "MAE%")):
+            maes[(int(p["assento_id"]), p["papel"])] = _palavras(p["nome"])
+    for a in linhas:
+        dele = _palavras(a["nome"])
+        papel_da_mae = "MAE" if a["papel"] in ("REGISTRADO", "FALECIDO") else f"MAE_{a['papel']}"
+        mae_dele = maes.get((int(a["id"]), papel_da_mae), [])
+        outra_mae = bool(mae and mae_dele) and not set(mae) & set(mae_dele)
+        if (_mesmo_nome(nome, dele) and set(dele) <= set(nome) and not outra_mae) or (
+                dele and dele[0] == nome[0] and _mesmo_nome(mae, mae_dele)):
+            achados[int(a["id"])] = _linha_do_assento(a)
+    import rc_busca as RCB
+    for citado in pessoa.get("assentos") or []:
+        if not isinstance(citado, dict) or not (citado.get("livro") and citado.get("termo")):
+            continue
+        filtros = {"livro": str(citado["livro"]), "termo": str(citado["termo"]),
+                   "especie": citado.get("especie") if citado.get("especie") in RCB.ESPECIES else ""}
+        for a in RCB.pesquisar(con, filtros)["linhas"]:
+            if _palavras(a["nome"])[:1] == nome[:1]:
+                achados.setdefault(int(a["id"]), _linha_do_assento(
+                    {"especie": a.get("especie"), "nome": a["nome"], "livro_volume": a.get("livro"),
+                     "numero": a.get("termo")}))
+    return list(achados.values())
+
+
+def _livro_linear(con, citado: dict) -> bool:
+    """O termo citado está num trecho que o sistema tem em sequência?
+
+    Só nascimento e casamento. A numeração do termo segue de um livro para o
+    outro, por isso a conta é por espécie. O próprio termo tem de estar lá: é o
+    que mostra que, naquele lugar, o assento é de outra pessoa."""
+    especie = citado.get("especie")
+    if especie not in ("NASCIMENTO", "CASAMENTO"):
+        letra = str(citado.get("livro") or "").strip()[:1].upper()
+        especie = {"A": "NASCIMENTO", "B": "CASAMENTO"}.get(letra)
+    termo = re.sub(r"[.\s]", "", str(citado.get("termo") or ""))
+    if not especie or not termo.isdigit() or not 0 < int(termo) < 10**9:
+        return False
+    termo = int(termo)
+    de, ate = max(termo - TRECHO_DO_LIVRO, 1), termo + TRECHO_DO_LIVRO
+    linha = banco(con).um(
+        """SELECT count(DISTINCT numero) AS tem, count(*) FILTER (WHERE numero = %s) AS o_termo
+             FROM rc_assentos WHERE especie = %s AND situacao <> 'CANCELADO'
+              AND numero BETWEEN %s AND %s""", (termo, especie, de, ate))
+    return bool(linha["o_termo"]) and linha["tem"] >= LINEAR_MINIMO * (ate - de + 1)
+
+
+def _citados(pessoa: dict) -> list[dict]:
+    """Os assentos que o ofício aponta de verdade: com livro, folha ou termo."""
+    return [c for c in pessoa.get("assentos") or [] if isinstance(c, dict)
+            and any(str(c.get(k) or "").strip() for k in ("livro", "folha", "termo"))]
+
+
+def _conferir_no_acervo(con, falecidos) -> tuple[list[str], str | None]:
+    """(assentos achados, o que uma pessoa precisa conferir à mão). Os dois
+    vazios deixam o expediente parado, sem tarefa.
+
+    SEM LIVRO NEM FOLHA, PROCURA COM O QUE TEM (ordem do titular): não achou,
+    não é desta serventia, e não vira tarefa. Fica com uma pessoa só o que o
+    ofício aponta para cá — diz que o assento é desta serventia, ou cita livro
+    de um trecho que o sistema não tem inteiro — e o nome que não se separou."""
+    brutas = [p for p in falecidos or [] if isinstance(p, dict)] if isinstance(falecidos, list) else []
+    pessoas = [{**p, "nome": _nome_limpo(p.get("nome")), "mae": _nome_limpo(p.get("mae")) or None}
+               for p in brutas]
+    if not pessoas or any(len(_palavras(p["nome"])) < 2 for p in pessoas) \
+            or any(_MARCA_SOLTA.search(str(p.get("nome"))) for p in brutas):
+        return [], "não consegui separar o nome completo da pessoa falecida no documento"
+    achados: list[str] = []
+    sem_achado: list[dict] = []
+    for p in pessoas:
+        dela = _procurar_pessoa(con, p)
+        achados += [x for x in dela if x not in achados]
+        daqui = (p.get("registro_nesta_serventia") is True
+                 or not all(_livro_linear(con, c) for c in _citados(p)))
+        if not dela and daqui:
+            sem_achado.append(p)
+    if not sem_achado:
+        return achados, None
+    motivo = (f"{', '.join(str(p['nome']) for p in sem_achado)}: nada no acervo do sistema, mas o "
+              "ofício aponta assento desta serventia que o sistema não alcança. Procurar nos livros")
+    if any(p.get("registro_nesta_serventia") is True for p in sem_achado):
+        motivo += "; o ofício diz que o assento é desta serventia"
+    return achados, motivo
+
+
+def _item_do_obito(con, e: dict, r: dict, hoje: date) -> int:
+    """A tarefa do RCPN, com o que a busca no acervo achou e o que falta conferir."""
+    import gestor_rotina as GR
+    escolhidos = None
+    if e.get("source") == "Malote Digital":
+        import malote_fluxo as FL
+        escolhidos = FL.responsaveis(con, {"setor": "RCPN", "natureza": "TECNICA"})
+    dono, substituto = escolhidos or GR.escolher_responsavel(con, GR.inferir_responsaveis(con), "RCPN")
+    achados = r.get("acervo") or []
+    o_que = "anotar no assento" if achados else "conferir no acervo"
+    titulo = f"[RCPN] [Expediente {e.get('internal_protocol') or e['id']}] Óbito comunicado: {o_que}"
+    corpo = [r.get("resumo") or "Comunicação de óbito de outra serventia."]
+    if achados:
+        corpo.append("Achado(s) no acervo:\n" + "\n".join(f"- {a}" for a in achados[:20]))
+        if len(achados) > 20:
+            corpo.append(f"… e mais {len(achados) - 20}: use /rcpn/pesquisa.")
+    if r.get("motivo_da_tarefa"):
+        corpo.append(f"Conferir à mão: {r['motivo_da_tarefa']}.")
+    corpo.append("Confira se é a mesma pessoa (filiação e data de nascimento) antes de anotar. "
+                 "Se não for, ou se não houver assento nos livros, conclua a tarefa e "
+                 "arquive o expediente.")
+    corpo += _avisos({"lido_por_imagem": r.get("lido_por_imagem")})
+    agora = datetime.now().isoformat(timespec="seconds")
+    novo = banco(con).escrever(
+        """INSERT INTO tasks (source_type, source_ref, title, description, sector,
+               priority, status, start_date, due_date, assigned_user_id, backup_user_id,
+               linked_expediente_id, evidence_required, created_at, updated_at)
+           VALUES ('EXPEDIENTE', %s, %s, %s, %s, 'MEDIA', 'ABERTA', %s, NULL, %s, %s, %s, 0, %s, %s)
+           RETURNING id""",
+        (e.get("internal_protocol") or str(e["id"]), titulo[:200], "\n\n".join(corpo),
+         GR.NOME_DO_SETOR.get("RCPN", "RCPN"), hoje.isoformat(), dono, substituto, e["id"],
+         agora, agora))
+    tarefa_id = int(novo[0]["id"])
+    GR._historico(con, tarefa_id, "CRIADA",
+                  nota="Aberta pela triagem do agente gestor: óbito comunicado por outra serventia.")
     bd = banco(con)
     atual = bd.um("SELECT notes FROM expedientes WHERE id = %s", (e["id"],))
-    notas = (atual["notes"] if atual else "") or ""
-    if MARCA_OBITO in notas:
-        return
-    marca = (f"{MARCA_OBITO} Triagem de {hoje:%d/%m/%Y}: comunicação de óbito de outra serventia, "
-             "sem tarefa. Procurar em /rcpn/pesquisa por nome, pelos pais e pelo livro/folha/termo "
-             "do ofício; anotar o resultado aqui e arquivar. Se a pessoa estiver no acervo, "
-             "avisar o oficial.")
-    bd.escrever("UPDATE expedientes SET notes = %s, updated_at = %s WHERE id = %s",
-                (f"{notas}\n\n{marca}" if notas else marca,
+    if atual and atual["notes"] and MARCA_OBITO in atual["notes"]:
+        bd.escrever("UPDATE expedientes SET notes = %s, updated_at = %s WHERE id = %s",
+                    (_notas_sem_marca(atual["notes"]), agora, e["id"]))
+    return tarefa_id
+
+
+def _anotar_nao_localizado(con, e: dict, r: dict, hoje: date) -> None:
+    """Não localizado: anota o que se pesquisou. Sem tarefa e sem mudar a etapa."""
+    bd = banco(con)
+    atual = bd.um("SELECT notes FROM expedientes WHERE id = %s", (e["id"],))
+    notas = _notas_sem_marca((atual["notes"] if atual else "") or "") or ""
+    nota = (f"{MARCA_ARQUIVADO} Triagem de {hoje:%d/%m/%Y}: comunicação de óbito de outra serventia. "
+            "A busca automática por nome, mãe e livro/termo citados não achou assento; ela não prova "
+            "que não existe (grafia diferente passa). Sem tarefa. Confira e arquive.")
+    if r.get("lido_por_imagem"):
+        nota += " O documento é imagem e o nome foi lido pela IA: confira no original."
+    bd.escrever("UPDATE expedientes SET notes = %s, updated_at = %s WHERE id = %s AND stage = 'RECEBIDO'",
+                (f"{notas}\n\n{nota}" if notas else nota,
                  datetime.now().isoformat(timespec="seconds"), e["id"]))
+
+
+def _obito_da_regra_antiga(bd, expediente_id: int, hash_dossie: str) -> bool:
+    """A leitura válida é de quando o óbito só ficava marcado: vale conferir de novo.
+
+    Só a rodada do Malote confere: a do gestor não lê PDF de imagem, e trocaria a
+    leitura boa por uma linha de erro."""
+    linha = bd.um("""SELECT resultado_json FROM ge_triagens WHERE expediente_id=%s AND hash_dossie=%s
+                        AND erro IS NULL ORDER BY id DESC LIMIT 1""", (expediente_id, hash_dossie))
+    return bool(linha) and json.loads(linha["resultado_json"] or "{}").get("destino") == DESTINO_OBITO
 
 
 def _prazo(e: dict, r: dict) -> str | None:
@@ -656,10 +906,11 @@ def _mesmo_assunto(con, e: dict) -> str | None:
 def despachar(con: sqlite3.Connection, e: dict, r: dict, hoje: date) -> int | None:
     """Cria a tarefa do expediente: a de quem cumpre, se ele pede algo; o item
     «só ciência — confira» na fila do oficial, se a IA o leu como ciência. A
-    comunicação de óbito confirmada não cria nada: só marca o expediente."""
+    comunicação de óbito confirmada vira tarefa do RCPN ou fica anotada, sem
+    tarefa, conforme a busca no acervo."""
     import gestor_rotina as GR
-    if r.get("destino") == DESTINO_OBITO:
-        _marcar_obito(con, e, hoje)
+    if r.get("destino") == DESTINO_OBITO_PARADO:
+        _anotar_nao_localizado(con, e, r, hoje)
         return None
     # O MESMO OFÍCIO CHEGA DUAS VEZES PELO MALOTE (06/10/2026: a DECISÃO-COGEx
     # 1635/2026 entrou como expedientes 7 e 8). A segunda cópia não abre outra
@@ -670,6 +921,8 @@ def despachar(con: sqlite3.Connection, e: dict, r: dict, hoje: date) -> int | No
                       f"({e.get('internal_protocol') or e['id']}, anexos idênticos); "
                       "não abri outra tarefa.")
         return copia_de
+    if r.get("destino") == DESTINO_OBITO_TAREFA:
+        return _item_do_obito(con, e, r, hoje)
     r["possivel_copia"] = _mesmo_assunto(con, e)
     if r["tipo"] == "CIENCIA":
         return _item_de_ciencia(con, e, r, hoje)
@@ -773,6 +1026,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
     feitos = int(bd.valor("SELECT count(*) FROM ge_triagens WHERE lido_em ILIKE %s",
                           (hoje.isoformat() + "%",)))
     triados = tarefas = ciencias = obitos = erros = sem_leitura = 0
+    obitos_achados = obitos_parados = 0
     # O QUE JÁ TEM LEITURA VÁLIDA NÃO É PENDÊNCIA: a cópia e a comunicação de óbito
     # ficam em RECEBIDO sem tarefa própria, e o robô acusaria erro em toda rodada.
     resolvidos: set[int] = set()
@@ -785,7 +1039,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
         h = _hash(texto)
         seguro, originais = mascarar(texto)
         if bd.um("""SELECT 1 AS um FROM ge_triagens WHERE expediente_id=%s AND hash_dossie=%s
-                       AND erro IS NULL LIMIT 1""", (e["id"], h)):
+                       AND erro IS NULL LIMIT 1""", (e["id"], h)) and not (somente_malote and _obito_da_regra_antiga(bd, e["id"], h)):
             resolvidos.add(e["id"])
             continue
         agora = datetime.now().isoformat(timespec="seconds")
@@ -832,7 +1086,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
                                  sistema=INSTRUCAO + INSTRUCAO_DO_OBITO,
                                  conversa=[{"tipo": "user", "texto": seguro}],
                                  ferramentas=[], modelo=None,
-                                 maximo_de_saida=MAXIMO_DE_SAIDA,
+                                 maximo_de_saida=MAXIMO_DE_SAIDA, prazo=PRAZO_DA_CLASSIFICACAO,
                                  modulo="gestor_expedientes",
                                  finalidade="gestor_expedientes",
                                  usuario="rotina do gestor",
@@ -841,7 +1095,10 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
             if lido is not None:
                 r["lido_por_imagem"] = True
             if _e_comunicacao_de_obito(con, e, r, anexos=lido):
-                r["destino"] = DESTINO_OBITO
+                r["acervo"], r["motivo_da_tarefa"] = _conferir_no_acervo(con, r.get("falecidos"))
+                r["destino"] = (DESTINO_OBITO_TAREFA if r["acervo"] or r["motivo_da_tarefa"]
+                                else DESTINO_OBITO_PARADO)
+                r["tipo"] = "PROVIDENCIA"
             elif r["tipo"] != "CIENCIA":
                 r["pesquisa"] = pesquisa_nos_indices(con, texto)
         except Exception as erro:                       # noqa: BLE001 — vai à tabela
@@ -854,7 +1111,8 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
             bd.travar("ge_triagens.expediente")
             # A leitura de IA corre sem trava. Outra rodada pode ter terminado
             # nesse intervalo: refazer a pergunta já dentro da transação.
-            if bd.um("SELECT 1 AS um FROM ge_triagens WHERE expediente_id=%s AND hash_dossie=%s AND erro IS NULL", (e["id"], h)) or bd.um(
+            if (bd.um("SELECT 1 AS um FROM ge_triagens WHERE expediente_id=%s AND hash_dossie=%s AND erro IS NULL", (e["id"], h))
+                    and not (somente_malote and _obito_da_regra_antiga(bd, e["id"], h))) or bd.um(
                     "SELECT id FROM tasks WHERE linked_expediente_id=%s AND status NOT IN ('CONCLUIDA','CANCELADA')", (e["id"],)):
                 con.commit()
                 resolvidos.add(e["id"])
@@ -871,14 +1129,17 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
         resolvidos.add(e["id"])
         # «tarefas» continua sendo as de quem cumpre (o despacho as conta assim);
         # o item de ciência do oficial e o óbito marcado contam à parte.
-        if r.get("destino") == DESTINO_OBITO:
+        if r.get("destino") in (DESTINO_OBITO_TAREFA, DESTINO_OBITO_PARADO):
             obitos += 1
+            obitos_achados += bool(r.get("acervo"))
+            obitos_parados += r["destino"] == DESTINO_OBITO_PARADO
         elif r["tipo"] == "CIENCIA":
             ciencias += 1
         else:
             tarefas += tarefa is not None
     resultado = {"triados": triados, "tarefas": tarefas, "ciencias": ciencias, "obitos": obitos,
-                 "erros": erros, "sem_leitura": sem_leitura, "provedor": provedor}
+                 "erros": erros, "sem_leitura": sem_leitura, "provedor": provedor,
+                 "obitos_achados": obitos_achados, "obitos_nao_localizados": obitos_parados}
     if somente_malote:
         resultado["pendentes"] = sum(e.get("source") == "Malote Digital" and e["id"] not in resolvidos
                                      for e in candidatos(con))
@@ -892,8 +1153,12 @@ def para_ciencia(con: sqlite3.Connection) -> list[dict]:
 
 
 def para_verificar_obito(con: sqlite3.Connection) -> list[dict]:
-    """As comunicações de óbito à espera da verificação no acervo do RCPN."""
-    return [c for c, r in _lidos_em_recebido(con) if r.get("destino") == DESTINO_OBITO]
+    """As comunicações de óbito à espera da verificação no acervo do RCPN.
+
+    O NÃO LOCALIZADO ENTRA AQUI: sem tarefa e sem arquivo, o despacho do oficial é
+    o que chama alguém. A busca não prova que a pessoa não está no acervo."""
+    return [c for c, r in _lidos_em_recebido(con)
+            if r.get("destino") in (DESTINO_OBITO, DESTINO_OBITO_PARADO)]
 
 
 def _lidos_em_recebido(con: sqlite3.Connection) -> list[tuple[dict, dict]]:

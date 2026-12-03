@@ -337,6 +337,7 @@ def configuracao(con: Any) -> dict:
         "ia_ligada_em": _ler(con, WA.CHAVE_IA_LIGADA_EM),
         "ia_ligada_por": _ler(con, WA.CHAVE_IA_LIGADA_POR),
         "escrevente": _ler(con, WA.CHAVE_IA_ESCREVENTE) == "1",
+        "ler_documento": _ler(con, WA.CHAVE_IA_LER_DOCUMENTO) == "1",
         "audio_ligado": _ler(con, WA.CHAVE_AUDIO_LIGADO) == "1",
         "aviso_passagem": _ler(con, WA.CHAVE_IA_AVISO_PASSAGEM) == "1",
         "provedor": provedor,
@@ -444,6 +445,8 @@ def gravar_configuracao(con: Any, form: dict, *, por: str, agora: str) -> list[s
     # «0» é desligado de propósito. Vazio fica para «ainda não escolhido»,
     # e o servidor, ao subir, grava «1» (14/11/2026).
     BALCAO.gravar_config(con, WA.CHAVE_IA_ESCREVENTE, "1" if escrevente else "0")
+    BALCAO.gravar_config(con, WA.CHAVE_IA_LER_DOCUMENTO,
+                         "1" if form.get("ler_documento") == "1" else "")
     BALCAO.gravar_config(con, WA.CHAVE_AUDIO_LIGADO,
                          "1" if form.get("audio_ligado") == "1" else "")
     BALCAO.gravar_config(con, WA.CHAVE_IA_AVISO_PASSAGEM,

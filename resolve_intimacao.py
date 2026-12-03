@@ -40,6 +40,7 @@ from bd_nativo import banco
 from typing import Any
 
 import centrais_cred as CRED
+import protesto as PT
 import protesto_cenprot as PC
 import resolve_api as API
 
@@ -194,6 +195,10 @@ def _classificar(item: dict) -> dict:
     porques = []
     if situacao in SITUACOES_QUE_NAO_VAO:
         porques.append(f"o título está {situacao.lower()}")
+    # A DESISTÊNCIA PENDENTE NÃO VAI (T040, 02/12/2026) — quem marca é
+    # `_marcar_desistencias`, com a régua de `protesto.desistencia_pendente`.
+    elif item.get("desistencia_pendente"):
+        porques.append(f"o título {PT.FRASE_NAO_SE_INTIMA}")
     if not str(item.get("devedor_nome") or "").strip():
         porques.append("o título está sem devedor")
     elegivel = not porques
@@ -213,6 +218,16 @@ def _classificar(item: dict) -> dict:
     item["pode_ir"] = not porques
     item["porque_nao"] = "; ".join(porques)
     return item
+
+
+def _marcar_desistencias(con: sqlite3.Connection, itens: list[dict]) -> list[dict]:
+    """Marca `desistencia_pendente` nos itens, para `_classificar`. Só LÊ."""
+    ids = {int(i["id"]) for i in itens if i.get("id") is not None}
+    pendentes = PT.desistencias_pendentes(con, ids) if ids else {}
+    for i in itens:
+        i["desistencia_pendente"] = (pendentes.get(int(i["id"]))
+                                     if i.get("id") is not None else None)
+    return itens
 
 
 def situacao_do_titulo(titulo: dict) -> dict:
@@ -248,7 +263,8 @@ def candidatos(con: sqlite3.Connection, *, limite: int = 200) -> list[dict]:
                                 IN ({marcas}) THEN 1 ELSE 0 END,
                       t.id DESC, d.id
              LIMIT %s""", [*que_nao_vao, int(limite)])
-    return [_classificar(dict(linha)) for linha in linhas]
+    return [_classificar(i) for i in
+            _marcar_desistencias(con, [dict(linha) for linha in linhas])]
 
 
 # QUANTOS TÍTULOS SEM CHAVE A TELA LISTA PELO NOME. O número vai inteiro no
@@ -276,7 +292,8 @@ def quantos_podem_ir(con: sqlite3.Connection) -> dict:
                       AS devedor_nome
              FROM pt_titulos t
             ORDER BY t.id DESC""")
-    todos = [_classificar(dict(linha)) for linha in linhas]
+    todos = [_classificar(i) for i in
+             _marcar_desistencias(con, [dict(linha) for linha in linhas])]
     elegiveis = [x for x in todos if x["elegivel"]]
     sem_chave = [x for x in elegiveis if x["falta_chave"]]
     return {"titulos": len(todos),
@@ -351,9 +368,18 @@ def enviar(db, titulo_ids: Any, *, ambiente: Any = None, quem: str = "",
             f"""SELECT titulo_id, COUNT(*) AS n FROM rs_intimacoes
                  WHERE ambiente = %s AND titulo_id IN ({marcadores})
                  GROUP BY titulo_id""", [qual, *ids])}
+        # A DESISTÊNCIA PENDENTE NÃO SE INTIMA (T040, 02/12/2026): recusa
+        # ANTES DA REDE, dizendo qual título e de onde veio a desistência.
+        pendentes = PT.desistencias_pendentes(bd, ids)
 
     if not linhas:
         raise IntimacaoDigitalError("Não achei os títulos marcados.")
+    if pendentes:
+        numeros = {int(x["id"]): x.get("numero_titulo") for x in linhas}
+        raise IntimacaoDigitalError(" ".join(
+            PT.frase_da_desistencia_pendente(numeros.get(tid) or tid, d,
+                                             "INTIMACAO")
+            for tid, d in sorted(pendentes.items())) + " Nada foi enviado.")
 
     lote, por_identificador = [], {}
     for linha in linhas:

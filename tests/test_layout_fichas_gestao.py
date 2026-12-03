@@ -43,9 +43,11 @@ def estado(**campos) -> dict:
 #: que têm de estar na página e as que não podem estar.
 TABELA = {
     "aberto": estado(
+        # A chave do acompanhamento nasce na abertura, também pela tela do Caixa (02/12/2026):
+        # o protocolo recém-aberto já a tem, e a ficha oferece trocar, não gerar.
         situacao="ABERTO", abas=BASE + [CA.ACOMPANHAMENTO], itens=(0, 0), exigencias=0,
-        tem={"acrescentar", "encerrar", "contato", "acompanhamento_gerar"},
-        nao_tem={"quitar", "quitar_todos", "desquitar", "remover", "reabrir"}),
+        tem={"acrescentar", "encerrar", "contato", "acompanhamento_trocar"},
+        nao_tem={"quitar", "quitar_todos", "desquitar", "remover", "reabrir", "acompanhamento_gerar"}),
     "a_pagar": estado(
         situacao="A_PAGAR", abas=BASE + [CA.ACOMPANHAMENTO], itens=(2, 2), exigencias=0,
         tem={"acrescentar", "encerrar", "quitar", "quitar_todos", "remover"}, nao_tem={"desquitar", "reabrir"}),

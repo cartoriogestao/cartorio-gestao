@@ -1398,7 +1398,7 @@
     <label>Valor (R$) <input name="valor" required placeholder="0,00" inputmode="decimal"></label>
     <label>Forma de pagamento
       <select name="forma_pagamento">
-        {% for k in FORMAS %}<option value="{{ k }}">{{ k.replace('_', ' ')|capitalize }}</option>{% endfor %}
+        {% for k in FORMAS if k != 'A_RECEBER_CRA' %}<option value="{{ k }}">{{ k.replace('_', ' ')|capitalize }}</option>{% endfor %}
       </select></label>
     <label>Depositante
       <input name="depositante" placeholder="em branco, usa a primeira parte do ato"></label>

@@ -265,7 +265,7 @@ def test_o_numero_que_ja_era_o_certo_fica(cg_casa):
 
 
 @pytest.mark.parametrize("nova, frase", [
-    (_mat(8, 77, 5021, cns="654321"), "muda a serventia"),
+    (_mat(8, 77, 5021, cns="999998"), "muda a serventia"),
     (_mat(8, 77, 5021, tipo="4"), "muda o tipo de livro"),
     (_mat(8, 77, 5021, ano="1995"), "não é o do registro"),
     (_mat(8, 77, 5021)[:-2] + "00", "não confere"),

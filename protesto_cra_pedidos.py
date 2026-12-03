@@ -73,12 +73,14 @@ UMA PENDÊNCIA SE FECHA DE DOIS JEITOS
 """
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import date
 import hashlib
+import logging
 from pathlib import Path
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
+import uuid
 
 from bd_nativo import banco
 import centrais_cred as CRED
@@ -126,6 +128,9 @@ NADA = "NADA"              # a CRA disse que não há nada
 AVISO = "AVISO"            # a CRA respondeu algo cujo sentido não está medido
 FALHA = "FALHA"            # não houve resposta utilizável
 NAO_LIDO = "NAO_LIDO"      # veio arquivo, ficou guardado, e não se leu
+# Outra consulta da mesma operação estava chamando a CRA: esta NÃO chamou, e
+# não grava linha em `pt_cra_consultas` (T040, ajustes de 02/12/2026).
+EM_ANDAMENTO = "EM_ANDAMENTO"
 RESULTADOS_QUE_PEDEM_ACAO = (GUARDADO, NAO_LIDO)
 
 # O estado de cada pedido (um por título).
@@ -380,14 +385,17 @@ def receber_desistencias(con, bruto: str, *, consulta_id: int,
     """
     visto = DS.conferir(con, bruto)
     nome = visto.get("nome_arquivo") or nome_arquivo
-    desistencia_id = DS.guardar_arquivo(con, visto, nome_arquivo=nome,
-                                        agora=agora, usuario=usuario)
+    # O MESMO ARQUIVO PODE CHEGAR DUAS VEZES (a rotina e o clique, ou a CRA
+    # que serve de novo): é o mesmo arquivo, e os pedidos não se repetem
+    # (`_gravar_pedido`, pela chave). Ver `DS.guardar_arquivo_uma_vez`.
+    desistencia_id, novo = DS.guardar_arquivo_uma_vez(
+        con, visto, nome_arquivo=nome, agora=agora, usuario=usuario)
     dia = visto.get("dia")
     resumo = {"titulos": len(visto["titulos"]), "aplicados": 0,
               "pendentes": 0, "graves": 0, "por_pouco": 0,
               "desistencia_id": desistencia_id,
               "apresentante": visto.get("apresentante_codigo"),
-              "recusados": 0}
+              "recusados": 0, "ja_lido": not novo}
     # O TÍTULO SE CONTA UMA VEZ: dois devedores do mesmo protocolo são duas
     # linhas do arquivo, e cada uma casa com os dois irmãos — o ato sai uma
     # vez por título (`aplicar`), e o resumo contava linha × título.
@@ -552,6 +560,8 @@ def _frase(c: dict, linha: dict) -> tuple[str, str]:
         extra = (" Não se sabe se a CRA marcou o arquivo como baixado: confira "
                  "no portal antes de repetir." if linha.get("incerta") else "")
         return f"{rotulo} — falhou: {mensagem}{extra}", "danger"
+    if r == EM_ANDAMENTO:
+        return f"{rotulo}: {mensagem}.", "info"
     if r in (NAO_LIDO, GUARDADO):
         return (f"{rotulo}: o arquivo veio e ficou guardado, mas não foi lido "
                 f"({mensagem}). Abra «Pedidos da CRA».", "danger")
@@ -565,6 +575,9 @@ def _frase(c: dict, linha: dict) -> tuple[str, str]:
         if linha["pendentes"]:
             partes.append(f"{linha['pendentes']} pendente(s)")
         frase = f"{rotulo}: " + ", ".join(partes) + "."
+        if linha.get("ja_lido"):
+            frase += (" (O mesmo arquivo já tinha chegado e sido lido: nenhum "
+                      "pedido novo.)")
         if linha["graves"]:
             return (frase + f" {linha['graves']} de título JÁ PROTESTADO — "
                     f"veja «Pedidos da CRA».", "danger")
@@ -579,17 +592,159 @@ def _frase(c: dict, linha: dict) -> tuple[str, str]:
                                                else "success")
 
 
+# ------------------------------------------------- a vez de chamar a CRA
+#
+# UMA CHAMADA POR VEZ, ENTRE A ROTINA E O CLIQUE (T040, ajustes de
+# 02/12/2026). A regra «uma chamada por vez» valia dentro de cada caminho, e
+# não entre eles: a rotina das desistências (`protesto_desistencia_rotina`) e
+# o clique do dia podiam chamar `Desistencia` no mesmo instante — duas
+# chamadas numa operação que escreve na CRA, e a leitura que chegava em
+# segundo ficava NAO_LIDO, com a rotina em ERRO até alguém conferir no portal.
+# Agora quem vai chamar pega a VEZ daquela operação (`pt_cra_vez`) e a solta
+# no fim; quem chega com a vez tomada NÃO chama: devolve EM_ANDAMENTO, e o que
+# a outra consulta trouxer aparece em «Pedidos da CRA».
+#
+# POR QUE UMA LINHA, E NÃO A TRAVA DE TRANSAÇÃO: a rede fica FORA da
+# transação (o bruto se grava numa transação própria, logo depois dela), e a
+# trava consultiva de transação se soltaria antes da chamada. É o molde de
+# `automacao.adquirir_trava`: a linha com dono e prazo, que vence sozinha se
+# o dono morre no meio (`VEZ_DURA_S`, no relógio do banco).
+
+#: Quanto a vez dura sem ser solta. A chamada à CRA tem 180 s
+#: (`cra21_api.PRAZO_PADRAO`) e a rodada da rotina, 300 s: passado isso, quem
+#: pegou a vez morreu no meio, e ela vence sozinha.
+VEZ_DURA_S = 600
+
+_LOG = logging.getLogger(__name__)
+
+
+def pegar_a_vez(transacao: Callable[[], AbstractContextManager],
+                operacao: str, *, quem: str | None, agora: str) -> dict:
+    """Tenta pegar a vez de chamar a CRA nesta operação. ESCREVE, numa
+    transação própria e curta.
+
+    Devolve `{"pegou": True, "operacao", "dono"}` ou, com a vez de outro,
+    `{"pegou": False, "operacao", "quem", "desde"}`. O erro de banco SOBE:
+    quem chama decide o que fazer sem a vez.
+    """
+    marca = uuid.uuid4().hex
+    with transacao() as con:
+        bd = banco(con)
+        bd.escrever("INSERT INTO pt_cra_vez (operacao) VALUES (%s) "
+                    "ON CONFLICT (operacao) DO NOTHING", (operacao,))
+        pegou = bd.escrever(
+            """UPDATE pt_cra_vez
+                  SET dono = %s, quem = %s, desde = %s,
+                      vence_em = clock_timestamp() + %s * interval '1 second'
+                WHERE operacao = %s
+                  AND (dono IS NULL OR vence_em IS NULL
+                       OR vence_em < clock_timestamp())
+            RETURNING operacao""",
+            (marca, str(quem or "")[:200] or None, agora, int(VEZ_DURA_S),
+             operacao))
+        if pegou:
+            return {"pegou": True, "operacao": operacao, "dono": marca}
+        atual = bd.um("SELECT quem, desde FROM pt_cra_vez WHERE operacao = %s",
+                      (operacao,)) or {}
+    return {"pegou": False, "operacao": operacao, "quem": atual.get("quem"),
+            "desde": atual.get("desde")}
+
+
+def soltar_a_vez(transacao: Callable[[], AbstractContextManager],
+                 vez: dict | None) -> None:
+    """Solta a vez que ESTE dono pegou. Nunca estoura: se o banco recusar, a
+    vez vence sozinha em `VEZ_DURA_S`, e o registro do servidor diz."""
+    if not vez or not vez.get("pegou"):
+        return
+    try:
+        with transacao() as con:
+            banco(con).escrever(
+                """UPDATE pt_cra_vez SET dono = NULL, vence_em = NULL
+                    WHERE operacao = %s AND dono = %s""",
+                (vez["operacao"], vez["dono"]))
+    except Exception:  # noqa: BLE001 — a vez vence sozinha
+        _LOG.warning("a vez de chamar a CRA (%s) não se soltou; vence em %s s",
+                     vez["operacao"], VEZ_DURA_S, exc_info=True)
+
+
+@contextmanager
+def vez_de_chamar(transacao: Callable[[], AbstractContextManager],
+                  operacao: str, *, quem: str | None, agora: str
+                  ) -> Iterator[dict]:
+    """`pegar_a_vez` e `soltar_a_vez` num `with`. O erro de banco ao pegar
+    SOBE (é a rotina que usa: sem a vez, ela não chama)."""
+    vez = pegar_a_vez(transacao, operacao, quem=quem, agora=agora)
+    try:
+        yield vez
+    finally:
+        soltar_a_vez(transacao, vez)
+
+
+def frase_da_vez_tomada(vez: dict) -> str:
+    """Quem está com a vez, e desde quando, para a tela e o relato. Só calcula."""
+    quem = str(vez.get("quem") or "").strip() or "outra consulta"
+    desde = str(vez.get("desde") or "")
+    return (f"outra consulta já está chamando a CRA ({quem}"
+            + (f", desde {desde[11:16]}" if len(desde) >= 16 else "")
+            + ") — esta não chamou de novo, para não baixar o mesmo arquivo "
+              "duas vezes. O que vier aparece em «Pedidos da CRA»")
+
+
 def _uma(transacao, trazer, c: dict, *, dia: Any, agora: str,
-         usuario: str | None, pasta_reserva: Any) -> dict:
+         usuario: str | None, pasta_reserva: Any,
+         vez: dict | None = None) -> dict:
+    """Uma consulta, COM A VEZ da operação (ver «a vez de chamar a CRA»).
+
+    `vez` é a que quem chama já pegou (a rotina, que confere as consultas
+    abertas com ela na mão). Sem ela, a consulta pega a sua. A VEZ TOMADA
+    não chama: a linha volta EM_ANDAMENTO. SEM BANCO PARA PEGAR A VEZ, o
+    clique segue como sempre seguiu — chama, e o bruto vai ao disco se o
+    banco continuar recusando (`_guardar_bruto`): é a mesma falha que já
+    impediria qualquer um de gravar a vez, e a chamada é a mão do usuário.
+    """
+    propria = None
+    if vez is None:
+        try:
+            propria = pegar_a_vez(transacao, c["operacao"],
+                                  quem=usuario, agora=agora)
+        except Exception:  # noqa: BLE001 — sem banco, o caminho de sempre
+            _LOG.warning("a vez de chamar a CRA (%s) não pôde ser pega; "
+                         "segue sem ela", c["operacao"], exc_info=True)
+        else:
+            if not propria["pegou"]:
+                return _em_andamento(c, dia, propria)
+    try:
+        return _uma_com_a_vez(transacao, trazer, c, dia=dia, agora=agora,
+                              usuario=usuario, pasta_reserva=pasta_reserva)
+    finally:
+        soltar_a_vez(transacao, propria)
+
+
+def _linha_vazia(c: dict, nome: str) -> dict:
+    return {"tipo": c["tipo"], "operacao": c["operacao"],
+            "o_que": c["o_que"], "rotulo": c["rotulo"], "nome": nome,
+            "resultado": None, "mensagem": "", "consulta_id": None,
+            "codigo": None, "incerta": False, "tamanho": 0,
+            "titulos": 0, "aplicados": 0, "pendentes": 0, "graves": 0,
+            "aguardando": 0,
+            "desistencia_id": None, "apresentante": None,
+            "recusados": 0, "onde": None, "bruto_sem_lugar": None,
+            "ja_lido": False}
+
+
+def _em_andamento(c: dict, dia: Any, vez: dict) -> dict:
+    linha = _linha_vazia(c, nome_do_pedido(c["tipo"], dia))
+    linha["resultado"] = EM_ANDAMENTO
+    linha["mensagem"] = frase_da_vez_tomada(vez)
+    linha["vez_de"] = vez.get("quem")
+    linha["frase"], linha["cor"] = _frase(c, linha)
+    return linha
+
+
+def _uma_com_a_vez(transacao, trazer, c: dict, *, dia: Any, agora: str,
+                   usuario: str | None, pasta_reserva: Any) -> dict:
     nome = nome_do_pedido(c["tipo"], dia)
-    linha: dict = {"tipo": c["tipo"], "operacao": c["operacao"],
-                   "o_que": c["o_que"], "rotulo": c["rotulo"], "nome": nome,
-                   "resultado": None, "mensagem": "", "consulta_id": None,
-                   "codigo": None, "incerta": False, "tamanho": 0,
-                   "titulos": 0, "aplicados": 0, "pendentes": 0, "graves": 0,
-                   "aguardando": 0,
-                   "desistencia_id": None, "apresentante": None,
-                   "recusados": 0, "onde": None, "bruto_sem_lugar": None}
+    linha: dict = _linha_vazia(c, nome)
     # 1) A REDE, UMA VEZ SÓ.
     try:
         bruto = trazer(c["o_que"], nome, c["com_imagem"])
@@ -638,10 +793,14 @@ def _uma(transacao, trazer, c: dict, *, dia: Any, agora: str,
                 linha.update({k: r[k] for k in (
                     "titulos", "aplicados", "pendentes", "graves",
                     "desistencia_id", "apresentante", "recusados")})
+                linha["ja_lido"] = bool(r.get("ja_lido"))
                 _anotar(con, cid, resultado=RECEBIDO, titulos=r["titulos"],
                         desistencia_id=r["desistencia_id"], lida_em=agora,
                         mensagem=f"{r['titulos']} título(s), {r['aplicados']} "
-                                 f"aplicada(s), {r['pendentes']} pendente(s)")
+                                 f"aplicada(s), {r['pendentes']} pendente(s)"
+                                 + (" — o mesmo arquivo já tinha chegado e "
+                                    "sido lido; nenhum pedido novo"
+                                    if r.get("ja_lido") else ""))
                 linha["resultado"] = RECEBIDO
             else:
                 r = receber_pedidos(con, c["tipo"], bruto, consulta_id=cid,
@@ -686,17 +845,19 @@ def trazer_do_dia(transacao: Callable[[], AbstractContextManager],
 def trazer_desistencias(transacao: Callable[[], AbstractContextManager],
                         trazer: Callable[[str, str, bool], str], *, dia: Any,
                         agora: str, usuario: str | None = None,
-                        pasta_reserva: Any = None) -> dict:
+                        pasta_reserva: Any = None,
+                        vez: dict | None = None) -> dict:
     """SÓ a consulta DP, pelo MESMO caminho do clique. NUNCA estoura.
 
     É a rotina das desistências (`protesto_desistencia_rotina`, T040): a
     mesma linha de `CONSULTAS`, o mesmo `_uma` — uma chamada, o bruto gravado
     antes de ler, a falha incerta registrada e não repetida —, sem trazer CP
-    e AC, que não travam a intimação nem o protesto.
+    e AC, que não travam a intimação nem o protesto. `vez` é a vez da
+    operação que quem chama já pegou (`vez_de_chamar`); sem ela, pega a sua.
     """
     dp = next(c for c in CONSULTAS if c["tipo"] == "DP")
     return _uma(transacao, trazer, dp, dia=dia, agora=agora, usuario=usuario,
-                pasta_reserva=pasta_reserva)
+                pasta_reserva=pasta_reserva, vez=vez)
 
 
 def consultas_dp_que_pedem_acao(con) -> list[dict]:

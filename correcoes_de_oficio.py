@@ -499,9 +499,31 @@ class Tipo:
 
 # ---------------------------------------------- 1. tornar ato sem efeito
 
+def _pedidos_da_ficha_aplicados(bd, ato_ids, *, travar: bool) -> dict[str, dict]:
+    """Os pedidos de desistência registrados na ficha (T040) que ESTES atos
+    aplicaram. Só LÊ (e prende as linhas, com `travar`)."""
+    if not ato_ids or not bd.tem_tabela("pt_desistencias_recebidas"):
+        return {}
+    trava = " FOR UPDATE" if travar else ""
+    return {str(int(p["id"])): {"titulo_id": int(p["titulo_id"]),
+                                "estado": str(p["estado"]),
+                                "ato_id": int(p["ato_id"])}
+            for p in bd.ler(
+                f"""SELECT id, titulo_id, estado, ato_id
+                      FROM pt_desistencias_recebidas
+                     WHERE ato_id = ANY(%s) AND estado = 'APLICADO'
+                     ORDER BY id{trava}""", ([int(i) for i in ato_ids],))}
+
+
 class AtoSemEfeito(Tipo):
     """Torna atos sem efeito (`cancelado = 1`, com o motivo no ato) — e, se
     pedido, volta a situação dos títulos à que os atos que restam sustentam.
+
+    O PEDIDO DA FICHA VOLTA A PENDENTE (T040, ajustes de 02/12/2026): o ato
+    DESISTENCIA que aplicou um pedido de desistência registrado na ficha
+    (`pt_desistencias_recebidas`, APLICADO com o `ato_id`) e fica sem efeito
+    devolve o pedido a PENDENTE — e a trava da desistência volta. O da CRA
+    não precisa: ele fecha pela situação do título, na leitura.
 
     NÃO DESFAZ O QUE ESTÁ FORA DO BANCO, e a prévia diz: o selo do ato (o
     pedido de cancelamento ao TJMA é outra tela), a Central que já foi
@@ -567,7 +589,13 @@ class AtoSemEfeito(Tipo):
                                 WHERE titulo_id = ANY(%s) GROUP BY titulo_id""",
                             (titulo_ids,)):
                 instrumentos[str(int(r["titulo_id"]))] = int(r["n"])
-        return {"atos": atos, "titulos": titulos, "instrumentos": instrumentos}
+        saida = {"atos": atos, "titulos": titulos, "instrumentos": instrumentos}
+        # Só entra no «antes» quando existe: a proposta feita antes desta
+        # versão continua com o mesmo «antes», e a aprovação não a recusa.
+        pedidos = _pedidos_da_ficha_aplicados(bd, ids, travar=travar)
+        if pedidos:
+            saida["pedidos_da_ficha"] = pedidos
+        return saida
 
     def conferir_pedido(self, bd, parametros, antes):
         recusas, avisos = [], []
@@ -599,6 +627,13 @@ class AtoSemEfeito(Tipo):
                 avisos.append(
                     f"A CENPROT já foi informada do ato {aid} (XML "
                     f"{a['cenprot_xml_id']}): esta correção não avisa a Central.")
+        for pid, p in sorted((antes.get("pedidos_da_ficha") or {}).items(),
+                             key=lambda x: int(x[0])):
+            avisos.append(
+                f"O ato {p['ato_id']} aplicou o pedido de desistência {pid}, "
+                "registrado na ficha: ele volta a PENDENTE, e o título não se "
+                "intima nem se protesta até a desistência ser aplicada de novo "
+                "ou recusada com o motivo.")
         if not recusas and not parametros["ajustar_situacao"]:
             sem = set(parametros["ato_ids"])
             for tid, d in _situacao_depois(antes["titulos"], sem=sem).items():
@@ -621,6 +656,10 @@ class AtoSemEfeito(Tipo):
         if parametros["ajustar_situacao"]:
             depois["titulos"] = _situacao_depois(
                 antes["titulos"], sem=set(parametros["ato_ids"]))
+        if antes.get("pedidos_da_ficha"):
+            depois["pedidos_da_ficha"] = {
+                pid: {"estado": "PENDENTE", "ato_id": None}
+                for pid in antes["pedidos_da_ficha"]}
         return depois
 
     def alvos(self, parametros, antes):
@@ -635,10 +674,21 @@ class AtoSemEfeito(Tipo):
             frase += "; situação: " + ", ".join(
                 f"título {tid} {antes['titulos'][tid]['situacao']} → {d['situacao']}"
                 for tid, d in sorted(depois["titulos"].items(), key=lambda x: int(x[0])))
+        if depois.get("pedidos_da_ficha"):
+            frase += ("; volta(m) a pendente o(s) pedido(s) de desistência da ficha "
+                      + ", ".join(sorted(depois["pedidos_da_ficha"], key=int)))
         return frase + "."
 
     def mudancas(self, antes, depois, resultado):
         linhas = []
+        for pid, d in sorted((depois.get("pedidos_da_ficha") or {}).items(),
+                             key=lambda x: int(x[0])):
+            p = antes["pedidos_da_ficha"][pid]
+            linhas.append({"tabela": "pt_desistencias_recebidas", "id": int(pid),
+                           "titulo_id": p["titulo_id"],
+                           "rotulo": f"pedido de desistência {pid} (da ficha)",
+                           "antes": {"estado": p["estado"], "ato_id": p["ato_id"]},
+                           "depois": dict(d)})
         for aid, d in sorted(depois["atos"].items(), key=lambda x: int(x[0])):
             a = antes["atos"].get(aid) or {}
             linhas.append({"tabela": "pt_atos", "id": int(aid),
@@ -658,8 +708,21 @@ class AtoSemEfeito(Tipo):
             if not feito:
                 raise _Falha(f"o ato {aid} já não estava válido na execução — "
                              "nada foi gravado")
+        de_volta = []
+        for pid in sorted((depois.get("pedidos_da_ficha") or {}), key=int):
+            feito = bd.escrever(
+                """UPDATE pt_desistencias_recebidas
+                      SET estado = 'PENDENTE', ato_id = NULL, tratado_em = NULL,
+                          tratado_por = NULL
+                    WHERE id = %s AND estado = 'APLICADO' RETURNING id""",
+                (int(pid),))
+            if not feito:
+                raise _Falha(f"o pedido de desistência {pid} já não estava "
+                             "APLICADO na execução — nada foi gravado")
+            de_volta.append(int(pid))
         return {"atos_sem_efeito": sorted(int(a) for a in depois["atos"]),
-                "titulos_com_situacao_nova": _trocar_situacoes(bd, antes, depois)}
+                "titulos_com_situacao_nova": _trocar_situacoes(bd, antes, depois),
+                "pedidos_da_ficha_pendentes_de_novo": de_volta}
 
     def conferir_execucao(self, bd, parametros, antes, depois, resultado):
         problemas = []
@@ -669,6 +732,12 @@ class AtoSemEfeito(Tipo):
             if not r or int(r["cancelado"] or 0) != 1 \
                     or r["motivo_cancelamento"] != d["motivo_cancelamento"]:
                 problemas.append(f"o ato {aid} não ficou sem efeito com o motivo")
+        for pid in (depois.get("pedidos_da_ficha") or {}):
+            estado = bd.valor("SELECT estado FROM pt_desistencias_recebidas "
+                              "WHERE id = %s", (int(pid),))
+            if estado != "PENDENTE":
+                problemas.append(f"o pedido de desistência {pid} ficou {estado}, "
+                                 "e não PENDENTE")
         return problemas + _conferir_situacoes(bd, depois)
 
 

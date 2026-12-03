@@ -776,23 +776,50 @@ def guardar_arquivo(con, visto: dict, *, nome_arquivo: str | None,
     mesmo quando nenhum titulo cabe — o caso grave, desistencia de titulo ja
     protestado, e justamente o que nao se aplica.
     """
+    return guardar_arquivo_uma_vez(con, visto, nome_arquivo=nome_arquivo,
+                                   agora=agora, usuario=usuario)[0]
+
+
+def guardar_arquivo_uma_vez(con, visto: dict, *, nome_arquivo: str | None,
+                            agora: str, usuario: str | None
+                            ) -> tuple[int, bool]:
+    """O mesmo que `guardar_arquivo`, dizendo se o arquivo e NOVO. ESCREVE.
+
+    A MESMA LEITURA QUE CHEGA DUAS VEZES E A MESMA (T040, ajustes de
+    02/12/2026). O SELECT pelo hash e o INSERT nao sao uma coisa so: duas
+    leituras do mesmo arquivo ao mesmo tempo (a rotina das desistencias e o
+    clique do dia) passavam as duas pelo SELECT vazio, e a segunda caia no
+    indice unico (`ux_pt_desistencias_hash`) — a consulta dela ficava
+    NAO_LIDO e a rotina, em ERRO. O INSERT agora cede ao indice (`ON
+    CONFLICT DO NOTHING`) e relê: quem chegou em segundo recebe o arquivo do
+    primeiro, como ja recebia quando chegava depois. Outro erro qualquer
+    continua subindo — so o conflito no hash e «ja lido».
+    """
     bd = banco(con)
     linha = pelo_hash(bd, visto["hash_arquivo"])
     if linha is not None:
-        return int(linha["id"])
-    return int(bd.escrever(
+        return int(linha["id"]), False
+    novo = bd.escrever(
         """INSERT INTO pt_desistencias(apresentante_codigo,
                apresentante_nome, dia, nome_arquivo, conteudo,
                hash_arquivo, titulos, soma_centavos, achados_json,
                recebida_em, recebida_por)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (hash_arquivo) DO NOTHING
            RETURNING id""",
         (visto["apresentante_codigo"], visto["apresentante_nome"],
          visto["dia"], nome_arquivo, visto["conteudo"],
          visto["hash_arquivo"], visto["quantidade"],
          visto["soma_centavos"],
          json.dumps(visto["achados"], ensure_ascii=False), agora,
-         usuario))[0]["id"])
+         usuario))
+    if novo:
+        return int(novo[0]["id"]), True
+    linha = pelo_hash(bd, visto["hash_arquivo"])
+    if linha is None:   # o conflito sumiu? nao se inventa um id
+        raise RuntimeError("o arquivo de desistencia conflitou no hash e nao "
+                           "foi achado depois — nada foi lido")
+    return int(linha["id"]), False
 
 
 def pendencias_da_cra(con) -> list[dict]:

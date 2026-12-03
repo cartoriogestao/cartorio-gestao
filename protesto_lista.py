@@ -315,7 +315,9 @@ def _detalhe(linha: Any) -> dict:
 
 
 def proximo_passo(con: sqlite3.Connection, linha: Mapping[str, Any], *,
-                  hoje: str, na_fila: set, revogados: dict) -> dict | None:
+                  hoje: str, na_fila: set, revogados: dict,
+                  desistencias: Mapping[int, dict] | None = None
+                  ) -> dict | None:
     """O que falta fazer com o título, dito do estado dele. Só LÊ.
 
     Devolve `{"passo", "texto", ...}` — `passo` é a palavra que a tela usa para
@@ -325,6 +327,10 @@ def proximo_passo(con: sqlite3.Connection, linha: Mapping[str, Any], *,
     (`na_fila`, de `esperando_protesto`), a sustação revogada
     (`revogados`, de `sustacao_revogada`), a ordem em vigor
     (`sustacao_em_vigor`) e os avisos do título (`protesto_aviso.do_titulo`).
+
+    `desistencias` é a régua da desistência pendente já lida para a página
+    inteira (`protesto.desistencias_pendentes(con, ids)`); sem ela, o título
+    se pergunta sozinho (`protesto.desistencia_pendente`).
     """
     situacao = str(linha.get("situacao") or "")
     if situacao not in SITUACOES_PENDENTES:
@@ -348,7 +354,8 @@ def proximo_passo(con: sqlite3.Connection, linha: Mapping[str, Any], *,
     # A DESISTÊNCIA PENDENTE VEM LOGO DEPOIS DA ORDEM (T040, 02/12/2026): da
     # CRA ou registrada na ficha, ela tira o título do «a intimar» e do «a
     # protestar» — a régua é `protesto.desistencia_pendente`.
-    desistencia = PT.desistencia_pendente(con, tid)
+    desistencia = (desistencias.get(tid) if desistencias is not None
+                   else PT.desistencia_pendente(con, tid))
     if desistencia:
         return {"passo": "desistencia",
                 "texto": (f"Tem desistência pendente; não se intima nem se "
@@ -467,6 +474,14 @@ def listar(con: sqlite3.Connection, filtro: Mapping[str, Any], *,
                      for t in PT.sustacao_revogada(con, hoje=hoje,
                                                    limite=100000)}
 
+    # A DESISTÊNCIA PENDENTE DA PÁGINA INTEIRA NUMA LEITURA SÓ (T040, ajustes
+    # de 02/12/2026): perguntada linha a linha, a página de 50 ia de 34 para
+    # 79 ms (duas consultas por título). A régua é a mesma.
+    pendentes_aqui = [int(l["id"]) for l in linhas
+                      if str(l.get("situacao") or "") in SITUACOES_PENDENTES]
+    desistencias = (PT.desistencias_pendentes(con, pendentes_aqui)
+                    if pendentes_aqui else {})
+
     from protesto_cenprot_xml import nomes_do_cadastro_no_lugar_de_numero
     nomes_do_cadastro_no_lugar_de_numero(con, linhas)
     for l in linhas:
@@ -475,7 +490,8 @@ def listar(con: sqlite3.Connection, filtro: Mapping[str, Any], *,
             PT._dias_entre(l.get("data_intimacao"), hoje)
             if l.get("data_intimacao") else None)
         l["proximo"] = proximo_passo(con, l, hoje=hoje, na_fila=na_fila,
-                                     revogados=revogados)
+                                     revogados=revogados,
+                                     desistencias=desistencias)
 
     contagens = _contar_vistas(con, filtro)
     return {"linhas": linhas, "total": total, "pagina": pagina,

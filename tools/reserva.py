@@ -342,6 +342,45 @@ def ler_situacao(c, ligada_ate: datetime | None = None,
                  ligada_ate=ligada_ate, agora=agora or datetime.now(timezone.utc))
 
 
+def replica_para_o_recibo(s: Situacao | None, agora: datetime | None = None) -> dict:
+    """O bloco `replica` do RECIBO_DO_BACKUP.json (C003, 02/12/2026): o backup do Mac
+    sai da RÉPLICA, e réplica atrasada dá backup velho com cara de backup do dia. O
+    critério é o MESMO da tela da reserva (`Situacao.em_dia`, #470). A regra BACKUP do
+    gestor lê `em_dia` e acusa quando é falso; recibo sem o bloco é o de antes."""
+    agora = agora or datetime.now(timezone.utc)
+    corpo: dict = {"medido_em": agora.astimezone().isoformat(timespec="seconds")}
+    if s is None:
+        corpo.update(em_dia=False, frase="a reserva não está montada (nenhuma assinatura)")
+        return corpo
+    corpo.update(em_dia=s.em_dia, frase=frase_da_situacao(s),
+                 atraso_s=int(s.atraso_s) if s.atraso_s is not None else None,
+                 dados_ate=(s.ligada_ate.astimezone().isoformat(timespec="seconds")
+                            if s.ligada_ate is not None else None))
+    return corpo
+
+
+def marcar_o_recibo(recibo: dict, replica: dict) -> dict:
+    """Põe no recibo o bloco `replica` e, se atrasada, `replica_atrasada: true` mais a
+    frase em `avisos` — a língua que o `CASA_BACKUP` da central (#642) e a regra
+    BACKUP do gestor leem. Réplica em dia: `replica_atrasada: false` e nenhum aviso."""
+    atrasada = replica.get("em_dia") is not True
+    recibo["replica"] = {**replica, "atrasada": atrasada}
+    recibo["replica_atrasada"] = atrasada
+    if atrasada:
+        avisos = recibo.get("avisos") if isinstance(recibo.get("avisos"), list) else []
+        avisos.append("o backup saiu de uma réplica atrasada: " + str(replica.get("frase") or "?"))
+        recibo["avisos"] = avisos
+    return recibo
+
+
+def replica_do_backup(local: str, estado: Path | None = None) -> dict:
+    """Para o `backup_mac.py`: mede a réplica local e devolve o bloco do recibo. SÓ LÊ.
+    `estado` é o `replica-ligada.txt` da sincronia (sem ele, sem ligação = desde quando
+    não se sabe, e a réplica sai atrasada do mesmo jeito)."""
+    with _abrir(local) as pg, pg.cursor() as c:
+        return replica_para_o_recibo(ler_situacao(c, ler_ligada_ate(estado)))
+
+
 def _dado_mais_novo(c, schema: str) -> str | None:
     """A hora da linha mais nova de `audit_logs` na réplica: a prova, em data, de até onde
     o dado chegou. É só para quem lê o log; a decisão não depende dela (de noite e no fim

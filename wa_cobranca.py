@@ -138,3 +138,49 @@ def cobrar(db: Any, *, agora: str) -> int:
         except Exception:                           # noqa: BLE001
             LOG.exception("o pedido %s do WhatsApp não foi cobrado", p.get("id"))
     return n
+
+
+# ------------------------------------------------------------- o aviso que insiste
+
+
+def atendido(con: Any, pedido: dict) -> str:
+    """Por que o pedido já não precisa do aviso, ou "". SÓ LÊ.
+
+    A mesma régua de «alguém mexeu» da cobrança: o pedido feito, a tarefa que saiu
+    de ABERTA, ou uma pessoa que escreveu ao cliente depois que o pedido nasceu."""
+    if pedido.get("situacao") != PEDIDO.ABERTO:
+        return "o escrevente marcou o pedido como feito"
+    tarefa = _tarefa(con, pedido["id"])
+    if tarefa and str(tarefa.get("status") or "") != "ABERTA":
+        return f"a tarefa {int(tarefa['id'])} saiu de ABERTA"
+    if _pessoa_respondeu(con, pedido):
+        return "uma pessoa respondeu ao cliente na conversa"
+    return ""
+
+
+def encerrar_aviso_do_pedido(con: Any, pedido: dict, *, agora: str, motivo: str) -> bool:
+    """Encerra o aviso da Comunicação deste pedido, se houver e estiver aberto. ESCREVE."""
+    if not pedido.get("aviso_id"):
+        return False
+    import comunicacao_avisos as CA
+    return CA.encerrar_pelo_robo(con, int(pedido["aviso_id"]), agora=agora,
+                                 motivo=f"WhatsApp {PEDIDO.numero(pedido)}: {motivo}")
+
+
+def encerrar_avisos_atendidos(db: Any, *, agora: str) -> int:
+    """O aviso do pedido atendido sai da tela de quem recebeu (02/12/2026). ESCREVE.
+    Devolve quantos encerrou."""
+    with db.connect() as con:
+        pedidos = [dict(p) for p in banco(con).ler(
+            """SELECT p.* FROM wa_pedido p JOIN cm_avisos a ON a.id = p.aviso_id
+                WHERE a.encerrado_em IS NULL ORDER BY p.id""")]
+    n = 0
+    for p in pedidos:
+        try:
+            with db.transaction() as con:
+                motivo = atendido(con, p)
+                if motivo and encerrar_aviso_do_pedido(con, p, agora=agora, motivo=motivo):
+                    n += 1
+        except Exception:                           # noqa: BLE001
+            LOG.exception("o aviso do pedido %s do WhatsApp não foi encerrado", p.get("id"))
+    return n

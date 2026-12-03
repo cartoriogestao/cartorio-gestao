@@ -330,6 +330,61 @@ def criar(con, *, titulo: str, texto: str, urgencia: str, destino_tipo: str,
     """Envia o aviso. Recusa quem não é ADMIN/MANAGER/TI. ESCREVE."""
     if papel not in CRIAM:
         raise PermissionError("Só administrador, gerente e TI mandam aviso.")
+    return _gravar(con, titulo=titulo, texto=texto, urgencia=urgencia,
+                   destino_tipo=destino_tipo, destino_ref=destino_ref, por=por,
+                   agora=agora, tipo=tipo, ip=ip)
+
+
+def conta_do_robo(con) -> int | None:
+    """A conta de robô ativa que assina o aviso automático, ou None. Só LÊ.
+
+    `identidade_do_robo`: o robô se identifica e a conta dele tem responsável. A
+    mais antiga ganha, para o aviso não mudar de assinatura de um dia para outro."""
+    linha = banco(con).um(
+        """SELECT id FROM users WHERE COALESCE(eh_robo, 0) = 1 AND active = 1
+            ORDER BY id LIMIT 1""")
+    return int(linha["id"]) if linha else None
+
+
+def criar_pelo_robo(con, *, titulo: str, texto: str, urgencia: str, para: int,
+                    agora: str, tipo: str = TAREFA) -> int:
+    """O aviso que o SISTEMA manda a uma pessoa (02/12/2026). ESCREVE.
+
+    Primeiro uso: o pedido que o atendente do WhatsApp abriu chega ao escrevente
+    responsável como aviso que insiste na tela, e não só como tarefa na lista. Quem
+    assina é a conta de robô (`conta_do_robo`); sem ela, nada se grava e a recusa
+    diz por quê. A pessoa só recebe se estiver ativa (`destinatarios`)."""
+    robo = conta_do_robo(con)
+    if robo is None:
+        raise CM.ComunicacaoErro("Não há conta de robô ativa para assinar o aviso automático.")
+    return _gravar(con, titulo=titulo, texto=texto, urgencia=urgencia,
+                   destino_tipo=DESTINO_PESSOA, destino_ref=int(para), por=robo,
+                   agora=agora, tipo=tipo, ip=None)
+
+
+def encerrar_pelo_robo(con, aviso_id: int, *, agora: str, motivo: str) -> bool:
+    """O sistema encerra o aviso que ELE mandou, quando o assunto se resolveu. ESCREVE.
+
+    Só o aviso assinado por conta de robô, e só o que ainda está aberto. Falso se
+    não havia o que encerrar. O motivo vai no evento («o escrevente respondeu»)."""
+    bd = banco(con)
+    a = bd.um("""SELECT a.id, a.titulo, a.criado_por, a.encerrado_em FROM cm_avisos a
+                   JOIN users u ON u.id = a.criado_por
+                  WHERE a.id=%s AND COALESCE(u.eh_robo, 0) = 1""", (int(aviso_id),))
+    if not a or a["encerrado_em"]:
+        return False
+    robo = int(a["criado_por"])
+    bd.escrever("""UPDATE cm_avisos SET encerrado_em=%s, encerrado_por=%s, encerrado_por_nome=%s
+                    WHERE id=%s""", (agora, robo, _nome(bd, robo), int(aviso_id)))
+    _evento(bd, int(aviso_id), robo, "ENCERRADA", agora, detalhe=(motivo or "")[:300] or None)
+    CM.auditar(bd, user_id=robo, acao="COMUNICACAO_AVISO_ENCERRADO", entidade="cm_avisos",
+               entidade_id=int(aviso_id), detalhes={"titulo": a["titulo"], "motivo": motivo},
+               agora=agora)
+    return True
+
+
+def _gravar(con, *, titulo: str, texto: str, urgencia: str, destino_tipo: str,
+            destino_ref: Any, por: int, agora: str, tipo: str, ip: str | None) -> int:
     bd = banco(con)
     titulo = CM._texto_limpo(titulo, TITULO_MAXIMO).replace("\n", " ")
     if not titulo:

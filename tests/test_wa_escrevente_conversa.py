@@ -232,7 +232,7 @@ def test_o_pedido_abre_pela_ferramenta_com_tarefa_e_a_conversa_fica_com_a_ia(cas
     assert f"/whatsapp/{cid}" in tarefa["description"]
     # o modelo leu o que a ferramenta devolveu antes de responder
     devolvido = modelo.idas[1]["conversa"][-1]["resultados"][0]["conteudo"]
-    assert f"Pedido nº {pedido['id']} aberto para Registro de Imóveis" in devolvido
+    assert f"Pedido WA-2026-{pedido['id']:05d} aberto para Registro de Imóveis" in devolvido
     assert (_um(db, "SELECT modo FROM wa_conversa WHERE id=%s", (cid,))["modo"]
             or SCH.MODO_IA) == SCH.MODO_IA
     reg = _um(db, "SELECT caso, razao, chamadas FROM wa_ia_registro WHERE conversa_id=%s", (cid,))
@@ -256,7 +256,7 @@ def test_na_mensagem_seguinte_o_modelo_ve_a_conversa_e_o_pedido(casa):
     assert [e["tipo"] for e in ida["conversa"]] == ["user", "assistant", "user"]
     assert "Deixei encaminhado ao Registro Civil." in ida["conversa"][1]["texto"]
     # e o estado, que é o que responde «quem ficou responsável»
-    assert f"nº {pedido['id']}, Certidão do registro civil (Registro Civil)" in ida["sistema"]
+    assert f"WA-2026-{pedido['id']:05d}, Certidão do registro civil (Registro Civil)" in ida["sistema"]
     assert "aguardando o escrevente" in ida["sistema"]
     # o segundo pedido do mesmo serviço completaria o primeiro: continua um só
     assert _um(db, "SELECT count(*) AS n FROM wa_pedido WHERE conversa_id=%s", (cid,))["n"] == 1
@@ -350,7 +350,7 @@ def test_o_arquivo_nao_sobe_e_o_modelo_sabe_que_chegou(casa):
     assert "Arquivos que a pessoa mandou nas mensagens de agora: 1." in modelo.idas[0]["sistema"]
     pedido = _um(db, "SELECT id FROM wa_pedido WHERE conversa_id=%s", (cid,))
     devolvido = modelo.idas[1]["conversa"][-1]["resultados"][0]["conteudo"]
-    assert f"Protocolo de atendimento: WA-2026-{pedido['id']:05d}" in devolvido
+    assert f"o número WA-2026-{pedido['id']:05d} serve de comprovante" in devolvido
     assert "não o protocolo oficial do título" in devolvido
     assert "Arquivos recebidos na conversa: 1." in _um(
         db, "SELECT description FROM tasks WHERE source_ref=%s",

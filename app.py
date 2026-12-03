@@ -3343,6 +3343,9 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         # ou na da certidão.
         "PT_GRATUIDADE_MANDADO_ATO": ("protesto_titulo",),
         "PT_GRATUIDADE_MANDADO_CERTIDAO": ("protesto_certidao",),
+        # O PAPEL DO PEDIDO DE DESISTÊNCIA QUE NÃO VEIO PELA CRA (T040,
+        # 02/12/2026): abre na ficha do título, onde o pedido se registra.
+        "PT_DESISTENCIA_RECEBIDA": ("protesto_titulo",),
         "SELO_GRATUIDADE": ("gratuidade_comprovantes", "selo_gratuidades_portal"),
         "SELO_GRATUIDADE_CERTIDAO": ("selo_gratuidades_portal",),
         "ONR_CERTIDAO": ("onr_certidao_ficha",),

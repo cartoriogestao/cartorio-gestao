@@ -302,6 +302,9 @@ def emitir(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
             f"{tit['situacao']} — só se emite aviso de título apontado. O "
             f"apontamento é o primeiro ato, e é ele que dá o protocolo que vai "
             f"no aviso.")
+    # O AVISO É A INTIMAÇÃO A CAMINHO (T040, 02/12/2026): com desistência
+    # pendente — da CRA ou registrada na ficha — ele não sai.
+    _recusar_se_desistencia_pendente(bd, titulo_id, tit["numero_titulo"])
 
     dev = _devedor(bd, titulo_id)
     if dev is None:
@@ -797,6 +800,10 @@ def publicar_edital(con: sqlite3.Connection, aviso_id: int, *, sv: dict,
     # esgotados todos os meios de localização razoavelmente disponíveis». Onde
     # a Intimação Digital cabe e não foi tentada, ou ainda está correndo, o
     # edital pede o motivo escrito; onde ela confirmou, o edital não cabe.
+    # O EDITAL LAVRA A INTIMAÇÃO: com desistência pendente, não se publica
+    # (T040). `lancar_intimacao` recusaria de qualquer jeito; aqui a recusa
+    # vem antes de o número do edital ser reservado.
+    _recusar_se_desistencia_pendente(bd, int(aviso["titulo_id"]))
     caminho = depois_da_nao_entrega(bd, aviso)
     if caminho["edital"] == "RECUSADO":
         raise AvisoError(caminho["frase"])
@@ -850,6 +857,18 @@ def publicar_edital(con: sqlite3.Connection, aviso_id: int, *, sv: dict,
     return {"edital_id": edital_id, "numero": numero, "ano": ano,
             "codigo": codigo, "teor": teor, "ato_id": lavrado["ato_id"],
             "aviso_id": int(aviso_id)}
+
+
+def _recusar_se_desistencia_pendente(con: Any, titulo_id: int,
+                                     numero: Any = None) -> None:
+    """A régua de `protesto.desistencia_pendente`, com o erro do aviso."""
+    d = PT.desistencia_pendente(con, titulo_id)
+    if d:
+        if numero is None:
+            numero = (PT.titulo(con, int(titulo_id)) or {}).get(
+                "numero_titulo") or titulo_id
+        raise AvisoError(PT.frase_da_desistencia_pendente(numero, d,
+                                                          "INTIMACAO"))
 
 
 # --------------------------------------------------------------- consultas
@@ -979,8 +998,11 @@ def apontados_sem_aviso(con: sqlite3.Connection, hoje: str) -> list[dict]:
     que vieram do E-Oficio sumiram da vista. So LE.
     """
     corte = _corte_dos_antigos(hoje)
+    # A DESISTÊNCIA PENDENTE SAI DA FILA DO «A INTIMAR» (T040): não se intima.
+    com_desistencia = PT.desistencias_pendentes(con)
     return [t for t in _apontados(con)
-            if not t["avisos_vivos"] and (t["apontado_em"] or "") >= corte]
+            if not t["avisos_vivos"] and (t["apontado_em"] or "") >= corte
+            and int(t["titulo_id"]) not in com_desistencia]
 
 
 def apontados_antigos(con: sqlite3.Connection, hoje: str) -> list[dict]:
@@ -1000,10 +1022,12 @@ def esperando_edital(con: sqlite3.Connection, limite: int = 200) -> list[dict]:
     nao espera edital, e ficar na lista convidaria a publicar um edital que
     nao cabe.
     """
+    # E SEM DESISTÊNCIA PENDENTE (T040): o edital lavraria a intimação.
     return [dict(r) for r in banco(con).ler(
-        """SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
+        f"""SELECT a.*, t.numero_titulo, t.protocolo, t.saldo_centavos
              FROM pt_avisos a JOIN pt_titulos t ON t.id = a.titulo_id
             WHERE a.situacao='NAO_ENTREGUE' AND t.situacao='APONTADO'
+              AND {PT.SQL_SEM_DESISTENCIA_PENDENTE}
             ORDER BY a.entrega_em NULLS FIRST, a.id
             LIMIT %s""", (int(limite),))]
 

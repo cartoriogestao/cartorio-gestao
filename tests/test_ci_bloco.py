@@ -23,10 +23,50 @@ def pr(n, ramo=None, *, rascunho=False, autor=DONO, rotulos=(), outro_repo=False
             "labels": [{"name": r} for r in rotulos], "node_id": f"N{n}"}
 
 
-def test_entra_so_o_pr_pronto_da_conta_e_sem_nao_mesclar():
+def test_entra_todo_pr_da_conta_inclusive_rascunho_e_nao_mesclar():
+    """02/12/2026: «a suíte única precisa tirar tudo do rascunho e do nao mesclar
+    e colocar tudo na suíte». Fica fora só PR de outra conta, de fork e o bloco."""
     prs = [pr(3), pr(1), pr(2, rascunho=True), pr(4, autor="outra"), pr(5, rotulos=["nao-mesclar"]),
            pr(6, outro_repo=True), pr(7, "bloco-20261201")]
-    assert [c.numero for c in B.candidatos(prs, REPO, DONO)] == [1, 3]
+    cands = B.candidatos(prs, REPO, DONO)
+    assert [c.numero for c in cands] == [1, 2, 3, 5]
+    assert {c.numero for c in cands if c.rascunho} == {2}
+    assert {c.numero for c in cands if "nao-mesclar" in c.rotulos} == {5}
+    assert next(c for c in cands if c.numero == 2).no == "N2"
+
+
+class GhFalso:
+    repo = REPO
+
+    def __init__(self, prs):
+        self.prs, self.pedidos = prs, []
+
+    def pedir(self, metodo, caminho, corpo=None):
+        self.pedidos.append((metodo, caminho, corpo))
+        if metodo == "GET":
+            return self.prs
+        if caminho == "/pulls" and metodo == "POST":
+            return {"number": 900, "node_id": "BLOCO"}
+        return {}
+
+
+def test_o_bloco_tira_do_rascunho_e_do_nao_mesclar_quem_entrou(monkeypatch):
+    prs = [pr(1, rascunho=True), pr(2, rotulos=["nao-mesclar"]), pr(3, rascunho=True)]
+    gh = GhFalso(prs)
+    monkeypatch.setattr(B, "git", lambda *a, **k: None)
+    fora = B.Candidato(3, "3", "x", "feat/3", rascunho=True, no="N3")
+    monkeypatch.setattr(B, "montar", lambda cands, ramo: (
+        [c for c in cands if c.numero != 3], [(fora, "conflita com o que já está no bloco em a.txt")], False))
+    resumo = B.executar(gh, DONO, hoje=B.datetime(2026, 12, 3, 20, tzinfo=B.BRASILIA))
+    assert resumo["pr"] == 900 and resumo["dentro"] == [1, 2]
+    pronto = [c for m, c_, c in gh.pedidos if c and "markPullRequestReadyForReview" in str(c.get("query", ""))]
+    assert [p["variables"]["id"] for p in pronto] == ["N1"]          # o 3 ficou fora: segue rascunho
+    assert ("DELETE", "/issues/2/labels/nao-mesclar", None) in gh.pedidos
+    assert not any(m == "DELETE" and "/issues/1/" in c for m, c, _ in gh.pedidos)
+    automerge = [c for m, c_, c in gh.pedidos if c and "enablePullRequestAutoMerge" in str(c.get("query", ""))]
+    assert automerge and automerge[0]["variables"]["id"] == "BLOCO"
+    assert ("POST", "/actions/workflows/suite.yml/dispatches",
+            {"ref": "main", "inputs": {"pr": "900"}}) in gh.pedidos
 
 
 def test_o_bloco_de_outro_dia_sai_e_o_de_hoje_fica():

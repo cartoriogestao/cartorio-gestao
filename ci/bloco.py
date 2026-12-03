@@ -7,10 +7,13 @@ com 40 PRs a fila não andava.
 
 O QUE FAZ (workflow `bloco.yml`, às 20h de Brasília, ou à mão):
 
-  1. Lista os PRs abertos para o main que a fila aceitaria: da conta
-     proprietária, do próprio repositório, prontos (não rascunho) e sem
-     `nao-mesclar`. O bloco de outro dia que ainda esteja aberto é fechado: o
-     bloco novo junta de novo todos os PRs dele.
+  1. Lista TODOS os PRs abertos para o main da conta proprietária e do próprio
+     repositório — inclusive os em rascunho e os com `nao-mesclar` (ordem do
+     titular, 02/12/2026: «a suíte única precisa tirar tudo do rascunho e do
+     nao mesclar e colocar tudo na suíte»). O PR que entra no bloco sai do
+     rascunho e perde o `nao-mesclar`, com um comentário dizendo por quê. O
+     bloco de outro dia que ainda esteja aberto é fechado: o bloco novo junta
+     de novo todos os PRs dele.
   2. Cria o ramo `bloco-AAAAMMDD` a partir do main e junta cada PR, do mais
      antigo para o mais novo, com merge commit (`--no-ff`). Quando o bloco
      entra, cada PR de dentro fecha como MESCLADO.
@@ -59,6 +62,8 @@ class Candidato:
     branch: str
     titulo: str = ""
     rotulos: set[str] = field(default_factory=set)
+    rascunho: bool = False
+    no: str = ""
 
 
 def sensivel(arquivo: str) -> bool:
@@ -66,18 +71,18 @@ def sensivel(arquivo: str) -> bool:
 
 
 def candidatos(prs: list[dict], repo: str, dono: str) -> list[Candidato]:
-    """Os PRs que entram no bloco, do mais antigo para o mais novo."""
+    """Os PRs que entram no bloco, do mais antigo para o mais novo. Rascunho e
+    `nao-mesclar` também entram: o bloco os tira desse estado."""
     saida = []
     for p in prs:
         ramo = p["head"]["ref"]
         rotulos = {r["name"] for r in p.get("labels", [])}
-        if (p["draft"] or p["user"]["login"] != dono
+        if (p["user"]["login"] != dono
                 or (p["head"]["repo"] or {}).get("full_name") != repo
-                or ramo.startswith(F.PREFIXO_DO_BLOCO)
-                or F.ROTULO_FORA_DA_FILA in rotulos):
+                or ramo.startswith(F.PREFIXO_DO_BLOCO)):
             continue
         saida.append(Candidato(p["number"], p["created_at"], p["head"]["sha"], ramo,
-                               p.get("title", ""), rotulos))
+                               p.get("title", ""), rotulos, bool(p["draft"]), p.get("node_id", "")))
     return sorted(saida, key=lambda c: (c.criado_em, c.numero))
 
 
@@ -167,6 +172,20 @@ def executar(gh: F.GitHub, dono: str, *, ensaio: bool = False, hoje: datetime | 
         numero, no = novo["number"], novo["node_id"]
     if revisado:
         gh.pedir("POST", f"/issues/{numero}/labels", {"labels": [ROTULO_REVISADO]})
+    for c in dentro:
+        soltou = []
+        if c.rascunho:
+            gh.pedir("POST", "https://api.github.com/graphql", {
+                "query": "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})"
+                         "{clientMutationId}}", "variables": {"id": c.no}})
+            soltou.append("saiu do rascunho")
+        if F.ROTULO_FORA_DA_FILA in c.rotulos:
+            gh.pedir("DELETE", f"/issues/{c.numero}/labels/{F.ROTULO_FORA_DA_FILA}")
+            soltou.append(f"perdeu o rótulo «{F.ROTULO_FORA_DA_FILA}»")
+        if soltou:
+            gh.pedir("POST", f"/issues/{c.numero}/comments",
+                     {"body": f"Entrou no bloco de hoje (#{numero}) e {' e '.join(soltou)}: "
+                              "ordem do titular de 02/12/2026, a suíte única leva todos os PRs."})
     for c, motivo in fora:
         if motivo.startswith("conflita"):
             gh.pedir("POST", f"/issues/{c.numero}/labels", {"labels": [F.ROTULO_CONFLITO]})

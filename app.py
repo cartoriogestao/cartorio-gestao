@@ -3325,6 +3325,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         "RG_TITULO": ("rcpj_rtd_titulo",),
         "rc_termo": ("rcpn_assento",),
         "rc_assento": ("rcpn_assento",),
+        # O requerimento assinado do inteiro teor (RC011): abre pela ficha.
+        "rc_requerimento_it": ("rcpn_assento",),
         "RC_LEITURA": ("rcpn_leitura_ficha",),
         # A LEITURA POR IA DO BALCÃO DAS NOTAS (26/10/2026): o RG, a CNH, o CRV.
         "NT_LEITURA": ("notas_leitura_ficha",),

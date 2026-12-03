@@ -24,6 +24,11 @@
     <input type="hidden" name="tipo_certidao" value="{{ tipo_certidao or 'inteiro_teor' }}">
     <input type="hidden" name="modo_inteiro" value="{{ modo_inteiro or modalidade }}">
     <input type="hidden" name="modalidade" value="{{ modalidade }}">
+    {# O que a ficha mandou e a emissão exige (RC011): requerimento escrito,
+       autorização judicial, pedido da própria pessoa, requerente, finalidade. #}
+    {% for k, v in (levar_adiante or {}).items() %}
+    <input type="hidden" name="{{ k }}" value="{{ v }}">
+    {% endfor %}
     <label>Teor colado
       <textarea name="teor_colado" rows="10">{{ teor_colado or '' }}</textarea>
     </label>

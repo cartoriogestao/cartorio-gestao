@@ -511,6 +511,11 @@ def _emitir(casa, assento_id: int, tipo: str, saida: Saida, *, gratuita: bool = 
         campos["modo_inteiro"] = "texto"
         if autorizacao:
             campos["autorizacao_judicial"] = autorizacao
+        # O REQUERIMENTO ESCRITO E ASSINADO, recebido antes (RC011; CNN,
+        # art. 117): o balcão o registra pela ficha, como aqui.
+        _postar(casa, f"/rcpn/{assento_id}/inteiro-teor/requerimento/recebido",
+                forma="PAPEL", requerente_nome="BEATRIZ EXEMPLO DE SOUZA",
+                recebido_por="ESCREVENTE DO ENSAIO", recebido_em="2026-10-20T09:00")
     if gratuita:
         campos |= {"ato_gratuito": "1", "gratuidade_codigo": "HIPOSSUFICIENCIA",
                    "motivo_gratuidade": "declaração de pobreza"}

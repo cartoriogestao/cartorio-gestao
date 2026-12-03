@@ -832,22 +832,128 @@ def test_o_disco_tem_as_duas_faixas(casa, tmp_path):
     assert PROC.verificar_disco(_ctx(db, tmp_path, {"aviso_gb": 0, "critico_gb": 0}))["situacao"] == SCH.OK
 
 
-def test_o_backup_e_julgado_pelo_arquivo_de_estado(casa, tmp_path):
+def test_o_backup_do_servidor_e_julgado_pelo_arquivo_de_estado(casa, tmp_path):
+    """O estado do servidor continua lido — agora como informação do `CASA_BACKUP`."""
     db = casa["db"]
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.AVISO     # sem caminho
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.AVISO     # sem caminho
     estado = tmp_path / "ESTADO_DO_BACKUP.json"
     with db.transaction() as con:
         SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(estado))
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # não existe: não mediu
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # não existe: não mediu
     estado.write_text(json.dumps({"ok": True, "ok_local": True, "ok_fora": True, "avisos": [],
                                   "terminou": (SEG - timedelta(hours=3)).isoformat()}), encoding="utf-8")
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.OK
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.OK
     estado.write_text(json.dumps({"ok": True, "terminou": (SEG - timedelta(hours=40)).isoformat()}),
                       encoding="utf-8")
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # velho
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # velho
     estado.write_text(json.dumps({"ok": False, "ok_local": True,
                                   "terminou": (SEG - timedelta(hours=2)).isoformat()}), encoding="utf-8")
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.AVISO
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.AVISO
+
+
+# O CASA_BACKUP JULGA O BACKUP DO MAC (02/12/2026). Desde 15/11/2026 o backup
+# sai no Mac, que deixa o recibo em `<backups>/mac/` do servidor; o processo
+# lia só o estado do backup do servidor e saía em AVISO todo dia.
+
+
+def _recibo_do_mac(pasta_dados: Path, *, banco_ha_h: float | None = 13, completo_ha_d: float = 3,
+                   texto: str | None = None, com_fuso: bool = False, **extra) -> Path:
+    import gestor_conferencia as GC
+    alvo = pasta_dados / "backups" / GC.PASTA_DO_RECIBO / GC.NOME_DO_RECIBO
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    if texto is None:
+        def hora(quando: datetime) -> str:
+            # com fuso, como o Mac grava; `astimezone()` lê a hora como local
+            return quando.astimezone().isoformat() if com_fuso else quando.isoformat()
+        corpo: dict = {"gerado_em": hora(SEG - timedelta(hours=13)), "origem": "backup_mac.py"}
+        if banco_ha_h is not None:
+            corpo["banco"] = {"arquivo": "backup_banco_2026-10-25.zip",
+                              "terminou": hora(SEG - timedelta(hours=banco_ha_h)),
+                              "bytes": 1000, "sha256": "a" * 64}
+        corpo["completo"] = {"arquivo": "backup_completo_2026-10-23.zip",
+                             "terminou": hora(SEG - timedelta(days=completo_ha_d)),
+                             "bytes": 2000, "sha256": "b" * 64}
+        corpo.update(extra)
+        texto = json.dumps(corpo)
+    alvo.write_text(texto, encoding="utf-8")
+    return alvo
+
+
+def _servidor_com_copia_fora_pendente(db, pasta_dados: Path) -> None:
+    """O estado do servidor que deixava o processo em AVISO todo dia."""
+    estado = pasta_dados / "ESTADO_DO_BACKUP.json"
+    estado.write_text(json.dumps({"ok": False, "ok_local": True, "ok_fora": False,
+                                  "terminou": (SEG - timedelta(hours=2)).isoformat()}), encoding="utf-8")
+    with db.transaction() as con:
+        SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(estado))
+
+
+def test_casa_backup_com_o_recibo_do_mac_em_dia_fica_ok_mesmo_com_o_servidor_pendente(
+        casa, tmp_path, monkeypatch):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _servidor_com_copia_fora_pendente(db, tmp_path)
+    _recibo_do_mac(tmp_path, com_fuso=True, campo_que_ainda_nao_existe={"qualquer": 1})
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == SCH.OK, r["relato"]
+    assert r["relato"].startswith("Backup do Mac OK (o banco terminou há 13 h")
+    mac, servidor = r["achados"]
+    assert mac["banco"] == "backup_banco_2026-10-25.zip" and mac["horas"] == 13.0
+    # o servidor vai junto, só como informação
+    assert servidor["backup_do_servidor"] == SCH.AVISO and servidor["so_informacao"] is True
+    assert "cópia fora da casa ficou pendente" in servidor["relato"]
+
+
+def test_casa_backup_sem_recibo_velho_ou_ilegivel_e_erro(casa, tmp_path, monkeypatch):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    ctx = _ctx(db, tmp_path, {"horas": 26})
+    r = PROC.verificar_backup(ctx)                                    # ausente
+    assert r["situacao"] == SCH.ERRO and r["relato"].startswith("Não há recibo do backup do Mac")
+    assert "RECIBO_DO_BACKUP.json" in r["relato"]
+    _recibo_do_mac(tmp_path, banco_ha_h=27)                           # velho: passou das 26 h
+    r = PROC.verificar_backup(ctx)
+    assert r["situacao"] == SCH.ERRO and "terminou há 27 h" in r["relato"]
+    assert "o limite é 26 h" in r["relato"]
+    _recibo_do_mac(tmp_path, banco_ha_h=None)                         # sem a hora do banco
+    assert PROC.verificar_backup(ctx)["situacao"] == SCH.ERRO
+    _recibo_do_mac(tmp_path, texto="{ quebrado")                      # ilegível
+    r = PROC.verificar_backup(ctx)
+    assert r["situacao"] == SCH.ERRO and "não se leu" in r["relato"]
+    # o servidor em dia não salva o recibo velho: quem vale é o Mac
+    estado = tmp_path / "ESTADO_DO_BACKUP.json"
+    estado.write_text(json.dumps({"ok": True, "ok_local": True, "ok_fora": True,
+                                  "terminou": (SEG - timedelta(hours=1)).isoformat()}), encoding="utf-8")
+    with db.transaction() as con:
+        SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(estado))
+    _recibo_do_mac(tmp_path, banco_ha_h=50)
+    r = PROC.verificar_backup(ctx)
+    assert r["situacao"] == SCH.ERRO and r["achados"][1]["backup_do_servidor"] == SCH.OK
+
+
+@pytest.mark.parametrize("extra, trecho", [
+    ({"replica_atrasada": True}, "a réplica estava atrasada"),
+    ({"replica": {"atrasada": True, "atraso_s": 5400}}, "a réplica estava atrasada"),
+    ({"avisos": ["réplica 90 min atrás do servidor"]}, "réplica 90 min atrás do servidor"),
+    ({"aviso": "réplica atrasada"}, "réplica atrasada"),
+    ({"ok": False}, "não terminou bem"),
+])
+def test_casa_backup_com_aviso_no_recibo_e_aviso(casa, tmp_path, monkeypatch, extra, trecho):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _recibo_do_mac(tmp_path, **extra)
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == SCH.AVISO, r["relato"]
+    assert r["relato"].startswith("Backup do Mac em dia, com aviso(s): ") and trecho in r["relato"]
+    assert r["relato"].count("réplica estava atrasada") <= 1
+
+
+def test_casa_backup_com_o_completo_fora_da_semana_e_aviso(casa, tmp_path, monkeypatch):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _recibo_do_mac(tmp_path, completo_ha_d=9)
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == SCH.AVISO and "o último completo é de 17/10/2026" in r["relato"]
 
 
 def test_o_log_da_rotina_de_fora(casa, tmp_path):
@@ -1456,7 +1562,7 @@ def test_a_verificacao_so_le_arquivo_das_pastas_da_casa_e_nao_mostra_o_texto(cas
     for caminho in (fora / "ESTADO_DO_BACKUP.json", dados / "outro.json"):
         with db.transaction() as con:
             SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(caminho))
-        assert PROC.verificar_backup(_ctx(db, dados))["situacao"] == SCH.AVISO, caminho
+        assert PROC._backup_do_servidor(_ctx(db, dados))["situacao"] == SCH.AVISO, caminho
 
 
 def test_o_robo_nao_alcanca_a_central_da_automacao(casa):

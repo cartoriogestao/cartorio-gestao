@@ -841,15 +841,66 @@ def ler_boleto_pdf(conteudo: bytes) -> dict:
     except DP.DespesaError as erro:
         raise PortalError(f"A linha digitável do PDF não confere: {erro}") from erro
     norm = normalizar(plano)
-    nosso = re.search(r"nosso numero\D{0,30}?([\d][\d./ -]{4,30}\d(?:\s?-?\s?p\b)?)", norm)
-    venc = re.search(r"vencimento\D{0,30}?(\d{2}/\d{2}/\d{4})", norm)
+    # Até 80 letras entre o rótulo e a data: o boleto da CRA-MA imprime
+    # «Vencimento Pagável preferencialmente nas agências Bradesco 30/10/2026».
+    venc = re.search(r"vencimento\D{0,80}?(\d{2}/\d{2}/\d{4})", norm)
     valor = re.search(r"valor do documento\D{0,30}?(\d{1,3}(?:\.\d{3})*,\d{2})", norm)
-    benef = re.search(r"(?:beneficiario|cedente)\s*:?\s*([a-z0-9 .&/-]{3,80}?)"
-                      r"(?:\s+(?:cnpj|cpf|agencia|ag\.|endereco|nosso)\b|$)", norm)
     return {"linha_digitavel": linha, "barras": lido["barras"],
             "valor_centavos": lido["valor_centavos"],
             "vencimentos": lido["vencimentos"],
-            "nosso_numero": nosso_numero(nosso.group(1)) if nosso else "",
+            "nosso_numero": _nosso_numero_do_pdf(norm),
             "vencimento_impresso": data_iso(venc.group(1)) if venc else None,
             "valor_impresso_centavos": centavos(valor.group(1)) if valor else None,
-            "beneficiario": benef.group(1).strip().upper() if benef else ""}
+            "beneficiario": _beneficiario_do_pdf(norm)}
+
+
+#: Carteira, número e dígito, como o boleto do Bradesco imprime: «09/00000011778-4».
+_RX_NOSSO_COM_CARTEIRA = re.compile(r"(?<![\d/])\d{2,3}/(\d{6,17})-\s?([0-9p])\b")
+
+#: Rótulos do boleto que a régua antiga tomava por nome do beneficiário.
+_RX_ROTULO = re.compile(r"agencia|codigo|especie|quantidade|nosso numero|data d")
+
+
+def _nosso_numero_do_pdf(norm: str) -> str:
+    """O nosso número impresso, com o dígito, como a lista do portal o mostra.
+
+    O PDF REAL DA CRA-MA (02/12/2026, boleto 117784) imprime «Data do
+    processamento» e «Nosso número» lado a lado, e o texto sai «nosso numero
+    02/12/2026 00000011778 … 09/00000011778-4». A régua antiga juntava a data
+    com o número (`0212202600000011778`), e a conferência com a lista
+    (`00000117784`) recusava o boleto verdadeiro. A data é a da impressão e
+    muda a cada download: não entra. Vale primeiro a forma carteira/número-
+    dígito; sem ela, o número depois do rótulo, sem as datas do caminho.
+    """
+    achado = _RX_NOSSO_COM_CARTEIRA.search(norm)
+    if achado:
+        return nosso_numero(achado.group(1) + achado.group(2))
+    sem_datas = re.sub(r"\b\d{2}/\d{2}/\d{4}\b", " ", norm)
+    achado = re.search(r"nosso numero\D{0,30}?([\d][\d./ -]{4,30}\d(?:\s?-?\s?p\b)?)",
+                       sem_datas)
+    return nosso_numero(achado.group(1)) if achado else ""
+
+
+def _beneficiario_do_pdf(norm: str) -> str:
+    """O nome do beneficiário, nunca um rótulo do boleto.
+
+    No PDF real (02/12/2026) o cabeçalho «Cedente Agência/Código do cedente
+    Espécie Quantidade» vem antes do nome, e a régua antiga devolvia esse
+    cabeçalho, que ia para a despesa. Agora o candidato que é rótulo cai, e o
+    nome se lê também depois de «código do cedente», até o primeiro número.
+    """
+    regras = (
+        r"(?:beneficiario|cedente)\s*:?\s*([a-z0-9 .&/-]{3,80}?)"
+        r"(?:\s+(?:cnpj|cpf|agencia|ag\.|endereco|nosso)\b|$)",
+        # Os rótulos que a coluna do lado imprime antes do nome se pulam.
+        r"codigo do cedente\s+(?:(?:especie|quantidade|nosso numero)\s+)*"
+        r"(\(?[a-z][^\d]{3,90}?)\s+\d",
+    )
+    for regra in regras:
+        nomes = [n for n in (a.group(1).strip(" -") for a in re.finditer(regra, norm))
+                 if len(n) >= 3 and not _RX_ROTULO.search(n)]
+        if nomes:
+            # O PDF real imprime o nome duas vezes, uma cortada pela coluna do
+            # lado («… de tit do») e outra inteira: vale a mais longa.
+            return max(nomes, key=len).upper()
+    return ""

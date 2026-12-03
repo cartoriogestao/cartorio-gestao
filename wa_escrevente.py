@@ -66,6 +66,7 @@ import ajuda_privacidade as PRIV
 import ia_uso as USO
 import wa_atendente as AT
 import wa_balcao as BALCAO
+import wa_canais as CANAIS
 import wa_ferramentas as FERR
 import wa_fila as FILA
 import wa_horario as HORARIO
@@ -73,6 +74,7 @@ import wa_manual as MANUAL
 import wa_oficio as OFICIO
 import wa_pedido as PEDIDO
 import wa_schema as WA
+import wa_valores as VALORES
 import wa_vocabulario as VOCAB
 
 LOG = logging.getLogger("cartorio.wa_escrevente")
@@ -211,8 +213,14 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "Só quando a pessoa pedir expressamente protocolo ou comprovante da entrega, abra o "
         "pedido com protocolo verdadeiro e passe o número, dizendo que é o recebimento "
         "para análise, e não o protocolo oficial do título.",
-        "- Estima valor com consultar_valor, pela LISTA DE VALORES. Sem item que sirva, "
-        "não há valor: encaminhe.",
+        "- Estima valor com consultar_valor: pelos ATOS COM ESTIMATIVA, que somam todos "
+        "os itens que o cartório cobra naquele ato, ou pela LISTA DE VALORES. Sem ato que "
+        "sirva, não há valor: encaminhe. Diga o valor como estimativa e o que pode somar.",
+        "- Serviço que se resolve pela internet (os CANAIS OFICIAIS abaixo): ofereça as "
+        "duas saídas, numa mensagem curta — fazer pelo canal, com o passo a passo, ou "
+        "deixar com o escrevente e esperar o atendimento. A pessoa escolhe. Escolhendo o "
+        "canal, mande o site e os passos daquele canal, um por linha. Escolhendo esperar, "
+        "abra o pedido. Site, só os dos CANAIS OFICIAIS: nenhum outro link.",
         "- Pede dado só quando ele serve ao encaminhamento — para a segunda via, por "
         "exemplo, o nome de quem está no registro, a data e a cidade. Dado pessoal chega a "
         "você oculto, como [CPF_01]: é o esperado, o escrevente lê o original. Nunca repita "
@@ -255,8 +263,14 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         or "(ainda não aprovado pelo oficial — sem ele, o que não estiver no texto-base "
            "vai ao escrevente)",
         "",
+        "=== ATOS COM ESTIMATIVA ===",
+        VALORES.para_o_modelo(),
+        "",
         "=== LISTA DE VALORES ===",
         FERR.valores_para_o_modelo(cfg.get("valores") or []),
+        "",
+        "=== CANAIS OFICIAIS ===",
+        CANAIS.para_o_modelo(),
     ))
 
 
@@ -576,17 +590,37 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
 
 _MARCA = re.compile(r"\[[A-Z_]+_\d+\]")
 _DINHEIRO = re.compile(r"R\$\s*(\d[\d.]*(?:,\d{2})?)", re.I)
+# Qualquer endereço, de qualquer terminação (.online, .top, bit.ly, wa.me…), lido
+# inteiro: `registrocivil.org.br.evil.xyz` é o host todo, e não o começo dele.
+_SITE = re.compile(r"(?<![a-z0-9-])(?<![a-z0-9-]\.)((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+                   r"(?-i:[a-z]{2,24}|xn--[a-z0-9-]+))(?![a-z0-9-])", re.I)
+# A terminação em minúsculas: «5 dias.Pode retirar» é frase colada, não site.
+_URL = re.compile(r"https?://([^\s/:?#\[\]]+)", re.I)
+# Nome de arquivo não é site («mande o RG.pdf»).
+_ARQUIVO = {"pdf", "jpg", "jpeg", "png", "heic", "webp", "doc", "docx", "odt", "txt",
+            "xls", "xlsx", "csv"}
+
+
+def _sites(texto: str) -> set[str]:
+    """Os endereços do texto, em minúsculas e sem o `www.` da frente."""
+    achados = set(_SITE.findall(texto or "")) | set(_URL.findall(texto or ""))
+    return {h.lower().rstrip(".").removeprefix("www.") for h in achados
+            if h.rsplit(".", 1)[-1].lower() not in _ARQUIVO}
 
 
 def _numeros(texto: str) -> set[int]:
     return {int(n) for n in re.findall(r"\d+", texto or "")}
 
 
-def conferir(resposta: str, fontes: str) -> str:
+def conferir(resposta: str, fontes: str, *, sites: str | None = None) -> str:
     """O motivo de a resposta NÃO poder sair, ou "". Só calcula.
 
     A régua de 26/10/2026 («a IA não inventa número»), agora contra tudo o que o
-    modelo leu: prefixo, estado, conversa e o que as ferramentas devolveram."""
+    modelo leu: prefixo, estado, conversa e o que as ferramentas devolveram.
+
+    Site (02/12/2026) só o que está em `sites` — o prefixo fixo, com os CANAIS
+    OFICIAIS e o texto-base —, e não o que o cliente escreveu: link de golpe
+    colado na conversa não volta pela boca do cartório."""
     r = str(resposta or "").strip()
     if not r:
         return "a resposta veio vazia"
@@ -601,6 +635,11 @@ def conferir(resposta: str, fontes: str) -> str:
         if valor not in sem_espaco:
             return (f"a resposta escreveu um valor em dinheiro (R$ {valor}) que não veio "
                     "da ferramenta consultar_valor")
+    permitidos = _sites(fontes if sites is None else sites or "")
+    for site in sorted(_sites(r)):
+        if site not in permitidos:
+            return (f"a resposta indicou um site ({site}) que não está nas fontes: só os "
+                    "dos CANAIS OFICIAIS e o do texto-base")
     fora = sorted(_numeros(r) - _numeros(fontes))
     if fora:
         return ("a resposta escreveu número que não está nas fontes ("
@@ -713,7 +752,7 @@ def responder(ctx: FERR.Contexto, *, fixo: str, estado_agora: str, eventos: list
             continue
         fontes = "\n".join([fixo, estado_agora, *devolvido,
                             *(str(e.get("texto") or "") for e in eventos)])
-        porque = conferir(texto, fontes)
+        porque = conferir(texto, fontes, sites=fixo)
         if not porque:
             saida.update(texto=texto, motivo="")
             break

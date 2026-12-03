@@ -47,8 +47,12 @@ def rodar(comando: list[str]) -> int:
         return 2
     if comando[0].lower() in ("python", "python3", "py", "python.exe"):
         comando = [sys.executable, *comando[1:]]
+    ambiente = dict(os.environ)
+    # O script que o operador roda grava declarado: a auditoria diz que foi o
+    # superusuário, a mando do oficial, mesmo se ele inserir por SQL cru.
+    ambiente["PGOPTIONS"] = INT.opcoes_do_banco(ambiente.get("PGOPTIONS", ""))
     try:
-        return subprocess.run(comando, cwd=str(INT.raiz_do_sistema())).returncode
+        return subprocess.run(comando, cwd=str(INT.raiz_do_sistema()), env=ambiente).returncode
     except OSError as falha:
         print(f"Não consegui rodar: {falha}", file=sys.stderr)
         return 1

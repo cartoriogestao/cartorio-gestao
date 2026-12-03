@@ -97,16 +97,20 @@ def _protestar(con, tid):
 def test_a_regua_diz_de_onde_veio_e_ignora_o_que_ja_fechou(con):
     a, b, c = (titulo(con, numero=n) for n in ("D-1/1", "D-2/1", "D-3/1"))
     _dp(con, a)
+    # A AD NÃO ENTRA NA RÉGUA («Só o DP trava», o titular, 02/12/2026): ela
+    # fica pendente até o devedor pagar, e sem pagamento não houve desistência.
     _dp(con, b, tipo="AD")                       # o credor autorizou desistir
     _dp(con, c, estado="TRATADO")                # alguém registrou o motivo
     assert PT.desistencia_pendente(con, a)["origem"] == "CRA"
-    assert PT.desistencia_pendente(con, b)["tipo"] == "AD"
+    assert PT.desistencia_pendente(con, b) is None
     assert PT.desistencia_pendente(con, c) is None
     _da_ficha(con, c, canal="EMAIL")
     d = PT.desistencia_pendente(con, c)
     assert (d["origem"], d["tabela"]) == ("EMAIL", "pt_desistencias_recebidas")
     assert "por e-mail" in d["descricao"]
-    assert set(PT.desistencias_pendentes(con)) == {a, b, c}
+    todas = PT.desistencias_pendentes(con)
+    assert set(todas) == {a, c}
+    assert all(x.get("tipo") != "AD" for d in todas.values() for x in [d, *d["todas"]])
 
 
 # ------------------------------------------------- a intimação (furo 2)

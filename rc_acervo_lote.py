@@ -15,6 +15,7 @@ import identidade_do_robo as IDR
 import importar_padrao as IMP
 import rc_digitalizacao as DIG
 import rc_matricula as MAT
+from rc_assento import sufixo_do_termo
 from pt_schema import normalizar_nome
 from storage import hash_file
 
@@ -219,10 +220,12 @@ def _promover_folha_tardio_naturalidade(v: dict, especie: str) -> dict:
     return v
 
 
-def _recusar_duplicado(bd, especie: str, livro: str, numero: int) -> None:
-    """Livro + termo na mesma espécie é o mesmo assento de papel."""
+def _recusar_duplicado(bd, especie: str, livro: str, numero: int,
+                       sufixo: str = '') -> None:
+    """Livro + termo (+ sufixo) na mesma espécie é o mesmo assento de papel."""
+    sufixo = sufixo_do_termo(sufixo)
     linhas = bd.ler(
-        """SELECT id, livro_volume, situacao FROM rc_assentos
+        """SELECT id, livro_volume, numero_sufixo, situacao FROM rc_assentos
             WHERE especie=%s AND numero=%s ORDER BY id""",
         (especie, int(numero)))
     for linha in linhas:
@@ -232,11 +235,14 @@ def _recusar_duplicado(bd, especie: str, livro: str, numero: int) -> None:
             mesmo = False
         if not mesmo:
             continue
+        if sufixo_do_termo(linha.get('numero_sufixo')) != sufixo:
+            continue
         situacao = str(linha.get('situacao') or '').strip()
         extra = '' if situacao == 'ATIVO' else f' (situação {situacao.lower()})'
+        rotulo = f'{numero}-{sufixo}' if sufixo else str(numero)
         raise LoteError(
             f'Já existe um assento de {_NOME_DA_ESPECIE[especie]} no '
-            f'Livro {livro}, termo {numero}{extra}. Nada foi incluído.')
+            f'Livro {livro}, termo {rotulo}{extra}. Nada foi incluído.')
 
 
 def carregar(caminho: Path) -> dict:
@@ -410,33 +416,43 @@ def conferir(con, lote):
     por_chave, sem_livro, por_numero = defaultdict(list), defaultdict(list), defaultdict(list)
     cns = re.sub(r'[^0-9]', '', str(bd.valor("SELECT value FROM settings WHERE key='ri_cns'") or ''))
     impedidas = set()
+    # O lote não traz a letra do termo (1537-A). Termo com letra no cadastro,
+    # no mesmo livro e número, ou com o mesmo nome em outro livro, recusa a
+    # linha sem letra: incluir faria ficha duplicada da mesma pessoa.
+    com_letra, letra_por_numero = defaultdict(list), defaultdict(list)
     for e in existentes:
         if e['especie'] != 'NASCIMENTO':
             continue
         b = volume(e.get('livro_volume'))
+        suf = sufixo_do_termo(e.get('numero_sufixo'))
         m = MAT.confere(e.get('matricula')) if e.get('matricula') else {}
         p = m.get('partes') or {}
         # A matrícula identifica também o cartório. Não misturar acervo de
         # outra serventia só porque livro e termo coincidem.
         if len(cns) == 6 and p.get('cns') and p['cns'] != cns:
             continue
+        if suf:
+            com_letra[(b, e['numero'])].append(e)
+            letra_por_numero[e['numero']].append(e)
         if m.get('ok') and len(cns) == 6 and p.get('cns') == cns and p.get('livro_tipo') == '1':
             b_matricula = f"A-{int(p['livro'])}"
             if int(p['termo']) != e['numero']:
-                impedidas.add((b_matricula, int(p['termo'])))
-                impedidas.add((b or b_matricula, e['numero']))
+                # Matrícula CRC não tem letra: o impedimento é do termo numérico
+                # com o mesmo sufixo deste assento.
+                impedidas.add((b_matricula, int(p['termo']), suf))
+                impedidas.add((b or b_matricula, e['numero'], suf))
                 continue
             if not b:
                 b = b_matricula
             elif b != b_matricula:
-                impedidas.add((b, e['numero']))
-                impedidas.add((b_matricula, e['numero']))
+                impedidas.add((b, e['numero'], suf))
+                impedidas.add((b_matricula, e['numero'], suf))
                 continue
-        por_numero[e['numero']].append(e)
+        por_numero[(e['numero'], suf)].append(e)
         if b:
-            por_chave[(b, e['numero'])].append(e)
+            por_chave[(b, e['numero'], suf)].append(e)
         elif not str(e.get('livro_volume') or '').strip():
-            sem_livro[e['numero']].append(e)
+            sem_livro[(e['numero'], suf)].append(e)
     entradas, recusados = [], []
     for linha, item in enumerate(lote['dados']['registros'], 1):
         try:
@@ -447,11 +463,18 @@ def conferir(con, lote):
                              'margem': margem})
         except (LoteError, OSError) as e:
             recusados.append({'linha': linha, 'porque': str(e)})
-    quantas = Counter((e['valores']['livro_volume'], e['valores']['numero']) for e in entradas)
+    # Lote traz só o inteiro; sufixo vazio. «1537-A» no cadastro não casa com
+    # «1537» do lote — chave (livro, numero, sufixo).
+    quantas = Counter(
+        (e['valores']['livro_volume'], e['valores']['numero'],
+         sufixo_do_termo(e['valores'].get('numero_sufixo')))
+        for e in entradas)
     aceitos, vistos = [], set()
     estado = []
     for e in entradas:
-        v = e['valores']; chave = (v['livro_volume'], v['numero'])
+        v = e['valores']
+        suf = sufixo_do_termo(v.get('numero_sufixo'))
+        chave = (v['livro_volume'], v['numero'], suf)
         motivo = None
         # O assento de matrícula de outro ano E de outro nome é de outro livro
         # com o mesmo rótulo (`_ano_da_matricula_contradiz`): não é este, e
@@ -461,7 +484,7 @@ def conferir(con, lote):
                       if not (_ano_da_matricula_contradiz(x, v, cns)
                               and normalizar_nome(x['nome']) != normalizar_nome(v['nome']))]
         if not candidatos:
-            candidatos = [x for x in sem_livro[v['numero']]
+            candidatos = [x for x in sem_livro[(v['numero'], suf)]
                           if normalizar_nome(x['nome']) == normalizar_nome(v['nome'])]
         if chave in impedidas:
             motivo = 'Livro ou termo do cadastro contradiz a matrícula. Conferir a identificação antes de complementar.'
@@ -479,10 +502,18 @@ def conferir(con, lote):
                 e['atual'] = atual
                 vistos.add(atual['id'])
                 estado.append(atual)
-        elif sem_livro[v['numero']]:
+        elif not suf and (com_letra[(v['livro_volume'], v['numero'])] or any(
+                normalizar_nome(x['nome']) == normalizar_nome(v['nome'])
+                for x in letra_por_numero[v['numero']])):
+            rotulos = sorted({f"{x['numero']}-{sufixo_do_termo(x.get('numero_sufixo'))}"
+                              for x in (com_letra[(v['livro_volume'], v['numero'])]
+                                        or letra_por_numero[v['numero']])})
+            motivo = (f"Há termo com letra neste número ({', '.join(rotulos)}), e o lote "
+                      f"não traz a letra. Conferir o original antes de incluir.")
+        elif sem_livro[(v['numero'], suf)]:
             motivo = 'Há assento com este termo sem volume e com nome diferente. Conferir antes de incluir.'
         elif any(normalizar_nome(x['nome']) == normalizar_nome(v['nome'])
-                 for x in por_numero[v['numero']]):
+                 for x in por_numero[(v['numero'], suf)]):
             motivo = 'O mesmo termo e nome aparecem em outro livro. Conferir o volume.'
         if motivo:
             recusados.append({'linha': e['linha'], 'livro': chave[0], 'numero': chave[1], 'porque': motivo})
@@ -707,10 +738,14 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
     especie = str(especie or '').strip().upper()
     livro_n = livro_do_papel(livro, especie)
     folha_n = folha_do_papel(folha)
-    numero = _inteiro_do_papel(str(termo if termo is not None else '').strip())
-    if numero < 1:
+    try:
+        numero, sufixo = RC.parse_termo(termo)
+    except RC.RcError as erro:
+        raise LoteError(str(erro)) from erro
+    if not numero or numero < 1:
         raise LoteError(
-            'O termo do papel precisa ser o número escrito no livro.')
+            'O termo do papel precisa ser o número escrito no livro '
+            '(ex.: 1537 ou 1537-A).')
     nome_limpo = str(nome or '').strip()
     if not nome_limpo:
         raise LoteError(
@@ -719,14 +754,16 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
     # `db.transaction()` (a ferramenta) está em autocommit, e ela se soltaria
     # na hora. `escrever` abre a transação antes.
     bd.escrever("SELECT pg_advisory_xact_lock(hashtextextended('rc_acervo_lote', 0))")
-    _recusar_duplicado(bd, especie, livro_n, numero)
+    _recusar_duplicado(bd, especie, livro_n, numero, sufixo)
+    rotulo = f'{numero}-{sufixo}' if sufixo else str(numero)
     valores = {
         'especie': especie,
         'serie': RC.SERIE_DA_ESPECIE[especie],
         'livro_volume': livro_n,
         'numero': numero,
+        'numero_sufixo': sufixo or None,
         'nome': nome_limpo,
-        'chave': f'PAPEL:{especie}:{livro_n}:{numero}',
+        'chave': f'PAPEL:{especie}:{livro_n}:{rotulo}',
         'dados_json': '{}',
         'pessoas': [dict(p) for p in (pessoas or [])],
     }
@@ -748,7 +785,7 @@ def incluir_avulso(con, *, especie: str, livro, folha, termo, nome: str,
             raise LoteError(recusa['porque'])
         raise LoteError(
             f'Já existe um assento de {_NOME_DA_ESPECIE[especie]} no '
-            f'Livro {livro_n}, termo {numero}. Nada foi incluído.')
+            f'Livro {livro_n}, termo {rotulo}. Nada foi incluído.')
     aid = bd.valor(
         "SELECT id FROM rc_assentos WHERE origem=%s AND origem_chave=%s",
         (ORIGEM_DO_PAPEL, valores['chave']))

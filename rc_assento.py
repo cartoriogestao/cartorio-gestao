@@ -40,6 +40,7 @@ FUNDAMENTO
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from typing import Any
 import unicodedata
@@ -64,6 +65,58 @@ from pt_schema import normalizar_nome
 
 class RcError(ValueError):
     """Impedimento de regra, com mensagem pronta para a tela."""
+
+
+# O papel antigo às vezes marca o termo com letra («1537-A»). A matrícula CRC
+# só tem 7 dígitos numéricos; o sufixo mora em `numero_sufixo` e só distingue
+# o assento na ficha e no `conferir` do lote.
+_TERMO_COM_SUFIXO = re.compile(
+    r"^(\d{1,7})\s*[-/\s]?\s*([A-Za-z]{1,4})?$"
+)
+
+
+def sufixo_do_termo(valor: Any) -> str:
+    """Sufixo normalizado (maiúsculo) ou string vazia."""
+    return str(valor or "").strip().upper()
+
+
+def termo_para_exibir(assento: dict | None) -> str:
+    """Rótulo do termo: «1537» ou «1537-A». Só calcula."""
+    if not assento:
+        return ""
+    numero = assento.get("numero")
+    if numero is None or numero == "":
+        return ""
+    sufixo = sufixo_do_termo(assento.get("numero_sufixo"))
+    return f"{numero}-{sufixo}" if sufixo else str(numero)
+
+
+def parse_termo(valor: Any) -> tuple[int | None, str]:
+    """Aceita «1537» ou «1537-A». Devolve (numero, sufixo).
+
+    Sufixo vazio no termo comum. Recusa o que não for número com letra opcional
+    — não inventa termo de 7 dígitos a partir da letra.
+    """
+    if valor is None:
+        return None, ""
+    if isinstance(valor, bool):
+        raise RcError(
+            f"O número do termo tem de ser um inteiro ou termo com letra "
+            f"(ex.: 1537-A) — veio «{valor}».")
+    if isinstance(valor, int):
+        if valor < 0:
+            raise RcError(
+                f"O número do termo tem de ser um inteiro — veio «{valor}».")
+        return valor, ""
+    bruto = str(valor).strip()
+    if bruto == "":
+        return None, ""
+    m = _TERMO_COM_SUFIXO.fullmatch(bruto)
+    if not m:
+        raise RcError(
+            f"O número do termo tem de ser um inteiro ou termo com letra "
+            f"(ex.: 1537-A) — veio «{valor}».")
+    return int(m.group(1)), sufixo_do_termo(m.group(2))
 
 
 class ConferenciaError(RcError):
@@ -2096,20 +2149,19 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             mudancas[col] = {"de": antigo, "para": novo}
 
     if numero is not None:
-        bruto = str(numero).strip() if numero not in (None, "") else ""
-        if bruto == "":
-            novo_num = None
-        else:
-            try:
-                novo_num = int(bruto)
-            except (TypeError, ValueError) as exc:
-                raise RcError(
-                    f"O número do termo tem de ser um inteiro — veio "
-                    f"«{numero}».") from exc
+        # «1537-A» grava numero=1537 e numero_sufixo=A. A matrícula CRC segue
+        # só com o inteiro; o sufixo distingue o papel no lote e na ficha.
+        novo_num, novo_suf = parse_termo(numero)
         antigo_num = linha["numero"]
         if novo_num != antigo_num:
             sets["numero"] = novo_num
             mudancas["numero"] = {"de": antigo_num, "para": novo_num}
+        antigo_suf = sufixo_do_termo(
+            linha["numero_sufixo"] if "numero_sufixo" in linha.keys() else "")
+        if novo_suf != antigo_suf:
+            sets["numero_sufixo"] = novo_suf or None
+            mudancas["numero_sufixo"] = {
+                "de": antigo_suf or None, "para": novo_suf or None}
 
     if teor is not None:
         novo_teor = str(teor).strip()
@@ -2155,7 +2207,8 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
     # papel que o declarante assinou; corrigir é averbar ou retificar ao lado
     # (a regra que `rc_termo.congelar` já escrevia). O acervo continua
     # corrigível — ali a ficha é transcrição, e o livro é o de papel.
-    trancados = [c for c in ("teor", "numero", "data_ato") if c in mudancas]
+    trancados = [c for c in ("teor", "numero", "numero_sufixo", "data_ato")
+                 if c in mudancas]
     if folha is not None:
         ato_reg = bd.um(
             "SELECT folha FROM rc_atos WHERE assento_id = %s AND tipo='REGISTRO' "
@@ -2164,6 +2217,7 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             trancados.append("folha")
     if trancados and termo_lavrado_trancado(bd, int(assento_id)):
         nomes = {"teor": "o termo", "numero": "o número do termo",
+                 "numero_sufixo": "o sufixo do termo",
                  "data_ato": "a data do registro", "folha": "a folha"}
         raise RcError(
             "Este assento foi lavrado e selado nesta casa: "
@@ -2267,7 +2321,8 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
 
     # Certidões de acervo leem livro/folha/termo de dados_json quando não há
     # ato REGISTRO — manter alinhado ao que o escrevente acabou de corrigir.
-    if any(k in mudancas for k in ("livro_volume", "numero", "folha")):
+    if any(k in mudancas for k in ("livro_volume", "numero", "numero_sufixo",
+                                   "folha")):
         if "dados_json" in sets:
             try:
                 dados_sync = json.loads(sets["dados_json"] or "{}")
@@ -2286,8 +2341,15 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             dados_sync["livro"] = linha["livro_volume"]
         if "folha" in mudancas:
             dados_sync["folha"] = mudancas["folha"]["para"]
-        if "numero" in mudancas:
-            dados_sync["termo"] = mudancas["numero"]["para"]
+        if "numero" in mudancas or "numero_sufixo" in mudancas:
+            num_exibir = (mudancas["numero"]["para"] if "numero" in mudancas
+                          else linha["numero"])
+            suf_exibir = (mudancas["numero_sufixo"]["para"]
+                          if "numero_sufixo" in mudancas
+                          else (linha["numero_sufixo"]
+                                if "numero_sufixo" in linha.keys() else None))
+            dados_sync["termo"] = termo_para_exibir(
+                {"numero": num_exibir, "numero_sufixo": suf_exibir}) or None
         novo_dj = json.dumps(dados_sync, ensure_ascii=False)
         bd.escrever(
             "UPDATE rc_assentos SET dados_json = %s WHERE id = %s",

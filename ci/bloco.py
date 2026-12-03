@@ -16,9 +16,9 @@ O QUE FAZ (às 20h, pela tarefa agendada do Mac, numa cópia limpa do main):
      antigo para o mais novo, com merge commit (`--no-ff`). Quando o bloco
      entra, cada PR de dentro fecha como MESCLADO.
   3. Fica fora, com comentário no PR: o que conflita (rótulo `conflito`) e o que
-     muda a CI (`SENSIVEIS`) sem o rótulo `ci-revisado` do proprietário. O
-     rótulo vale para o código que ele viu: o workflow `rotulo.yml` o tira de
-     todo PR que receba push mexendo na CI (02/12/2026, revisão do 07, A1/A2).
+     muda a CI (`SENSIVEIS`) sem o rótulo `ci-revisado` do proprietário EM DIA:
+     o rótulo vale para o código que ele viu, e um commit de CI depois dele o
+     vence (ci/rotulo_revisado.py; revisão do 07, A1/A2). Rótulo vencido sai.
   4. Empurra o ramo, abre o PR do bloco (ou atualiza o do dia) e pede a suíte
      e o anti-leak. Só depois de o PR do bloco existir fecha os blocos
      automáticos de dias anteriores (`bloco-AAAAMMDD` exato); um bloco montado
@@ -59,13 +59,9 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fila as F  # noqa: E402
 
-ROTULO_REVISADO = "ci-revisado"
-# O que pede a revisão humana do proprietário (`ci-revisado`) antes de entrar no
-# bloco: as de ci/suite/rodar.sh e tudo o que decide o que entra na main — a CI
-# inteira, a regra do anti-vazamento e o teste dela (revisão do 07, A3).
-SENSIVEIS = ("requirements.txt", "requirements-test.txt", "requirements-build.txt",
-             "ci", ".github", ".gitleaks.toml", ".gitattributes",
-             "tests/test_anti_vazamento.py", "tests/fixtures/anti_vazamento")
+from rotulo_revisado import ROTULO_REVISADO, SENSIVEIS, sensivel  # noqa: E402,F401
+import rotulo_revisado as R  # noqa: E402
+
 # Só o bloco AUTOMÁTICO de um dia: o bloco montado à mão tem outro nome.
 RX_BLOCO_DO_DIA = re.compile(r"^bloco-\d{8}$")
 BRASILIA = timezone(timedelta(hours=-3))
@@ -82,10 +78,6 @@ class Candidato:
     rascunho: bool = False
     no: str = ""
     base: str = "main"
-
-
-def sensivel(arquivo: str) -> bool:
-    return any(arquivo == s or arquivo.startswith(s.rstrip("/") + "/") for s in SENSIVEIS)
 
 
 def candidatos(prs: list[dict], repo: str, dono: str) -> list[Candidato]:
@@ -119,7 +111,8 @@ def git(*args: str, ok=(0,)) -> subprocess.CompletedProcess:
     return r
 
 
-def montar(cands: list[Candidato], ramo: str) -> tuple[list[Candidato], list[tuple[Candidato, str]], bool]:
+def montar(cands: list[Candidato], ramo: str, rotulo_em_dia=lambda numero: True
+           ) -> tuple[list[Candidato], list[tuple[Candidato, str]], bool]:
     """Junta os candidatos no ramo, a partir de origin/main. Devolve os que
     entraram, os que ficaram de fora (com o motivo) e se algum entrou mudando a CI."""
     git("checkout", "-q", "-B", ramo, "origin/main")
@@ -132,6 +125,10 @@ def montar(cands: list[Candidato], ramo: str) -> tuple[list[Candidato], list[tup
         if any(sensivel(a) for a in mudados):
             if ROTULO_REVISADO not in c.rotulos:
                 fora.append((c, "muda dependência ou a CI e não tem o rótulo «ci-revisado»"))
+                continue
+            if not rotulo_em_dia(c.numero):
+                fora.append((c, "muda dependência ou a CI, e o «ci-revisado» venceu: entrou commit "
+                                "de CI depois dele (ou não se pôde conferir)"))
                 continue
         r = git("merge", "--no-ff", "-q", "-m",
                 f"Bloco {ramo[len(F.PREFIXO_DO_BLOCO):]}: junta #{c.numero} ({c.head[:8]})",
@@ -180,7 +177,7 @@ def executar(gh: F.GitHub, dono: str, *, ensaio: bool = False, hoje: datetime | 
     cands = [c for c in candidatos(prs, gh.repo, dono) if c.numero not in sem]
     velhos = blocos_velhos(prs, ramo)
     git("fetch", "-q", "origin", "main")
-    dentro, fora, revisado = montar(cands, ramo)
+    dentro, fora, revisado = montar(cands, ramo, lambda n: R.em_dia(gh, n))
     resumo = {"ramo": ramo, "dentro": [c.numero for c in dentro],
               "fora": {c.numero: m for c, m in fora}, "velhos": velhos, "ci_revisado": revisado}
     if ensaio or not dentro:
@@ -222,6 +219,8 @@ def executar(gh: F.GitHub, dono: str, *, ensaio: bool = False, hoje: datetime | 
     for c, motivo in fora:
         if motivo.startswith("conflita"):
             gh.pedir("POST", f"/issues/{c.numero}/labels", {"labels": [F.ROTULO_CONFLITO]})
+        if "venceu" in motivo:
+            gh.pedir("DELETE", f"/issues/{c.numero}/labels/{ROTULO_REVISADO}")
         gh.pedir("POST", f"/issues/{c.numero}/comments",
                  {"body": f"Ficou fora do bloco de hoje (#{numero}): {motivo}. "
                           "Entra no bloco de amanhã às 20h depois de resolvido."})

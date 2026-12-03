@@ -63,7 +63,7 @@ def test_o_bloco_tira_do_rascunho_e_do_nao_mesclar_quem_entrou(monkeypatch):
     gh = GhFalso(prs)
     monkeypatch.setattr(B, "git", lambda *a, **k: None)
     fora = B.Candidato(3, "3", "x", "feat/3", rascunho=True, no="N3")
-    monkeypatch.setattr(B, "montar", lambda cands, ramo: (
+    monkeypatch.setattr(B, "montar", lambda cands, ramo, *_: (
         [c for c in cands if c.numero != 3], [(fora, "conflita com o que já está no bloco em a.txt")], False))
     resumo = B.executar(gh, DONO, hoje=B.datetime(2026, 12, 3, 20, tzinfo=B.BRASILIA), sem={4})
     assert resumo["pr"] == 900 and resumo["dentro"] == [1, 2]       # o 4 saiu por --sem
@@ -89,16 +89,90 @@ def test_erro_do_graphql_derruba_a_rodada(monkeypatch):
     import pytest
     gh = GhFalso([pr(1, rascunho=True)], erro_graphql=True)
     monkeypatch.setattr(B, "git", lambda *a, **k: None)
-    monkeypatch.setattr(B, "montar", lambda cands, ramo: (cands, [], False))
+    monkeypatch.setattr(B, "montar", lambda cands, ramo, *_: (cands, [], False))
     with pytest.raises(RuntimeError, match="GraphQL"):
         B.executar(gh, DONO, hoje=B.datetime(2026, 12, 3, 20, tzinfo=B.BRASILIA))
 
 
-def test_o_rotulo_sai_quando_o_push_mexe_na_ci():
-    import rotulo_revisado as R
-    assert R.tocou([{"filename": "ci/bloco.py"}])
-    assert R.tocou([{"filename": "docs/x.md", "previous_filename": ".github/workflows/a.yml"}])
-    assert not R.tocou([{"filename": "civil.py"}, {"filename": "tests/test_civil.py"}])
+import rotulo_revisado as R  # noqa: E402
+
+
+def ev(evento, quando, rotulo=None):
+    e = {"event": evento, "created_at": quando}
+    if rotulo:
+        e["label"] = {"name": rotulo}
+    return e
+
+
+def test_o_momento_do_rotulo_e_o_push_forcado():
+    eventos = [ev("labeled", "2026-12-03T10:00:00Z", "ci-revisado"), ev("labeled", "2026-12-03T10:05:00Z", "x"),
+               ev("head_ref_force_pushed", "2026-12-03T09:00:00Z")]
+    posto, forcado = R.momento_do_rotulo(eventos)
+    assert posto.hour == 10 and forcado is False
+    eventos.append(ev("head_ref_force_pushed", "2026-12-03T11:00:00Z"))
+    assert R.momento_do_rotulo(eventos)[1] is True
+    assert R.momento_do_rotulo([]) == (None, False)
+
+
+def test_commits_depois_do_rotulo_com_folga_e_lista_cortada():
+    posto = R._quando("2026-12-03T10:00:00Z")
+    commits = [{"oid": "a", "committedDate": "2026-12-03T09:59:00Z"},
+               {"oid": "b", "committedDate": "2026-12-03T10:01:00Z"},     # dentro da folga
+               {"oid": "c", "committedDate": "2026-12-03T10:30:00Z"}]
+    assert R.depois_do_rotulo(commits, posto) == ["c"]
+    todos_depois = [{"oid": str(i), "committedDate": "2026-12-03T11:00:00Z"} for i in range(R.ULTIMOS)]
+    assert R.depois_do_rotulo(todos_depois, posto) is None
+
+
+class GhRotulo:
+    repo = REPO
+
+    def __init__(self, eventos, commits, arquivos):
+        self.eventos, self.commits, self.arquivos, self.pedidos = eventos, commits, arquivos, []
+
+    def pedir(self, metodo, caminho, corpo=None):
+        self.pedidos.append((metodo, caminho))
+        if "/events" in caminho:
+            return self.eventos
+        if "graphql" in caminho:
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": [
+                {"commit": c} for c in self.commits]}}}}}
+        if caminho.startswith("/commits/"):
+            return {"files": [{"filename": f} for f in self.arquivos[caminho.rsplit("/", 1)[1]]]}
+        return {}
+
+
+def test_o_rotulo_vale_ate_entrar_commit_de_ci_depois_dele():
+    """Revisão do 07, A1/A2: o «ci-revisado» vale para o código que o proprietário viu."""
+    rotulo = [ev("labeled", "2026-12-03T10:00:00Z", "ci-revisado")]
+    antes = {"oid": "a", "committedDate": "2026-12-03T09:00:00Z"}
+    codigo = {"oid": "b", "committedDate": "2026-12-03T11:00:00Z"}
+    ci = {"oid": "c", "committedDate": "2026-12-03T12:00:00Z"}
+    arquivos = {"a": ["ci/bloco.py"], "b": ["civil.py"], "c": ["requirements.txt"]}
+    assert R.em_dia(GhRotulo(rotulo, [antes, codigo], arquivos), 7) is True
+    assert R.em_dia(GhRotulo(rotulo, [antes, codigo, ci], arquivos), 7) is False
+    assert R.em_dia(GhRotulo([], [antes], arquivos), 7) is False                  # sem o evento
+    forcado = rotulo + [ev("head_ref_force_pushed", "2026-12-03T10:30:00Z")]
+    assert R.em_dia(GhRotulo(forcado, [antes], arquivos), 7) is False
+
+
+def test_o_bloco_deixa_fora_o_pr_de_ci_com_rotulo_vencido(tmp_path, monkeypatch):
+    origem = tmp_path / "o.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origem))
+    trab = tmp_path / "t"
+    _git(tmp_path, "clone", "-q", str(origem), str(trab))
+    for k, v in (("user.name", "t"), ("user.email", "t@t")):
+        _git(trab, "config", k, v)
+    (trab / "a.txt").write_text("a\n")
+    _git(trab, "add", "."); _git(trab, "commit", "-qm", "base"); _git(trab, "push", "-q", "origin", "main")
+    _git(trab, "checkout", "-q", "-b", "ci", "origin/main")
+    (trab / "requirements.txt").write_text("x\n")
+    _git(trab, "add", "."); _git(trab, "commit", "-qm", "ci"); _git(trab, "push", "-q", "origin", "ci")
+    h = _git(trab, "rev-parse", "HEAD")
+    monkeypatch.chdir(trab)
+    c = B.Candidato(9, "9", h, "ci", rotulos={"ci-revisado"})
+    dentro, fora, revisado = B.montar([c], "bloco-20261203", lambda n: False)
+    assert dentro == [] and "venceu" in fora[0][1] and revisado is False
 
 
 def test_o_bloco_de_outro_dia_sai_e_o_de_hoje_e_o_manual_ficam():

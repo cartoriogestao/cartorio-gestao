@@ -255,3 +255,10 @@ def test_pr_comum_nao_anda_na_fila_so_o_bloco_do_dia():
     verde_comum = pr(2, branch="fix/outro")
     assert F.decidir([verde_comum], DONO) == []
     assert F.decidir([comum, pr(3, suite=None)], DONO) == [("disparar", 3)]
+
+
+def test_ci_revisado_vencido_sai_antes_e_o_bloco_nao_entra_com_ele():
+    """Revisão do 07, A1/A2: entrou commit de CI depois do rótulo."""
+    vencido = pr(1, rotulos={"ci-revisado"}, revisado_vencido=True)
+    assert F.decidir([vencido], DONO) == [("tirar_revisado", 1)]
+    assert F.decidir([pr(1, rotulos={"ci-revisado"})], DONO) == [("mesclar", 1)]

@@ -67,6 +67,7 @@ import urllib.request
 from dataclasses import dataclass, field
 
 ROTULO_FORA_DA_FILA = "nao-mesclar"
+ROTULO_REVISADO = "ci-revisado"
 # O ramo do bloco do dia (ci/bloco.py). Só PR deste ramo anda na fila.
 PREFIXO_DO_BLOCO = "bloco-"
 ROTULO_CONFLITO = "conflito"
@@ -103,6 +104,7 @@ class Pr:
     head: str = ""
     branch: str = ""
     suite_na_fila: bool = False        # rodada da suíte na fila do executor ou correndo
+    revisado_vencido: bool = False     # tem `ci-revisado`, mas entrou commit de CI depois dele
     teste_vencido: bool = False        # o main mudou, depois do teste, no que o PR toca
     # Verificações e status do head que não estão verdes, fora `suite`, `suite-main` e
     # o anti-leak. Só se apura com `unstable`; `None` é «não se apurou».
@@ -166,6 +168,11 @@ def decidir(prs: list[Pr], dono: str) -> list[tuple]:
     ("marcar_conflito", n). Vazia: nada a fazer agora.
     """
     fila = sorted((p for p in prs if elegivel(p, dono)), key=lambda p: (p.criado_em, p.numero))
+    # O `ci-revisado` vencido sai antes de tudo, e o PR não entra com ele (revisão do 07,
+    # A1/A2): o rótulo vale só para o código que o proprietário revisou.
+    for pr in fila:
+        if pr.revisado_vencido:
+            return [("tirar_revisado", pr.numero)]
     for pr in fila:
         if verde(pr) and mesclavel(pr) and not pr.teste_vencido and not pr.suite_na_fila:
             return [("mesclar", pr.numero)]
@@ -275,6 +282,9 @@ class GitHub:
             pr.pendencias = self.pendencias(pr, estados)
         if pr.suite == "success" and mesclavel(pr):
             self.julgar_o_teste(pr, main_testado if len(main_testado) == 40 else None)
+        if ROTULO_REVISADO in pr.rotulos:
+            import rotulo_revisado as R
+            pr.revisado_vencido = not R.em_dia(self, pr.numero)
 
     def pendencias(self, pr: Pr, estados: list[dict]) -> set[str]:
         """O que não está verde no head, fora o que a regra do main exige (que a fila já
@@ -315,6 +325,10 @@ class GitHub:
         self.pedir("POST", "/actions/workflows/suite.yml/dispatches",
                    {"ref": "main", "inputs": {"pr": str(pr.numero)}})
         self.pedir("POST", "/actions/workflows/anti-leak.yml/dispatches", {"ref": pr.branch})
+
+    def tirar_revisado(self, pr: Pr) -> None:
+        import rotulo_revisado as R
+        R.tirar(self, pr.numero, "entrou commit que mexe na CI depois dele (ou não se pôde conferir).")
 
     def marcar_conflito(self, pr: Pr) -> None:
         self.pedir("POST", f"/issues/{pr.numero}/labels", {"labels": [ROTULO_CONFLITO]})

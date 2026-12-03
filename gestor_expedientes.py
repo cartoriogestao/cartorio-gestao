@@ -424,6 +424,39 @@ def _palavras(nome) -> list[str]:
     return [w for w in re.findall(r"[a-z]+", normalizar_nome(nome) or "") if w not in _PARTICULAS]
 
 
+#: Palavra de frase que a máscara, na volta, traz grudada no nome.
+_FORA_DO_NOME = frozenset(
+    "o a os as ao aos no na em referente relativo assento registro obito falecimento falecido "
+    "falecida cujus senhor senhora sr sra nome nascimento casamento comunicacao pessoa".split())
+
+
+def _nome_limpo(nome) -> str:
+    """Só o nome, de dentro do que voltou da máscara.
+
+    Medido em 02/12/2026: veio «o assento … ao óbito de FULANO DA SILVA», a busca
+    procurou pelo prenome «o» e respondeu que não havia ninguém. Fica o maior
+    trecho de palavras com inicial maiúscula que não são de frase; sem trecho,
+    devolve vazio, que é «não consegui separar o nome»."""
+    from pt_schema import normalizar_nome
+    trechos: list[list[str]] = [[]]
+    for bruta in str(nome or "").split():
+        palavra = bruta.strip(".,;:()\"'«»“”-–")
+        chave = (normalizar_nome(palavra) or "").lower()
+        if chave in _PARTICULAS and trechos[-1]:
+            trechos[-1].append(palavra)
+        elif palavra[:1].isupper() and chave not in _FORA_DO_NOME and chave not in _PARTICULAS:
+            trechos[-1].append(palavra)
+        else:
+            trechos.append([])
+        if bruta.rstrip().endswith((",", ";", ":", ".")) and len(palavra) > 2:
+            trechos.append([])
+    # Empate no tamanho: o último, que o nome costuma vir depois de «óbito de».
+    melhor = max(reversed(trechos), key=lambda t: len(_palavras(" ".join(t))))
+    while melhor and (normalizar_nome(melhor[-1]) or "").lower() in _PARTICULAS:
+        melhor = melhor[:-1]
+    return " ".join(melhor)
+
+
 def _mesmo_nome(a: list[str], b: list[str]) -> bool:
     """Mesmo prenome e um nome contido no outro: sobrenome a mais ou a menos."""
     return min(len(a), len(b)) >= 2 and a[0] == b[0] and (set(a) <= set(b) or set(b) <= set(a))
@@ -443,11 +476,11 @@ def _linha_do_assento(a: dict) -> str:
 def _procurar_pessoa(con, pessoa: dict) -> list[str]:
     """Os assentos do acervo que podem ser da pessoa. Só lê.
 
-    ERRA PARA O LADO DE MOSTRAR: homônimo custa uma conferência; assento que a
-    busca perde custa a anotação do óbito. Entra o titular de mesmo nome (salvo
-    se as duas mães são conhecidas e nada têm em comum), o de mesmo prenome e
-    mesma mãe (o nome de casado não é o do nascimento) e o do livro e termo
-    citados."""
+    Entra o titular de mesmo nome ou com sobrenome a menos que o do ofício (o de
+    casado se acrescenta), salvo se as duas mães são conhecidas e nada têm em
+    comum; o de mesmo prenome e mesma mãe; e o do livro e termo citados.
+    Sobrenome A MAIS no assento, sem a mãe a confirmar, é homônimo: com nome
+    curto trazia dezenas, e cada uma virava conferência."""
     bd = banco(con)
     nome, mae = _palavras(pessoa.get("nome")), _palavras(pessoa.get("mae"))
     achados: dict[int, str] = {}
@@ -468,7 +501,7 @@ def _procurar_pessoa(con, pessoa: dict) -> list[str]:
         papel_da_mae = "MAE" if a["papel"] in ("REGISTRADO", "FALECIDO") else f"MAE_{a['papel']}"
         mae_dele = maes.get((int(a["id"]), papel_da_mae), [])
         outra_mae = bool(mae and mae_dele) and not set(mae) & set(mae_dele)
-        if (_mesmo_nome(nome, dele) and not outra_mae) or (
+        if (_mesmo_nome(nome, dele) and set(dele) <= set(nome) and not outra_mae) or (
                 dele and dele[0] == nome[0] and _mesmo_nome(mae, mae_dele)):
             achados[int(a["id"])] = _linha_do_assento(a)
     import rc_busca as RCB
@@ -521,9 +554,11 @@ def _conferir_no_acervo(con, falecidos) -> tuple[list[str], str | None]:
     não é desta serventia, e não vira tarefa. Fica com uma pessoa só o que o
     ofício aponta para cá — diz que o assento é desta serventia, ou cita livro
     de um trecho que o sistema não tem inteiro — e o nome que não se separou."""
-    pessoas = [p for p in falecidos or [] if isinstance(p, dict)] if isinstance(falecidos, list) else []
-    if not pessoas or any(len(_palavras(p.get("nome"))) < 2 or _MARCA_SOLTA.search(str(p.get("nome")))
-                          for p in pessoas):
+    brutas = [p for p in falecidos or [] if isinstance(p, dict)] if isinstance(falecidos, list) else []
+    pessoas = [{**p, "nome": _nome_limpo(p.get("nome")), "mae": _nome_limpo(p.get("mae")) or None}
+               for p in brutas]
+    if not pessoas or any(len(_palavras(p["nome"])) < 2 for p in pessoas) \
+            or any(_MARCA_SOLTA.search(str(p.get("nome"))) for p in brutas):
         return [], "não consegui separar o nome completo da pessoa falecida no documento"
     achados: list[str] = []
     sem_achado: list[dict] = []

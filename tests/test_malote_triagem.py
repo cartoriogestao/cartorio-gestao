@@ -235,6 +235,24 @@ def test_obito_sem_livro_nem_folha_e_nao_achado_e_arquivado(con, textos, tmp_pat
     assert GX.para_ciencia(con) == [] and GX.para_verificar_obito(con) == []
 
 
+@pytest.mark.parametrize("veio", [
+    "o assento referente ao óbito de FULANO EXEMPLO DE TAL",
+    "O ASSENTO REFERENTE AO ÓBITO DE FULANO EXEMPLO DE TAL",
+    "Comunico o óbito do Sr. Fulano Exemplo de Tal, falecido",
+])
+def test_nome_que_volta_dentro_de_uma_frase_e_procurado_pelo_nome(con, textos, tmp_path, veio):
+    """Sem limpar, o prenome procurado era «o» e o óbito era dado por não achado."""
+    _assento(con, "Fulano Exemplo de Tal")
+    _, r = _obito(con, textos, tmp_path, {**FULANO, "nome": veio})
+    assert (r["obitos_achados"], r["obitos_arquivados"]) == (1, 0)
+
+
+def test_sobrenome_a_mais_no_assento_sem_a_mae_e_homonimo(con, textos, tmp_path):
+    _assento(con, "Fulano Exemplo de Tal Diverso Outro")
+    _, r = _obito(con, textos, tmp_path, {**FULANO, "mae": None})
+    assert (r["obitos_achados"], r["obitos_arquivados"]) == (0, 1)
+
+
 @pytest.mark.parametrize("titular, mae", [
     ("FULANO EXEMPLO DE TAL", "SICRANA EXEMPLO"),         # igual, sem acento nem caixa
     ("Fulano Exemplo", None),                              # sobrenome a menos, mãe ignorada

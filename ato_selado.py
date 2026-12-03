@@ -4960,11 +4960,15 @@ def _gravar_cobertura(bd, *, referencia: str, tabela: Any, ato_id: Any,
             "deposito": (deposito or {}).get("numero")}
 
 
-#: De que atribuição é o protocolo que pode pagar o selo de cada tabela — na
-#: língua de `cx_protocolos.atribuicao` (medido na produção em 22/10/2026:
-#: RCPN, RI, NOTAS, FIRMAS e RTD nos últimos 30 dias). O balcão de firmas abre
-#: protocolo como FIRMAS ou como NOTAS, e os dois valem para ele. Tabela fora
-#: daqui não filtra — melhor mostrar a mais que esconder o pagamento certo.
+#: De que atribuição é o protocolo que vem PRIMEIRO na lista do selo de cada
+#: tabela — na língua de `cx_protocolos.atribuicao` (medido na produção em
+#: 22/10/2026: RCPN, RI, NOTAS, FIRMAS e RTD nos últimos 30 dias). O balcão de
+#: firmas abre protocolo como FIRMAS ou como NOTAS, e os dois são dele.
+#:
+#: NÃO FILTRA MAIS (decisão do titular, 03/12/2026): o protocolo de outra
+#: atribuição que tem o item pedido pago e com saldo também paga o selo — o
+#: protocolo da casa reúne o serviço inteiro. Daqui sai só a ordem e a
+#: informação «protocolo de NOTAS» (`caixa_protocolo.outra_atribuicao`).
 ATRIBUICOES_DO_ATO: dict[str, frozenset] = {
     "pt_atos": frozenset({"PROTESTO"}),
     "pt_certidoes": frozenset({"PROTESTO"}),
@@ -4995,7 +4999,10 @@ ATRIBUICOES_DO_ATO: dict[str, frozenset] = {
 
 
 def atribuicoes_do_ato(tabela: Any) -> frozenset | None:
-    """As atribuições de protocolo que pagam o selo desta tabela, ou None. Só calcula."""
+    """As atribuições de protocolo que são DESTA tabela, ou None. Só calcula.
+
+    Ordenam e informam a lista do selo; não recusam protocolo (03/12/2026).
+    """
     return ATRIBUICOES_DO_ATO.get(str(tabela or "").strip().lower())
 
 
@@ -5040,6 +5047,8 @@ def candidatos_do_ato(con, *, tabela: Any, pedidos: Any,
 
     É `caixa_protocolo.candidatos_para_o_selo` com a atribuição do ato — a
     mesma lista na tela do ato (macro `_protocolo_do_selo.html`) e no quadro.
+    A atribuição só põe o protocolo do ato na frente e marca o de outra
+    (`outra_atribuicao`): quem tem o item pago com saldo entra (03/12/2026).
     """
     import caixa_protocolo as CXP
     return CXP.candidatos_para_o_selo(
@@ -5076,11 +5085,12 @@ def seletor_do_ato(con, *, tabela: Any, usuario: Any, pedidos: Any = None,
                 ja["cobre_tudo"], ja["faltam"] = True, []
     lista = sorted(juntos.values(), key=lambda c: (not c["pre_marcado"],
                                                    not c["cobre_tudo"],
+                                                   bool(c.get("outra_atribuicao")),
                                                    -c["protocolo_id"]))
     pedidos_da_lista = explicitos or [p for g in grupos for p in g]
-    # O protocolo em atendimento que o filtro tirou (atribuição RI numa firma,
-    # saldo zerado, encerrado, item de outro grupo) continua visível, com o
-    # motivo, e sem botão de escolher.
+    # O protocolo em atendimento que o filtro tirou (saldo zerado, encerrado,
+    # item de outro grupo) continua visível, com o motivo, e sem botão de
+    # escolher. A atribuição do protocolo não tira ninguém (03/12/2026).
     lista = CXP.acrescentar_o_atendimento_de_fora(
         con, lista, protocolo_id=pre, pedidos=pedidos_da_lista,
         atribuicoes=atribuicoes_do_ato(tabela))
@@ -5819,7 +5829,8 @@ def quadro_para_selar(con, *, tabela: Any, ato_id: Any, usuario: Any = None,
                                   "pendente."))
     pode = all(i["ok"] for i in itens[:2]) or bool(liberado)
     # OS CANDIDATOS E O QUE FALTA (22/10/2026): o quadro passa a mostrar os
-    # protocolos pagos da atribuição do ato, para o escrevente escolher um e
+    # protocolos pagos com o item do ato — de qualquer atribuição desde
+    # 03/12/2026, a do ato primeiro —, para o escrevente escolher um e
     # pedir o selo de novo — em vez de mandá-lo procurar o «Atender» noutra
     # tela. E `faltam` diz, por código, quantas unidades pagas faltam.
     codigo = codigo_do_envelope(dados)

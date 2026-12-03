@@ -344,16 +344,30 @@ def sinal_da_cobertura(con, *, tabela: Any, usuario: Any, pedidos: Any,
     for i in itens:
         i["protocolo_numero"] = numero
         i["protocolo_situacao"] = protocolo.get("situacao")
-    fora = CXP.motivo_de_ficar_fora(protocolo, itens, pedidos,
-                                    AS.atribuicoes_do_ato(tabela))
-    if fora and (fora.startswith("encerrado") or fora.startswith("atribuição")):
-        return fim(VERMELHO, f"O protocolo {numero} não serve para este ato: {fora}.",
-                   de_quem, botoes=[abrir])
+    # A ATRIBUIÇÃO DO PROTOCOLO SÓ INFORMA (decisão do titular, 03/12/2026):
+    # o protocolo de NOTAS com o 16.24.4 pago e com saldo paga a certidão do
+    # RI. O que deixa o protocolo de fora é estar encerrado ou, sendo de outra
+    # atribuição, não ter item nenhum do que o ato pede — é o protocolo de
+    # outro serviço. Os itens vão todos, gastos inclusive, para o motivo
+    # distinguir «sem item» de «sem saldo»; o «sem saldo» segue para a conta
+    # abaixo, que diz que a unidade já foi usada.
+    outra = CXP.outra_atribuicao(protocolo.get("atribuicao"),
+                                 AS.atribuicoes_do_ato(tabela))
+    todos = bd.ler("SELECT * FROM cx_protocolo_atos WHERE protocolo_id = %s "
+                   "ORDER BY id", (pid,))
+    fora = CXP.motivo_de_ficar_fora(protocolo, todos, pedidos, None)
+    if fora and (fora.startswith("encerrado")
+                 or (outra and fora == "sem item do grupo pedido")):
+        de_qual = f" (é protocolo de {outra})" if outra else ""
+        return fim(VERMELHO, f"O protocolo {numero} não serve para este ato: "
+                             f"{fora}{de_qual}.", de_quem, botoes=[abrir])
+    info = (f"Protocolo de {outra}: para o selo vale o item pago, e não a "
+            f"atribuição." if outra else "")
 
     if not exato:
         return _sinal_da_familia(fim, bd, tabela=tabela, pedidos=pedidos,
                                  protocolo=protocolo, itens=itens, de_quem=de_quem,
-                                 abrir=abrir)
+                                 abrir=abrir, info=info)
 
     # o código exato: soma as unidades que pagam, item a item
     verdes, vermelhas, botoes = [], [], []
@@ -410,12 +424,13 @@ def sinal_da_cobertura(con, *, tabela: Any, usuario: Any, pedidos: Any,
                              "protocolo que você atende: para usar o do caixa "
                              "acima, marque o item dele na tabela.")
     if vermelhas:
-        return fim(VERMELHO, *vermelhas, *verdes, de_quem,
+        return fim(VERMELHO, *vermelhas, *verdes, de_quem, info,
                    botoes=_sem_repetir(botoes))
-    return fim(VERDE, *verdes)
+    return fim(VERDE, *verdes, info)
 
 
-def _sinal_da_familia(fim, bd, *, tabela, pedidos, protocolo, itens, de_quem, abrir):
+def _sinal_da_familia(fim, bd, *, tabela, pedidos, protocolo, itens, de_quem, abrir,
+                      info=""):
     """Sem o código exato, nunca verde: o que o protocolo tem, para conferir. Só LÊ."""
     import caixa_protocolo as CXP
     pid, numero = int(protocolo["id"]), protocolo.get("numero")
@@ -434,18 +449,18 @@ def _sinal_da_familia(fim, bd, *, tabela, pedidos, protocolo, itens, de_quem, ab
         return fim(AMARELO,
                    f"O protocolo {numero} tem pago: {lista}. Confira se é o item "
                    f"deste ato — o selo só sai com o item do mesmo código.",
-                   de_quem, botoes=[abrir])
+                   de_quem, info, botoes=[abrir])
     if do_grupo:
         lista = ", ".join(sorted({str(i.get("codigo_ato")).strip() for i in do_grupo}))
         return fim(VERMELHO,
                    f"Falta registrar o pagamento do item {lista} no protocolo "
-                   f"{numero}.", de_quem,
+                   f"{numero}.", de_quem, info,
                    botoes=[_botao(f"Registrar o pagamento no protocolo {numero}",
                                   protocolo)])
     return fim(VERMELHO,
                f"O protocolo {numero} não tem item do grupo {nome} da tabela com "
                f"unidade sobrando. Acrescente o item deste ato no protocolo e "
-               f"registre o pagamento.", de_quem, botoes=[abrir])
+               f"registre o pagamento.", de_quem, info, botoes=[abrir])
 
 
 def _sem_repetir(botoes: list[dict]) -> list[dict]:

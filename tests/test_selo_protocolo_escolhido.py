@@ -11,9 +11,10 @@ com um protocolo pago só na casa, o selo de quem não pagou gastaria o
 pagamento de quem pagou.
 
 O QUE ESTES TESTES PROTEGEM
-    - a lista de candidatos: só protocolo aberto, da atribuição do ato, do
-      mesmo código e com saldo; o que cobre vem antes, e o que não cobre diz
-      quanto falta;
+    - a lista de candidatos: só protocolo aberto, do mesmo código e com
+      saldo, de qualquer atribuição (decisão do titular, 03/12/2026 — a do
+      ato vem antes); o que cobre vem antes, e o que não cobre diz quanto
+      falta;
     - escolher na tela grava o atendimento, e só então o selo sai;
     - sem escolha, o pagamento de outro cliente não cobre o selo;
     - o passo 3 gasta as unidades que o envelope pede (a folha acrescida da
@@ -69,8 +70,13 @@ def test_candidato_e_protocolo_aberto_do_codigo_com_saldo_pago():
     con.commit()
     lista = AS.candidatos_do_ato(con, tabela="pt_atos", pedidos=[("16.1", 1)],
                                  hoje=HOJE)
-    assert [c["protocolo_id"] for c in lista] == [bom["protocolo_id"]]
+    # O de outra atribuição COM o item pago e com saldo serve (03/12/2026):
+    # vem depois do da atribuição do ato, e diz de qual atribuição é.
+    assert [c["protocolo_id"] for c in lista] == [bom["protocolo_id"],
+                                                  de_outra["protocolo_id"]]
     assert lista[0]["cobre_tudo"] is True and lista[0]["faltam"] == []
+    assert lista[0]["outra_atribuicao"] is None
+    assert lista[1]["cobre_tudo"] is True and lista[1]["outra_atribuicao"] == "RCPN"
 
 
 def test_o_que_nao_cobre_diz_quanto_falta_e_vem_depois():
@@ -245,15 +251,22 @@ def test_o_quadro_traz_os_candidatos_e_o_que_falta(aparelho):
     assert quadro["faltam"][0]["codigo"] == "16.1"
 
 
-def test_os_quatro_motivos_de_ficar_fora_da_lista():
-    """Atribuição, encerrado, item de outro grupo e saldo zerado — cada um
-    com a frase que a tela mostra. Quem pode entrar devolve None."""
+def test_os_tres_motivos_de_ficar_fora_da_lista():
+    """Encerrado, item de outro grupo e saldo zerado — cada um com a frase
+    que a tela mostra. Quem pode entrar devolve None. A atribuição do
+    protocolo deixou de ser motivo (decisão do titular, 03/12/2026): o
+    protocolo do RI com o 13.17.2 pago serve à firma, e o que só tem item do
+    grupo 16 fica fora por não ter o item."""
     pedidos = [("13.17.2", 1), ("13.17.3", 1), ("13.17.4", 1)]
     aceitas = {"FIRMAS", "NOTAS"}
     pago = {"codigo_ato": "13.17.2", "quantidade": 1, "quitado": 1}
     assert CXP.motivo_de_ficar_fora(
         {"situacao": "ABERTO", "atribuicao": "RI"}, [pago], pedidos, aceitas
-    ).startswith("atribuição incompatível")
+    ) is None
+    assert CXP.motivo_de_ficar_fora(
+        {"situacao": "ABERTO", "atribuicao": "RI"},
+        [{"codigo_ato": "16.1", "quantidade": 1, "quitado": 1}],
+        pedidos, aceitas) == "sem item do grupo pedido"
     assert CXP.motivo_de_ficar_fora(
         {"situacao": "ENTREGUE", "atribuicao": "RI"}, [pago], pedidos, aceitas
     ) == "encerrado (Entregue)"
@@ -281,10 +294,11 @@ def test_os_quatro_motivos_de_ficar_fora_da_lista():
         [("13.*", 1)], aceitas) is None
 
 
-def test_o_em_atendimento_de_ri_aparece_sem_virar_candidato():
-    """Pago no 13.17.2 e em atendimento, mas aberto como RI: a lista que
-    escolhe o selo não o oferece, e a montagem da tela o mostra com o motivo.
-    Listar não pede selo."""
+def test_o_em_atendimento_de_ri_com_o_item_pago_vira_candidato():
+    """Pago no 13.17.2 e em atendimento, mas aberto como RI: desde
+    03/12/2026 (decisão do titular) o item decide, e ele é candidato da firma
+    como o de FIRMAS — com a atribuição só como informação. Listar não pede
+    selo."""
     con = _casa()
     ri = _protocolo(con, atribuicao="RI")
     _item(con, ri["protocolo_id"], codigo="13.17.2", quitado=1)
@@ -295,12 +309,13 @@ def test_o_em_atendimento_de_ri_aparece_sem_virar_candidato():
     so_os_que_pagam = AS.candidatos_do_ato(
         con, tabela="nt_reconhecimentos", pedidos=[("13.17.2", 1)],
         pre_marcar_protocolo_id=ri["protocolo_id"], hoje=HOJE)
-    assert [c["protocolo_id"] for c in so_os_que_pagam] == []
+    assert [c["protocolo_id"] for c in so_os_que_pagam] == [ri["protocolo_id"]]
     s = AS.seletor_do_ato(con, tabela="nt_reconhecimentos", usuario=ESCREVENTE,
                           hoje=HOJE)
     por_id = {c["protocolo_id"]: c for c in s["candidatos"]}
-    assert por_id[ri["protocolo_id"]]["selecionavel"] is False
-    assert "atribuição incompatível" in por_id[ri["protocolo_id"]]["motivo"]
+    assert por_id[ri["protocolo_id"]]["selecionavel"] is True
+    assert por_id[ri["protocolo_id"]]["motivo"] is None
+    assert por_id[ri["protocolo_id"]]["outra_atribuicao"] == "RI"
     assert por_id[firmas["protocolo_id"]]["selecionavel"] is True
     assert por_id[firmas["protocolo_id"]]["cobre_tudo"] is True
     assert s["pedidos"] == [("13.*", 1)]
@@ -344,11 +359,11 @@ def test_a_macro_marca_o_unico_e_nao_escolhe_quando_ha_dois():
             "interessado": "CLIENTE DE EXEMPLO",
             "itens": [{"codigo": "13.17.2", "saldo": 1, "pago": True}],
             "cobre_tudo": False, "faltam": [], "pre_marcado": False,
-            "selecionavel": False, "motivo": "atribuição incompatível (RI; este ato aceita FIRMAS, NOTAS)"}
+            "selecionavel": False, "motivo": "encerrado (Entregue)"}
     sozinho = str(macro([fora], [("13.17.2", 1), ("13.17.3", 1), ("13.17.4", 1)],
                         atendendo={"id": 9, "numero": "2099.10.77"}))
     assert 'type="radio"' not in sozinho
-    assert "atribuição incompatível" in sozinho
+    assert "encerrado (Entregue)" in sozinho
     assert "13.17.2" in sozinho and "13.17.3" in sozinho and "13.17.4" in sozinho
     assert "não dá para escolher" in sozinho
     # O outro protocolo, único de verdade, não vem marcado: quem está em

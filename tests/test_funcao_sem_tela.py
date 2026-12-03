@@ -837,6 +837,14 @@ _PASSOS = ("protesto_passos — chão dos passos da fase 4 do PR012, sem chamado
 ACHADAS_EM_02_12_2026: dict[str, str] = {
     "terminar": _PASSOS,
     "teto_do_processo": _PASSOS,
+    # A remessa da CRA já baixada entra sozinha (PR012, fase 2, PR5): o mesmo
+    # caminho das outras rotinas — o catálogo da central de automação
+    # («protesto_remessa_automacao.receber_as_copias», texto que este varredor
+    # não lê). A tela é a da central; test_protesto_remessa_automacao guarda.
+    "receber_as_copias": "protesto_remessa_automacao — a porta é o catálogo da "
+                         "central de automação (`automacao_processos.MODULOS_COM_PROCESSOS`)",
+    "por_receber": "protesto_cra_recebidas — chamada só por `receber_as_copias`, "
+                   "cuja porta é o catálogo da central de automação",
 }
 
 

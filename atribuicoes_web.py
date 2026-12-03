@@ -13569,18 +13569,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # E FALHAR AQUI NÃO DESFAZ O RECEBIMENTO: os títulos entraram e foram
         # apontados, e isso é ato lavrado. O que não sair fica pendente, e a
         # tela do retorno o alcança.
-        andamentos, sem_andamento = [], []
-        for codigo in dict.fromkeys(l["apresentante_codigo"]
-                                    for l in r["lotes"]):
-            try:
-                with db.transaction() as con:
-                    a = PRE.gerar_andamento(
-                        con, apresentante_codigo=codigo, dia=hoje(),
-                        agora=agora(), marca=_campo("marca") or None,
-                        usuario=usuario_nome())
-                andamentos.append((codigo, a))
-            except (PRE.RetornoError, PA.ArquivoError) as erro:
-                sem_andamento.append((codigo, str(erro)))
+        #
+        # A ROTINA QUE RECEBE SOZINHA FAZ O MESMO (PR012, 02/12/2026): a conta
+        # mora em `protesto_remessa_automacao.andamentos_do_recebimento`.
+        import protesto_remessa_automacao as PRAUTO
+        andamentos, sem_andamento = PRAUTO.andamentos_do_recebimento(
+            db.transaction, r, dia=hoje(), agora=agora(),
+            marca=_campo("marca") or None, usuario=usuario_nome())
         for codigo, a in andamentos:
             # `audit` abre transação própria: FORA do `with`.
             audit("PROTESTO_ANDAMENTO", "pt_retornos", a["andamento_id"],

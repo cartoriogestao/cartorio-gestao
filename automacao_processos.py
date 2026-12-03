@@ -1065,8 +1065,12 @@ def arquivo_de_leitura_permitido(ctx: Contexto, caminho: str, *, sufixos: tuple[
     return alvo
 
 
-def verificar_backup(ctx: Contexto) -> dict:
-    """O backup da noite terminou bem? Lê o `ESTADO_DO_BACKUP.json` configurado."""
+def _backup_do_servidor(ctx: Contexto) -> dict:
+    """O backup que roda no servidor, julgado pelo `ESTADO_DO_BACKUP.json` configurado.
+
+    Até 02/12/2026 era o julgamento inteiro do `CASA_BACKUP`; agora é só a
+    informação que acompanha o do Mac (ver `verificar_backup`).
+    """
     caminho = ctx.config(SCH.CHAVE_BACKUP_ESTADO).strip()
     if not caminho:
         return resultado(SCH.AVISO, "O caminho do estado do backup não está configurado — informe "
@@ -1102,6 +1106,124 @@ def verificar_backup(ctx: Contexto) -> dict:
     if estado.get("avisos"):
         return resultado(SCH.AVISO, "Backup OK, com aviso(s): " + "; ".join(map(str, estado["avisos"]))[:500], achados)
     return resultado(SCH.OK, f"Backup OK (terminou há {idade:.0f} h, local e fora).", achados)
+
+
+def _quando_terminou(item: Any) -> datetime | None:
+    """O `terminou` de um item do recibo, na hora local e sem fuso (como `ctx.agora`)."""
+    if not isinstance(item, dict):
+        return None
+    try:
+        quando = datetime.fromisoformat(str(item.get("terminou") or ""))
+    except ValueError:
+        return None
+    return quando.astimezone().replace(tzinfo=None) if quando.tzinfo else quando
+
+
+def _avisos_do_recibo(recibo: dict) -> list[str]:
+    """O que o próprio recibo diz que não saiu bem.
+
+    Lido com folga, porque o Mac vai ganhando campos (02/12/2026: a réplica
+    atrasada): `avisos` (lista ou texto), `aviso`, `replica_atrasada`,
+    `replica.atrasada`, `ok: false` e `situacao` diferente de OK. Campo que
+    não se conhece é ignorado.
+    """
+    frases: list[str] = []
+    avisos = recibo.get("avisos")
+    if isinstance(avisos, (list, tuple)):
+        frases += [str(a) for a in avisos if a]
+    elif avisos:
+        frases.append(str(avisos))
+    if recibo.get("aviso"):
+        frases.append(str(recibo["aviso"]))
+    replica = recibo.get("replica")
+    atrasada = recibo.get("replica_atrasada") or (isinstance(replica, dict) and replica.get("atrasada"))
+    if atrasada and not any("plica" in f.lower() for f in frases):
+        frases.append("a réplica estava atrasada quando o backup saiu")
+    if recibo.get("ok") is False:
+        frases.append("o recibo diz que o backup não terminou bem")
+    situacao = str(recibo.get("situacao") or "").strip().upper()
+    if situacao and situacao != "OK" and not frases:
+        frases.append(f"o recibo traz a situação {situacao}")
+    return frases
+
+
+def _arquivo_do_item(item: Any) -> str | None:
+    return item.get("arquivo") if isinstance(item, dict) else None
+
+
+def verificar_backup(ctx: Contexto) -> dict:
+    """O backup que vale terminou bem? Lê o recibo que o Mac deixa no servidor.
+
+    DESDE 15/11/2026 O BACKUP SAI NO MAC DA CASA, e não no servidor; o Mac
+    grava o `RECIBO_DO_BACKUP.json` e o copia para `<backups>/mac/` do
+    servidor, onde a regra BACKUP do gestor já o lê (PR #543). Até 02/12/2026
+    este processo julgava só o `ESTADO_DO_BACKUP.json` do backup do servidor,
+    que deixou de ser o principal, e saía em AVISO todo dia («cópia fora da
+    casa pendente»). Agora quem julga é o recibo, pela mesma leitura do gestor
+    (`gestor_conferencia.ler_recibos_do_backup`, nas mesmas pastas):
+      - sem recibo, ilegível, sem a hora do banco, com erro, ou com o banco
+        além de `horas` (26 h) → ERRO;
+      - recibo que traz aviso (réplica atrasada, por exemplo) ou completo
+        além do prazo da semana → AVISO;
+      - recibo em dia e limpo → OK.
+    O estado do backup do servidor vai junto, nos achados, só como informação:
+    ele não muda a situação, nem para melhor nem para pior.
+    """
+    import gestor_conferencia as GC
+    horas = float(ctx.parametros.get("horas", 26))
+    with ctx.db.connect() as con:
+        pastas = GC.pastas_do_backup(con, Path(ctx.pasta_dados))
+    recibos, problemas = GC.ler_recibos_do_backup(pastas)
+    servidor = _backup_do_servidor(ctx)
+    info_servidor = {"backup_do_servidor": servidor["situacao"], "relato": servidor["relato"],
+                     "so_informacao": True}
+    onde = " e ".join(str(Path(p) / GC.PASTA_DO_RECIBO / GC.NOME_DO_RECIBO) for p in pastas)
+
+    if not recibos:
+        if problemas:
+            return resultado(SCH.ERRO, ("O recibo do backup do Mac não se leu: " + "; ".join(problemas)
+                                        + ".")[:600], [info_servidor], erro="recibo ilegível")
+        return resultado(SCH.ERRO, f"Não há recibo do backup do Mac ({onde}). Sem ele, o backup "
+                         "que vale não se confirma.", [info_servidor], erro="recibo ausente")
+
+    # Mais de uma pasta com recibo: vale o do banco mais novo.
+    arquivo, recibo = max(recibos, key=lambda r: _quando_terminou(r[1].get("banco")) or datetime.min)
+    banco_terminou = _quando_terminou(recibo.get("banco"))
+    completo_terminou = _quando_terminou(recibo.get("completo"))
+    achado = {"recibo": str(arquivo), "gerado_em": recibo.get("gerado_em"),
+              "banco": _arquivo_do_item(recibo.get("banco")),
+              "banco_terminou": banco_terminou.isoformat(timespec="minutes") if banco_terminou else None,
+              "completo": _arquivo_do_item(recibo.get("completo")),
+              "completo_terminou": completo_terminou.isoformat(timespec="minutes") if completo_terminou else None}
+    if banco_terminou is None:
+        return resultado(SCH.ERRO, f"O recibo do backup do Mac não diz quando o backup do banco "
+                         f"terminou ({arquivo}).", [achado, info_servidor], erro="recibo sem hora do banco")
+    idade = (ctx.agora - banco_terminou).total_seconds() / 3600
+    achado["horas"] = round(idade, 1)
+    if idade > horas:
+        return resultado(SCH.ERRO, f"O último backup do banco no Mac terminou há {idade:.0f} h, "
+                         f"em {banco_terminou:%d/%m/%Y %H:%M} (o limite é {horas:.0f} h).",
+                         [achado, info_servidor])
+    if recibo.get("erro"):
+        return resultado(SCH.ERRO, f"O recibo do backup do Mac traz erro: {recibo['erro']}"[:600],
+                         [achado, info_servidor])
+
+    avisos = _avisos_do_recibo(recibo)
+    if idade < -1:
+        avisos.append(f"o recibo traz o banco com hora adiante de agora ({banco_terminou:%d/%m/%Y %H:%M})")
+    if completo_terminou is None:
+        avisos.append("o recibo não traz o backup completo")
+    elif (ctx.agora - completo_terminou).days > GC.BACKUP_COMPLETO_DIAS_TOLERADOS:
+        avisos.append(f"o último completo é de {completo_terminou:%d/%m/%Y} (o limite é "
+                      f"{GC.BACKUP_COMPLETO_DIAS_TOLERADOS} dias)")
+    avisos += problemas
+    achado["avisos"] = avisos
+    if avisos:
+        return resultado(SCH.AVISO, ("Backup do Mac em dia, com aviso(s): " + "; ".join(avisos) + ".")[:600],
+                         [achado, info_servidor])
+    completo = f"; completo de {completo_terminou:%d/%m/%Y}" if completo_terminou else ""
+    return resultado(SCH.OK, f"Backup do Mac OK (o banco terminou há {idade:.0f} h{completo}).",
+                     [achado, info_servidor])
 
 
 def verificar_log(ctx: Contexto) -> dict:
@@ -1451,7 +1573,9 @@ SEMENTES: tuple[dict, ...] = (
      "alvo": "automacao_processos:verificar_backup", "robo_oficial": "CASA", "timeout_s": 60,
      "parametros": {"horas": 26},
      "agenda": {"dias": _TODOS, "horarios": ["07:15"]},
-     "descricao": "Lê o ESTADO_DO_BACKUP.json (caminho em Configuração) e diz se o backup terminou bem e há quanto tempo."},
+     "descricao": "Lê o recibo que o Mac deixa no servidor (mac/RECIBO_DO_BACKUP.json, o backup que vale "
+                  "desde 15/11/2026) e diz se o backup do banco terminou bem e há quanto tempo. O "
+                  "ESTADO_DO_BACKUP.json do servidor vai junto só como informação."},
     {"codigo": "CASA_DISCO", "nome": "Espaço livre no disco", "setor": "TI",
      "alvo": "automacao_processos:verificar_disco", "robo_oficial": "CASA", "timeout_s": 30,
      "parametros": {"aviso_gb": 20, "critico_gb": 5},

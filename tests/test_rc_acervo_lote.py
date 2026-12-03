@@ -421,3 +421,34 @@ def test_livro_homonimo_de_outro_ano_nao_e_complementado(cg_casa_logada):
     assert r['resultados'][0]['id'] != aid
     with casa['db'].connect() as c:
         assert banco(c).valor('SELECT nome FROM rc_assentos WHERE id=%s', (aid,)) == 'OUTRA PESSOA DE 1958'
+
+
+def test_conferir_nao_cruza_termo_com_sufixo_A(cg_casa_logada):
+    """Nilson 1537-A no A-1 não é a Ritaci 1537 sem letra — lote INCLUI."""
+    casa = cg_casa_logada
+    with casa['db'].transaction() as c:
+        bd = banco(c)
+        aid = bd.valor(
+            "INSERT INTO rc_assentos(serie,especie,numero,numero_sufixo,nome,"
+            "livro_volume,teor,origem,origem_chave,criado_em,situacao) VALUES "
+            "('RC_A','NASCIMENTO',1537,'A','NILSON DE ALENCAR SILVA','A-1',"
+            "'TEOR NILSON','IMPORTACAO','nilson-1537A',%s,'ATIVO') RETURNING id",
+            (AGORA,))
+        assert aid
+    carregado, _, _ = lote(casa, numero=1537, nome='RITACI LISBOA SOARES',
+                           livro='A-1')
+    with casa['db'].connect() as c:
+        q = L.conferir(c, carregado)
+    assert q['incluir'] == 1 and q['complementar'] == 0
+    assert q['aceitos'] and q['aceitos'][0]['acao'] == 'INCLUIR'
+
+
+def test_conferir_ainda_complementa_termo_sem_letra(cg_casa_logada):
+    """Regressão: termo sem sufixo continua casando livro+número."""
+    casa = cg_casa_logada
+    aid = antigo(casa, nome='ANA EXEMPLO', livro='A-9', numero=101)
+    carregado, _, _ = lote(casa)
+    with casa['db'].connect() as c:
+        q = L.conferir(c, carregado)
+    assert q['complementar'] == 1 and q['incluir'] == 0
+    assert q['aceitos'][0]['atual']['id'] == aid

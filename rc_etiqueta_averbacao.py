@@ -22,6 +22,7 @@ from xml.sax.saxutils import escape
 
 from bd_nativo import banco
 import etiqueta as ETQ
+import rc_assento as RC
 import rc_certidao as RCE
 
 MIME = "application/vnd.oasis.opendocument.text"
@@ -184,7 +185,10 @@ def dados_da_etiqueta(con: sqlite3.Connection, ato_id: int,
         "especie": str(assento["especie"] or "").strip(),
         "livro": lugar.get("livro") or assento["livro_volume"] or "",
         "folha": lugar.get("folha") or "",
-        "termo": lugar.get("termo") or assento["numero"] or "",
+        "termo": (lugar.get("termo")
+                  or RC.termo_para_exibir(assento)
+                  or assento["numero"]
+                  or ""),
         "cartorio": casa,
     }
 

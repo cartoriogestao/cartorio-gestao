@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>{{ assento.especie | capitalize }} de {{ assento.nome }}
   {#- NO LAYOUT NOVO O LIVRO E O TERMO ESTÃO NO TÍTULO: não somem ao trocar de aba. #}
-  {%- if layout_novo %} <span class="small muted">{{ assento.livro_volume or assento.serie }}{% if assento.numero %}, termo {{ assento.numero }}{% endif %}{% if assento.situacao != 'ATIVO' %} · {{ assento.situacao }}{% endif %}</span>{% endif %}</h1>{% endblock %}
+  {%- if layout_novo %} <span class="small muted">{{ assento.livro_volume or assento.serie }}{% if assento.numero %}, termo {{ assento.numero }}{% if assento.numero_sufixo %}-{{ assento.numero_sufixo }}{% endif %}{% endif %}{% if assento.situacao != 'ATIVO' %} · {{ assento.situacao }}{% endif %}</span>{% endif %}</h1>{% endblock %}
 {% block content %}
 {% if dados and dados.get('margem_a_conferir') %}
 {# A margem pode estar gravada como texto ou como lista de itens
@@ -107,7 +107,7 @@
               {%- if assento.livro_conferido_por %},
                 por {{ assento.livro_conferido_por }}{% endif %}</small>
           {%- endif %}</td></tr>
-    <tr><th>Número (termo)</th><td>{{ assento.numero or '—' }}</td>
+    <tr><th>Número (termo)</th><td>{% if assento.numero %}{{ assento.numero }}{% if assento.numero_sufixo %}-{{ assento.numero_sufixo }}{% endif %}{% else %}—{% endif %}</td>
         <th>Matrícula</th><td>{{ assento.matricula or '—' }}</td></tr>
     <tr><th>Folha</th><td colspan="3">{% set _atos_reg = blocos.get('REGISTRO') or [] %}{% set _ato_reg = _atos_reg[0] if _atos_reg else none %}{% if _ato_reg is not none and _ato_reg.folha is not none %}{{ _ato_reg.rotulo or _ato_reg.folha }}{% elif dados and dados.get('folha') not in (none, '') %}{{ dados.get('folha') }}{% else %}—{% endif %}</td></tr>
     <tr><th>Data do assento</th><td>{{ assento.data_ato or '—' }}</td>
@@ -648,7 +648,7 @@
     {# O ASSENTO É CONHECIDO — livro, folha e termo estão na ficha —, e por
        isso o «.9» vem marcado (resposta do oficial, 15/10/2026). #}
     {{ campo_busca(busca_da_certidao('RCPN', assento.data_ato,
-         identificado=(('2ª via de assento conhecido (termo ' ~ assento.numero ~ ((', livro ' ~ assento.livro_volume) if assento.livro_volume else '') ~ ')') if assento.numero else None))) }}
+         identificado=(('2ª via de assento conhecido (termo ' ~ assento.numero ~ (('-' ~ assento.numero_sufixo) if assento.numero_sufixo else '') ~ ((', livro ' ~ assento.livro_volume) if assento.livro_volume else '') ~ ')') if assento.numero else None))) }}
     {% endif %}
 
     <div style="grid-column:1/-1;padding:8px 0;border-top:1px solid #e5e5e5;margin-top:4px">

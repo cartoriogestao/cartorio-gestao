@@ -579,3 +579,41 @@ def test_a_tela_de_corrigir_oferece_retirar_o_pai_e_nao_o_falecido(tmp_path):
     assert "PAI" not in _papeis(c, aid)
     assert "FALECIDO" in _papeis(c, aid)
     c.close()
+
+def test_parse_termo_aceita_sufixo_e_recusa_lixo():
+    assert RC.parse_termo("1537-A") == (1537, "A")
+    assert RC.parse_termo("1537 A") == (1537, "A")
+    assert RC.parse_termo(1537) == (1537, "")
+    assert RC.termo_para_exibir({"numero": 1537, "numero_sufixo": "A"}) == "1537-A"
+    assert RC.termo_para_exibir({"numero": 1537}) == "1537"
+    with pytest.raises(RC.RcError, match="inteiro ou termo com letra"):
+        RC.parse_termo("quinze")
+
+
+def test_corrigir_grava_numero_sufixo_de_1537A():
+    """Oficial 03/12/2026: assento 6050 no papel é termo 1537-A."""
+    con = banco()
+    r = eoficio(con, chave="ACERVO-1537A")
+    aid = r["assento_id"]
+    con.execute(
+        "UPDATE rc_assentos SET numero=?, livro_volume=?, origem=? WHERE id=?",
+        (1537, None, "IMPORTACAO", aid))
+    con.commit()
+
+    out = RC.corrigir_informacoes(
+        con, aid,
+        motivo="correção autorizada pela oficial em 03/12/2026: termo 1537-A",
+        agora=AGORA, usuario="Escrevente",
+        livro_volume="A-1",
+        numero="1537-A",
+        folha="141",
+    )
+    con.commit()
+    a = RC.assento(con, aid)
+    assert a["numero"] == 1537
+    assert (a["numero_sufixo"] or "").upper() == "A"
+    assert a["livro_volume"] == "A-1"
+    assert "numero_sufixo" in out["mudancas"]
+    dj = __import__("json").loads(a["dados_json"] or "{}")
+    assert dj.get("termo") == "1537-A"
+    assert dj.get("folha") in (141, "141")

@@ -275,3 +275,49 @@ def test_a_regra_do_obito_nao_muda_o_hash_dos_dossies(con, textos, tmp_path):
     ia = _IA(_resposta())
     GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia)
     assert "comunicacao_obito" in ia.sistemas[0]
+
+
+# ---------------------------------------------- anexo sem leitura (02/12/2026)
+
+ILEGIVEL = "[LEITURA_INCOMPLETA: página digitalizada sem texto; conferir por OCR] "
+
+
+def _nao_chama_a_ia(*_a, **_k):
+    raise AssertionError("anexo sem leitura não vai à IA")
+
+
+@pytest.mark.parametrize("texto", [ILEGIVEL, "[anexo doc.pdf: não abriu (PdfReadError)]",
+                                   "[anexo foto.jpg: não é PDF, não lido]"])
+def test_anexo_sem_leitura_no_malote_vira_item_do_oficial(con, textos, tmp_path, texto):
+    eid = _exp(con, "Ofício digitalizado")
+    textos[eid] = texto
+    r = GX.triar_pendentes(con, tmp_path, HOJE, somente_malote=True, conversar=_nao_chama_a_ia)
+    assert (r["erros"], r["sem_leitura"], r["triados"], r["tarefas"], r["pendentes"]) == (0, 1, 1, 0, 0)
+    tarefa, = _tarefas(con, eid)
+    assert tarefa["title"].startswith(f"[{GX.SEM_LEITURA}]")
+    assert (tarefa["priority"], tarefa["due_date"]) == ("ALTA", None)
+    assert tarefa["assigned_user_id"] == GX._dono_do_oficial(con)
+    linha = con.execute("SELECT erro, tarefa_id FROM ge_triagens WHERE expediente_id = ?",
+                        (eid,)).fetchone()
+    assert linha["erro"] is None and linha["tarefa_id"] == tarefa["id"]
+    assert _triagem(con, eid)["tipo"] == "SEM_LEITURA" and GX.para_ciencia(con) == []
+
+
+def test_item_sem_leitura_nao_se_repete_nem_volta_depois_de_concluido(con, textos, tmp_path):
+    eid = _exp(con, "Ofício digitalizado")
+    textos[eid] = ILEGIVEL
+    for _ in range(2):
+        GX.triar_pendentes(con, tmp_path, HOJE, somente_malote=True, conversar=_nao_chama_a_ia)
+    assert len(_tarefas(con, eid)) == 1
+    con.execute("UPDATE tasks SET status='CONCLUIDA', completed_at=?, updated_at=? "
+                "WHERE linked_expediente_id=?", ("2026-11-23T18:00:00", "2026-11-23T18:00:00", eid))
+    con.commit()
+    r = GX.triar_pendentes(con, tmp_path, HOJE, somente_malote=True, conversar=_nao_chama_a_ia)
+    assert (r["triados"], r["pendentes"]) == (0, 0) and len(_tarefas(con, eid)) == 1
+
+
+def test_fora_da_rodada_do_malote_o_anexo_sem_leitura_segue_como_erro(con, textos, tmp_path):
+    eid = _exp(con, "Ofício digitalizado")
+    textos[eid] = ILEGIVEL
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_nao_chama_a_ia)
+    assert (r["erros"], r["sem_leitura"]) == (1, 0) and not _tarefas(con, eid)

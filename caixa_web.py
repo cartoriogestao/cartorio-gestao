@@ -1624,6 +1624,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                          # põe no convite quem atendeu — e quem atendeu é este.
                          db.now(), usuario_id()))
                     pid = int(novo[0]["id"])
+                    # A chave do acompanhamento nasce aqui também, como em
+                    # CXP.abrir: impressa no recibo, é a prova do cliente no WhatsApp.
+                    CXP.chave_de_acompanhamento(bd, pid)
                     # Ponte com a prenotacao do RI: so quando o balcao escolheu.
                     # Sem escolha, a coluna fica vazia — lavrar nao adivinha.
                     ri_pid = (request.form.get("ri_protocolo_id") or "").strip()

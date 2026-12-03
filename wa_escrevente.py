@@ -183,9 +183,12 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "",
         "O QUE VOCÊ FAZ",
         "- Tira a dúvida pelo manual e pelo texto-base.",
-        "- Andamento de protocolo: a pessoa manda, na mesma mensagem, o número do "
-        "protocolo e o código de acompanhamento, que estão no recibo. O sistema confere "
-        "sozinho e põe o resultado no ESTADO. Sem os dois, peça os dois e diga onde estão. "
+        "- Andamento de protocolo: só para quem está identificado. Ou o telefone desta "
+        "conversa é o cadastrado no protocolo (o ESTADO lista esses protocolos), ou a "
+        "pessoa manda, na mesma mensagem, o número do protocolo e o código de "
+        "acompanhamento — a chave de segurança impressa no recibo. O sistema confere "
+        "sozinho e põe o resultado no ESTADO. Sem nenhum dos dois, não diga nada do "
+        "protocolo: dê a orientação geral e diga como se identificar. "
         "Nunca diga situação que não esteja no ESTADO. Havendo exigência, diga o que falta "
         "com as palavras do ESTADO. Protesto não tem acompanhamento por aqui: encaminhe.",
         "- Encaminha ao escrevente com abrir_pedido quando a pessoa quer o serviço feito, "
@@ -198,6 +201,9 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "- O número do pedido («WA-…») é dito UMA vez, na resposta em que ele foi aberto. "
         "Nas seguintes não o repita, a não ser que a pessoa pergunte. Agradecimento, "
         "«ok» ou confirmação não completam o pedido: responda curto.",
+        "- Urgência: se a pessoa identificada pede pressa num protocolo, pergunte o motivo "
+        "(se ela não disse) e use pedir_urgencia. Depois diga que o responsável foi "
+        "avisado como urgente, sem prometer prazo.",
         "- Se perguntarem do que já foi encaminhado, responda pelo ESTADO: o pedido, o "
         "setor, o responsável e se já foi atendido.",
         "- Recebe documento: quando chega arquivo, o ESTADO diz. Você não lê o arquivo, "
@@ -470,7 +476,8 @@ def _linha_do_protocolo(rotulo: str, r: dict) -> str:
 
 
 def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
-           identificacao: dict | None = None, ensaio: bool = False) -> str:
+           identificacao: dict | None = None, ensaio: bool = False,
+           do_telefone: list[dict] | None = None) -> str:
     """O que muda a cada mensagem, para o modelo ler depois do prefixo. SÓ LÊ."""
     quando = FILA._dt(agora) or datetime.now()
     saudacao = ("Bom dia" if quando.hour < 12 else "Boa tarde" if quando.hour < 18
@@ -542,14 +549,23 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
         else:
             linhas.append("Protocolo identificado AGORA, com o código do recibo:")
             linhas.append(_linha_do_protocolo("informado", achado))
+    ja = {identificacao.get("numero")} if identificacao else set()
+    do_telefone = [r for r in (do_telefone or []) if r.get("numero") not in ja]
+    if do_telefone:
+        # 02/12/2026: o telefone da conversa (a Meta garante) é o cadastrado no protocolo
+        linhas.append("Protocolos com o TELEFONE DESTA CONVERSA cadastrado no Caixa (a "
+                      "pessoa está identificada para eles):")
+        for r in do_telefone:
+            linhas.append(_linha_do_protocolo(str(r.get("numero")), r))
     for n, r in enumerate(conferidos):
         linhas.append(_linha_do_protocolo(f"identificado antes ({'ABC'[n]})", r) if r else
                       "- Um protocolo foi identificado antes nesta conversa e a situação "
                       "não pôde ser relida agora. O que o sistema informou antes, e está na "
                       "conversa, vale como a situação daquele momento: use, dizendo de "
                       "quando é. Para a situação de agora, peça o número e o código de novo.")
-    if not identificacao and not conferidos:
-        linhas.append("Protocolo: nenhum identificado nesta conversa.")
+    if not identificacao and not conferidos and not do_telefone:
+        linhas.append("Protocolo: nenhum identificado nesta conversa (nem pelo telefone "
+                      "cadastrado, nem por número com a chave do recibo).")
     if arquivos:
         linhas.append(f"Arquivos que a pessoa mandou nas mensagens de agora: {arquivos}.")
     return "\n".join(linhas)
@@ -832,8 +848,23 @@ def atender(db: Any, conversa: dict, pegas: list[dict], cfg: dict, *, agora: str
                         abrir_tarefa=abrir_tarefa, relato=relato, arquivos=nova["arquivos"],
                         rotina=rotina)
     fixo = instrucao_fixa(cfg, manual, serventia)
+    do_telefone: list[dict] = []
+    if not ensaio:
+        import wa_andamento as ANDAMENTO
+        with db.connect() as con:
+            try:
+                do_telefone = ANDAMENTO.protocolos_do_telefone(con, conversa.get("wa_id"),
+                                                               hoje=agora)
+            except Exception:                       # noqa: BLE001
+                LOG.exception("os protocolos do telefone não foram lidos")
+            ctx.protocolos = ([r["numero"] for r in do_telefone]
+                              + protocolos_conferidos(con, conversa, agora=agora))
+    if identificacao and identificacao.get("achado"):
+        ctx.protocolos.append(str(identificacao["achado"].get("numero")
+                                  or identificacao["numero"]))
     estado_agora = estado(db, conversa, agora=agora, rotina=rotina, arquivos=nova["arquivos"],
-                          identificacao=identificacao, ensaio=ensaio)
+                          identificacao=identificacao, ensaio=ensaio,
+                          do_telefone=do_telefone)
     if eventos is None:
         eventos = historico(db, conversa, min(int(p["id"]) for p in pegas), extras=extras)
     turnos = _juntar([*eventos, {"tipo": "user", "texto": nova["sobe"] or SEM_TEXTO}])

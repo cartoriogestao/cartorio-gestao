@@ -31,11 +31,14 @@ QUANDO A RESERVA FICOU PARA TRÁS — 02/12/2026
     - sobe passo a passo pelas releases intermediárias, todas montadas numa pasta à
       parte, e troca uma vez só, já na versão do principal;
     - se falta a release intermediária (houve a etiqueta v3.7.22, mas não a
-      release), monta a árvore pela ETIQUETA `vX.Y.Z` do GitHub — o mesmo código do
-      git pull daquela etiqueta — e só aceita se cada arquivo do pacote assinado
-      bater, SHA-256 a SHA-256, com o da etiqueta. Arquivo que não bate: recusa.
-      O que a etiqueta não tem mais só sai se estava na etiqueta da versão local
-      (era do repositório); o resto da pasta é desta instalação e fica.
+      release), monta a árvore pelo COMMIT que o manifesto assinado declara
+      (`source_commit`), baixada do GitHub por esse SHA — e não pela etiqueta, que
+      quem tem push move. O cabeçalho do tarball tem de dizer o mesmo commit, e
+      cada arquivo do pacote assinado tem de bater, SHA-256 a SHA-256, com o da
+      árvore. Pacote sem `source_commit`: não monta. Arquivo que não bate: recusa.
+      O que a árvore nova não tem mais só sai se estava na etiqueta da versão
+      local (era do repositório) E se a cópia daqui é igual à dela; o resto da
+      pasta é desta instalação e fica.
     - o mesmo motivo de não trocar não se repete no log a cada passada.
 """
 from __future__ import annotations
@@ -79,6 +82,9 @@ ETIQUETA_MAX_BYTES = 500 * 1024 * 1024
 HTTP_DE_PASSAGEM = frozenset({408, 425, 429, 500, 502, 503, 504, 618})
 # O mesmo motivo de não trocar volta ao log no máximo uma vez a cada hora.
 REPETIR_A_CADA = 3600
+
+
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 class SemPublicacao(ValueError):
@@ -138,8 +144,18 @@ def _hospede(url: str) -> str:
     return (urllib.parse.urlparse(url).hostname or "").lower()
 
 
-def url_da_etiqueta(versao: str) -> str:
-    versao = validar_versao(versao)
+def validar_commit(commit: str) -> str:
+    commit = str(commit or "").strip().lower()
+    if not COMMIT_RE.fullmatch(commit):
+        raise ValueError(f"commit fora do formato: {commit[:60]!r}")
+    return commit
+
+
+def url_da_etiqueta(ref: str) -> str:
+    """O tarball de um commit (SHA de 40) ou da etiqueta `v{versao}`."""
+    if COMMIT_RE.fullmatch(str(ref or "")):
+        return f"https://codeload.github.com/{REPOSITORIO}/tar.gz/{ref}"
+    versao = validar_versao(ref)
     return f"https://codeload.github.com/{REPOSITORIO}/tar.gz/refs/tags/v{versao}"
 
 
@@ -204,11 +220,14 @@ def baixar_pacote(versao: str, destino: Path, abrir=None) -> None:
             f"não há release v{versao}", abrir)
 
 
-def baixar_etiqueta(versao: str, destino: Path, abrir=None) -> None:
-    """Baixa o tarball da etiqueta `vX.Y.Z` (o codeload do GitHub)."""
-    versao = validar_versao(versao)
-    _baixar(url_da_etiqueta(versao), destino, HOSPEDES_DA_ETIQUETA,
-            f"a etiqueta v{versao}", f"não há etiqueta v{versao}", abrir)
+def baixar_etiqueta(ref: str, destino: Path, abrir=None) -> None:
+    """Baixa do codeload do GitHub o tarball de um commit (SHA de 40) ou da etiqueta `vX.Y.Z`."""
+    if COMMIT_RE.fullmatch(str(ref or "")):
+        nome = f"o commit {ref[:12]}"
+    else:
+        ref = validar_versao(ref)
+        nome = f"a etiqueta v{ref}"
+    _baixar(url_da_etiqueta(ref), destino, HOSPEDES_DA_ETIQUETA, nome, f"não há {nome}", abrir)
 
 
 def min_version_do_pacote(pacote: Path) -> str:
@@ -268,12 +287,15 @@ def montar_versao(pacote: Path, sistema: Path, pasta: Path, local: str, versao: 
     return montada
 
 
-def abrir_etiqueta(tarball: Path, destino: Path) -> dict[str, str]:
+def abrir_etiqueta(tarball: Path, destino: Path, commit: str | None = None) -> dict[str, str]:
     """Abre o tarball da etiqueta em `destino`, arquivo por arquivo. Devolve {caminho: sha256}.
 
     Não usa `extractall`: só arquivo comum, todos debaixo de uma pasta só (a que o
     GitHub põe), caminho relativo sem `..`. Link, dispositivo e caminho repetido
     recusam a etiqueta inteira.
+
+    Com `commit`, o cabeçalho pax global (`comment`, que o `git archive` escreve)
+    tem de ser esse commit em cada arquivo lido: outro, ou nenhum, recusa.
     """
     import update_manager as UM
 
@@ -293,6 +315,10 @@ def abrir_etiqueta(tarball: Path, destino: Path) -> dict[str, str]:
                 continue
             if not membro.isfile():
                 raise ValueError(f"a etiqueta traz link ou arquivo especial: {membro.name}")
+            if commit is not None and tar.pax_headers.get("comment") != commit:
+                veio = str(tar.pax_headers.get("comment") or "nenhum")[:40]
+                raise ValueError(f"o tarball diz ser do commit {veio}, e o pacote assinado "
+                                 f"é do {commit}")
             topo, _, resto = membro.name.partition("/")
             raiz = topo if raiz is None else raiz
             if topo != raiz or not resto:
@@ -324,18 +350,22 @@ def _fica_de_fora(rel: str) -> bool:
 
 def montar_pela_etiqueta(pacote: Path, sistema: Path, pasta: Path, local: str, versao: str,
                          baixar_etiqueta_=None) -> Path:
-    """A versão nova pela etiqueta `v{versao}`, conferida contra o pacote assinado.
+    """A versão nova pelo commit do pacote assinado, para quando falta a release intermediária.
 
-    Para quando falta a release intermediária. A etiqueta não é assinada; o pacote
-    é. Então a assinatura do pacote é conferida primeiro (`validate_and_stage` com a
-    base que o próprio pacote declara), e depois cada arquivo que ele traz tem de
-    ser, SHA-256 a SHA-256, o da etiqueta; o que ele manda apagar não pode estar
-    nela. Qualquer diferença recusa.
+    A assinatura do pacote é conferida primeiro (`validate_and_stage` com a base que
+    o próprio pacote declara). O manifesto assinado diz de que commit o pacote saiu
+    (`source_commit`); a árvore é baixada por esse SHA, e não pela etiqueta
+    `v{versao}`: etiqueta se move com um push, e o commit amarra a árvore inteira à
+    assinatura — inclusive o que o pacote não traz (o `requirements.txt` do pip, o
+    que a release que falta mudou). O cabeçalho do tarball tem de dizer o mesmo
+    commit. Depois, cada arquivo do pacote tem de ser, SHA-256 a SHA-256, o da
+    árvore; o que ele manda apagar não pode estar nela. Qualquer diferença recusa.
 
-    A árvore montada é a pasta atual com os arquivos da etiqueta por cima. Arquivo
-    que a etiqueta nova não tem só sai se estava na etiqueta da versão local — era
-    do repositório. O que não está em etiqueta nenhuma é desta instalação e fica.
-    Sem a etiqueta da versão local não se sabe a diferença, e não se monta.
+    A árvore montada é a pasta atual com os arquivos do commit por cima. Arquivo
+    que a árvore nova não tem só sai se estava na etiqueta da versão local — era
+    do repositório — e se a cópia daqui é igual à de lá. A etiqueta velha não é
+    assinada: por isso só decide o que sai, e só arquivo que ela reproduz byte a
+    byte. Sem a etiqueta da versão local não se sabe a diferença, e não se monta.
     """
     baixar_etiqueta_ = baixar_etiqueta_ or baixar_etiqueta
     versao = validar_versao(versao)
@@ -343,18 +373,22 @@ def montar_pela_etiqueta(pacote: Path, sistema: Path, pasta: Path, local: str, v
     pasta = Path(pasta)
     minimo = min_version_do_pacote(pacote)
     info = _conferir_pacote(pacote, pasta / "preparo", local if minimo == "0" else minimo, versao)
+    if not str(info.get("source_commit") or "").strip():
+        raise ValueError(f"o pacote assinado da {versao} não diz de que commit saiu "
+                         "(source_commit), e sem isso a árvore não se confere")
+    commit = validar_commit(info["source_commit"])
 
-    baixar_etiqueta_(versao, pasta / "nova.tar.gz")
-    nova = abrir_etiqueta(pasta / "nova.tar.gz", pasta / "etiqueta-nova")
+    baixar_etiqueta_(commit, pasta / "nova.tar.gz")
+    nova = abrir_etiqueta(pasta / "nova.tar.gz", pasta / "etiqueta-nova", commit)
     for item in info["checked_files"]:
         rel = item["path"]
         if rel not in nova:
-            raise ValueError(f"o pacote assinado traz {rel}, que a etiqueta v{versao} não tem")
+            raise ValueError(f"o pacote assinado traz {rel}, que o commit {commit[:12]} não tem")
         if nova[rel] != item["sha256"]:
-            raise ValueError(f"{rel} da etiqueta v{versao} não bate com o do pacote assinado")
+            raise ValueError(f"{rel} do commit {commit[:12]} não bate com o do pacote assinado")
     for rel in info["delete"]:
         if rel in nova:
-            raise ValueError(f"o pacote assinado apaga {rel}, e a etiqueta v{versao} ainda o tem")
+            raise ValueError(f"o pacote assinado apaga {rel}, e o commit {commit[:12]} ainda o tem")
 
     try:
         baixar_etiqueta_(local, pasta / "velha.tar.gz")
@@ -367,7 +401,8 @@ def montar_pela_etiqueta(pacote: Path, sistema: Path, pasta: Path, local: str, v
     shutil.copytree(sistema, montada, ignore=IGNORAR_NA_COPIA, symlinks=False)
     for rel in sorted(set(velha) - set(nova)):
         alvo = montada / rel
-        if not _fica_de_fora(rel) and alvo.is_file():
+        if (not _fica_de_fora(rel) and alvo.is_file()
+                and hashlib.sha256(alvo.read_bytes()).hexdigest() == velha[rel]):
             alvo.unlink()
     for rel in sorted(nova):
         if _fica_de_fora(rel):
@@ -389,8 +424,8 @@ def preparar(sistema: Path, tmp: Path, local: str, principal: str,
     2. Parte de uma mais nova: busca a release dessa, e assim para trás, até uma
        que parta da local; monta uma em cima da outra, na ordem. A pasta instalada
        só é trocada depois, uma vez, já na versão do principal.
-    3. Falta uma dessas releases: monta pela etiqueta do principal, conferida
-       contra o pacote assinado dele (`montar_pela_etiqueta`).
+    3. Falta uma dessas releases: monta pelo commit que o pacote assinado do
+       principal declara, conferido contra ele (`montar_pela_etiqueta`).
     """
     tmp = Path(tmp)
     local = validar_versao(local)
@@ -429,8 +464,8 @@ def preparar(sistema: Path, tmp: Path, local: str, principal: str,
             origem = montar_pela_etiqueta(pacotes[principal], sistema, tmp / "etiqueta", local,
                                           principal, baixar_etiqueta_)
         except Exception as erro:  # noqa: BLE001 — vira a frase do log
-            raise ValueError(f"{motivo}; a etiqueta v{principal} não serviu: {erro}") from erro
-        return origem, f"pela etiqueta v{principal}: {motivo}"
+            raise ValueError(f"{motivo}; o caminho pela árvore do commit não serviu: {erro}") from erro
+        return origem, f"pela árvore do commit assinado da v{principal}: {motivo}"
 
     atual = Path(sistema)
     base = local

@@ -260,7 +260,7 @@ def test_pr_comum_nao_anda_na_fila_so_o_bloco_do_dia():
 def test_so_o_nome_exato_do_bloco_do_dia_anda_na_fila():
     """Revisão do 07, S1: um ramo `bloco-x` de sessão, ou um bloco montado à mão, não
     é mesclado pela fila."""
-    for ramo in ("bloco-ajuste", "bloco-i-20261202", "bloco-20261202-x", "bloco-2026120"):
+    for ramo in ("bloco-ajuste", "bloco-i-20261202", "bloco-20261202-x", "bloco-2026120", "bloco-٢٠٢٦١٢٠٢"):
         assert F.decidir([pr(1, branch=ramo)], DONO) == [], ramo
     assert F.decidir([pr(1, branch="bloco-20261203")], DONO) == [("mesclar", 1)]
 

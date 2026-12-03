@@ -23,8 +23,13 @@ SENSIVEIS = ("requirements.txt", "requirements-test.txt", "requirements-build.tx
              "tests/fixtures/anti_vazamento")
 
 
+# Valem em qualquer pasta, não só na raiz (revisão 668c do 07).
+EM_QUALQUER_PASTA = (".gitattributes", ".gitmodules", ".lfsconfig")
+
+
 def sensivel(arquivo: str) -> bool:
-    return any(arquivo == s or arquivo.startswith(s.rstrip("/") + "/") for s in SENSIVEIS)
+    return (any(arquivo == s or arquivo.startswith(s.rstrip("/") + "/") for s in SENSIVEIS)
+            or arquivo.rsplit("/", 1)[-1] in EM_QUALQUER_PASTA)
 
 
 def algum_sensivel(arquivos: list[str] | None) -> bool:

@@ -130,11 +130,17 @@ def ordenar(cands: list[Candidato]) -> list[Candidato]:
     return saida
 
 
-def blocos_velhos(prs: list[dict], ramo_de_hoje: str) -> list[int]:
+def do_bloco(p: dict, repo: str, dono: str) -> bool:
+    """PR de bloco automático aberto pela conta, no próprio repositório. Um PR de
+    fork com ramo `bloco-<hoje>` não conta (revisão 668c do 07)."""
+    return (RX_BLOCO_DO_DIA.match(p["head"]["ref"]) is not None and p["user"]["login"] == dono
+            and (p["head"]["repo"] or {}).get("full_name") == repo)
+
+
+def blocos_velhos(prs: list[dict], ramo_de_hoje: str, repo: str, dono: str) -> list[int]:
     """Os blocos automáticos de outros dias. O bloco montado à mão (outro nome, ex.
     `bloco-i-20261202`) não entra: pode estar em andamento (revisão do 07, B2)."""
-    return [p["number"] for p in prs
-            if RX_BLOCO_DO_DIA.match(p["head"]["ref"]) and p["head"]["ref"] != ramo_de_hoje]
+    return [p["number"] for p in prs if do_bloco(p, repo, dono) and p["head"]["ref"] != ramo_de_hoje]
 
 
 # ----------------------------------------------------------------- o git
@@ -151,7 +157,9 @@ def configurar_git(dono: str, token: str) -> None:
     pares = [("core.hooksPath", os.devnull), ("commit.gpgsign", "false"),
              ("user.name", dono), ("user.email", f"{dono}@users.noreply.github.com"),
              ("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {cred}")]
-    amb = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+    # Nada de GIT_* herdado (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_PARAMETERS...).
+    amb = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    amb.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT=str(len(pares)))
     for i, (k, v) in enumerate(pares):
         amb[f"GIT_CONFIG_KEY_{i}"], amb[f"GIT_CONFIG_VALUE_{i}"] = k, v
@@ -269,7 +277,7 @@ def executar(gh: F.GitHub, dono: str, *, ensaio: bool = False, hoje: datetime | 
     ramo = f"{F.PREFIXO_DO_BLOCO}{hoje:%Y%m%d}"
     prs = listar_prs(gh)
     cands = candidatos(prs, gh.repo, dono)
-    velhos = blocos_velhos(prs, ramo)
+    velhos = blocos_velhos(prs, ramo, gh.repo, dono)
     git("fetch", "-q", "origin", "main")
     soltar_de_ramo_ja_mesclado(gh, cands, ensaio=ensaio)
     dentro, fora = montar(cands, ramo, sem)
@@ -277,7 +285,7 @@ def executar(gh: F.GitHub, dono: str, *, ensaio: bool = False, hoje: datetime | 
               "fora": {c.numero: m for c, m in fora}, "velhos": velhos}
     if ensaio:
         return resumo
-    existente = [p for p in prs if p["head"]["ref"] == ramo]
+    existente = [p for p in prs if p["head"]["ref"] == ramo and do_bloco(p, gh.repo, dono)]
     if not dentro:
         # Bloco vazio (ex.: o --sem tirou o último): o PR do dia, se houver, fecha, para
         # não ficar aberto com o culpado dentro (revisão do 07, «depois», 2).
@@ -298,6 +306,13 @@ def executar(gh: F.GitHub, dono: str, *, ensaio: bool = False, hoje: datetime | 
     confere = gh.pedir("GET", f"/pulls/{numero}")
     if confere["head"]["ref"] != ramo or confere["state"] != "open":
         raise RuntimeError(f"o PR do bloco #{numero} não ficou aberto no ramo {ramo}")
+    if F.ROTULO_FORA_DA_FILA in {r["name"] for r in confere.get("labels", [])}:
+        # A fila o pôs porque um commit empurrado no bloco tocava na CI. O bloco
+        # acabou de ser remontado do zero, com o filtro: o rótulo sai, e a fila
+        # confere a diferença com a main de novo a cada rodada.
+        gh.pedir("DELETE", f"/issues/{numero}/labels/{F.ROTULO_FORA_DA_FILA}")
+        gh.pedir("POST", f"/issues/{numero}/comments",
+                 {"body": "Remontado do zero pelo ci/bloco.py, sem o commit de CI: o «nao-mesclar» saiu."})
     for c in dentro:
         soltou = []
         if c.rascunho:

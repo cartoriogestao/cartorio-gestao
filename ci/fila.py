@@ -84,7 +84,7 @@ ROTULO_FORA_DA_FILA = "nao-mesclar"
 # fila; o prefixo marca todo bloco, inclusive os montados à mão, que o bloco do dia
 # não junta.
 PREFIXO_DO_BLOCO = "bloco-"
-RX_BLOCO_DO_DIA = re.compile(r"^bloco-\d{8}$")
+RX_BLOCO_DO_DIA = re.compile(r"^bloco-[0-9]{8}$")   # [0-9]: o \d aceita dígito Unicode
 ROTULO_CONFLITO = "conflito"
 CONTEXTO_DA_SUITE = "suite"
 CONTEXTO_DO_MAIN_TESTADO = "suite-main"

@@ -108,6 +108,24 @@ def test_o_bloco_tira_do_rascunho_e_do_nao_mesclar_quem_entrou(monkeypatch):
     assert ("PATCH", "/pulls/6") not in caminhos
 
 
+def test_a_remontagem_tira_o_nao_mesclar_que_a_fila_pos_no_bloco(monkeypatch):
+    gh = GhFalso([pr(1), pr(900, "bloco-20261203")])
+    original = gh.pedir
+
+    def pedir(metodo, caminho, corpo=None):
+        if metodo == "GET" and caminho == "/pulls/900":
+            gh.pedidos.append((metodo, caminho, corpo))
+            return {"number": 900, "state": "open", "head": {"ref": "bloco-20261203"},
+                    "labels": [{"name": "nao-mesclar"}]}
+        return original(metodo, caminho, corpo)
+
+    gh.pedir = pedir
+    _sem_git(monkeypatch)
+    monkeypatch.setattr(B, "montar", lambda cands, ramo, sem: ([c for c in cands if c.numero == 1], []))
+    B.executar(gh, DONO, hoje=HOJE)
+    assert ("DELETE", "/issues/900/labels/nao-mesclar", None) in gh.pedidos
+
+
 def test_bloco_vazio_fecha_o_pr_do_dia_e_nao_empurra(monkeypatch):
     """Revisão do 07, «depois», 2: o --sem que esvazia o bloco não deixa o PR aberto."""
     gh = GhFalso([pr(1), pr(900, "bloco-20261203")])
@@ -141,17 +159,21 @@ def test_o_bloco_de_outro_dia_sai_e_o_de_hoje_e_o_manual_ficam():
     """Revisão do 07, B2: o bloco montado à mão (outro nome) não é fechado."""
     prs = [pr(7, "bloco-20261201"), pr(8, "bloco-20261202"), pr(9), pr(10, "bloco-i-20261202"),
            pr(11, "bloco-20261201-workflow")]
-    assert B.blocos_velhos(prs, "bloco-20261202") == [7]
+    assert B.blocos_velhos(prs, "bloco-20261202", REPO, DONO) == [7]
+    # Bloco de fork ou de outra conta não é da casa.
+    assert B.blocos_velhos([pr(12, "bloco-20261201", outro_repo=True), pr(13, "bloco-20261201", autor="x"),
+                            pr(14, "bloco-٢٠٢٦١٢٠١")], "bloco-20261202", REPO, DONO) == []
 
 
 def test_sensivel_cobre_a_ci_inteira_e_o_anti_vazamento():
     """Revisão do 07, A3: além das do rodar.sh, tudo o que decide o que entra na main."""
     for a in ("requirements.txt", "ci/suite/rodar.sh", ".github/workflows/suite.yml", "ci/fila.py",
               "ci/bloco.py", "ci/bloco_mac.sh", "ci/anti_vazamento.py", ".gitleaks.toml", ".gitattributes",
-              ".lfsconfig", ".gitmodules", "tests/test_anti_vazamento.py",
+              ".lfsconfig", ".gitmodules", "docs/.gitattributes", "a/b/.gitmodules",
+              "tests/test_anti_vazamento.py",
               "tests/test_anti_vazamento_commits.py", "tests/fixtures/anti_vazamento/x.txt"):
         assert B.sensivel(a), a
-    for a in ("requirements_doc.md", "civil.py", "tests/test_ci_fila.py", "cidade.py"):
+    for a in ("requirements_doc.md", "civil.py", "tests/test_ci_fila.py", "cidade.py", "docs/gitattributes.md"):
         assert not B.sensivel(a), a
     assert B.algum_sensivel(None) is True           # lista que não veio inteira
 
@@ -321,13 +343,48 @@ def test_o_git_da_rodada_nao_le_a_configuracao_global_nem_roda_hook(tmp_path, mo
     assert r.stdout.strip() == B.os.devnull
 
 
-def test_o_lancador_nao_roda_no_checkout_das_sessoes():
+def test_o_lancador_le_os_scripts_da_main_e_roda_isolado():
     texto = (RAIZ / "ci" / "bloco_mac.sh").read_text(encoding="utf-8")
-    assert 'git show "origin/main:ci/$f"' in texto or 'g show "origin/main:ci/$f"' in texto
+    assert 'g show "origin/main:ci/$f"' in texto
     assert '-I -B "$CONFIAVEL/bloco.py"' in texto
     assert "checkout -q -f --detach origin/main" in texto
-    assert "cartorio-gestao-src" in texto and "recusado" in texto
-    r = subprocess.run(["bash", str(RAIZ / "ci" / "bloco_mac.sh")], capture_output=True, text=True,
-                       env={"HOME": "/tmp/casa", "PATH": "/usr/bin:/bin",
-                            "CG_BLOCO_CLONE": "/tmp/casa/cartorio-gestao-src"})
-    assert r.returncode == 2 and "recusado" in r.stderr
+
+
+def _lancar(casa, clone, **extra):
+    amb = {"HOME": str(casa), "PATH": "/usr/bin:/bin", "CG_BLOCO_CLONE": str(clone),
+           "GIT_DIR": str(casa / "cartorio-gestao-src" / ".git"), **extra}
+    return subprocess.run(["bash", str(RAIZ / "ci" / "bloco_mac.sh"), "--ensaio"], capture_output=True,
+                          text=True, env=amb, cwd=casa)
+
+
+def test_o_lancador_nao_mexe_em_pasta_que_nao_criou(tmp_path):
+    """Revisão 668c do 07, T1: symlink, maiúsculas, caminho relativo, // e /./
+    apontando para o checkout das sessões, ou uma pasta qualquer, são recusados antes
+    de qualquer checkout, clean ou reset — e o trabalho não commitado fica."""
+    casa = tmp_path / "casa"
+    sessoes = casa / "cartorio-gestao-src"
+    sessoes.mkdir(parents=True)
+    _git(sessoes, "init", "-q")
+    _git(sessoes, "remote", "add", "origin", "https://github.com/cartoriogestao/cartorio-gestao.git")
+    (sessoes / "trabalho.txt").write_text("não commitado\n")
+    (casa / "atalho").symlink_to(sessoes)
+    outro = casa / "outro"
+    outro.mkdir()
+    _git(outro, "init", "-q")
+    _git(outro, "remote", "add", "origin", "https://github.com/cartoriogestao/cartorio-gestao.git")
+    marcado_errado = casa / "marcado"
+    marcado_errado.mkdir()
+    _git(marcado_errado, "init", "-q")
+    _git(marcado_errado, "config", "cartorio.bloco", "1")
+    _git(marcado_errado, "remote", "add", "origin", "https://github.com/outra/coisa.git")
+    _git(sessoes, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+         "commit", "-q", "--allow-empty", "-m", "x")
+    worktree = casa / "wt"                       # worktree das sessões, mesmo marcada
+    _git(sessoes, "worktree", "add", "-q", str(worktree))
+    _git(sessoes, "config", "cartorio.bloco", "1")
+    for clone in (sessoes, casa / "atalho", casa / "CARTORIO-GESTAO-SRC", f"{casa}//cartorio-gestao-src",
+                  f"{casa}/./cartorio-gestao-src", "cartorio-gestao-src", sessoes / "sub",
+                  outro, marcado_errado, worktree):
+        r = _lancar(casa, clone)
+        assert r.returncode == 2 and "recusado" in r.stderr, (clone, r.returncode, r.stderr)
+        assert (sessoes / "trabalho.txt").read_text() == "não commitado\n", clone

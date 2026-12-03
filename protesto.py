@@ -252,6 +252,15 @@ ATOS_QUE_A_SUSTACAO_BLOQUEIA = ("PROTESTO", "PAGAMENTO", "DESISTENCIA",
 
 ORIGENS_TITULO = ("CRA", "CENPROT", "MANUAL")
 
+# A ORIGEM DO ATO QUE A AUTOMACAO LAVRAR (PR012, 02/12/2026). O selo em lote
+# do protesto e da intimacao so aceitava `origem = 'MANUAL'`: o ato que o
+# robo lavrar com a propria marca cairia em «fora do que a casa lavrou» e
+# ficaria sem selo. O robo nao sela — quem sela e o escrevente, no lote —,
+# mas o ato dele e da casa. Quem lavrar por automacao grava esta origem; o
+# acervo (EOFICIO) e qualquer outra continuam de fora.
+ORIGEM_DA_AUTOMACAO = "AUTOMACAO"
+ORIGENS_DO_ATO_DA_CASA = ("MANUAL", ORIGEM_DA_AUTOMACAO)
+
 # A GRATUIDADE NO PROTESTO (05/11/2026, decisao do oficial): NAO HA — so o
 # diferimento. A unica excecao e o cumprimento de mandado judicial de gratuidade
 # da justica (CPC art. 98, par. 1o, IX; Tabela XVII, item 17.8), com o motivo

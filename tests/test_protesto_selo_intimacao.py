@@ -105,6 +105,18 @@ def test_a_intimacao_da_casa_entra_e_o_acervo_fica_de_fora():
     assert quadro["selaveis"][0]["codigo_tj"] == "17.2"
 
 
+def test_a_intimacao_lavrada_pela_automacao_tambem_entra():
+    """PR012: a intimação que a automação lavrar é da casa e se sela aqui."""
+    con = _banco()
+    robo = _intimacao(con, _titulo(con, origem="CRA", chave="automacao"),
+                      origem=PT.ORIGEM_DA_AUTOMACAO)
+    outra = _intimacao(con, _titulo(con, origem="CRA", chave="outra"),
+                       origem="CORRECAO")
+    quadro = PSI.pendentes(con, hoje=HOJE)
+    assert robo in {int(p["ato_id"]) for p in quadro["selaveis"]}
+    assert outra in {int(p["ato_id"]) for p in quadro["de_fora"]}
+
+
 def test_preparar_deixa_o_17_2_devido_e_recusa_o_robo():
     con = _banco()
     casa = _intimacao(con, _titulo(con, origem="CRA", chave="devido"))

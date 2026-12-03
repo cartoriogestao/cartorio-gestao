@@ -1,10 +1,10 @@
 """A PROVA DA INTIMAÇÃO PELAS TELAS — a ficha do título e o lote «A protestar».
 
 Ordem do oficial, 29/10/2026: as telas mostram, título a título, se a prova
-está completa, o que falta e o campo da afirmação (recolhido, com a frase de
-alerta). No lote, o título sem prova não se lavra — a não ser com a
-afirmação expressa DAQUELE título —, e a afirmação vai à auditoria como
-`AFIRMACAO_EXPRESSA`, com a regra, o texto e o que faltava.
+está completa, o que falta e onde se resolve. Ordem do oficial, 02/12/2026
+(«bloquear a afirmação expressa no protesto, precisa de comprovante»): o
+título sem prova não se lavra, nem na ficha nem no lote, com afirmação
+nenhuma — e as telas não oferecem mais a caixa «Afirmo» para esta regra.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _auditoria(s, acao: str) -> list:
     return linhas
 
 
-def test_a_lista_diz_o_que_falta_e_oferece_a_afirmacao_recolhida(s):
+def test_a_lista_diz_o_que_falta_e_nao_oferece_afirmacao(s):
     sem = intimado(s, numero="sem/1", provado=False)
     com = intimado(s, numero="com/1")
     html = s["c"].get("/protesto/a-protestar").get_data(as_text=True)
@@ -38,11 +38,13 @@ def test_a_lista_diz_o_que_falta_e_oferece_a_afirmacao_recolhida(s):
     assert "Falta a prova da intimação" in html
     assert "não tem edital publicado no sistema" in html
     assert "Prova da intimação completa" in html
-    # a afirmação é do título sem prova, e só dele
-    assert f'name="afirmo_{sem}"' in html and f'name="afirmacao_{sem}"' in html
+    assert "não há afirmação que a substitua" in html
+    # desde 02/12/2026 a prova não se afirma: caixa nenhuma, nem no sem prova
+    assert f'name="afirmo_{sem}"' not in html
+    assert f'name="afirmacao_{sem}"' not in html
     assert f'name="afirmo_{com}"' not in html
-    assert "Afirmo, sob minha responsabilidade, que" in html
-    assert '<details class="afirmacao-expressa"' in html          # recolhida
+    assert "Afirmo, sob minha responsabilidade, que" not in html
+    assert '<details class="afirmacao-expressa"' not in html
 
 
 def test_no_lote_o_titulo_sem_prova_nao_se_lavra_e_o_provado_sim(s):
@@ -66,46 +68,73 @@ def test_no_lote_so_a_caixa_sem_o_texto_nao_afirma_nada(s):
     assert atos(s, sem) == 0
 
 
-def test_no_lote_a_afirmacao_do_titulo_lavra_e_fica_na_auditoria(s):
+def test_no_lote_a_afirmacao_valida_nao_lavra_e_nada_se_grava(s):
+    """Ordem do oficial, 02/12/2026: a afirmação, ainda que válida, não vence
+    a falta da prova. O título sem prova sai da leva com o que falta e onde
+    se resolve; o provado, marcado junto, segue."""
     sem = intimado(s, numero="sem/1", provado=False)
-    outro = intimado(s, numero="outro/1", provado=False)
+    com = intimado(s, numero="com/1")
     tela = s["c"].get("/protesto/a-protestar").get_data(as_text=True)
-    s["c"].post("/protesto/a-protestar/lavrar",
-                data={"csrf_token": _token(tela),
-                      "titulo_id": [str(sem), str(outro)],
-                      f"motivo_atraso_{sem}": MOTIVO,
-                      f"motivo_atraso_{outro}": MOTIVO,
-                      # A AFIRMAÇÃO É POR TÍTULO: a de um não vale pelo outro
-                      f"afirmo_{sem}": "1", f"afirmacao_{sem}": AFIRMACAO},
-                follow_redirects=True)
-    assert atos(s, sem) == 1
-    assert atos(s, outro) == 0
-
-    [linha] = _auditoria(s, "AFIRMACAO_EXPRESSA")
-    assert linha["entity_type"] == "pt_atos"
-    detalhe = json.loads(linha["details"])
-    assert detalhe["regra"] == "PROTESTO_SEM_PROVA_DA_INTIMACAO"
-    assert detalhe["afirmacao"].startswith("Afirmo, sob minha responsabilidade, que")
-    assert AFIRMACAO in detalhe["afirmacao"]
-    assert "não tem edital publicado" in detalhe["o_que_faltava"]
-
+    resposta = s["c"].post(
+        "/protesto/a-protestar/lavrar",
+        data={"csrf_token": _token(tela), "titulo_id": [str(sem), str(com)],
+              f"motivo_atraso_{sem}": MOTIVO, f"motivo_atraso_{com}": MOTIVO,
+              f"afirmo_{sem}": "1", f"afirmacao_{sem}": AFIRMACAO},
+        follow_redirects=True).get_data(as_text=True)
+    assert atos(s, sem) == 0
+    assert atos(s, com) == 1
+    assert "Não se protesta sem a prova da intimação" in resposta
+    assert "não tem edital publicado" in resposta            # o que falta
+    assert "Avisos e editais" in resposta                    # onde se resolve
+    assert "não se vence por afirmação expressa" in resposta
+    assert _auditoria(s, "AFIRMACAO_EXPRESSA") == []
     con = _con(s)
-    no_ato = json.loads(con.execute(
-        "SELECT detalhe_json FROM pt_atos WHERE titulo_id=? AND tipo='PROTESTO'",
-        (sem,)).fetchone()[0])
+    situacao = con.execute("SELECT situacao FROM pt_titulos WHERE id=?",
+                           (sem,)).fetchone()[0]
     con.close()
-    assert no_ato["afirmacao_expressa"]["afirmacao"] == detalhe["afirmacao"]
+    assert situacao == "INTIMADO"
 
 
-def test_a_ficha_mostra_a_prova_e_a_ficha_recusa_sem_afirmacao(s):
+def _formulario_do_protesto(html: str) -> str:
+    return html.split('id="lancar-PROTESTO"', 1)[1].split("</form>", 1)[0]
+
+
+def test_a_ficha_mostra_a_prova_e_recusa_mesmo_com_afirmacao(s):
+    """A ficha diz o que falta e onde se resolve, sem a caixa «Afirmo» da
+    prova; e a afirmação postada assim mesmo — na caixa comum ou no campo
+    que a prova tinha (`afirmo_prova`) — não lavra nem vai à auditoria."""
     tid = intimado(s, provado=False)
     html = s["c"].get(f"/protesto/{tid}").get_data(as_text=True)
     assert "Falta a prova da intimação" in html
-    assert 'name="afirmo"' in html and 'name="afirmacao"' in html
+    formulario = _formulario_do_protesto(html)
+    assert "não há afirmação que a substitua" in formulario
+    assert 'name="afirmo"' not in formulario
+    assert 'name="afirmo_prova"' not in formulario
     resposta = s["c"].post(
         f"/protesto/{tid}/lancar",
         data={"csrf_token": _token(html), "ato": "PROTESTO",
-              "motivo_atraso": MOTIVO},
+              "motivo_atraso": MOTIVO, "afirmo": "1", "afirmacao": AFIRMACAO,
+              "afirmo_prova": "1", "afirmacao_prova": AFIRMACAO},
+        follow_redirects=True).get_data(as_text=True)
+    assert "Não se protesta sem a prova da intimação" in resposta
+    assert "não se vence por afirmação expressa" in resposta
+    # a ficha que volta com a recusa também não oferece a caixa
+    assert 'name="afirmo_prova"' not in _formulario_do_protesto(resposta)
+    assert atos(s, tid) == 0
+    assert _auditoria(s, "AFIRMACAO_EXPRESSA") == []
+
+
+def test_o_robo_tambem_nao_protesta_sem_a_prova(s, monkeypatch):
+    """O robô alcança a ficha para lavrar o protesto; sem a prova, recusa
+    como a de qualquer um."""
+    import selo_robo as SR
+    tid = intimado(s, provado=False)
+    html = s["c"].get(f"/protesto/{tid}").get_data(as_text=True)
+    monkeypatch.setattr(SR, "usuario_e_robo", lambda *a, **k: True)
+    resposta = s["c"].post(
+        f"/protesto/{tid}/lancar",
+        data={"csrf_token": _token(html), "ato": "PROTESTO",
+              "motivo_atraso": MOTIVO, "afirmo": "1", "afirmacao": AFIRMACAO},
         follow_redirects=True).get_data(as_text=True)
     assert "Não se protesta sem a prova da intimação" in resposta
     assert atos(s, tid) == 0

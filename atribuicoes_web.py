@@ -3610,13 +3610,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return {"afirmo": False, "texto": "", "campo_comum": False,
                 "robo": robo}
 
-    def _texto_para_o_dominio(af: dict) -> str | None:
-        """O texto que o domínio confere (`protesto_prova`): só com a caixa
-        marcada, e nunca de robô — a recusa dele é a da trava."""
-        if not af.get("afirmo") or af.get("robo"):
-            return None
-        return af.get("texto") or None
-
     def _vencida(trava: str, registro: dict | None, af: dict) -> dict | None:
         """A trava que a afirmação venceu, na forma de `uma_por_trava`."""
         if not registro:
@@ -3735,8 +3728,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # UMA AFIRMAÇÃO POR TRAVA (integração de 29/10/2026): cada trava lê o
         # seu campo, e a caixa comum vale para uma só (`uma_por_trava`, mais
         # abaixo, dentro da transação).
+        # A PROVA DA INTIMAÇÃO NÃO TEM CAMPO (ordem do oficial, 02/12/2026):
+        # sem ela não se lavra, e não há afirmação que a vença.
         af_cenprot = _afirmacao_da_trava("cenprot")
-        af_prova = _afirmacao_da_trava("prova")
         af_irmaos = _afirmacao_da_trava("irmaos")
         af_selo = _afirmacao_da_trava("selo")
         # O FALIMENTAR POR EDITAL (decisão do oficial, 03/11/2026, «k»): campo próprio, `afirmo_falimentar`.
@@ -3794,10 +3788,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                            modelo_do_termo=_modelo_do_termo(con),
                                            conferir_triduo=True,
                                            motivo_atraso=_campo("motivo_atraso") or None,
-                                           # A PROVA DA INTIMAÇÃO (29/10/2026):
-                                           # sem ela, só com afirmação expressa
-                                           # — a DELA (`afirmo_prova`).
-                                           afirmacao=_texto_para_o_dominio(af_prova),
+                                           # A PROVA DA INTIMAÇÃO: o domínio a
+                                           # exige sempre, sem afirmação que a
+                                           # vença (02/12/2026).
                                            afirmo_falimentar=af_falimentar["afirmo"],
                                            afirmacao_falimentar=af_falimentar["texto"],
                                            robo=af_falimentar["robo"])
@@ -3944,7 +3937,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # texto em duas é recusado. A recusa desfaz a transação inteira.
                 AFX.uma_por_trava([
                     _vencida("cenprot", afirmacao_cenprot, af_cenprot),
-                    _vencida("prova", r.get("afirmacao_expressa"), af_prova),
                     _vencida("irmaos", (irmao or {}).get("afirmacao_expressa"),
                              af_irmaos),
                     _vencida("selo", afirmacao_aceita, af_selo),
@@ -4027,13 +4019,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             audit(CCONF.ACAO_DA_AUDITORIA, "pt_titulos", titulo_id,
                   {**CCONF.detalhe_da_auditoria(afirmacao_cenprot),
                    "ato": ato, "ato_id": r["ato_id"]})
-        # A AFIRMAÇÃO EXPRESSA QUE VENCEU A TRAVA DA PROVA fica na auditoria
-        # já aqui, antes do selo: ela foi feita e o ato foi lavrado, mesmo que
-        # o selo falhe adiante e o ato seja anulado — o log é do que a pessoa
-        # afirmou, e não do destino do ato. FORA da transação.
-        _auditar_afirmacoes("pt_atos", r["ato_id"],
-                            [r.get("afirmacao_expressa")])
-
         # A AFIRMAÇÃO EXPRESSA (o contrato comum da casa, 29/10/2026): quem
         # venceu a trava dos irmãos afirmando, fica no registro de auditoria —
         # FORA da transação, como todo `audit`. O texto já está no
@@ -13812,7 +13797,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         feitos, falharam = [], []
         # A CENPROT CONFERIDA ANTES DE PROTESTAR (29/10/2026) — a mesma trava
         # da ficha, FORA da transação de cada título. A AFIRMAÇÃO DA CENPROT
-        # NÃO SE FAZ NO LOTE: a caixa do lote é a da prova da intimação, e a
+        # NÃO SE FAZ NO LOTE: o lote não tem caixa de afirmação, e a
         # divergência com a Central pede o portal aberto — o título recusado
         # sai da leva, e a afirmação é na ficha dele. Caída a Central num
         # título, os seguintes não esperam a rede de novo (`perguntar=False`)
@@ -13837,12 +13822,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         data_extenso=hoje_extenso(), usuario=usuario_nome(),
                         modelo_do_termo=_modelo_do_termo(con),
                         conferir_triduo=True,
-                        motivo_atraso=_campo(f"motivo_atraso_{titulo_id}") or None,
-                        # A PROVA DA INTIMAÇÃO (29/10/2026): o título sem
-                        # prova NÃO se lavra no lote, a não ser com a
-                        # afirmação expressa DAQUELE título — a afirmação é
-                        # por título, como o motivo do atraso.
-                        afirmacao=_afirmacao_do_formulario(f"_{titulo_id}"))
+                        motivo_atraso=_campo(f"motivo_atraso_{titulo_id}") or None)
+                    # A PROVA DA INTIMAÇÃO (29/10/2026): o título sem prova
+                    # NÃO se lavra no lote, e desde 02/12/2026 nem com
+                    # afirmação — sai da leva com o que falta e onde se
+                    # resolve, e os outros seguem.
                     # A TRAVA DOS IRMÃOS NO PROTESTO (decisão do oficial,
                     # 29/10/2026): o irmão de vencimento posterior PAGO com o
                     # mesmo valor. O lote NÃO a vence — o título saiu da
@@ -13863,8 +13847,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             audit("PROTESTO_LAVRADO", "pt_atos", r.get("ato_id"),
                   {"titulo_id": titulo_id, "numero_ordem": r.get("numero_ordem"),
                    "em_lote": True})
-            _auditar_afirmacoes("pt_atos", r.get("ato_id"),
-                                [r.get("afirmacao_expressa")])
         for _titulo_id, r in feitos:
             _avisar_motivo_trocado(r)
         if feitos:

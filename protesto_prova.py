@@ -58,6 +58,17 @@ trava com ela válida; o texto vai no `detalhe_json` do ato, e a rota grava
 `audit("AFIRMACAO_EXPRESSA", ...)` FORA da transação (`audit` abre a sua).
 Quem insiste no que é erro tem de dizer que insiste, e com o nome dele.
 
+A PROVA DA INTIMAÇÃO NÃO SE VENCE POR AFIRMAÇÃO (ordem do oficial, 02/12/2026:
+«bloquear a afirmação expressa no protesto, precisa de comprovante»). Até
+aqui a regra `PROTESTO_SEM_PROVA_DA_INTIMACAO` se vencia como as outras, e
+foi vencida uma vez: comprovante da CENPROT juntado um dia depois do edital,
+protesto um dia antes do permitido. Desde então `exigir` recusa sem prova
+completa, e nenhum texto a vence — nem na ficha, nem no lote, nem pelo robô.
+A recusa continua dizendo o que falta e em que tela se resolve. As OUTRAS
+regras deste módulo (a entrega, o comprovante suspeito, a correção de quem
+recebeu) continuam vencíveis por `vencer_ou_recusar`/`vencer_todas`, que não
+mudaram. As afirmações já gravadas nos atos lavrados antes ficam como estão.
+
 Este módulo LÊ e decide; quem grava o ato é `protesto.lancar_protesto` e
 `protesto_aviso.registrar_entrega`/`guardar_comprovante`.
 """
@@ -91,6 +102,8 @@ PISO_DA_AFIRMACAO = AFX.MINIMO_DE_LETRAS
 ACAO_DA_AUDITORIA = AFX.ACAO
 
 #: Os códigos das regras desta trava (MAIÚSCULAS, como o contrato pede).
+#: `REGRA_PROTESTO` não se vence mais (02/12/2026); o código fica porque é o
+#: que as afirmações gravadas antes disso levam nos atos e na auditoria.
 REGRA_PROTESTO = "PROTESTO_SEM_PROVA_DA_INTIMACAO"
 REGRA_ENTREGA = "ENTREGA_SEM_COMPROVANTE"
 REGRA_OUTRO_TITULO = "COMPROVANTE_DE_OUTRO_TITULO"
@@ -101,6 +114,12 @@ REGRA_CORRECAO_DO_RECEBEDOR = "CORRECAO_DE_QUEM_RECEBEU"
 #: mesmo registro — e cada uma pede a sua afirmação (`vencer_todas`). A tela
 #: desenha um campo para cada uma, nesta ordem.
 REGRAS_DO_AVISO = (REGRA_ENTREGA, REGRA_OUTRO_TITULO, REGRA_OUTRO_AVISO)
+
+#: O que a recusa do protesto sem prova diz no lugar do «como afirmar»: aqui
+#: não há afirmação que valha (ordem do oficial, 02/12/2026).
+SEM_AFIRMACAO = (
+    "Esta falta não se vence por afirmação expressa: o protesto só se lavra "
+    "com a prova completa da intimação.")
 
 COMO_AFIRMAR = (
     f"Se você tem certeza de que isto não é erro, marque «Afirmo» e escreva "
@@ -360,9 +379,9 @@ def _prova_do_edital(bd, titulo_id: int, intimacao_id: int, detalhe: dict, *,
                 f"{_br(juntado.isoformat())}, depois do edital "
                 f"({_br(dia)}): a publicação na CENPROT só está provada desde "
                 f"esse dia, e o protesto por edital só se lavra a partir de "
-                f"{_br(a_partir.isoformat())} (CN-MA art. 922, § 1º). Se o "
-                f"arquivo foi enviado antes e o comprovante só foi juntado "
-                f"depois, diga isso na afirmação")
+                f"{_br(a_partir.isoformat())} (CN-MA art. 922, § 1º). O que "
+                f"conta é o dia em que o comprovante foi juntado, e não há "
+                f"afirmação que o antecipe")
     return faltas, tem, onde
 
 
@@ -419,18 +438,17 @@ def conferir(con, titulo_id: int, *, hoje: Any,
                 and not str(aviso["recebido_por"] or "").strip())}
 
 
-def exigir(con, titulo_id: int, *, hoje: Any,
-           afirmacao: str | None = None) -> dict:
+def exigir(con, titulo_id: int, *, hoje: Any) -> dict:
     """A trava do protesto. Só LÊ; recusa com `ProvaError`.
 
-    Devolve a conferência, com `afirmacao_expressa` preenchida quando a
-    prova estava incompleta e a afirmação venceu a trava.
+    SEM AFIRMAÇÃO QUE A VENÇA (ordem do oficial, 02/12/2026): sem a prova
+    completa da intimação, recusa, dizendo o que falta e onde se resolve
+    (`conferir`). Não recebe afirmação de propósito — a rota que ainda a
+    passasse quebraria aqui, em vez de lavrar calada. Devolve a conferência.
     """
     prova = conferir(con, titulo_id, hoje=hoje)
-    prova["afirmacao_expressa"] = None
     if not prova["completa"]:
-        prova["afirmacao_expressa"] = vencer_ou_recusar(
-            REGRA_PROTESTO, prova["frase"], afirmacao)
+        raise ProvaError(f"{prova['frase']} {SEM_AFIRMACAO}")
     return prova
 
 

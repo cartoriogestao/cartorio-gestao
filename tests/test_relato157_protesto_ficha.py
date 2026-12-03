@@ -1,4 +1,11 @@
-"""Relato 157: comprovantes na ficha e preenchimento preservado sem lavrar."""
+"""Relato 157: comprovantes na ficha e preenchimento preservado sem lavrar.
+
+Desde 02/12/2026 (ordem do oficial: «bloquear a afirmação expressa no
+protesto, precisa de comprovante») a prova da intimação não tem caixa de
+afirmação. Os cenários que guardavam o texto da afirmação na caixa da prova
+passaram a guardá-lo na da CENPROT (a conferência da ficha simulada, `_cenprot`)
+e, quando são duas, na do falimentar por edital.
+"""
 import io
 import json
 import re
@@ -11,6 +18,11 @@ import rascunho_de_tela as RASC
 
 TEXTO = 'O envio foi conferido no comprovante guardado no arquivo da serventia.'
 OUTRO = 'A situacao consultada foi conferida com os documentos apresentados neste atendimento.'
+
+
+def _cenprot(s, monkeypatch):
+    """A CENPROT da ficha pedindo afirmação, sem rede: a caixa comum é dela."""
+    monkeypatch.setitem(s['app'].jinja_env.globals,'conferencia_cenprot_da_ficha',lambda t:{'pedido':'123','trava':[],'contraria_o_pago':[],'achados':[],'conferencia':None})
 
 
 def form_protesto(html):
@@ -36,7 +48,8 @@ def test_a_ficha_oferece_os_dois_uploads_e_mostra_os_anexos(s):
     assert f'formaction="/protesto/{tid}/preenchimento"' in form
 
 
-def test_salvar_nao_lavra_e_ao_reabrir_nao_confirma_por_pessoa(s):
+def test_salvar_nao_lavra_e_ao_reabrir_nao_confirma_por_pessoa(s,monkeypatch):
+    _cenprot(s,monkeypatch)
     tid=intimado(s,provado=False)
     r=salvar(s,tid,afirmo='1',afirmacao=TEXTO,motivo_atraso=MOTIVO)
     assert r.status_code==200
@@ -67,6 +80,7 @@ def test_salvar_de_novo_atualiza_o_mesmo_rascunho(s):
 def test_erro_da_prova_preserva_texto_e_caixa_sem_gravar_ato(s,monkeypatch):
     import cenprot_conferencia as CC
     import protesto as PT
+    _cenprot(s,monkeypatch)
     tid=intimado(s,provado=False)
     monkeypatch.setattr(CC,'trava_do_ato',lambda *a,**k:None)
     def recusar(*a,**k):raise PT.ProtestoError('Prova recusada no teste')
@@ -81,19 +95,23 @@ def test_erro_da_prova_preserva_texto_e_caixa_sem_gravar_ato(s,monkeypatch):
 def test_recusa_cenprot_preserva_cada_texto_no_seu_campo(s,monkeypatch):
     import cenprot_conferencia as CC
     tid=intimado(s,provado=False)
-    monkeypatch.setitem(s['app'].jinja_env.globals,'conferencia_cenprot_da_ficha',lambda t:{'pedido':'123','trava':[],'contraria_o_pago':[],'achados':[],'conferencia':None})
+    with _con(s) as con:   # o falimentar por edital: a outra caixa do protesto
+        con.execute("UPDATE pt_titulos SET tipo_protesto='F' WHERE id=?",(tid,))
+    _cenprot(s,monkeypatch)
     def recusar(*a,**k):raise CC.ConferenciaError('CENPROT recusou no teste')
     monkeypatch.setattr(CC,'trava_do_ato',recusar)
     html=s['c'].get(f'/protesto/{tid}').get_data(as_text=True)
-    r=s['c'].post(f'/protesto/{tid}/lancar',data={'csrf_token':_token(html),'ato':'PROTESTO','motivo_atraso':MOTIVO,'afirmo_prova':'1','afirmacao_prova':TEXTO,'afirmo_cenprot':'1','afirmacao_cenprot':OUTRO},follow_redirects=True)
+    r=s['c'].post(f'/protesto/{tid}/lancar',data={'csrf_token':_token(html),'ato':'PROTESTO','motivo_atraso':MOTIVO,'afirmo_falimentar':'1','afirmacao_falimentar':TEXTO,'afirmo':'1','afirmacao':OUTRO},follow_redirects=True)
     form=form_protesto(r.get_data(as_text=True))
-    assert TEXTO in re.search(r'<textarea name="afirmacao_prova".*?</textarea>',form,re.S).group()
-    assert OUTRO in re.search(r'<textarea name="afirmacao_cenprot".*?</textarea>',form,re.S).group()
-    assert re.search(r'name="afirmo_cenprot"[^>]*checked',form)
+    assert TEXTO in re.search(r'<textarea name="afirmacao_falimentar".*?</textarea>',form,re.S).group()
+    assert OUTRO in re.search(r'<textarea name="afirmacao".*?</textarea>',form,re.S).group()
+    assert re.search(r'name="afirmo"[^>]*checked',form)
+    assert 'name="afirmacao_prova"' not in form
     assert atos(s,tid)==0
 
 
-def test_texto_salvo_e_escapado_no_html(s):
+def test_texto_salvo_e_escapado_no_html(s,monkeypatch):
+    _cenprot(s,monkeypatch)
     tid=intimado(s,provado=False)
     html=salvar(s,tid,afirmacao='</textarea><script>alert(1)</script>').get_data(as_text=True)
     assert '&lt;script&gt;alert(1)&lt;/script&gt;' in html
@@ -153,15 +171,18 @@ def test_rascunho_tem_link_e_so_o_proprio_preparo_e_concluido(s):
         assert PRE.ler(con,tid,uid) is None
 
 
-def test_as_duas_afirmacoes_salvas_reabrem_separadas_sem_confirmacao(s,monkeypatch):
+def test_a_afirmacao_salva_reabre_sem_confirmacao_e_a_da_prova_nao_volta(s,monkeypatch):
+    """A afirmação da CENPROT salva reabre no campo dela, sem a caixa marcada.
+    O texto que um formulário antigo mandasse para a prova (`afirmacao_prova`)
+    não faz a caixa da prova reaparecer: ela não existe mais (02/12/2026)."""
     tid=intimado(s,provado=False)
-    monkeypatch.setitem(s['app'].jinja_env.globals,'conferencia_cenprot_da_ficha',lambda t:{'pedido':'123','trava':[],'contraria_o_pago':[],'achados':[],'conferencia':None})
-    html=salvar(s,tid,afirmo_prova='1',afirmacao_prova=TEXTO,afirmo_cenprot='1',afirmacao_cenprot=OUTRO).get_data(as_text=True)
+    _cenprot(s,monkeypatch)
+    html=salvar(s,tid,afirmo_prova='1',afirmacao_prova=TEXTO,afirmo='1',afirmacao=OUTRO).get_data(as_text=True)
     form=form_protesto(html)
-    assert TEXTO in re.search(r'<textarea name="afirmacao_prova".*?</textarea>',form,re.S).group()
-    assert OUTRO in re.search(r'<textarea name="afirmacao_cenprot".*?</textarea>',form,re.S).group()
-    assert re.search(r'name="afirmo_prova"[^>]*checked',form) is None
-    assert re.search(r'name="afirmo_cenprot"[^>]*checked',form) is None
+    assert OUTRO in re.search(r'<textarea name="afirmacao".*?</textarea>',form,re.S).group()
+    assert re.search(r'name="afirmo"[^>]*checked',form) is None
+    assert 'name="afirmacao_prova"' not in form and 'name="afirmo_prova"' not in form
+    assert TEXTO not in form
 
 
 def test_juntada_posterior_continua_pedindo_prova_ou_afirmacao(s):

@@ -6,9 +6,11 @@ conduta, nao deixando a escrevente cometer erros. se insistir em algo que eh
 erro, precisa afirmar expressamente e deixar log».
 
 O QUE ESTES TESTES GUARDAM
-      - **sem a prova, o protesto não se lavra** — em nenhum caminho: o
-        domínio confere sempre, e as duas rotas que protestam (a ficha e o
-        lote «A protestar») passam a afirmação do formulário;
+      - **sem a prova, o protesto não se lavra** — em nenhum caminho e com
+        afirmação nenhuma (ordem do oficial, 02/12/2026: «bloquear a
+        afirmação expressa no protesto, precisa de comprovante»): o domínio
+        confere sempre e não recebe afirmação, e as duas rotas que protestam
+        (a ficha e o lote «A protestar») não a passam;
       - **pessoal**: o aviso que lavrou a intimação ENTREGUE, com quem
         recebeu e com o comprovante anexado A ELE; a intimação lançada à mão,
         sem aviso, não tem prova;
@@ -21,9 +23,10 @@ O QUE ESTES TESTES GUARDAM
         tentativa continua aceitando o comprovante depois;
       - **o comprovante suspeito** — o mesmo arquivo de outro aviso, o
         protocolo de outro título no nome — só entra com afirmação;
-      - **a afirmação expressa**: a caixa e o texto com pelo menos 30 letras
-        além da frase de abertura; vencida a trava, o texto vai no ato e uma
-        linha `AFIRMACAO_EXPRESSA` vai na auditoria, por regra vencida.
+      - **a afirmação expressa** (nas regras do aviso, que continuam
+        vencíveis): a caixa e o texto com pelo menos 30 letras além da frase
+        de abertura; vencida a trava, o texto vai no ato e uma linha
+        `AFIRMACAO_EXPRESSA` vai na auditoria, por regra vencida.
 """
 from __future__ import annotations
 
@@ -179,32 +182,46 @@ def test_aviso_entregue_com_comprovante_e_quem_recebeu_e_prova_completa(con):
     prova = PROVA.conferir(con, tid, hoje=HOJE)
     assert prova["completa"] and prova["modo"] == "PESSOAL", prova
     r = protestar(con, tid)
-    assert r["afirmacao_expressa"] is None
+    assert "afirmacao_expressa" not in r
     detalhe = json.loads(protestos(con, tid)[0]["detalhe_json"])
     assert detalhe["prova"]["completa"] is True
     assert "afirmacao_expressa" not in detalhe
 
 
-def test_entrega_sem_comprovante_por_afirmacao_e_o_protesto_pede_outra(con):
-    """Cada obrigação, uma conduta: a afirmação da entrega não vale pelo
-    protesto — ele pede a sua, com o que falta dito de novo."""
+def test_entrega_sem_comprovante_por_afirmacao_e_o_protesto_nao_se_afirma(con):
+    """Cada obrigação, uma conduta: a afirmação da entrega vale para a
+    entrega, e o protesto sem a prova completa NÃO se lavra, com afirmação
+    nenhuma — ordem do oficial, 02/12/2026: «bloquear a afirmação expressa no
+    protesto, precisa de comprovante». Até então uma afirmação de 30 letras
+    vencia esta trava. Juntado o comprovante, lavra sem afirmar nada."""
     tid = titulo(con)
     aviso = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
     AV.registrar_entrega(con, aviso["aviso_id"], entregue=True, agora=AGORA,
                          recebido_por="MARIA EXEMPLO", afirmacao=AFIRMACAO)
+    assert PROVA.afirmacao_valida(AFIRMACAO)        # a afirmação seria válida
     with pytest.raises(PROVA.ProvaError) as erro:
         protestar(con, tid)
-    assert "não tem o comprovante anexado" in str(erro.value)
+    texto = str(erro.value)
+    assert "não tem o comprovante anexado" in texto      # o que falta
+    assert "Avisos e editais" in texto                   # onde se resolve
+    assert PROVA.SEM_AFIRMACAO in texto
+    assert "marque «Afirmo»" not in texto
+    # nem o protesto nem a trava recebem afirmação: quem a passasse quebraria
+    with pytest.raises(TypeError):
+        protestar(con, tid, afirmacao=AFIRMACAO)
+    with pytest.raises(TypeError):
+        PROVA.exigir(con, tid, hoje=HOJE, afirmacao=AFIRMACAO)
     assert protestos(con, tid) == []
+    assert PT.titulo(con, tid)["situacao"] == "INTIMADO"
 
-    r = protestar(con, tid, afirmacao=AFIRMACAO)
-    afirmada = r["afirmacao_expressa"]
-    assert afirmada["regra"] == "PROTESTO_SEM_PROVA_DA_INTIMACAO"
-    assert afirmada["afirmacao"].startswith(PROVA.FRASE_DA_AFIRMACAO)
-    assert "não tem o comprovante anexado" in afirmada["o_que_faltava"]
+    AV.guardar_comprovante(con, aviso["aviso_id"], nome="canhoto.pdf",
+                           conteudo=PDF_DE_TESTE, pasta_de_arquivos=pasta(),
+                           agora=AGORA)
+    r = protestar(con, tid)
+    assert "afirmacao_expressa" not in r
     detalhe = json.loads(protestos(con, tid)[0]["detalhe_json"])
-    assert detalhe["afirmacao_expressa"] == afirmada
-    assert detalhe["prova"]["completa"] is False
+    assert detalhe["prova"]["completa"] is True
+    assert "afirmacao_expressa" not in detalhe
 
 
 def test_o_comprovante_retirado_nao_prova_nada(con):
@@ -271,6 +288,24 @@ def test_comprovante_juntado_depois_do_edital_conta_do_dia_dele(con):
     assert "a partir de 31/08/2026" in str(erro.value)
     protestar(con, tid, agora="2026-08-31T10:00:00")
     assert len(protestos(con, tid)) == 1
+
+
+def test_comprovante_juntado_depois_do_edital_nao_se_antecipa_por_afirmacao(con):
+    """O caso de 03/11/2026 que levou à ordem de 02/12/2026: comprovante da
+    CENPROT juntado um dia depois do edital, e o protesto lavrado um dia antes
+    do permitido por afirmação. A recusa já não convida a afirmar."""
+    tid, _ = _por_edital(con)
+    AV.guardar_comprovante_do_envio(con, HOJE, nome="envio.pdf",
+                                    conteudo=PDF_DE_TESTE,
+                                    pasta_de_arquivos=pasta(),
+                                    agora="2026-08-27T16:00:00")
+    with pytest.raises(PROVA.ProvaError) as erro:
+        protestar(con, tid, agora="2026-08-28T10:00:00")
+    texto = str(erro.value)
+    assert "a partir de 31/08/2026" in texto
+    assert "diga isso na afirmação" not in texto
+    assert PROVA.SEM_AFIRMACAO in texto
+    assert protestos(con, tid) == []
 
 
 def test_intimacao_por_edital_digitada_a_mao_sem_edital_publicado(con):
@@ -558,10 +593,14 @@ def test_completar_quem_recebeu_recusa_o_que_nao_cabe(con):
 # ------------------------------------------------- quem pede a afirmação
 
 
-def test_as_rotas_que_protestam_passam_a_afirmacao_do_formulario():
-    """A trava é do domínio, sem chave para desligar; o que as rotas têm de
-    fazer é levar a afirmação do formulário — sem ela, o balcão não teria como
-    vencer a trava nem quando tem razão."""
+def test_as_rotas_que_protestam_nao_levam_afirmacao_para_a_prova():
+    """A trava é do domínio, sem chave para desligar, e desde 02/12/2026 sem
+    afirmação que a vença: nem `lancar_protesto` nem `protesto_prova.exigir`
+    a recebem, e nenhuma rota a passa (a ficha, o lote e — pela ficha — o
+    robô)."""
+    import inspect
+    assert "afirmacao" not in inspect.signature(PT.lancar_protesto).parameters
+    assert "afirmacao" not in inspect.signature(PROVA.exigir).parameters
     chamadas = 0
     for arquivo in RAIZ.glob("*.py"):
         texto = arquivo.read_text(encoding="utf-8")
@@ -572,7 +611,7 @@ def test_as_rotas_que_protestam_passam_a_afirmacao_do_formulario():
                     and no.func.attr == "lancar_protesto"):
                 chamadas += 1
                 kw = {k.arg for k in no.keywords}
-                assert "afirmacao" in kw, f"{arquivo.name}:{no.lineno}"
+                assert "afirmacao" not in kw, f"{arquivo.name}:{no.lineno}"
     assert chamadas >= 2
 
 

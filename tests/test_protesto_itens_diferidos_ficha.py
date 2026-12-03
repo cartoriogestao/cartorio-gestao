@@ -81,7 +81,10 @@ def test_escolha_da_faixa_volta_na_recusa(s,monkeypatch):
         assert con.execute('SELECT COUNT(*) FROM cx_lancamentos').fetchone()[0]==0
 
 
-def test_rascunho_com_receita_de_faixa_reabre_sem_erro(s):
+def test_rascunho_com_receita_de_faixa_reabre_sem_erro(s,monkeypatch):
+    # Desde 02/12/2026 a prova da intimação não tem caixa de afirmação: a caixa
+    # comum que guarda o texto do rascunho é a da CENPROT (simulada, sem rede).
+    monkeypatch.setitem(s['app'].jinja_env.globals,'conferencia_cenprot_da_ficha',lambda t:{'pedido':'123','trava':[],'contraria_o_pago':[],'achados':[],'conferencia':None})
     semear(s)
     tid=intimado(s,provado=False)
     html=s['c'].get(f'/protesto/{tid}').get_data(as_text=True)

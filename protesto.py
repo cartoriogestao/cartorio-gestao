@@ -1571,10 +1571,14 @@ ATOS_SO_DEPOIS_DO_CAIXA = frozenset({"DESISTENCIA", "CANCELAMENTO"})
 
 
 def tem_pagamento_no_caixa(con, ato_id: int) -> bool:
-    """O ato já tem lançamento de emolumento no caixa? Só LÊ."""
+    """O ato já tem lançamento de emolumento VIVO no caixa? Só LÊ.
+
+    Estornado ou excluído não é pagamento (verificação do #652, A4).
+    """
     return banco(con).um(
         """SELECT id FROM cx_lancamentos
             WHERE origem = 'ATO' AND origem_chave LIKE %s
+              AND COALESCE(estornado, 0) = 0 AND COALESCE(excluido, 0) = 0
             LIMIT 1""",
         (f"pt_atos:{int(ato_id)}:%",)) is not None
 

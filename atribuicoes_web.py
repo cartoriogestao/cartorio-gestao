@@ -4119,6 +4119,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
         if motivo_selo:
             situacao_restaurada = None
+            a_receber_desfeitos = 0
             with db.transaction() as con:
                 # A LINHA DO TÍTULO PRESA PRIMEIRO (FOR UPDATE), na mesma ordem
                 # do lançamento — título, depois o ato —, e lida de novo: é a
@@ -4130,6 +4131,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         WHERE id=%s""",
                     (f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
                      r["ato_id"]))
+                # O «A RECEBER PELA CRA» DO ATO QUE NÃO EXISTIU (T041) sai
+                # junto: não é dinheiro na gaveta, e o órfão somaria ao
+                # recebível da nova tentativa. As outras formas não mudam.
+                a_receber_desfeitos = PAR.desfazer_com_o_ato(
+                    con, r["ato_id"],
+                    motivo=f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
+                    agora=agora(), usuario=usuario_nome())
                 # O TÍTULO VOLTA À SITUAÇÃO DE ANTES (LT04, 20/10/2026). Até
                 # aqui só o ato se anulava, e o título ficava PROTESTADO, PAGO
                 # ou CANCELADO por um ato que não existiu: o «tente de novo» do
@@ -4152,7 +4160,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     situacao_restaurada = situacao_antes
             audit("PROTESTO_ATO_NAO_LAVRADO_SELO_FALHOU", "pt_atos",
                   r["ato_id"], {"ato": ato, "motivo": motivo_selo,
-                                "situacao_restaurada": situacao_restaurada})
+                                "situacao_restaurada": situacao_restaurada,
+                                **({"a_receber_desfeitos": a_receber_desfeitos}
+                                   if a_receber_desfeitos else {})})
             # A FALHA DO APARELHO VIRA OBRIGAÇÃO (29/10/2026): o ato desfeito
             # fica como «ato a refazer» na ficha e no painel até ser lançado
             # de novo (`protesto_selo_previo.pendencias_do_selo`).

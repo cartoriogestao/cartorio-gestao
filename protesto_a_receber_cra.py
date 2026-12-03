@@ -130,19 +130,39 @@ def _servico_da_chave(chave: Any) -> int | None:
         return None
 
 
-def tem_pedido_dp(con, titulo_id: int) -> bool:
+def _estados_do_dp(depois_de_lavrar: bool) -> tuple[str, ...]:
+    """Os estados do pedido DP que abrem a forma. Só calcula.
+
+    ANTES DE LAVRAR, só o DP ainda aberto: o que a casa já registrou como não
+    aplicável (TRATADO) ou já resolvido (RESOLVIDO) não abre (verificação do
+    #652, achado A3). DEPOIS, também o APLICADO — o DP que esta desistência
+    cumpriu. A régua é própria, e não `protesto.desistencia_pendente` (#647):
+    aquela conta também AD e o pedido da ficha, que não abrem a forma.
+    """
+    import protesto_cra_pedidos as PCP
+    abertos = tuple(PCP.ESTADOS_ABERTOS)
+    return abertos + ((PCP.APLICADO,) if depois_de_lavrar else ())
+
+
+def tem_pedido_dp(con, titulo_id: int, *, depois_de_lavrar: bool = False) -> bool:
     """A CRA pediu a desistência deste título? Só LÊ.
 
-    O pedido DP do clique do dia (`pt_cra_pedidos`), ou a desistência que veio
-    do arquivo DP e já está no ato (`pt_atos.desistencia_id`). A autorização
-    de desistência (AD) não conta: quem paga ali é o devedor.
+    O pedido DP do clique do dia (`pt_cra_pedidos`), nos estados de
+    `_estados_do_dp`, ou — depois de lavrar — a desistência que veio do
+    arquivo DP e já está no ato (`pt_atos.desistencia_id`). A autorização de
+    desistência (AD) não conta: quem paga ali é o devedor.
     """
     bd = banco(con)
+    estados = _estados_do_dp(depois_de_lavrar)
     if bd.tem_tabela("pt_cra_pedidos") and bd.um(
-            """SELECT id FROM pt_cra_pedidos
-                WHERE titulo_id = %s AND tipo = 'DP' LIMIT 1""",
-            (int(titulo_id),)):
+            f"""SELECT id FROM pt_cra_pedidos
+                 WHERE titulo_id = %s AND tipo = 'DP'
+                   AND estado IN ({",".join(["%s"] * len(estados))})
+                 LIMIT 1""",
+            (int(titulo_id), *estados)):
         return True
+    if not depois_de_lavrar:
+        return False
     return bd.um(
         """SELECT id FROM pt_atos
             WHERE titulo_id = %s AND tipo = 'DESISTENCIA'
@@ -191,11 +211,19 @@ def motivo_da_recusa(con, *, tabela: Any, ato_id: Any) -> str | None:
         return (f"O título {numero} não veio pela CRA (origem "
                 f"{linha['origem'] or 'não informada'}): quem paga é quem está "
                 f"no balcão. {FRASE_DO_QUE_FAZER}")
-    if linha["situacao"] != "DESISTIDO" or not _desistencia_viva(con, linha["titulo_id"]):
+    viva = _desistencia_viva(con, linha["titulo_id"])
+    if linha["situacao"] != "DESISTIDO" or not viva:
         return (f"O título {numero} está {str(linha['situacao']).lower()}, e a "
                 f"forma só vale na desistência — não no cancelamento, no "
                 f"pagamento ou em outro ato. {FRASE_DO_QUE_FAZER}")
-    if not tem_pedido_dp(con, linha["titulo_id"]):
+    # SÓ O ATO DA DESISTÊNCIA (verificação do #652, achado A5): a custa do
+    # retorno se lança inteira nele (`cobrar_a_retirada`), e o devido de
+    # outro ato do título não se lança «a receber» por fora.
+    if int(linha["id"]) != int(viva["id"]):
+        return (f"No título {numero}, a forma só vale no ato da desistência, e "
+                f"não em outro ato ({str(linha['tipo']).lower()}). "
+                f"{FRASE_DO_QUE_FAZER}")
+    if not tem_pedido_dp(con, linha["titulo_id"], depois_de_lavrar=True):
         return (f"O título {numero} não tem pedido de desistência da CRA (DP). "
                 f"{FRASE_DO_QUE_FAZER}")
     return None
@@ -485,12 +513,20 @@ def recebiveis(con, *, hoje: Any) -> dict:
     sem_desistencia: list[dict] = []
     for lan in _lancamentos_abertos(con):
         ato_id = _ato_da_chave(lan["origem_chave"])
-        ato = (bd.um("SELECT titulo_id FROM pt_atos WHERE id = %s", (ato_id,))
+        ato = (bd.um("""SELECT id, titulo_id, tipo, COALESCE(cancelado, 0) AS cancelado
+                          FROM pt_atos WHERE id = %s""", (ato_id,))
                if ato_id else None)
         if not ato:
             sem_desistencia.append({"lancamento": lan, "titulo": None})
             continue
         tid = int(ato["titulo_id"])
+        # O ÓRFÃO NÃO É RECEBÍVEL (verificação do #652, achado A1): o
+        # lançamento de ato desfeito (o selo que falhou) ou de ato que não é
+        # a desistência fica fora da soma, e aparece para o estorno.
+        if ato["cancelado"] or ato["tipo"] != "DESISTENCIA":
+            sem_desistencia.append({"lancamento": lan, "titulo": bd.um(
+                "SELECT id, numero_titulo FROM pt_titulos WHERE id = %s", (tid,))})
+            continue
         grupo = por_titulo.setdefault(tid, {"lancamentos": []})
         grupo["lancamentos"].append(lan)
     abertos, recebidos = [], []
@@ -504,7 +540,13 @@ def recebiveis(con, *, hoje: Any) -> dict:
             sem_desistencia.extend({"lancamento": lan, "titulo": tit}
                                    for lan in grupo["lancamentos"])
             continue
-        lancs = grupo["lancamentos"]
+        # Só os lançamentos da desistência VIVA são o recebível dela.
+        lancs = [lan for lan in grupo["lancamentos"]
+                 if _ato_da_chave(lan["origem_chave"]) == int(desistencia["id"])]
+        sem_desistencia.extend({"lancamento": lan, "titulo": tit}
+                               for lan in grupo["lancamentos"] if lan not in lancs)
+        if not lancs:
+            continue
         fundos = {f: sum(_centavos(l.get(f)) for l in lancs) for f in FUNDOS}
         datas = sorted(str(l["data"] or "")[:10] for l in lancs)
         retorno = (bd.um("""SELECT id, nome_arquivo, gerado_em, cra_enviado_em
@@ -635,20 +677,44 @@ def recusa_do_estorno(con, lancamento: dict) -> str | None:
     if not bd.tem_tabela("pt_cra_recebimentos"):
         return None
     ato_id = _ato_da_chave(lancamento.get("origem_chave"))
-    ato = (bd.um("SELECT titulo_id FROM pt_atos WHERE id = %s", (ato_id,))
-           if ato_id else None)
-    if not ato:
+    if not ato_id:
         return None
-    baixa = bd.um(
-        """SELECT r.recebido_em FROM pt_cra_recebimentos r
-             JOIN pt_atos a ON a.id = r.ato_id
-            WHERE a.titulo_id = %s AND COALESCE(a.cancelado, 0) = 0
-            LIMIT 1""", (int(ato["titulo_id"]),))
+    # SÓ A BAIXA DO ATO DO PRÓPRIO LANÇAMENTO (verificação do #652, A1): o
+    # órfão de outro ato do título continua estornável depois da baixa.
+    baixa = bd.um("SELECT recebido_em FROM pt_cra_recebimentos WHERE ato_id = %s",
+                  (int(ato_id),))
     if not baixa:
         return None
     return (f"Este lançamento é de um valor a receber pela CRA que já chegou "
             f"(baixa de {_br(baixa['recebido_em'])}). O dinheiro entrou: o "
             f"estorno não cabe. Fale com o oficial.")
+
+
+def desfazer_com_o_ato(con, ato_id: int, *, motivo: str, agora: str,
+                       usuario: str | None) -> int:
+    """O ato desfeito (o selo que não saiu) leva junto o «a receber». ESCREVE.
+
+    Esta forma não tem dinheiro na gaveta: o lançamento do ato que não
+    existiu se EXCLUI (com o motivo, o registro fica), e o devido que ele
+    fechou volta a PENDENTE. Sem isto, a nova tentativa somava o órfão ao
+    recebível (verificação do #652, achado A1). As outras formas não mudam:
+    dinheiro recebido se corrige por estorno, na gaveta.
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("cx_lancamentos"):
+        return 0
+    linhas = bd.escrever(
+        """UPDATE cx_lancamentos
+              SET excluido = 1, motivo_exclusao = %s, excluido_em = %s,
+                  excluido_por = %s
+            WHERE origem = 'ATO' AND origem_chave LIKE %s
+              AND forma_pagamento = %s
+              AND COALESCE(estornado, 0) = 0 AND COALESCE(excluido, 0) = 0
+           RETURNING id""",
+        (motivo, agora, usuario, f"pt_atos:{int(ato_id)}:%", FORMA)) or []
+    for linha in linhas:
+        devolver_o_devido(con, int(linha["id"]))
+    return len(linhas)
 
 
 def devolver_o_devido(con, lancamento_id: int) -> int:

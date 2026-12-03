@@ -589,3 +589,229 @@ def test_a_baixa_e_do_oficial_e_do_gerente_e_pede_csrf(s):
     g = s["app"].test_client()
     cg_login(g, "beatriz", SENHA)
     assert "Baixa registrada" in _texto(_baixa(s, ato, cliente=g).get_data(as_text=True))
+
+
+# ------------------------------- a verificação do #652 (achados A1 a A5)
+
+
+def test_o_selo_que_falha_leva_junto_o_a_receber_e_a_nova_tentativa_nao_dobra(s):
+    """A1: o selo recusa na primeira vez, o ato se desfaz, e o «a receber»
+    dele sai junto (excluído, com o motivo). Na segunda vez, o recebível tem
+    o valor de UM ato, a baixa grava esse valor, e o lançamento do ato
+    desfeito não prende o estorno depois da baixa."""
+    from selador_de_bancada import ligar_o_selador
+    tid = _titulo(s, 80)
+    with s["db"].transaction() as con:
+        bd = nativo(con)
+        apont = bd.um("SELECT id FROM pt_atos WHERE titulo_id=%s", (tid,))
+        bd.escrever(
+            """INSERT INTO pt_emolumentos_diferidos(titulo_id, ato_id, tipo_ato, servico,
+                   data_do_ato, situacao, criado_em)
+               VALUES (%s,%s,'APONTAMENTO',9707,%s,'PENDENTE',%s)""",
+            (tid, apont["id"], _hoje(), _hoje() + "T09:00:00"))
+    c = s["c"]
+    dados = {"ato": "DESISTENCIA", "motivo": "Desistência pedida pelo apresentante pela CRA.",
+             "cobrar": "9774", "forma_pagamento": "A_RECEBER_CRA"}
+    with ligar_o_selador(s, protocolo_pago=False) as aparelho:
+        aparelho.recusar_com = (400, {"message": "recusado"})
+        ficha = c.get(f"/protesto/{tid}").get_data(as_text=True)
+        txt = _texto(c.post(f"/protesto/{tid}/lancar", data={
+            "csrf_token": _token(ficha), **dados}, follow_redirects=True).get_data(as_text=True))
+        assert "Ato NÃO lançado: o selo não saiu" in txt
+        primeiro = _um(s, "SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='DESISTENCIA'",
+                       (tid,))["id"]
+        assert _um(s, "SELECT situacao FROM pt_titulos WHERE id=%s", (tid,))["situacao"] == "APONTADO"
+        orfaos = _ler(s, "SELECT * FROM cx_lancamentos WHERE origem_chave LIKE %s",
+                      (f"pt_atos:{primeiro}:%",))
+        assert len(orfaos) == len(ITENS_DO_RETORNO)
+        assert all(x["excluido"] and x["motivo_exclusao"] for x in orfaos)
+        # o devido que o órfão tinha fechado voltou a PENDENTE
+        assert _um(s, "SELECT situacao FROM pt_emolumentos_diferidos")["situacao"] == "PENDENTE"
+        with s["db"].connect() as con:
+            assert not PT.tem_pagamento_no_caixa(con, primeiro)
+            assert PAR.recebiveis(con, hoje=_hoje())["abertos"] == []
+
+        aparelho.recusar_com = None
+        ficha = c.get(f"/protesto/{tid}").get_data(as_text=True)
+        txt = _texto(c.post(f"/protesto/{tid}/lancar", data={
+            "csrf_token": _token(ficha), **dados}, follow_redirects=True).get_data(as_text=True))
+    segundo = _um(s, """SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='DESISTENCIA'
+                          AND COALESCE(cancelado,0)=0""", (tid,))
+    assert segundo, txt[:2000]
+    segundo = int(segundo["id"])
+    with s["db"].connect() as con:
+        abertos = PAR.recebiveis(con, hoje=_hoje())["abertos"]
+    assert len(abertos) == 1 and abertos[0]["ato_id"] == segundo
+    assert abertos[0]["valor_centavos"] == int(CUSTA_467)          # um ato só
+    assert "111,74" in _texto(c.get("/caixa").get_data(as_text=True))
+    _baixa(s, segundo)
+    b = _um(s, "SELECT * FROM pt_cra_recebimentos")
+    assert b["valor_centavos"] == b["valor_lancado_centavos"] == int(CUSTA_467)
+    # o lançamento do ato desfeito não fica preso pela baixa do outro ato
+    with s["db"].connect() as con:
+        assert PAR.recusa_do_estorno(con, dict(orfaos[0])) is None
+        vivo = _lancados(s, segundo)["17.4.4"]
+        assert "não cabe" in PAR.recusa_do_estorno(con, vivo)
+
+
+def test_o_orfao_antigo_vai_para_sem_desistencia_e_nao_soma(s):
+    """A1, pela lista: lançamento «a receber» de ato cancelado (o que já
+    tivesse ficado órfão) não soma ao recebível da desistência viva."""
+    tid, ato = _desistida_pela_cra(s, 81)
+    with s["db"].transaction() as con:
+        bd = nativo(con)
+        velho = bd.escrever(
+            """INSERT INTO pt_atos(titulo_id, tipo, data_ato, detalhe_json, origem,
+                   criado_em, cancelado)
+               VALUES (%s,'DESISTENCIA',%s,'{}','MANUAL',%s,1) RETURNING id""",
+            (tid, _hoje(), _hoje() + "T08:30:00"))[0]["id"]
+        caixa = bd.um("SELECT id FROM cx_caixas")["id"]
+        bd.escrever(
+            """INSERT INTO cx_lancamentos(caixa_id, data, hora, natureza, sentido,
+                   descricao, valor, forma_pagamento, origem, origem_chave, criado_em)
+               VALUES (%s,%s,'08:30','RECEBIMENTO','ENTRADA','órfão',
+                       '35,85','A_RECEBER_CRA','ATO',%s,%s)""",
+            (caixa, _hoje(), f"pt_atos:{velho}:9774", _hoje() + "T08:30:00"))
+    with s["db"].connect() as con:
+        dados = PAR.recebiveis(con, hoje=_hoje())
+    assert [r["valor_centavos"] for r in dados["abertos"]] == [int(CUSTA_467)]
+    assert [x["lancamento"]["origem_chave"] for x in dados["sem_desistencia"]] == [
+        f"pt_atos:{velho}:9774"]
+
+
+def test_a_situacao_conta_na_oferta_da_forma(s):
+    """A2 (M19): título da CRA com DP já protestado não oferece a forma."""
+    tid = _titulo(s, 82, situacao="PROTESTADO")
+    with s["db"].connect() as con:
+        assert not PAR.pode_usar(con, tid)
+    for situacao in ("RECEBIDO", "APONTADO", "INTIMADO"):
+        with s["db"].transaction() as con:
+            nativo(con).escrever("UPDATE pt_titulos SET situacao=%s WHERE id=%s",
+                                 (situacao, tid))
+        with s["db"].connect() as con:
+            assert PAR.pode_usar(con, tid), situacao
+
+
+@pytest.mark.parametrize("estado", ["TRATADO", "RESOLVIDO"])
+def test_dp_fechado_nao_abre_a_forma(s, estado):
+    """A3: o DP que a casa já tratou ou resolveu não abre a forma, nem na
+    ficha nem no servidor."""
+    tid = _titulo(s, 83)
+    with s["db"].transaction() as con:
+        nativo(con).escrever("UPDATE pt_cra_pedidos SET estado=%s WHERE titulo_id=%s",
+                             (estado, tid))
+    with s["db"].connect() as con:
+        assert not PAR.pode_usar(con, tid)
+        assert not PAR.tem_pedido_dp(con, tid, depois_de_lavrar=True)
+    txt = _lancar(s, tid)
+    assert "não tem pedido de desistência da CRA" in txt
+    assert not _ler(s, "SELECT id FROM cx_lancamentos")
+    assert _um(s, "SELECT situacao FROM pt_titulos WHERE id=%s", (tid,))["situacao"] == "APONTADO"
+
+
+def test_o_dp_aplicado_vale_depois_de_lavrar(s):
+    tid = _titulo(s, 84)
+    with s["db"].transaction() as con:
+        nativo(con).escrever("UPDATE pt_cra_pedidos SET estado='APLICADO' WHERE titulo_id=%s",
+                             (tid,))
+    with s["db"].connect() as con:
+        assert not PAR.tem_pedido_dp(con, tid)
+        assert PAR.tem_pedido_dp(con, tid, depois_de_lavrar=True)
+
+
+def test_a_forma_so_vale_no_ato_da_desistencia(s):
+    """A5: no título da CRA desistido com DP, outro ato (o apontamento, um
+    devido a posteriori) não se lança «a receber»."""
+    tid, ato = _desistida_pela_cra(s, 85)
+    with s["db"].transaction() as con:
+        bd = nativo(con)
+        apont = bd.um("SELECT id FROM pt_atos WHERE titulo_id=%s AND tipo='APONTAMENTO'",
+                      (tid,))["id"]
+        assert "só vale no ato da desistência" in PAR.motivo_da_recusa(
+            con, tabela="pt_atos", ato_id=apont)
+        assert PAR.motivo_da_recusa(con, tabela="pt_atos", ato_id=ato) is None
+        with pytest.raises(AS.AtoError, match="só vale no ato da desistência"):
+            AS.cobrar(con, tabela="pt_atos", ato_id=apont, servico=9707,
+                      agora=_hoje() + "T10:00:00", hoje=_hoje(), hora="10:00",
+                      caixa_id=bd.um("SELECT id FROM cx_caixas")["id"],
+                      forma_pagamento="A_RECEBER_CRA")
+
+
+def test_o_passo_1c_confere_o_motivo_de_novo(s):
+    """A2 (M17): o lançamento «a receber» existe, mas o DP foi tratado depois:
+    o passo 1c do selo não dá cobertura com ele."""
+    _tid, ato = _desistida_pela_cra(s, 86)
+    with s["db"].connect() as con:
+        assert PAR.lancamento_que_cobre_o_selo(con, ato_id=ato, codigo="17.4")
+    with s["db"].transaction() as con:
+        nativo(con).escrever("UPDATE pt_cra_pedidos SET estado='TRATADO'")
+    with s["db"].connect() as con:
+        assert PAR.lancamento_que_cobre_o_selo(con, ato_id=ato, codigo="17.4") is None
+
+
+def _dinheiro_no_caixa(s) -> int:
+    tela = s["c"].get("/caixa").get_data(as_text=True)
+    s["c"].post("/caixa", data={"csrf_token": _token(tela), "acao": "lancar",
+                                "natureza": "RECEBIMENTO", "descricao": "Avulso",
+                                "valor": "10,00", "forma_pagamento": "DINHEIRO"},
+                follow_redirects=True)
+    return int(_um(s, "SELECT id FROM cx_lancamentos WHERE forma_pagamento='DINHEIRO'")["id"])
+
+
+def test_a_edicao_nao_troca_dinheiro_pela_forma_nem_altera_a_forma(s):
+    """A2 (M04)."""
+    lid = _dinheiro_no_caixa(s)
+    tela = s["c"].get("/caixa").get_data(as_text=True)
+    txt = _texto(s["c"].post("/caixa", data={
+        "csrf_token": _token(tela), "acao": "editar", "lancamento_id": str(lid),
+        "valor": "10,00", "natureza": "RECEBIMENTO", "descricao": "Avulso",
+        "forma_pagamento": "A_RECEBER_CRA"}, follow_redirects=True).get_data(as_text=True))
+    assert "não se altera no caixa" in txt
+    assert _um(s, "SELECT forma_pagamento FROM cx_lancamentos WHERE id=%s",
+               (lid,))["forma_pagamento"] == "DINHEIRO"
+    _tid, ato = _desistida_pela_cra(s, 87)
+    lan = _lancados(s, ato)["17.4.4"]
+    tela = s["c"].get("/caixa").get_data(as_text=True)
+    txt = _texto(s["c"].post("/caixa", data={
+        "csrf_token": _token(tela), "acao": "editar", "lancamento_id": str(lan["id"]),
+        "valor": "35,85", "natureza": "RECEBIMENTO", "descricao": "x",
+        "forma_pagamento": "DINHEIRO"}, follow_redirects=True).get_data(as_text=True))
+    assert "não se altera no caixa" in txt
+    assert _um(s, "SELECT forma_pagamento FROM cx_lancamentos WHERE id=%s",
+               (lan["id"],))["forma_pagamento"] == "A_RECEBER_CRA"
+
+
+def test_a_forma_nao_se_exclui_no_caixa(s):
+    """A2 (M05): a correção é por estorno, que devolve o devido."""
+    _tid, ato = _desistida_pela_cra(s, 88)
+    lan = _lancados(s, ato)["17.4.4"]
+    tela = s["c"].get("/caixa").get_data(as_text=True)
+    txt = _texto(s["c"].post("/caixa", data={
+        "csrf_token": _token(tela), "acao": "excluir", "lancamento_id": str(lan["id"]),
+        "motivo": "teste"}, follow_redirects=True).get_data(as_text=True))
+    assert "não se exclui" in txt
+    assert not _um(s, "SELECT excluido FROM cx_lancamentos WHERE id=%s", (lan["id"],))["excluido"]
+
+
+def test_a_materializacao_recusa_a_forma():
+    """A2 (M13 e M21): valor de terceiro é dinheiro que o cliente entrega."""
+    import rc_materializacao_repasse as RMR
+    import rc_materializacao_repasse_web as RMRW
+    pedido = {"pedido_crc": "crc 2026/000999", "cartorio_nome": "CARTORIO EXEMPLO",
+              "cartorio_cidade": "CIDADE EXEMPLO", "cartorio_uf": "pi",
+              "emolumentos_origem": "40,00", "forma_pagamento": "DINHEIRO"}
+    assert RMR.conferir(pedido)["forma_pagamento"] == "DINHEIRO"
+    with pytest.raises(RMR.RepasseTerceiroError, match="não serve para valor de terceiro"):
+        RMR.conferir({**pedido, "forma_pagamento": "A_RECEBER_CRA"})
+    assert "A_RECEBER_CRA" not in RMRW.FORMAS_DO_TERCEIRO
+
+
+def test_o_estorno_tira_o_pagamento_do_caixa(s):
+    """A4: estornado não é pagamento (`protesto.tem_pagamento_no_caixa`)."""
+    _tid, ato = _desistida_pela_cra(s, 89)
+    with s["db"].connect() as con:
+        assert PT.tem_pagamento_no_caixa(con, ato)
+    for lan in _lancados(s, ato).values():
+        _estornar(s, lan["id"])
+    with s["db"].connect() as con:
+        assert not PT.tem_pagamento_no_caixa(con, ato)

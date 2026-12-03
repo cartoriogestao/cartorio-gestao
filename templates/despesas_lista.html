@@ -69,6 +69,15 @@
 {# 30/10/2026, pedido do oficial: autorizar sem abrir uma por uma. Vem antes de
    tudo porque é o que espera ação; favorecido, chave e valor ficam à vista porque
    é aqui que se confere. O que pede motivo ou marca de teto continua na ficha. #}
+{# 02/12/2026: o débito da conta que o sistema não conhece; o oficial diz o que foi. #}
+{% if debitos_sem_despesa %}
+<section class="panel"><h2>Débitos do extrato sem despesa ({{ debitos_sem_despesa|length }})</h2>
+  <p class="small">Saíram da conta do Inter e o sistema não sabe o que foram (um Pix feito no aplicativo
+    do banco, por exemplo). A conferência do extrato avisa deles até você dizer o que foram.
+    <a href="{{ url_for('despesas_extrato') }}">Dizer o que foram</a></p>
+</section>
+{% endif %}
+
 {# 31/10/2026: o banco diz que o dinheiro foi para outra pessoa. Vem antes de tudo. #}
 {% if em_duvida %}
 <section class="panel"><h2>O recebedor não confere ({{ em_duvida|length }})</h2>

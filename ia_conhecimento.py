@@ -15,7 +15,7 @@ LIMITE_DE_CONTEXTO = 12_000
 NUCLEO = ("codigo_de_normas_tjma", "codigo_nacional_de_normas_cnj",
           "lei-6015-1973-12-31", "lei-8935-1994-11-18")
 SEM_ANALISE_JURIDICA = frozenset({"rc_leitura", "nt_leitura", "revisao_anexos",
-                                 "wa_transcricao"})
+                                 "wa_transcricao", "malote_leitura_imagem"})
 TEMAS = (
     (r"hipotec|baixa de gravame", "cancelamento de hipoteca"),
     (r"c[eé]dula|\bccb\b|cr[eé]dito banc", "cédula de crédito bancário"),

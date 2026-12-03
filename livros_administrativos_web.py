@@ -5,7 +5,9 @@
     - o Livro de Visitas e Correições (`livro_visitas`, art. 189);
     - o Livro Diário Auxiliar da Receita e da Despesa (`livro_diario`, arts.
       190 a 207);
-    - o Livro de Controle de Depósito Prévio (`livro_deposito_previo`, art. 198).
+    - o Livro de Controle de Depósito Prévio (`livro_deposito_previo`, art. 198),
+      com o papel, o relatório por período e as pendências
+      (`livro_deposito_previo_relatorio`, F015).
 
 QUEM VÊ E QUEM ESCREVE
     São livros do DELEGATÁRIO: ficam «sob a guarda e responsabilidade» dele
@@ -23,9 +25,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import (Response, abort, flash, redirect, render_template, request,
+                   url_for)
 
+import csv_seguro as CSVS
+import impressao_pdf as PDFIMP
 import livro_deposito_previo as LDP
+import livro_deposito_previo_relatorio as LDR
 import livro_diario as LD
 import livro_visitas as LV
 import livros_obrigatorios as LO
@@ -220,3 +226,97 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             livro = LDP.livro(con, ano=ano or None)
         return render_template("livro_deposito_previo.html", livro=livro, ano=ano,
                                reais=LD.em_reais, sv=dados_serventia(db.get_settings))
+
+    # ---------------- depósito prévio: relatório, pendências e papel (F015)
+    #
+    # Só LEEM. Cada emissão que sai da tela (papel, PDF e planilha) fica na
+    # auditoria com o recorte pedido, e nunca com nome ou valor de depósito.
+
+    def _filtro_do_deposito():
+        """O filtro do endereço; None, com a frase na tela, se não se entende."""
+        try:
+            return LDR.filtro(request.args)
+        except LDR.FiltroError as erro:
+            flash(str(erro), "danger")
+            return None
+
+    @app.route("/livros-obrigatorios/deposito-previo/relatorio")
+    @roles_required(*VEEM)
+    def livro_deposito_previo_relatorio():
+        f = _filtro_do_deposito()
+        if f is None:
+            return redirect(url_for("livro_deposito_previo_relatorio"))
+        with db.connect() as con:
+            livro = LDP.livro(con)
+        recorte = LDR.recortar(livro, f)
+        if request.args.get("formato") == "csv":
+            audit("LIVRO_DEPOSITO_PREVIO_EXPORTADO", "LIVRO_DEPOSITO_PREVIO", None,
+                  f["args"] | {"depositos": len(recorte["linhas"])})
+            return CSVS.resposta("livro-deposito-previo.csv", LDR.CABECALHO,
+                                 LDR.planilha(recorte))
+        return render_template("livro_deposito_previo_relatorio.html", livro=recorte, f=f,
+                               movimento=LDR.movimento(livro, f),
+                               situacoes=LDR.SITUACOES, data_br=LDR.data_br,
+                               reais=LD.em_reais, hoje=date.today().isoformat())
+
+    @app.route("/livros-obrigatorios/deposito-previo/pendencias")
+    @roles_required(*VEEM)
+    def livro_deposito_previo_pendencias():
+        f = _filtro_do_deposito()
+        if f is None:
+            return redirect(url_for("livro_deposito_previo_pendencias"))
+        with db.connect() as con:
+            livro = LDP.livro(con)
+            recebidos = LDR.recebimentos_do_caixa(con)
+        notas = LDR.pendencias(livro, LDR.recortar(livro, f), recebidos)
+        if request.args.get("formato") == "csv":
+            audit("LIVRO_DEPOSITO_PREVIO_PENDENCIAS_EXPORTADAS", "LIVRO_DEPOSITO_PREVIO", None,
+                  f["args"] | {"pendencias": len(notas)})
+            return CSVS.resposta("deposito-previo-a-conferir.csv",
+                                 LDR.CABECALHO_DAS_PENDENCIAS,
+                                 LDR.planilha_das_pendencias(notas))
+        return render_template("livro_deposito_previo_pendencias.html", notas=notas, f=f,
+                               especies=LDR.ESPECIES, situacoes=LDR.SITUACOES,
+                               proximo=LDR.PROXIMO_CENTAVOS, porcento=LDR.PROXIMO_PORCENTO,
+                               data_br=LDR.data_br, reais=LD.em_reais)
+
+    def _papel_do_deposito(f, *, termos: bool):
+        """O livro do período em folhas: o HTML e quantas folhas saíram."""
+        with db.connect() as con:
+            livro = LDP.livro(con)
+        # NÚMERO DO LIVRO SÓ DE DÍGITOS: vai impresso no termo, e é o que o
+        # Código Nacional de Normas pede dele (art. 186, parágrafo único).
+        numero = (request.args.get("numero") or "").strip()
+        if not (numero.isascii() and numero.isdigit() and len(numero) <= 6):
+            numero = ""
+        recorte = LDR.recortar(livro, f, so_periodo=True)
+        folhas = LDR.folhas(recorte, termos=termos)
+        return render_template(
+            "livro_deposito_previo_papel.html", livro=recorte, folhas=folhas, f=f,
+            colunas=LDR.COLUNAS, movimento=LDR.movimento(livro, f), termos=termos,
+            numero=numero, reais=LD.em_reais, sv=dados_serventia(db.get_settings),
+            emitido_em=db.now(), emitido_por=usuario_nome()), len(folhas)
+
+    @app.route("/livros-obrigatorios/deposito-previo/imprimir")
+    @roles_required(*VEEM)
+    def livro_deposito_previo_imprimir():
+        f = _filtro_do_deposito()
+        if f is None:
+            return redirect(url_for("livro_deposito_previo_relatorio"))
+        termos = request.args.get("termos") == "1"
+        html, quantas = _papel_do_deposito(f, termos=termos)
+        formato = "pdf" if request.args.get("formato") == "pdf" else "html"
+        pdf = None
+        if formato == "pdf":
+            try:
+                pdf = PDFIMP.pdf_de_html_chrome(html, nome="livro-deposito-previo",
+                                                get_setting=db.get_setting)
+            except PDFIMP.PdfError as erro:
+                flash(f"{erro} Use «Abrir para imprimir».", "warning")
+                return redirect(url_for("livro_deposito_previo_relatorio", **f["args"]))
+        audit("LIVRO_DEPOSITO_PREVIO_EMITIDO", "LIVRO_DEPOSITO_PREVIO", None,
+              f["periodo"] | {"formato": formato, "folhas": quantas, "termos": termos})
+        if pdf is None:
+            return html
+        return Response(pdf, mimetype="application/pdf", headers={
+            "Content-Disposition": 'inline; filename="livro-deposito-previo.pdf"'})

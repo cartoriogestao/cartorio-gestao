@@ -68,6 +68,7 @@ from cn_schema import init_cn_schema
 from pt_schema import init_pt_schema
 from ra_schema import init_ra_schema
 from rc_certidao import init_rc_certidao_schema
+from rc_requerimento_inteiro_teor import init_schema as init_rc_requerimento_it_schema
 from rc_materializacao import init_rc_materializacao_schema
 from ri_conferencia import init_ri_conferencia_schema
 from rc_pedidos_schema import init_rc_pedidos_schema
@@ -755,6 +756,9 @@ class Database:
         init_as_schema(con)
         init_rc_schema(con)
         init_rc_certidao_schema(con)
+        # O requerimento escrito do inteiro teor (RC011) aponta para
+        # rc_assentos e rc_certidoes: vem depois das duas.
+        init_rc_requerimento_it_schema(con)
         init_rc_materializacao_schema(con)
         # A conferência de documento eletrônico do RI (16.42, 28/10/2026),
         # selada a partir do protocolo do balcão — `ri_conferencia`.

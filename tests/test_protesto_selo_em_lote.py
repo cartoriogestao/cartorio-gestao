@@ -161,6 +161,21 @@ def test_pendentes_separa_o_que_da_para_selar_do_que_fica_de_fora():
         "selaveis"][0]["ato_id"] == casa
 
 
+def test_o_ato_lavrado_pela_automacao_tambem_se_sela_no_lote():
+    """PR012, 02/12/2026: o ato do robô é da casa. Antes só `MANUAL` entrava,
+    e o que a automação lavrasse ficaria «fora do que a casa lavrou», sem
+    selo. Outra origem qualquer continua de fora, com o motivo."""
+    con = _banco()
+    robo = _ato(con, _titulo(con, origem="CRA", chave="automacao"),
+                origem=PT.ORIGEM_DA_AUTOMACAO)
+    outra = _ato(con, _titulo(con, origem="CRA", chave="outra"),
+                 origem="CORRECAO")
+    quadro = PSL.pendentes(con, hoje=HOJE)
+    assert robo in _ids(quadro, "selaveis")
+    motivos = {int(p["ato_id"]): p["motivo"] for p in quadro["de_fora"]}
+    assert "origem CORRECAO, fora do que a casa lavrou" in motivos[outra]
+
+
 def _titulo_do(con, ato_id: int) -> int:
     return int(nativo(con).valor(
         "SELECT titulo_id FROM pt_atos WHERE id=%s", (ato_id,)))

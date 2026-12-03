@@ -692,22 +692,22 @@
      e o formulário do ato recusado lê daqui. Nos outros, `v_ato` é vazio. #}
   {% set v_ato = dados_protesto if ato == 'PROTESTO' else (request.form if (request.method == 'POST' and request.form.get('ato') == ato) else {}) %}
   {#- UMA AFIRMAÇÃO POR TRAVA (decisão do oficial, integração de 29/10/2026).
-      As travas que podem pedir afirmação NESTE formulário: a CENPROT, a prova
-      da intimação, o irmão e o selo (este, só depois de a rota o recusar).
+      As travas que podem pedir afirmação NESTE formulário: a CENPROT, o
+      irmão e o selo (este, só depois de a rota o recusar). A prova da
+      intimação NÃO está entre elas desde 02/12/2026 (ordem do oficial): sem
+      ela o protesto não se lavra, e a ficha não oferece a caixa «Afirmo».
       Com uma só, ela usa a caixa comum (`afirmo` + `afirmacao`); com duas ou
       mais, cada uma tem o seu campo (`afirmo_<trava>` + `afirmacao_<trava>`),
       com o que falta naquela regra — e a rota as valida e grava uma a uma. #}
   {% set pedem = [] %}
   {% if ato in ('PROTESTO', 'APONTAMENTO', 'INTIMACAO', 'DESISTENCIA') and cc_da_ficha
         and (ato == 'PROTESTO' or cc_da_ficha.contraria_o_pago) %}{% set _ = pedem.append('cenprot') %}{% endif %}
-  {% if ato == 'PROTESTO' and prova and not prova.completa %}{% set _ = pedem.append('prova') %}{% endif %}
   {% if irmaos and ((ato == 'PROTESTO' and irmaos.trava_protesto)
                     or (ato != 'PROTESTO' and irmaos.trava and ato in irmaos.atos_com_trava)) %}{% set _ = pedem.append('irmaos') %}{% endif %}
   {% if pedida and pedida.ato == ato %}{% set _ = pedem.append('selo') %}{% endif %}
   {% if separadas and separadas.ato == ato %}{% for t in separadas.travas %}{% if t not in pedem %}{% set _ = pedem.append(t) %}{% endif %}{% endfor %}{% endif %}
   {% set separar = pedem | length > 1 %}
   {% set sufixo_cenprot = '_cenprot' if separar else '' %}
-  {% set sufixo_prova = '_prova' if separar else '' %}
   {% set sufixo_irmaos = '_irmaos' if separar else '' %}
   {% set sufixo_selo = '_selo' if separar else '' %}
   {% if abas %}<details class="panel cg-ato-do-titulo" data-fase="{{ fase_do_ato(ato) }}"{% if ato in abas.atos_em_vista or v_ato %} open{% endif %}>
@@ -770,18 +770,14 @@
                value="{{ v_ato.get('motivo_atraso', '') }}"></label>
       {% endif %}
       {#- A PROVA DA INTIMAÇÃO (29/10/2026): a mesma conferência que a rota
-          faz ao lavrar. Sem ela o protesto não sai — a não ser com a
-          afirmação expressa, que fica recolhida, com a frase de alerta. #}
+          faz ao lavrar. Sem ela o protesto não sai, e desde 02/12/2026 não há
+          afirmação que a vença: a ficha diz o que falta e onde se resolve. #}
       <div style="grid-column:1/-1">{{ prova_da_intimacao(prova) }}</div>
       {#- O FALIMENTAR POR EDITAL (decisão do oficial, 03/11/2026, «k»): só com a afirmação de que a
           procura se esgotou — campo próprio, `afirmo_falimentar`. #}
       {% if falimentar_por_edital %}
         {{ afirmacao('_falimentar', 'Protesto PARA FINS FALIMENTARES com intimação por EDITAL: a CRA o recusa (69) e a Súmula 361 do STJ exige saber quem recebeu. Diga onde o devedor foi procurado.',
                      rotulo='Protesto falimentar por edital — afirmação expressa (procura esgotada)', valores=v_ato) }}
-      {% endif %}
-      {% if prova and not prova.completa %}
-        {{ afirmacao(sufixo_prova, prova.frase,
-                     rotulo='Insistir mesmo assim — afirmação expressa (prova da intimação)', valores=v_ato) }}
       {% endif %}
     {% elif ato == 'DESISTENCIA' %}
       <label style="grid-column:1/-1">Motivo da desistência

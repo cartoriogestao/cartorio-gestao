@@ -1333,13 +1333,17 @@ def _relato_da_tarefa(resumo: str, relato: str) -> str:
 def _tarefa_do_pedido(db: Any, pedido_id: int, *, setor: str, servico: str,
                       resumo: str, relato: str, quando: str, urgente: bool = False,
                       arquivos: int = 0, conversa_id: int | None = None) -> int | None:
-    """Uma tarefa aberta para o escrevente do setor, ligada ao pedido.
+    """Uma tarefa aberta para o escrevente do setor, ligada ao pedido, e o aviso que
+    insiste na tela dele.
 
     ESCREVE pela via da tarefa da casa (`Database.create_task`). O mesmo pedido
-    não abre outra: o título e a referência são estáveis, e o relato é atualizado.
+    não abre outra: a tarefa ABERTA com a referência `wa_pedido:N` é atualizada
+    (título, relato e, se estava sem dono, o dono) — 02/12/2026: antes a régua era o
+    título, e o título novo, com o número «WA-…», abriria a segunda tarefa.
     Falha aqui não desfaz o pedido nem a mensagem."""
     nome = OFICIO.nome_do_servico(servico)
-    titulo = f"WhatsApp — {nome} (pedido {int(pedido_id)})"[:200]
+    numero = _numero_do_pedido(db, pedido_id, quando)
+    titulo = f"WhatsApp — {nome} ({numero})"[:200]
     ref = f"wa_pedido:{int(pedido_id)}"
     texto = _relato_da_tarefa(resumo, relato)
     # 15/11/2026: o escrevente abre a tarefa e precisa chegar à conversa, onde
@@ -1356,35 +1360,113 @@ def _tarefa_do_pedido(db: Any, pedido_id: int, *, setor: str, servico: str,
     try:
         import wa_ferramentas as FERR
         with db.connect() as con:
-            dono = FERR.responsavel_do_setor(con, setor).get("user_id")
+            dono = FERR.quem_recebe_o_aviso(con, setor).get("user_id")
     except Exception:                               # noqa: BLE001
         dono = None
+    tid = _tarefa_aberta_do_pedido(db, ref)
     try:
-        tid = int(db.create_task({
-            "source_type": "WHATSAPP",
-            "source_ref": ref,
-            "title": titulo,
-            "description": texto,
-            "sector": WA.SETORES.get(setor, setor),
-            "system_name": "WhatsApp",
-            "priority": "ALTA" if urgente else "MEDIA",
-            "status": "ABERTA",
-            "assigned_user_id": dono,
-            "evidence_required": 0,
-            "start_date": (quando or "")[:10],
-        }, None))
+        if tid is None:
+            tid = int(db.create_task({
+                "source_type": "WHATSAPP",
+                "source_ref": ref,
+                "title": titulo,
+                "description": texto,
+                "sector": WA.SETORES.get(setor, setor),
+                "system_name": "WhatsApp",
+                "priority": "ALTA" if urgente else "MEDIA",
+                "status": "ABERTA",
+                "assigned_user_id": dono,
+                "evidence_required": 0,
+                "start_date": (quando or "")[:10],
+            }, None))
     except Exception:                               # noqa: BLE001
         LOG.exception("a tarefa do pedido do WhatsApp não abriu")
         return None
     try:
         with db.transaction() as con:
             banco(con).escrever(
-                """UPDATE tasks SET description=%s, updated_at=%s
+                """UPDATE tasks SET title=%s, description=%s, updated_at=%s,
+                          assigned_user_id=COALESCE(assigned_user_id, %s)
                     WHERE id=%s AND source_ref=%s""",
-                (texto, quando, tid, ref))
+                (titulo, texto, quando, dono, tid, ref))
     except Exception:                               # noqa: BLE001
         LOG.exception("a tarefa do pedido do WhatsApp não atualizou o relato")
+    _avisar_o_escrevente(db, pedido_id, numero=numero, nome=nome, resumo=resumo_limpo,
+                         tarefa=tid, conversa_id=conversa_id, quando=quando,
+                         urgente=urgente)
     return tid
+
+
+def _numero_do_pedido(db: Any, pedido_id: int, quando: str) -> str:
+    """O número «WA-…» do pedido, pelo ano em que ele nasceu. SÓ LÊ."""
+    try:
+        with db.connect() as con:
+            linha = banco(con).um("SELECT id, aberto_em, quando FROM wa_pedido WHERE id=%s",
+                                  (int(pedido_id),))
+        if linha:
+            return PEDIDO.numero(dict(linha))
+    except Exception:                               # noqa: BLE001
+        LOG.debug("o número do pedido não foi lido", exc_info=True)
+    return PEDIDO.numero({"id": pedido_id, "aberto_em": quando})
+
+
+def _tarefa_aberta_do_pedido(db: Any, ref: str) -> int | None:
+    """A tarefa ainda aberta deste pedido, pela referência. SÓ LÊ."""
+    try:
+        import tarefa_processo as TP
+        cond, params = TP.condicao_aberta("status")
+        with db.connect() as con:
+            linha = banco(con).um(
+                f"SELECT id FROM tasks WHERE source_ref=%s AND {cond.replace('?', '%s')} "
+                "ORDER BY id DESC LIMIT 1", (ref, *params))
+        return int(linha["id"]) if linha else None
+    except Exception:                               # noqa: BLE001
+        LOG.debug("a tarefa aberta do pedido não foi lida", exc_info=True)
+        return None
+
+
+def _avisar_o_escrevente(db: Any, pedido_id: int, *, numero: str, nome: str,
+                         resumo: str, tarefa: int | None, conversa_id: int | None,
+                         quando: str, urgente: bool) -> int | None:
+    """O aviso da Comunicação ao responsável, UM por pedido aberto. ESCREVE.
+
+    02/12/2026 (queixa do titular: «não dá para confirmar se alguma escrevente
+    recebeu aviso»): a tarefa ficava na lista e ninguém a via; nenhuma pessoa
+    respondeu a nenhum dos pedidos de novembro e dezembro. O aviso sobe na tela
+    em graus (sinal, faixa, cartão) até a pessoa dizer que fez, e se encerra
+    sozinho quando o pedido é atendido (`wa_cobranca.encerrar_avisos_atendidos`).
+    Sem conta de robô ou sem ninguém para receber, não há aviso: fica no log, e a
+    tarefa segue."""
+    try:
+        import comunicacao_avisos as CA
+        import wa_ferramentas as FERR
+        with db.transaction() as con:
+            bd = banco(con)
+            p = bd.um("SELECT id, setor, situacao, aviso_id FROM wa_pedido WHERE id=%s FOR UPDATE",
+                      (int(pedido_id),))
+            if not p or p["situacao"] != PEDIDO.ABERTO or p.get("aviso_id"):
+                return None
+            para = FERR.quem_recebe_o_aviso(con, p["setor"]).get("user_id")
+            if not para:
+                LOG.warning("pedido %s do WhatsApp sem ninguém para receber o aviso", pedido_id)
+                return None
+            partes = [f"Pedido do WhatsApp {numero} — {nome}."]
+            if resumo and not _resumo_interno(resumo):
+                partes.append(resumo)
+            if conversa_id:
+                partes.append(f"Responda ao cliente na conversa: /whatsapp/{int(conversa_id)}")
+            if tarefa:
+                partes.append(f"Tarefa nº {int(tarefa)}.")
+            partes.append("O aviso sai sozinho quando o pedido for atendido (resposta ao "
+                          "cliente na conversa, «o escrevente fez» ou a tarefa encerrada).")
+            aid = CA.criar_pelo_robo(
+                con, titulo=f"WhatsApp {numero}: {nome}"[:120], texto="\n".join(partes)[:3000],
+                urgencia=CA.URGENTE if urgente else CA.NORMAL, para=int(para), agora=quando)
+            bd.escrever("UPDATE wa_pedido SET aviso_id=%s WHERE id=%s", (aid, int(pedido_id)))
+            return aid
+    except Exception:                               # noqa: BLE001
+        LOG.exception("o aviso do pedido %s do WhatsApp não saiu", pedido_id)
+        return None
 
 
 def acertar_pedidos_abertos(db: Any) -> int:

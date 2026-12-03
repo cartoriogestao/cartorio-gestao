@@ -159,6 +159,11 @@ TIPOS_POR_CHAVE.update({
     'RC_CERTIDAO_HABILITACAO': ('TEXTO', 'Remontada na impressão'),
 })
 
+# RC011 (02/12/2026): o requerimento do inteiro teor do Registro Civil.
+TIPOS_POR_CHAVE.update({
+    'RC_REQUERIMENTO_INTEIRO_TEOR': ('TEXTO', 'Montado a cada impressão; o assinado se guarda como anexo'),
+})
+
 # LD02 (21/10/2026): a certidão das Notas em breve relato — a cópia resumida
 # do art. 851. Bloco à parte, pelo motivo dos de cima.
 TIPOS_POR_CHAVE.update({

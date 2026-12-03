@@ -112,8 +112,49 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             linhas = AU.painel(con)
             quadros = AV.quadros(con, so_ligados=False)
             batida = AU.batida_do_despachante(con)
+            setores = AU.setores(con)
+            parados = AU.setores_parados(con)
         return render_template("automacao_lista.html", linhas=linhas, quadros=quadros,
-                               batida=batida, selo=SCH.selo, cofre=COFRE.estado(caminho=cofre()))
+                               batida=batida, selo=SCH.selo, cofre=COFRE.estado(caminho=cofre()),
+                               setores=setores, parados=parados)
+
+    # ------------------------------------------- a trava geral por setor (PR012)
+
+    @app.route("/automacao/setor/parar", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def automacao_setor_parar():
+        """Para a automação do setor inteiro. O freio é do oficial e do gerente."""
+        setor = request.form.get("setor")
+        try:
+            with db.transaction() as con:
+                parada = AU.parar_setor(con, setor, usuario=usuario_nome(),
+                                        motivo=request.form.get("motivo"))
+        except AU.AutomacaoError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("automacao_lista"))
+        audit("AUTOMACAO_SETOR_PARADO", "au_setores_parados", None,
+              {"setor": parada["setor"], "motivo": parada["motivo"][:500]})
+        flash(f"Automação do setor {parada['setor']} PARADA. O despachante não começa rodada "
+              "nenhuma dele a partir do próximo minuto; a que já estava de pé termina.",
+              "success")
+        return redirect(url_for("automacao_lista"))
+
+    @app.route("/automacao/setor/retomar", methods=["POST"])
+    @roles_required("ADMIN")
+    def automacao_setor_retomar():
+        """Retoma a automação do setor. Só o oficial."""
+        try:
+            with db.transaction() as con:
+                parada = AU.retomar_setor(con, request.form.get("setor"),
+                                          usuario=usuario_nome())
+        except AU.AutomacaoError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("automacao_lista"))
+        audit("AUTOMACAO_SETOR_RETOMADO", "au_setores_parados", None,
+              {"setor": parada["setor"], "parado_desde": parada["parado_em"]})
+        flash(f"Automação do setor {parada['setor']} retomada: os processos ligados voltam a "
+              "rodar no próximo horário da agenda.", "success")
+        return redirect(url_for("automacao_lista"))
 
     @app.route("/automacao/<int:processo_id>/ligar", methods=["POST"])
     @roles_required("ADMIN")

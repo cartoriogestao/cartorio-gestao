@@ -155,6 +155,11 @@ def conciliar(contexto) -> dict:
     sem = r["sem_despesa"]
     relato = (f"{len(r['conciliadas'])} conferida(s) no extrato; {len(sem)} débito(s) sem "
               f"despesa cadastrada.")
+    if sem:
+        # O AVISO DIZ ONDE SE RESOLVE (02/12/2026): o débito feito fora do sistema (o Pix
+        # pelo aplicativo do banco) só some quando o oficial diz o que ele foi.
+        relato += (" Diga o que foi cada um em Despesas → Débitos do extrato "
+                   "(/administrativo/despesas/extrato).")
     return {"situacao": "AVISO" if sem else "OK", "relato": relato,
             "achados": [{"tipo": "DEBITO_SEM_DESPESA", **s} for s in sem],
             "acoes": [f"despesa {i}: conferida no extrato" for i in r["conciliadas"]]}

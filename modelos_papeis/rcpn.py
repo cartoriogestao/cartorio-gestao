@@ -26,4 +26,7 @@ PAPEIS: tuple[dict, ...] = (
     {'chave': 'RC_EDITAL_PROCLAMAS', 'padrao': ('habilitacao_web', 'EDITAL_DE_PROCLAMAS'), 'elementos_comuns': False},
     {'chave': 'RC_EDITAL_PROCLAMAS_FOLHA', 'padrao': ('habilitacao_web', 'FOLHA_DO_EDITAL'), 'elementos_comuns': False},
     {'chave': 'RC_CERTIDAO_HABILITACAO', 'padrao': ('habilitacao_web', 'CERTIDAO_DE_HABILITACAO'), 'elementos_comuns': False},
+    # RC011 (02/12/2026): o requerimento escrito do inteiro teor, que o
+    # requerente imprime e assina (decisão do titular; CNN, art. 117).
+    {'chave': 'RC_REQUERIMENTO_INTEIRO_TEOR', 'padrao': ('rc_requerimento_inteiro_teor', 'MODELO_REQUERIMENTO'), 'elementos_comuns': False},
 )

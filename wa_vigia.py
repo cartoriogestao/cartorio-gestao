@@ -152,7 +152,7 @@ def o_resto(db: Any, *, pasta_dados: Path, pasta_arquivos: Path, agora: str | No
     import wa_rotina as ROTINA
     quando = agora or _agora(db)
     r: dict = {"arquivos": 0, "ia": 0, "avisos": 0, "status_descartados": 0, "encerradas": 0,
-               "cobrados": 0, "erros": []}
+               "cobrados": 0, "avisos_encerrados": 0, "erros": []}
     passos = (
         ("arquivos", lambda: MIDIA.baixar_pendentes(
             db, pasta_arquivos=pasta_arquivos, agora=quando, https=https)["baixados"]),
@@ -164,6 +164,8 @@ def o_resto(db: Any, *, pasta_dados: Path, pasta_arquivos: Path, agora: str | No
         ("status_descartados", lambda: BALCAO.arrumar_entregas_pendentes(db, agora=quando)),
         # 15/11/2026: o pedido que a IA encaminhou e ninguém atendeu (`wa_cobranca`)
         ("cobrados", lambda: COBRANCA.cobrar(db, agora=quando)),
+        # 02/12/2026: o aviso do escrevente sai quando o pedido foi atendido
+        ("avisos_encerrados", lambda: COBRANCA.encerrar_avisos_atendidos(db, agora=quando)),
     )
     if encerrar:
         passos += (("encerradas", lambda: ROTINA.encerrar_paradas(db, agora=quando)),)

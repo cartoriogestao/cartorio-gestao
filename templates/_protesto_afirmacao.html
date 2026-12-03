@@ -14,7 +14,9 @@
   alerta à vista de quem o abre. Aberta, viraria o caminho de sempre.
 
   `sufixo` separa os campos quando a mesma tela tem um por linha — o lote
-  «A protestar» manda `afirmo_<id>` e `afirmacao_<id>`, um por título.
+  dos avisos manda `afirmo_<id>` e `afirmacao_<id>`, um por aviso. (O lote
+  «A protestar» não tem mais caixa: a prova da intimação não se afirma desde
+  02/12/2026.)
 #}
 
 {% macro afirmacao(sufixo='', o_que_falta='', rotulo='Insistir mesmo assim — afirmação expressa', valores=none) %}
@@ -75,7 +77,9 @@
 
 {#
   A PROVA DA INTIMAÇÃO de um título, para a ficha e para o lote: o que há,
-  o que falta e onde se resolve (`protesto_prova.conferir`).
+  o que falta e onde se resolve (`protesto_prova.conferir`). Sem ela o
+  protesto não se lavra, e não há afirmação que a vença (ordem do oficial,
+  02/12/2026): por isso este quadro não vem com a caixa «Afirmo».
 #}
 {% macro prova_da_intimacao(prova) %}
 {% if prova %}
@@ -87,7 +91,8 @@
       <small><strong>Falta a prova da intimação</strong>
       ({{ (prova.modo or 'sem intimação') | lower }}):
       {{ prova.faltas | join('; ') }}.
-      <br><strong>Onde se resolve:</strong> {{ prova.onde }}.</small>
+      <br><strong>Onde se resolve:</strong> {{ prova.onde }}.
+      <br>Sem a prova completa o protesto não se lavra, e não há afirmação que a substitua.</small>
     </div>
   {% endif %}
 {% endif %}

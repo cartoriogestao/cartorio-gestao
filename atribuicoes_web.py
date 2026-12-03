@@ -184,6 +184,9 @@ import rc_certidao_quadro as RCQ
 import rc_certidao_odt as RCODT
 import modelos_moldes as MOLDES_ODT
 import rc_certidao_inteiro_teor as RCIT
+# O REQUERIMENTO ESCRITO DO INTEIRO TEOR (RC011, decisão do titular de
+# 02/12/2026; CNN, art. 117): gerar, receber e exigir antes de emitir.
+import rc_requerimento_inteiro_teor as RCRIT
 # O TERMO ASSINADO DIGITALIZADO (problema #121): a certidão reprográfica que
 # sai dele, página a página.
 import rc_digitalizacao as RCDIGI
@@ -3610,13 +3613,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return {"afirmo": False, "texto": "", "campo_comum": False,
                 "robo": robo}
 
-    def _texto_para_o_dominio(af: dict) -> str | None:
-        """O texto que o domínio confere (`protesto_prova`): só com a caixa
-        marcada, e nunca de robô — a recusa dele é a da trava."""
-        if not af.get("afirmo") or af.get("robo"):
-            return None
-        return af.get("texto") or None
-
     def _vencida(trava: str, registro: dict | None, af: dict) -> dict | None:
         """A trava que a afirmação venceu, na forma de `uma_por_trava`."""
         if not registro:
@@ -3735,8 +3731,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # UMA AFIRMAÇÃO POR TRAVA (integração de 29/10/2026): cada trava lê o
         # seu campo, e a caixa comum vale para uma só (`uma_por_trava`, mais
         # abaixo, dentro da transação).
+        # A PROVA DA INTIMAÇÃO NÃO TEM CAMPO (ordem do oficial, 02/12/2026):
+        # sem ela não se lavra, e não há afirmação que a vença.
         af_cenprot = _afirmacao_da_trava("cenprot")
-        af_prova = _afirmacao_da_trava("prova")
         af_irmaos = _afirmacao_da_trava("irmaos")
         af_selo = _afirmacao_da_trava("selo")
         # O FALIMENTAR POR EDITAL (decisão do oficial, 03/11/2026, «k»): campo próprio, `afirmo_falimentar`.
@@ -3794,10 +3791,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                            modelo_do_termo=_modelo_do_termo(con),
                                            conferir_triduo=True,
                                            motivo_atraso=_campo("motivo_atraso") or None,
-                                           # A PROVA DA INTIMAÇÃO (29/10/2026):
-                                           # sem ela, só com afirmação expressa
-                                           # — a DELA (`afirmo_prova`).
-                                           afirmacao=_texto_para_o_dominio(af_prova),
+                                           # A PROVA DA INTIMAÇÃO: o domínio a
+                                           # exige sempre, sem afirmação que a
+                                           # vença (02/12/2026).
                                            afirmo_falimentar=af_falimentar["afirmo"],
                                            afirmacao_falimentar=af_falimentar["texto"],
                                            robo=af_falimentar["robo"])
@@ -3944,7 +3940,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # texto em duas é recusado. A recusa desfaz a transação inteira.
                 AFX.uma_por_trava([
                     _vencida("cenprot", afirmacao_cenprot, af_cenprot),
-                    _vencida("prova", r.get("afirmacao_expressa"), af_prova),
                     _vencida("irmaos", (irmao or {}).get("afirmacao_expressa"),
                              af_irmaos),
                     _vencida("selo", afirmacao_aceita, af_selo),
@@ -4027,13 +4022,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             audit(CCONF.ACAO_DA_AUDITORIA, "pt_titulos", titulo_id,
                   {**CCONF.detalhe_da_auditoria(afirmacao_cenprot),
                    "ato": ato, "ato_id": r["ato_id"]})
-        # A AFIRMAÇÃO EXPRESSA QUE VENCEU A TRAVA DA PROVA fica na auditoria
-        # já aqui, antes do selo: ela foi feita e o ato foi lavrado, mesmo que
-        # o selo falhe adiante e o ato seja anulado — o log é do que a pessoa
-        # afirmou, e não do destino do ato. FORA da transação.
-        _auditar_afirmacoes("pt_atos", r["ato_id"],
-                            [r.get("afirmacao_expressa")])
-
         # A AFIRMAÇÃO EXPRESSA (o contrato comum da casa, 29/10/2026): quem
         # venceu a trava dos irmãos afirmando, fica no registro de auditoria —
         # FORA da transação, como todo `audit`. O texto já está no
@@ -6368,6 +6356,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 con, assento_id)
             import rc_paternidade as RP
             termo_paternidade = RP.do_assento(con, assento_id)
+            # O REQUERIMENTO DO INTEIRO TEOR E A MATÉRIA RESERVADA AO JUIZ
+            # (RC011): a ficha mostra antes de o escrevente tentar emitir.
+            requerimentos_it = RCRIT.do_assento(con, assento_id)
+            reservas_it = RCRIT.reservas_do_assento(con, assento_id)
+            requerimento_exigido_it = RCRIT.exige_requerimento(
+                assento["especie"])
         # Os tres blocos que a inspecao cobra, cada um no seu lugar.
         blocos = {t: [a for a in atos if a["tipo"] == t]
                   for t in ("REGISTRO", "AVERBACAO", "ANOTACAO", "RETIFICACAO")}
@@ -6413,6 +6407,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                folha_sugerida=(folha_sugerida_pp["codigo"]
                                               if folha_sugerida_pp else None),
                                folha_da_1a_via=folha_da_1a_via,
+                               requerimentos_it=requerimentos_it,
+                               reservas_it=reservas_it,
+                               fundamento_requerimento_it=RCRIT.FUNDAMENTO_CURTO,
+                               requerimento_exigido_it=requerimento_exigido_it,
+                               fundamento_obito_it=RCRIT.FUNDAMENTO_OBITO,
             gratuidades=_gratuidades_da_certidao())
 
     def _tardio_sugerido(especie) -> str:
@@ -6705,6 +6704,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         }
         if retiradas:
             detalhe_audit["retiradas"] = retiradas
+        # O NOME DE ANTES (RC009, 02/12/2026): a correção sobrescreve o nome no
+        # banco, e sem ele aqui a pesquisa ampla não acharia mais a pessoa pelo
+        # nome que ela tinha. Ver `rc_busca.nomes_sobrescritos`.
+        nomes_antes = RCB.nomes_sobrescritos(mudancas)
+        if nomes_antes:
+            detalhe_audit["nomes_antes"] = nomes_antes
         audit("RCPN_ASSENTO_CORRIGIDO", "rc_assentos", assento_id,
               detalhe_audit)
         flash(
@@ -9612,6 +9617,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             folha_sugerida=(folha_sugerida_pp["codigo"]
                            if folha_sugerida_pp else None),
             folha_da_1a_via=folha_da_1a_via,
+            # O QUE O FORMULÁRIO DA FICHA MANDOU E A EMISSÃO EXIGE (RC011):
+            # a prévia passa adiante, sem pedir de novo.
+            levar_adiante={k: _campo(k) for k in (
+                "requerimento_id", "autorizacao_judicial", "pedido_da_pessoa",
+                "requerente", "finalidade") if _campo(k)},
             gratuidades=_gratuidades_da_certidao())
 
     def _folha_da_1a_via(con, assento_id: int, especie=None) -> dict | None:
@@ -9645,6 +9655,143 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         bruto = digitada or escolhida
         return _PP.resolver_codigo(bruto)
 
+    # ------------------------------------------------------------------
+    # O REQUERIMENTO ESCRITO DO INTEIRO TEOR — RC011, 02/12/2026.
+    #
+    # «Toda certidão de inteiro teor do Registro Civil passa a exigir
+    # requerimento escrito, com os motivos do pedido» — o titular. A norma
+    # diz o mesmo (CNN, art. 117), salvo o óbito (CNN, art. 118), e a casa
+    # segue a norma: o óbito é a exceção. Três passos, três rotas: o papel para o
+    # requerente assinar (só calcula), o recebido (escreve) e o cancelamento
+    # do recebido por engano (escreve). A emissão, abaixo, exige o recebido.
+    # ------------------------------------------------------------------
+
+    @app.route("/rcpn/<int:assento_id>/inteiro-teor/requerimento",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_requerimento_inteiro_teor(assento_id: int):
+        """O requerimento para imprimir e assinar, em PDF (ou ODT). Não grava ato.
+
+        Vem preenchido com o que é certo (serventia, assento, livro, folha,
+        termo, data do registro e, se o balcão digitou, nome e CPF do
+        requerente); o resto sai em branco, com linha. POST, e não GET: o nome
+        e o CPF do requerente não vão no endereço.
+        """
+        import impressao_pdf as PDFIMP
+        volta = url_for("rcpn_assento", assento_id=assento_id)
+        with db.connect() as con, TEXTOS.lendo_da_casa(con):
+            assento = banco(con).um("SELECT * FROM rc_assentos WHERE id=%s",
+                                    (assento_id,))
+            if not assento:
+                flash("Assento não encontrado.", "danger")
+                return redirect(url_for("rcpn_assentos"))
+            lugar = RCE.lugar_do_assento(con, assento_id)
+            valores = RCRIT.claros(
+                assento=dict(assento), lugar=lugar, sv=sv(),
+                requerente_nome=_campo("requerente_nome"),
+                requerente_cpf=_campo("requerente_cpf"))
+            texto = RCRIT.texto(valores)
+        arquivo = RCRIT.odt(texto, titulo=f"Requerimento de inteiro teor - "
+                                          f"assento {assento['numero'] or assento_id}")
+        try:
+            conteudo, tipo, nome, entrega = PDFIMP.papel_para_baixar(
+                arquivo, nome=f"requerimento-inteiro-teor-{assento_id}",
+                formato=_campo("formato") or None, get_setting=db.get_setting)
+        except PDFIMP.PdfError as erro:
+            flash(f"O PDF do requerimento não saiu: {erro} Peça em ODT.",
+                  "danger")
+            return redirect(volta)
+        audit("RCPN_REQUERIMENTO_IT_GERADO", "rc_assentos", assento_id,
+              {"com_nome": bool(_campo("requerente_nome")),
+               "com_cpf": bool(_campo("requerente_cpf")), "formato": tipo})
+        return Response(conteudo, mimetype=tipo, headers={
+            "Content-Disposition": f'{entrega}; filename="{nome}"'})
+
+    @app.route("/rcpn/<int:assento_id>/inteiro-teor/requerimento/recebido",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_requerimento_inteiro_teor_recebido(assento_id: int):
+        """Registra o requerimento ASSINADO — ou a requisição judicial, que o
+        substitui —: digitalizado ou em papel. ESCREVE.
+
+        Digitalizado: o arquivo vira anexo (`rc_requerimento_it`), e quem
+        recebeu é quem está logado, agora. Em papel: quem recebeu e quando são
+        do formulário — o papel pode ter chegado antes de alguém lançar.
+        """
+        from storage import safe_component, save_upload
+        volta = url_for("rcpn_assento", assento_id=assento_id)
+        forma = (_campo("forma") or "").upper()
+        # `tipo_documento`, e não `tipo`: na ficha, `name="tipo"` é dos
+        # lançamentos (averbar/anotar/retificar) e não se mistura.
+        tipo = (_campo("tipo_documento") or "REQUERIMENTO").upper()
+        anexo_id = None
+        arquivo = request.files.get("requerimento_assinado")
+        if forma == "DIGITALIZADO" and arquivo and arquivo.filename:
+            destino = (pasta_dos_arquivos() / "RCPN" / "REQUERIMENTOS_INTEIRO_TEOR"
+                       / safe_component(str(assento_id)))
+            info = save_upload(arquivo, destino)
+            anexo_id = db.add_attachment(
+                "rc_requerimento_it", assento_id, info, session.get("user_id"),
+                "Requisição judicial de certidão de inteiro teor"
+                if tipo == "REQUISICAO_JUDICIAL"
+                else "Requerimento assinado de certidão de inteiro teor")
+        if forma == "DIGITALIZADO":
+            recebido_por, recebido_em = usuario_nome(), agora()
+        else:
+            recebido_por = _campo("recebido_por") or usuario_nome()
+            recebido_em = _campo("recebido_em") or agora()
+        try:
+            with db.transaction() as con:
+                rid = RCRIT.registrar_recebimento(
+                    con, assento_id, forma=forma, tipo=tipo,
+                    processo=_campo("processo"),
+                    requerente_nome=_campo("requerente_nome"),
+                    requerente_cpf=_campo("requerente_cpf"),
+                    anexo_id=anexo_id, recebido_por=recebido_por,
+                    recebido_em=recebido_em,
+                    observacao=_campo("observacao"),
+                    agora=agora(), usuario=usuario_nome())
+        except RCRIT.RequerimentoError as erro:
+            flash(str(erro), "danger")
+            return redirect(volta)
+        audit("RCPN_REQUERIMENTO_IT_RECEBIDO", "rc_requerimentos_inteiro_teor",
+              rid, {"assento_id": assento_id, "tipo": tipo,
+                    "processo": _campo("processo") or None, "forma": forma,
+                    "anexo_id": anexo_id, "recebido_por": recebido_por,
+                    "recebido_em": recebido_em})
+        oque = ("Requisição judicial" if tipo == "REQUISICAO_JUDICIAL"
+                else "Requerimento")
+        flash(f"{oque} n. {rid} registrad{'a' if tipo == 'REQUISICAO_JUDICIAL' else 'o'} "
+              f"({forma.lower()}, recebido por {recebido_por} em {recebido_em}). "
+              "O inteiro teor já pode ser emitido.", "success")
+        return redirect(volta)
+
+    @app.route("/rcpn/requerimento-inteiro-teor/<int:requerimento_id>/cancelar",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def rcpn_requerimento_inteiro_teor_cancelar(requerimento_id: int):
+        """Cancela o requerimento lançado por engano, se ainda não usado. ESCREVE."""
+        try:
+            with db.transaction() as con:
+                r = RCRIT.cancelar(con, requerimento_id,
+                                   motivo=_campo("motivo"), agora=agora(),
+                                   usuario=usuario_nome())
+        except RCRIT.RequerimentoError as erro:
+            flash(str(erro), "danger")
+            # Volta à ficha do assento do requerimento — nunca ao `referrer`,
+            # que vem do navegador (CodeQL, redirecionamento aberto).
+            with db.connect() as con:
+                aid = banco(con).valor(
+                    "SELECT assento_id FROM rc_requerimentos_inteiro_teor "
+                    "WHERE id = %s", (int(requerimento_id),))
+            return redirect(url_for("rcpn_assento", assento_id=aid) if aid
+                            else url_for("rcpn_assentos"))
+        audit("RCPN_REQUERIMENTO_IT_CANCELADO", "rc_requerimentos_inteiro_teor",
+              requerimento_id, {"assento_id": r["assento_id"],
+                                "motivo": _campo("motivo")})
+        flash(f"Requerimento n. {requerimento_id} cancelado.", "success")
+        return redirect(url_for("rcpn_assento", assento_id=r["assento_id"]))
+
     @app.route("/rcpn/<int:assento_id>/certidao", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
 
@@ -9665,29 +9812,61 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 _campo("modo_inteiro") or _campo("modalidade") or "texto")
         else:
             modo = RCIT.RESUMO
-        # O INTEIRO TEOR DE ASSENTO COM RECONHECIMENTO DE FILIAÇÃO SÓ POR AUTORIZAÇÃO JUDICIAL — «São
-        # ressalvadas autorizações ou requisições judiciais de certidões de inteiro teor, mediante decisão
-        # fundamentada» (Lei 8.560/1992, art. 6º, § 2º). Ensaio de atos, item 1 (decisão do oficial,
-        # 02/11/2026): ele saía para qualquer pedido. A autorização vai à finalidade da certidão.
+        # O BOTÃO «EMITIR REPROGRÁFICA DA DIGITALIZAÇÃO» (problema #121) é
+        # inteiro teor mesmo com o seletor em «Resumo»: o modo se decide AQUI,
+        # antes das travas do inteiro teor, e não depois delas (RC011).
+        usar_digi = (_campo("usar_digitalizacao") or "").strip() == "1"
+        if usar_digi:
+            modo = RCIT.INTEIRO_REPRO
+        # O INTEIRO TEOR DE ASSENTO COM MATÉRIA RESERVADA AO JUIZ SÓ POR AUTORIZAÇÃO JUDICIAL. Começou com o
+        # reconhecimento de filiação — «São ressalvadas autorizações ou requisições judiciais de certidões de
+        # inteiro teor, mediante decisão fundamentada» (Lei 8.560/1992, art. 6º, § 2º; ensaio de atos, item 1,
+        # decisão do oficial de 02/11/2026). Na RC011 (02/12/2026) entraram a legitimação (LRP, art. 45), a
+        # adoção (LRP, art. 95; CNN, art. 511-C, § 3º), o gênero (CNN, art. 519), a proteção (LRP, art. 57,
+        # § 7º) e o sexo ignorado (CN-TJMA, art. 242): ver `RCRIT.RESERVAS`. O sistema avisa e não emite; não
+        # decide o mérito. A autorização vai à finalidade da certidão.
+        #
+        # E O REQUERIMENTO ESCRITO (RC011): o inteiro teor só sai com um requerimento assinado recebido —
+        # digitalizado ou em papel —, deste assento e ainda não usado (CNN, art. 117). O ÓBITO É A EXCEÇÃO,
+        # como na norma (CNN, art. 118; decisão do titular de 02/12/2026): ver `RCRIT.exige_requerimento`.
+        #
+        # A REQUISIÇÃO JUDICIAL SUBSTITUI O REQUERIMENTO (decisão do titular de 02/12/2026): o ofício do juízo
+        # se registra no mesmo painel e, escolhido aqui, vale também como a ordem do juiz na matéria reservada
+        # («autorizações ou requisições judiciais», Lei 8.560/1992, art. 6º, § 2º). Ver `RCRIT.ordem_judicial`.
         autorizacao = (_campo("autorizacao_judicial") or "").strip()
+        requerimento = None
         if modo != RCIT.RESUMO:
+            por_que = ""
+            erro_do_requerimento = ""
             with db.connect() as con:
-                sigilosa = RC.tem_averbacao_sigilosa(con, assento_id)
-            if sigilosa and not autorizacao:
-                flash("Este assento tem reconhecimento de filiação averbado: a certidão de inteiro teor só "
-                      "sai por autorização ou requisição judicial (Lei 8.560/1992, art. 6º, § 2º). Informe "
-                      "a decisão (juízo, processo e data) no campo da autorização judicial, ou emita em "
-                      "breve relato.", "danger")
+                reservas = RCRIT.reservas_do_assento(con, assento_id)
+                try:
+                    requerimento = RCRIT.escolher_para_emitir(
+                        con, assento_id, _campo("requerimento_id"),
+                        especie=_especie_do_assento(assento_id))
+                except RCRIT.RequerimentoError as erro:
+                    erro_do_requerimento = str(erro)
+            recusa = RCRIT.recusa_por_reserva(
+                reservas,
+                autorizacao_judicial=autorizacao or RCRIT.ordem_judicial(requerimento),
+                pedido_da_pessoa=_campo("pedido_da_pessoa") == "1")
+            if recusa:
+                por_que = "reservado ao juiz"
+            elif erro_do_requerimento:
+                recusa, por_que = erro_do_requerimento, "requerimento"
+            if recusa:
+                audit("RCPN_INTEIRO_TEOR_RECUSADO", "rc_assentos", assento_id,
+                      {"por_que": por_que,
+                       "reservas": [r["chave"] for r in reservas]})
+                flash(recusa, "danger")
                 return redirect(volta)
         img_path = None
         # O BOTÃO «EMITIR REPROGRÁFICA DA DIGITALIZAÇÃO» (problema #121): o
         # inteiro teor por cópia reprográfica sai do termo digitalizado
         # oficial, congelado pelo sha256 — e não da imagem enviada na hora.
         # Folha de segurança, gratuidade e selo seguem o caminho de sempre.
-        usar_digi = (_campo("usar_digitalizacao") or "").strip() == "1"
         digi_congelada = None
         if usar_digi:
-            modo = RCIT.INTEIRO_REPRO
             try:
                 digi_congelada = RCDIGI.congelar_para_certidao(db, assento_id)
             except RCDIGI.DigitalizacaoError as erro:
@@ -9793,7 +9972,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     requerente=_campo("requerente") or None,
                     finalidade=("; ".join(x for x in (
                         _campo("finalidade"),
-                        f"por autorização judicial: {autorizacao}" if autorizacao else "") if x)
+                        f"por autorização judicial: {autorizacao}" if autorizacao else "",
+                        "pedido da própria pessoa registrada" if (
+                            modo != RCIT.RESUMO and _campo("pedido_da_pessoa") == "1") else "",
+                        RCRIT.descrever(requerimento)) if x)
                         or None),
                     usuario=usuario_nome(),
                     modalidade=modo,
@@ -9810,6 +9992,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 if digi_congelada:
                     RCDIGI.marcar_certidao(con, r["certidao_id"],
                                            digi_congelada["sha256"])
+                if requerimento:
+                    RCRIT.vincular_certidao(con, requerimento["id"],
+                                            r["certidao_id"], agora=agora())
                 esp = _especie_do_assento(assento_id)
                 primeira = RCE.eh_primeira_certidao_do_registro(
                     con, assento_id, certidao_id=r["certidao_id"], especie=esp)
@@ -9855,7 +10040,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                                r["certidao_id"], "CERTIDAO",
                                                busca=busca)
         except (RCE.CertidaoRCPNError, AS.AtoError, RCIT.InteiroTeorError,
-                PP.PapelError) as erro:
+                PP.PapelError, RCRIT.RequerimentoError) as erro:
             flash(str(erro), "danger")
             return redirect(volta)
         esp = _especie_do_assento(assento_id)
@@ -9904,6 +10089,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         WHERE id=%s""",
                     (agora(), usuario_nome(),
                      f"Selo não emitido: {motivo_selo}", r["certidao_id"]))
+                # O requerimento volta a servir: a certidão não saiu (RC011).
+                if requerimento:
+                    RCRIT.liberar_da_certidao(con, r["certidao_id"])
             audit("RCPN_CERTIDAO_NAO_EMITIDA_SELO_FALHOU",
                   "rc_certidoes", r["certidao_id"],
                   {"numero": r["numero"], "ano": r["ano"],
@@ -9921,7 +10109,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                # selo: é onde a correição acha por que não se cobrou.
                **({"busca": busca} if busca else {}),
                **({"digitalizacao_sha256": digi_congelada["sha256"]}
-                  if digi_congelada else {})})
+                  if digi_congelada else {}),
+               # O REQUERIMENTO QUE AUTORIZOU O INTEIRO TEOR (RC011): qual,
+               # como chegou, quem recebeu e quando.
+               **({"requerimento": {
+                   k: requerimento.get(k) for k in (
+                       "id", "tipo", "processo", "forma", "anexo_id",
+                       "recebido_por", "recebido_em", "requerente_nome")}}
+                  if requerimento else {}),
+               **({"autorizacao_judicial": autorizacao}
+                  if autorizacao and modo != RCIT.RESUMO else {}),
+               **({"pedido_da_pessoa": True}
+                  if modo != RCIT.RESUMO and _campo("pedido_da_pessoa") == "1"
+                  else {})})
         flash(f"Certidão n. {r['numero']}/{r['ano']} emitida.{aviso}",
               "success")
         return redirect(url_for("rcpn_certidao",
@@ -12502,9 +12702,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return voltar
         audit("PROTESTO_EDITAL_ENVIO_CENPROT", "pt_editais", None,
               {"dia": dia, "editais": r["editais"], "anexos": r["anexos"],
-               "nome": r["nome"]})
+               "nome": r["nome"], "suspensos": r.get("suspensos", 0)})
         flash(f"Comprovante do envio à CENPROT anexado aos {r['editais']} "
-              f"edital(is) de {dia}.", "success")
+              f"edital(is) de {dia}." + (
+                  f" {r['suspensos']} edital(is) suspenso(s) do dia ficaram "
+                  f"sem ele: não foram no arquivo." if r.get("suspensos")
+                  else ""), "success")
         return voltar
 
     @app.route("/protesto/avisos/<int:aviso_id>/resolve", methods=["POST"])
@@ -13135,18 +13338,31 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         import protesto_pecas as PECAS
         dia = (request.args.get("dia") or hoje())[:10]
         with db.connect() as con:
-            editais = AV.editais_do_dia(con, dia)
+            # O SUSPENSO NÃO SE AFIXA (regra do oficial, 30/11/2026): sem o
+            # comprovante da tentativa, a folha da parede fica sem ele.
+            editais, suspensos = AV.separar_suspensos(
+                con, AV.editais_do_dia(con, dia))
             separador = PECAS.rotulos(con, "PT_MOLDURAS")("editais_separador")
+        avisar = "; ".join(f"edital {s['numero']}/{s['ano']}, "
+                           f"{s['motivo_da_suspensao']}" for s in suspensos)
         if not editais:
-            flash(f"Nenhum edital publicado em {dia}.", "warning")
+            if suspensos:
+                flash(f"Nenhum edital de {dia} pode ser afixado: {avisar}.",
+                      "danger")
+            else:
+                flash(f"Nenhum edital publicado em {dia}.", "warning")
             return redirect(url_for("protesto_avisos"))
+        if suspensos:
+            flash(f"A folha de {dia} saiu SEM {len(suspensos)} edital(is) "
+                  f"suspenso(s): {avisar}.", "warning")
         partes = []
         for e in editais:
             partes.append("<p>" + "</p><p>".join(
                 (x or "&#160;") for x in str(e["teor"]).split("\n")) + "</p>")
         html = f"<p>&#160;</p><p>{separador}</p><p>&#160;</p>".join(partes)
         audit("PROTESTO_EDITAIS_DIA", "pt_editais", 0,
-              {"dia": dia, "editais": len(editais)})
+              {"dia": dia, "editais": len(editais),
+               "suspensos": len(suspensos)})
         return Response(
             _papel_do_protesto(html, titulo=f"Editais de {dia}"),
             mimetype="application/vnd.oasis.opendocument.text",
@@ -13812,7 +14028,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         feitos, falharam = [], []
         # A CENPROT CONFERIDA ANTES DE PROTESTAR (29/10/2026) — a mesma trava
         # da ficha, FORA da transação de cada título. A AFIRMAÇÃO DA CENPROT
-        # NÃO SE FAZ NO LOTE: a caixa do lote é a da prova da intimação, e a
+        # NÃO SE FAZ NO LOTE: o lote não tem caixa de afirmação, e a
         # divergência com a Central pede o portal aberto — o título recusado
         # sai da leva, e a afirmação é na ficha dele. Caída a Central num
         # título, os seguintes não esperam a rede de novo (`perguntar=False`)
@@ -13837,12 +14053,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         data_extenso=hoje_extenso(), usuario=usuario_nome(),
                         modelo_do_termo=_modelo_do_termo(con),
                         conferir_triduo=True,
-                        motivo_atraso=_campo(f"motivo_atraso_{titulo_id}") or None,
-                        # A PROVA DA INTIMAÇÃO (29/10/2026): o título sem
-                        # prova NÃO se lavra no lote, a não ser com a
-                        # afirmação expressa DAQUELE título — a afirmação é
-                        # por título, como o motivo do atraso.
-                        afirmacao=_afirmacao_do_formulario(f"_{titulo_id}"))
+                        motivo_atraso=_campo(f"motivo_atraso_{titulo_id}") or None)
+                    # A PROVA DA INTIMAÇÃO (29/10/2026): o título sem prova
+                    # NÃO se lavra no lote, e desde 02/12/2026 nem com
+                    # afirmação — sai da leva com o que falta e onde se
+                    # resolve, e os outros seguem.
                     # A TRAVA DOS IRMÃOS NO PROTESTO (decisão do oficial,
                     # 29/10/2026): o irmão de vencimento posterior PAGO com o
                     # mesmo valor. O lote NÃO a vence — o título saiu da
@@ -13863,8 +14078,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             audit("PROTESTO_LAVRADO", "pt_atos", r.get("ato_id"),
                   {"titulo_id": titulo_id, "numero_ordem": r.get("numero_ordem"),
                    "em_lote": True})
-            _auditar_afirmacoes("pt_atos", r.get("ato_id"),
-                                [r.get("afirmacao_expressa")])
         for _titulo_id, r in feitos:
             _avisar_motivo_trocado(r)
         if feitos:
@@ -14715,17 +14928,30 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         except PCEN.CenprotError as erro:
             flash(str(erro), "danger")
             return redirect(url_for(volta))
+        # O SUSPENSO NÃO SOBE (30/11/2026), e a tela diz quais e por quê.
+        suspensos = [f for f in arquivo["fora"] if f.get("suspenso")]
         if not arquivo["editais"]:
             # ARQUIVO SEM UM EDITAL NÃO SE MANDA: ele diria à Central que a
             # casa publicou nada naquele dia, que é diferente de não ter
             # gerado o arquivo.
+            if arquivo["fora"]:
+                flash(f"Nenhum edital de {dia} pode subir: " + "; ".join(
+                    f"edital {f['edital']}, {f['motivo']}"
+                    for f in arquivo["fora"]) + ".", "danger")
+                return redirect(url_for(volta))
             flash(f"Nenhum edital foi publicado em {dia}. O arquivo sai do que "
                   f"já foi publicado — publique em Avisos e editais primeiro.",
                   "warning")
             return redirect(url_for(volta))
+        if suspensos:
+            flash(f"O arquivo de {dia} saiu SEM {len(suspensos)} edital(is) "
+                  f"suspenso(s): " + "; ".join(
+                      f"edital {f['edital']}, {f['motivo']}"
+                      for f in suspensos) + ".", "warning")
         audit("PROTESTO_CENPROT_EDITAL", "pt_editais", None,
               {"arquivo": arquivo["nome"], "dia": dia,
-               "editais": arquivo["editais"], "fora": len(arquivo["fora"])})
+               "editais": arquivo["editais"], "fora": len(arquivo["fora"]),
+               "suspensos": len(suspensos)})
         return Response(
             arquivo["conteudo"].encode("utf-8"),
             mimetype="application/xml; charset=utf-8",

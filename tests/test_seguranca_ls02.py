@@ -382,6 +382,13 @@ def test_o_anexo_do_termo_deste_assento_continua_entrando(
     do_termo, caminho = _anexo(db, tmp_path, tipo=RCT.ANEXO_DO_TERMO,
                                entidade=assento_id, nome="termo.png",
                                conteudo=b"\x89PNG\r\n\x1a\nTERMO")
+    # Todo inteiro teor exige o requerimento escrito recebido (RC011).
+    import rc_requerimento_inteiro_teor as RCRIT
+    with db.transaction() as con:
+        RCRIT.registrar_recebimento(
+            con, assento_id, forma="PAPEL", requerente_nome="CARLA EXEMPLO",
+            recebido_por="CARLA EXEMPLO", recebido_em="2026-10-19T09:00:00",
+            agora="2026-10-19T09:00:00", usuario="carla")
     c = _entrar(casa["app"], "carla")
     r = _emitir_reprografica(c, assento_id, do_termo, _folha(db))
     assert _um(db, "SELECT count(*) AS n FROM rc_certidoes "

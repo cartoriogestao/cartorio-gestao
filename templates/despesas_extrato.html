@@ -1,0 +1,62 @@
+{% extends 'base.html' %}
+{% block title %}Débitos do extrato{% endblock %}
+{% block heading %}<h1>Débitos do extrato sem despesa</h1>{% endblock %}
+{% block content %}
+{# 02/12/2026: o débito que a conferência do extrato não reconhece (o Pix feito no
+   aplicativo do banco) avisava até sair da janela de dez dias, e sumia sem registro.
+   Aqui o oficial diz o que ele foi. A conferência só ANOTA; reconhecer é do oficial. #}
+<div class="actions">
+  <a class="button" href="{{ url_for('despesas_lista') }}">&larr; Despesas</a>
+</div>
+
+<div class="notice">
+  Débitos da conta do Inter ({{ ambientes[ambiente] if ambiente in ambientes else ambiente }}) que nenhuma despesa
+  do sistema explica. Diga o que foi cada um: <strong>transferência para a sua conta</strong> não vai ao Livro Diário;
+  <strong>despesa paga</strong> liga o débito a uma despesa cadastrada do mesmo valor (a aberta vira «paga fora do banco»
+  e vai ao Livro Diário pelo caminho de sempre); <strong>outra</strong> pede o motivo. Depois de reconhecido, o débito não
+  volta ao aviso. Não se desfaz por aqui.
+</div>
+
+<section class="panel"><h2>Esperando você dizer o que foram ({{ pendentes|length }})</h2>
+{% if not pendentes %}
+  <p>Nenhum. A conferência do extrato anota aqui o débito que ela não reconhecer.</p>
+{% else %}
+  {% for p in pendentes %}
+  <form method="post" action="{{ url_for('despesas_extrato_reconhecer') }}" class="panel">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="extrato_id" value="{{ p.extrato_id }}">
+    <p><strong>{{ p.data }}</strong> · {{ p.tipo }} · <strong>R$ {{ reais(p.valor) }}</strong> · {{ p.descricao }}
+      <br><span class="small">Visto pela conferência em {{ p.visto_em }} · transação {{ p.extrato_id }}</span></p>
+    <label>O que foi <select name="classe" required>
+      <option value="">Escolha</option>
+      {% for chave, rotulo in classes.items() %}<option value="{{ chave }}">{{ rotulo }}</option>{% endfor %}
+    </select></label>
+    <label>Despesa que este débito pagou (só para «pagou uma despesa»)
+      <select name="despesa_id"><option value="">Nenhuma</option>
+      {% for d in p.candidatas %}<option value="{{ d.id }}">#{{ d.id }} · {{ situacoes[d.situacao] if d.situacao in situacoes else d.situacao }} · {{ d.beneficiario_nome }} · {{ d.descricao }} · venc. {{ d.vencimento }}</option>{% endfor %}
+      </select></label>
+    {% if not p.candidatas %}<p class="small">Nenhuma despesa aberta ou paga fora do banco tem esse valor. Se o débito pagou
+      uma despesa, cadastre-a primeiro (<a href="{{ url_for('despesas_nova') }}">nova despesa</a>) e volte aqui.</p>{% endif %}
+    <label>Motivo ou comprovante (obrigatório em «outra») <textarea name="motivo" rows="2" maxlength="500"></textarea></label>
+    <button type="submit">Reconhecer este débito</button>
+  </form>
+  {% endfor %}
+{% endif %}
+</section>
+
+{% if feitos %}
+<section class="panel"><h2>Já reconhecidos</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Débito</th><th>Valor</th><th>O que foi</th><th>Despesa</th><th>Motivo</th><th>Quem e quando</th></tr></thead>
+    <tbody>{% for f in feitos %}<tr>
+      <td>{{ f.data }} · {{ f.tipo }}<br><span class="small">{{ f.descricao }}</span></td>
+      <td>R$ {{ reais(f.valor) }}</td>
+      <td>{{ classes[f.classe] if f.classe in classes else f.classe }}</td>
+      <td>{% if f.despesa_id %}<a href="{{ url_for('despesas_ficha', despesa_id=f.despesa_id) }}">{{ f.despesa_id }}</a>{% endif %}</td>
+      <td>{{ f.motivo }}</td>
+      <td>{{ f.reconhecido_por }}<br><span class="small">{{ f.reconhecido_em }}</span></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

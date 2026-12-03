@@ -430,7 +430,10 @@ def _palavras(nome) -> list[str]:
 #: Palavra de frase que a máscara, na volta, traz grudada no nome.
 _FORA_DO_NOME = frozenset(
     "o a os as ao aos no na em referente relativo assento registro obito falecimento falecido "
-    "falecida cujus senhor senhora sr sra nome nascimento casamento comunicacao pessoa".split())
+    "falecida cujus senhor senhora sr sra nome comunicacao".split())
+#: «Nascimento» e «Casamento» são sobrenomes comuns: só são palavra de frase logo
+#   depois de «assento de», «registro de», «certidão de»…
+_DO_PAPEL = frozenset(("assento", "registro", "certidao", "termo", "ato"))
 
 
 def _nome_limpo(nome) -> str:
@@ -442,12 +445,16 @@ def _nome_limpo(nome) -> str:
     devolve vazio, que é «não consegui separar o nome»."""
     from pt_schema import normalizar_nome
     trechos: list[list[str]] = [[]]
+    antes = ["", ""]
     for bruta in str(nome or "").split():
         palavra = bruta.strip(".,;:()\"'«»“”-–")
         chave = (normalizar_nome(palavra) or "").lower()
+        da_frase = chave in _FORA_DO_NOME or (
+            chave in ("nascimento", "casamento") and antes[1] == "de" and antes[0] in _DO_PAPEL)
+        antes = [antes[1], chave]
         if chave in _PARTICULAS and trechos[-1]:
             trechos[-1].append(palavra)
-        elif palavra[:1].isupper() and chave not in _FORA_DO_NOME and chave not in _PARTICULAS:
+        elif palavra[:1].isupper() and not da_frase and chave not in _PARTICULAS:
             trechos[-1].append(palavra)
         else:
             trechos.append([])
@@ -1120,8 +1127,12 @@ def para_ciencia(con: sqlite3.Connection) -> list[dict]:
 
 
 def para_verificar_obito(con: sqlite3.Connection) -> list[dict]:
-    """As comunicações de óbito à espera da verificação no acervo do RCPN."""
-    return [c for c, r in _lidos_em_recebido(con) if r.get("destino") == DESTINO_OBITO]
+    """As comunicações de óbito à espera da verificação no acervo do RCPN.
+
+    O NÃO LOCALIZADO ENTRA AQUI: sem tarefa e sem arquivo, o despacho do oficial é
+    o que chama alguém. A busca não prova que a pessoa não está no acervo."""
+    return [c for c, r in _lidos_em_recebido(con)
+            if r.get("destino") in (DESTINO_OBITO, DESTINO_OBITO_PARADO)]
 
 
 def _lidos_em_recebido(con: sqlite3.Connection) -> list[tuple[dict, dict]]:

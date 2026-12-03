@@ -232,7 +232,8 @@ def test_obito_sem_livro_nem_folha_e_nao_achado_fica_sem_tarefa(con, textos, tmp
     expediente = _expediente(con, eid)
     assert expediente["stage"] == "RECEBIDO" and not expediente["completed_at"]
     assert GX.MARCA_ARQUIVADO in expediente["notes"] and "Confira e arquive" in expediente["notes"]
-    assert GX.para_ciencia(con) == [] and GX.para_verificar_obito(con) == []
+    assert GX.para_ciencia(con) == []
+    assert [c["id"] for c in GX.para_verificar_obito(con)] == [eid]
 
 
 @pytest.mark.parametrize("veio", [
@@ -253,14 +254,40 @@ def test_sobrenome_a_mais_no_assento_sem_a_mae_e_homonimo(con, textos, tmp_path)
     assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (0, 1)
 
 
-def test_o_agente_nao_arquiva_obito_de_grafia_diferente(con, textos, tmp_path):
-    """Revisão independente: «Luis» no assento e «Luiz» no ofício passavam por não achado."""
+@pytest.mark.parametrize("caso", ["grafia", "livro_errado", "so_no_assento"])
+def test_o_que_a_busca_deixa_passar_chega_ao_oficial(con, textos, tmp_path, caso):
+    """Revisão independente: a pessoa está no acervo e a busca não a vê. Não se
+    arquiva, e o despacho do oficial mostra — sem tarefa."""
     _trecho(con)
-    _assento(con, "Luis Exemplo de Tal")
     citado = [{"especie": "NASCIMENTO", "livro": "A-4", "termo": "100"}]
-    eid, _ = _obito(con, textos, tmp_path, {"nome": "Luiz Exemplo de Tal", "assentos": citado})
+    if caso == "grafia":
+        _assento(con, "Luis Exemplo de Tal")
+    else:
+        con.execute("UPDATE rc_assentos SET nome = 'Luiz Exemplo de Tal' WHERE numero = 100")
+        con.commit()
+    if caso == "so_no_assento":
+        citado = []
+    textos_ = {"nome": "Luiz Exemplo de Tal", "assentos": citado}
+    eid, r = _obito(con, textos, tmp_path, textos_)
+    assert (r["obitos_nao_localizados"], _tarefas(con, eid)) == (1, [])
     assert _expediente(con, eid)["stage"] == "RECEBIDO"
     assert con.execute("SELECT count(*) FROM audit_logs WHERE action = 'EXPEDIENTE_STAGE'").fetchone()[0] == 0
+    texto = GR.despacho_do_oficial(con, HOJE, {}, GR.inferir_responsaveis(con)["GESTAO"]["titular"])
+    assert "VERIFICAR NO ACERVO RCPN (1)" in texto
+
+
+@pytest.mark.parametrize("titular, veio", [
+    ("Maria Ficticia do Nascimento", "Maria Ficticia do Nascimento"),
+    ("Maria do Nascimento Ficticia", "o óbito de MARIA DO NASCIMENTO FICTICIA"),
+    ("Joao Pessoa Ficticio Santos", "Joao Pessoa Ficticio Santos"),
+    ("Ana Ficticia do Casamento", "ANA FICTICIA DO CASAMENTO"),
+    ("Fulano Exemplo de Tal", "O ASSENTO DE NASCIMENTO DE FULANO EXEMPLO DE TAL"),
+    ("Fulano Exemplo de Tal", "REGISTRO DE CASAMENTO DE FULANO EXEMPLO DE TAL"),
+])
+def test_sobrenome_que_parece_palavra_de_frase_nao_e_cortado(con, textos, tmp_path, titular, veio):
+    _assento(con, titular)
+    _, r = _obito(con, textos, tmp_path, {"nome": veio, "assentos": []})
+    assert (r["obitos_achados"], r["obitos_nao_localizados"]) == (1, 0)
 
 
 @pytest.mark.parametrize("titular, mae", [
@@ -402,7 +429,8 @@ def test_obito_marcado_pela_regra_antiga_e_conferido_uma_vez(con, textos, tmp_pa
     GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia, somente_malote=True)
     GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia, somente_malote=True)
     assert len(ia.sistemas) == 1
-    assert GX.para_verificar_obito(con) == []
+    # Achado vira tarefa; não achado CONTINUA no despacho.
+    assert [c["id"] for c in GX.para_verificar_obito(con)] == ([] if achado else [eid])
     assert GX.MARCA_OBITO not in _expediente(con, eid)["notes"]
     if achado:
         [tarefa] = _tarefas(con, eid)

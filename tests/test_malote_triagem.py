@@ -94,6 +94,19 @@ def _triagem(con, eid) -> dict:
     return json.loads(linha["resultado_json"])
 
 
+def test_a_classificacao_pede_resposta_longa_e_espera_por_ela(con, textos, tmp_path):
+    """Com 4.000 o raciocínio do modelo comeu o limite e o JSON veio cortado."""
+    pedidos = []
+
+    def ia(pasta, **pedido):
+        pedidos.append(pedido)
+        return {"texto": json.dumps(_resposta()), "modelo": "x"}
+
+    _exp(con, "Ofício")
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia)
+    assert (pedidos[0]["maximo_de_saida"], pedidos[0]["prazo"]) == (16000, 300)
+
+
 # ---------------------------------------------------------------- cópia
 
 def test_assunto_igual_de_outro_expediente_tem_tarefa_propria(con, textos, tmp_path):

@@ -2433,6 +2433,415 @@ class TermoCanceladoDesfeito(Tipo):
         return []
 
 
+# ------- 8. a cópia repetida e a matrícula errada do acervo (RCPN)
+
+#: O único vínculo que a cópia e o assento de matrícula errada PODEM ter: o
+#: envio à CRC. Foi por ele que o erro apareceu — a matrícula fora da faixa do
+#: livro abre, no relatório de faltantes da Central, uma brecha do tamanho do
+#: erro —, e o número velho se cancela lá, na tela «Cancelar Número Registro».
+VINCULO_DA_CRC = "rc_crc_lote_assentos.assento_id"
+#: A chave que a correção da matrícula põe em `rc_assentos.dados_json`.
+CHAVE_DA_MATRICULA = "matricula_corrigida"
+
+
+def _assento_solto(aid: Any, a: dict, recusas: list[str], avisos: list[str]) -> None:
+    """As pré-condições comuns: assento ATIVO do acervo, com um ato só (o de
+    registro, sem selo, protocolo nem custas), sem gêmeo e sem vínculo além do
+    envio à CRC. Só lê; escreve nas listas."""
+    if a["situacao"] != REGISTRO_ATIVO:
+        recusas.append(f"O assento {aid} está {a['situacao']}: esta correção só trata "
+                       "o assento ATIVO.")
+    if a["origem"] not in ORIGENS_DO_ACERVO_RCPN:
+        recusas.append(f"O assento {aid} não é do acervo (origem {a['origem'] or '—'}): "
+                       "o que esta casa lavrou não se corrige por esta fila.")
+    outros = [f"{x['tipo']} {x['id']}" for x in a["atos"] if x["tipo"] != "REGISTRO"]
+    if outros:
+        recusas.append(f"O assento {aid} tem ato além do registro ({', '.join(outros)}).")
+    presos = [str(x["id"]) for x in a["atos"]
+              if x["selo"] or x["protocolo_id"] or x["lancamento_id"]]
+    if presos:
+        recusas.append(f"O assento {aid} tem ato com selo, protocolo ou custas "
+                       f"(ato {', '.join(presos)}).")
+    frases = {f"{t}.{c}": f for t, c, f in VINCULOS_DO_ASSENTO}
+    for onde, n in sorted(a["vinculos"].items()):
+        if onde == VINCULO_DA_CRC:
+            avisos.append(f"O assento {aid} já foi à CRC com a matrícula {a['matricula'] or '—'}: "
+                          "depois de aprovar, cancele esse número na Central («Cancelar "
+                          "Número Registro»).")
+        else:
+            recusas.append(f"O assento {aid} está amarrado a {frases[onde]} ({n}): o "
+                           "oficial decide fora da fila.")
+    if a["gemeos"]:
+        recusas.append(f"O assento {aid} está ligado a irmão gêmeo.")
+
+
+def _nomes_parecidos(um: Any, outro: Any) -> bool | None:
+    """True se iguais (sem acento e caixa), False se diferem só na grafia
+    (quatro quintos das palavras em comum), None se são nomes diferentes."""
+    a, b = _sem_acento(um or ""), _sem_acento(outro or "")
+    if not a or not b:
+        return None
+    if a == b:
+        return True
+    pa, pb = set(a.split()), set(b.split())
+    return False if len(pa & pb) / len(pa | pb) >= 0.6 and len(pa & pb) >= 2 else None
+
+
+def _nome_do_assento(bd, aid: int) -> str | None:
+    r = bd.um("SELECT nome FROM rc_assentos WHERE id = %s", (int(aid),))
+    return _txt(r["nome"]) if r else None
+
+
+class AssentoRepetidoDoAcervo(Tipo):
+    """Cancela a CÓPIA de um assento do acervo que entrou duas vezes.
+
+    O CASO (02/12/2026): a carga do sistema antigo trouxe o mesmo nascimento
+    duas vezes — uma com a matrícula certa e outra com o livro ou o termo
+    errados na matrícula (um livro com termo de seis dígitos, outro com o termo
+    de outra série). A cópia foi à CRC e abriu no relatório de faltantes da Central uma
+    brecha de centenas de milhares de termos.
+
+    O EFEITO: a cópia passa a CANCELADO por «duplicidade do acervo», com
+    `mantido_assento_id` apontando o que fica. NÃO LAVRA ATO, não gasta selo e
+    não avisa central nenhuma: não houve ato a cancelar, houve uma linha a
+    mais. Nada se apaga. O caminho de volta é o `RC_TERMO_CANCELADO_DESFEITO`,
+    que devolve a ATIVO o que esta fila cancelou.
+
+    QUAL FICA É DECISÃO DO OFICIAL. A pré-condição só garante que os dois são
+    o mesmo assento — mesma espécie, mesma data do registro, mesmo nome — e
+    que a cópia está solta: o envio à CRC é o único vínculo aceito, e o aviso
+    manda cancelar o número velho na Central.
+    """
+
+    chave = "RC_ASSENTO_REPETIDO"
+    atribuicao = ATRIBUICAO_RCPN
+    rotulo = "Assento do acervo repetido (Registro Civil): cancelar a cópia"
+    descricao = ("O mesmo assento entrou duas vezes na carga do acervo. A cópia fica "
+                 "CANCELADO por duplicidade do acervo, sem ato novo, selo ou custas. "
+                 "Nada é apagado.")
+    alvo_tabela = "rc_assentos"
+    campos = (
+        ("assento_que_fica", "O assento que FICA (número do sistema)", "numero",
+         "o número da ficha /rcpn/N com a matrícula certa, conferido pelo oficial"),
+        ("assento_que_sai", "A cópia, que SAI (número do sistema)", "numero",
+         "fica CANCELADO e guardada; o número dela na CRC se cancela lá"),
+    )
+
+    def normalizar(self, pedido):
+        recusas: list[str] = []
+        fica = _assento_id(pedido.get("assento_que_fica"), "o assento que fica", recusas)
+        sai = _assento_id(pedido.get("assento_que_sai"), "a cópia que sai", recusas)
+        if fica and sai and fica == sai:
+            recusas.append("O assento que fica e a cópia que sai são o mesmo.")
+        return {"assento_que_fica": fica, "assento_que_sai": sai}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        # O NOME NÃO SE COPIA para a proposta: entra a impressão (para ver se
+        # mudou) e a comparação já feita.
+        ids = sorted({int(parametros["assento_que_fica"]), int(parametros["assento_que_sai"])})
+        fichas, nomes = {}, {}
+        for i in ids:
+            f = _ficha_do_assento(bd, i, travar=travar)
+            if f is not None:
+                nomes[i] = _nome_do_assento(bd, i)
+                f["nome"] = _impressao(nomes[i])
+            fichas[str(i)] = f
+        par = [nomes.get(int(parametros["assento_que_fica"])),
+               nomes.get(int(parametros["assento_que_sai"]))]
+        return {"assentos": fichas, "nomes_parecidos": _nomes_parecidos(*par)}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        recusas: list[str] = []
+        avisos: list[str] = []
+        fica_id, sai_id = parametros["assento_que_fica"], parametros["assento_que_sai"]
+        fica, sai = antes["assentos"].get(str(fica_id)), antes["assentos"].get(str(sai_id))
+        for aid, f in ((fica_id, fica), (sai_id, sai)):
+            if f is None:
+                recusas.append(f"O assento {aid} não existe.")
+        if recusas:
+            return parametros, recusas, avisos
+        if fica["situacao"] != REGISTRO_ATIVO:
+            recusas.append(f"O assento {fica_id}, que fica, está {fica['situacao']}.")
+        _assento_solto(sai_id, sai, recusas, avisos)
+        if fica["especie"] != sai["especie"]:
+            recusas.append(f"O assento {fica_id} é {fica['especie']}, e a cópia é "
+                           f"{sai['especie']}.")
+        if (fica["data_ato"] or "")[:10] != (sai["data_ato"] or "")[:10]:
+            recusas.append(f"A data do registro difere ({_data_br(fica['data_ato'])} e "
+                           f"{_data_br(sai['data_ato'])}): não é o mesmo assento.")
+        parecido = antes["nomes_parecidos"]
+        if parecido is None:
+            recusas.append("O nome difere entre os dois: não é o mesmo assento.")
+        elif not parecido:
+            avisos.append("O nome não é igual letra a letra nos dois (erro de digitação "
+                          "numa das cópias): confira no livro qual fica.")
+        if not recusas:
+            avisos.append(f"Fica o assento {fica_id} (matrícula {fica['matricula'] or '—'}); "
+                          f"sai a cópia {sai_id} (matrícula {sai['matricula'] or '—'}).")
+            avisos.append("Não lavra ato, não gasta selo e não avisa a CRC nem o SIRC. A "
+                          "cópia fica guardada como CANCELADO, e o caminho de volta é o tipo "
+                          "«devolver o termo a ATIVO».")
+        return parametros, recusas, avisos
+
+    def _motivo(self, motivo, numero):
+        return (f"DUPLICIDADE DO ACERVO — correção de ofício {_numero(numero)}, aprovada "
+                f"pelo oficial: {motivo}")
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        return {"assentos": {str(parametros["assento_que_sai"]): {
+            "situacao": REGISTRO_CANCELADO, "cancelado_motivo": self._motivo(motivo, numero),
+            "cancelado_correcao": numero,
+            "mantido_assento_id": parametros["assento_que_fica"]}}}
+
+    def alvos(self, parametros, antes):
+        return [int(parametros["assento_que_sai"])], []
+
+    def resumo(self, parametros, antes, depois):
+        fica, sai = str(parametros["assento_que_fica"]), str(parametros["assento_que_sai"])
+        return (f"Cancelar a cópia {_rotulo_do_assento(sai, antes['assentos'].get(sai))}, "
+                f"repetida do {_rotulo_do_assento(fica, antes['assentos'].get(fica))}, que "
+                "fica. Sem ato, selo ou aviso a central.")
+
+    def mudancas(self, antes, depois, resultado):
+        return TermoCanceladoNoLivro.mudancas(self, antes, depois, resultado)
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        aid = int(parametros["assento_que_sai"])
+        d = depois["assentos"][str(aid)]
+        por = {k: d[k] for k in CHAVES_DO_CANCELADO if d.get(k) is not None}
+        por["cancelado_em"] = contexto["agora"]
+        _gravar_dados_do_assento(bd, aid, era=REGISTRO_ATIVO, fica=d["situacao"],
+                                 impressao=antes["assentos"][str(aid)]["dados"], por=por)
+        return {"assentos_cancelados": [aid], "cancelado_em": contexto["agora"]}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        sai = int(parametros["assento_que_sai"])
+        era, d = antes["assentos"][str(sai)], depois["assentos"][str(sai)]
+        f = _ficha_do_assento(bd, sai, travar=False)
+        problemas = []
+        if f is None or f["situacao"] != d["situacao"]:
+            return [f"a cópia {sai} não ficou {d['situacao']}"]
+        for chave in ("cancelado_motivo", "cancelado_correcao", "mantido_assento_id"):
+            if f["cancelado"].get(chave) != d.get(chave):
+                problemas.append(f"a cópia {sai} não guardou {chave}")
+        for nome in ("matricula", "livro_volume", "numero", "teor", "digitalizacao", "atos"):
+            if f[nome] != era[nome]:
+                problemas.append(f"a cópia {sai} mudou em {nome} — só a situação mudaria")
+        fica = str(parametros["assento_que_fica"])
+        g = _ficha_do_assento(bd, int(fica), travar=False)
+        if g is not None:
+            g["nome"] = _impressao(_nome_do_assento(bd, int(fica)))
+        if g != antes["assentos"][fica]:
+            problemas.append(f"o assento {fica}, que fica, mudou")
+        return problemas
+
+
+def _matricula_digitada(valor: Any, recusas: list[str]) -> str | None:
+    import rc_matricula as RM
+    digitos = "".join(x for x in str(valor or "") if x.isdigit())
+    if len(digitos) != RM.TAMANHO or len(digitos) != len(str(valor or "").strip()
+                                                        .replace(" ", "").replace(".", "")
+                                                        .replace("-", "")):
+        recusas.append(f"Informe a matrícula nova com os {RM.TAMANHO} dígitos.")
+        return None
+    c = RM.confere(digitos)
+    if not c["ok"]:
+        recusas.append(f"A matrícula nova não confere: {c['motivo']}")
+        return None
+    return digitos
+
+
+def _livro_volume_novo(atual: str | None, livro_velho: str, livro_novo: str) -> str | None:
+    """O `livro_volume` que acompanha a matrícula nova: só muda o que dizia o
+    livro velho («A-1» → «A-10»). Vazio ou outro livro fica como está."""
+    import re
+    if not atual:
+        return atual
+    m = re.fullmatch(r"\s*([A-Za-z_]*)\s*-?\s*0*(\d+)\s*", atual)
+    if not m or int(m.group(2)) != int(livro_velho) or int(livro_velho) == int(livro_novo):
+        return atual
+    return f"{m.group(1)}-{int(livro_novo)}" if m.group(1) else str(int(livro_novo))
+
+
+def _numero_novo(atual: Any, termo_velho: str, termo_novo: str) -> Any:
+    """O `numero` que acompanha a matrícula nova: só muda o que era o termo
+    velho. O número que já era o certo (a matrícula é que errava) fica."""
+    try:
+        era = int(str(atual).strip())
+    except (TypeError, ValueError):
+        return atual
+    if era != int(termo_velho) or int(termo_velho) == int(termo_novo):
+        return atual
+    return int(termo_novo) if isinstance(atual, int) else str(int(termo_novo))
+
+
+class MatriculaDoAcervo(Tipo):
+    """Corrige a matrícula ERRADA de um assento do acervo.
+
+    O CASO (02/12/2026): a carga do sistema antigo gravou matrícula com o livro
+    trocado (um termo de 1994 gravado no livro 1, quando o livro dele é outro)
+    ou com um dígito a mais no termo (1234 virou 12340). Foi assim à CRC, e o
+    relatório de faltantes da Central, que conta do menor ao maior termo de
+    cada livro, abriu brechas de centenas de milhares de termos.
+
+    A TELA DE MATRÍCULAS SÓ LÊ, e a correção do dado do assento não muda a
+    matrícula — e está certo: o número pode ter saído em certidão e ido à
+    Central. Por isso este tipo é estreito: só o assento do ACERVO, ATIVO,
+    sem certidão nem outro vínculo além do envio à CRC (o aviso manda cancelar
+    lá o número velho), e só para matrícula da MESMA serventia, do mesmo tipo
+    de livro e do ano do registro, que confere e que nenhum outro assento usa.
+
+    O EFEITO: grava a matrícula nova e, junto, o `livro_volume` e o `numero`
+    que diziam o livro e o termo velhos (o que já estava certo fica). A antiga
+    vai para `dados_json.matricula_corrigida`. Nada se apaga. O caminho de
+    volta é este mesmo tipo, com a matrícula de antes.
+
+    QUE A MATRÍCULA NOVA É A DO LIVRO É AFIRMAÇÃO DO OFICIAL.
+    """
+
+    chave = "RC_MATRICULA_DO_ACERVO"
+    atribuicao = ATRIBUICAO_RCPN
+    rotulo = "Matrícula errada do acervo (Registro Civil): corrigir"
+    descricao = ("A matrícula que a carga do acervo gravou com o livro, a folha ou o termo "
+                 "errados. Grava a certa, conferida no livro, e guarda a antiga. Só o "
+                 "assento do acervo sem certidão.")
+    alvo_tabela = "rc_assentos"
+    campos = (
+        ("assento_id", "O assento (número do sistema)", "numero",
+         "o número da ficha /rcpn/N"),
+        ("matricula_nova", "A matrícula certa (32 dígitos)", "texto",
+         "a do livro, com o dígito verificador; o sistema confere"),
+    )
+
+    def normalizar(self, pedido):
+        recusas: list[str] = []
+        aid = _assento_id(pedido.get("assento_id"), "o assento", recusas)
+        nova = _matricula_digitada(pedido.get("matricula_nova"), recusas)
+        return {"assento_id": aid, "matricula_nova": nova}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        aid = int(parametros["assento_id"])
+        f = _ficha_do_assento(bd, aid, travar=travar)
+        ocupada = [int(r["id"]) for r in bd.ler(
+            "SELECT id FROM rc_assentos WHERE matricula = %s AND id <> %s ORDER BY id",
+            (parametros["matricula_nova"], aid))]
+        return {"assentos": {str(aid): f}, "matricula_ocupada_por": ocupada}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        import rc_matricula as RM
+        recusas: list[str] = []
+        avisos: list[str] = []
+        aid, nova = parametros["assento_id"], parametros["matricula_nova"]
+        a = antes["assentos"].get(str(aid))
+        if a is None:
+            return parametros, [f"O assento {aid} não existe."], avisos
+        _assento_solto(aid, a, recusas, avisos)
+        if a["matricula"] == nova:
+            recusas.append("A matrícula nova é a mesma que o assento já tem.")
+        velha = RM.confere(a["matricula"] or "")
+        if not velha.get("partes"):
+            recusas.append(f"A matrícula atual do assento {aid} não se lê: corrija pelo "
+                           "caminho da tela, com o livro.")
+        else:
+            p, q = velha["partes"], RM.partes(nova)
+            for chave, rotulo in (("cns", "a serventia"), ("acervo", "o acervo"),
+                                  ("servico", "o serviço"), ("livro_tipo", "o tipo de livro")):
+                if p[chave] != q[chave]:
+                    recusas.append(f"A matrícula nova muda {rotulo} ({p[chave]} → {q[chave]}): "
+                                   "esta correção só troca o livro, a folha e o termo.")
+            if q["ano"] != (a["data_ato"] or "")[:4]:
+                recusas.append(f"O ano da matrícula nova ({q['ano']}) não é o do registro "
+                               f"({(a['data_ato'] or '—')[:4]}).")
+        if antes["matricula_ocupada_por"]:
+            recusas.append("A matrícula nova já é a do assento "
+                           f"{', '.join(map(str, antes['matricula_ocupada_por']))}: se é o "
+                           "mesmo registro, cancele a cópia («assento do acervo repetido»).")
+        if not recusas:
+            if not a["digitalizacao"]:
+                avisos.append(f"O assento {aid} não tem imagem do livro no sistema: confira "
+                              "no livro de papel antes de aprovar.")
+            avisos.append("A matrícula antiga fica guardada nos dados do assento. Não lavra "
+                          "ato nem gasta selo; a CRC recebe a matrícula nova na próxima carga.")
+        return parametros, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        import rc_matricula as RM
+        aid = str(parametros["assento_id"])
+        a = antes["assentos"][aid]
+        p, q = RM.partes(a["matricula"]), RM.partes(parametros["matricula_nova"])
+        return {"assentos": {aid: {
+            "matricula": parametros["matricula_nova"],
+            "livro_volume": _livro_volume_novo(a["livro_volume"], p["livro"], q["livro"]),
+            "numero": _numero_novo(a["numero"], p["termo"], q["termo"]),
+            CHAVE_DA_MATRICULA: {"antes": a["matricula"], "correcao": numero,
+                                 "motivo": motivo}}}}
+
+    def alvos(self, parametros, antes):
+        return [int(parametros["assento_id"])], []
+
+    def resumo(self, parametros, antes, depois):
+        aid = str(parametros["assento_id"])
+        a = antes["assentos"].get(aid) or {}
+        return (f"Trocar a matrícula do {_rotulo_do_assento(aid, a)}: "
+                f"{a.get('matricula') or '—'} → {parametros['matricula_nova']}.")
+
+    def mudancas(self, antes, depois, resultado):
+        linhas = []
+        for aid, d in depois["assentos"].items():
+            f = antes["assentos"].get(aid) or {}
+            campos = ("matricula", "livro_volume", "numero")
+            linhas.append({"tabela": "rc_assentos", "id": int(aid), "titulo_id": None,
+                           "assento_id": int(aid), "rotulo": _rotulo_do_assento(aid, f),
+                           "antes": {k: f.get(k) for k in campos},
+                           "depois": {k: d[k] for k in campos}})
+        return linhas
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        aid = int(parametros["assento_id"])
+        a, d = antes["assentos"][str(aid)], depois["assentos"][str(aid)]
+        r = bd.um("""SELECT situacao, matricula, dados_json FROM rc_assentos
+                      WHERE id = %s FOR UPDATE""", (aid,))
+        if (r is None or r["situacao"] != REGISTRO_ATIVO or _txt(r["matricula"]) != a["matricula"]
+                or _impressao(r["dados_json"]) != a["dados"]):
+            raise _Falha(f"o assento {aid} mudou no meio da execução — nada foi gravado")
+        try:
+            dados = json.loads(r["dados_json"] or "{}")
+        except ValueError:
+            dados = None
+        if not isinstance(dados, dict):
+            raise _Falha(f"os dados do assento {aid} não se leem — nada foi gravado")
+        dados[CHAVE_DA_MATRICULA] = {**d[CHAVE_DA_MATRICULA], "em": contexto["agora"]}
+        feito = bd.escrever(
+            """UPDATE rc_assentos SET matricula = %s, livro_volume = %s, numero = %s,
+                      dados_json = %s
+                WHERE id = %s AND matricula = %s RETURNING id""",
+            (d["matricula"], d["livro_volume"], d["numero"],
+             json.dumps(dados, ensure_ascii=False), aid, a["matricula"]))
+        if not feito:
+            raise _Falha(f"o assento {aid} mudou no meio da execução — nada foi gravado")
+        return {"assento_id": aid, "matricula_antes": a["matricula"],
+                "matricula_depois": d["matricula"]}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        aid = int(parametros["assento_id"])
+        era, d = antes["assentos"][str(aid)], depois["assentos"][str(aid)]
+        f = _ficha_do_assento(bd, aid, travar=False)
+        if f is None:
+            return [f"o assento {aid} sumiu"]
+        problemas = []
+        for nome in ("matricula", "livro_volume", "numero"):
+            if str(f[nome]) != str(d[nome]):
+                problemas.append(f"o assento {aid} não ficou com {nome} = {d[nome]}")
+        for nome in ("situacao", "teor", "digitalizacao", "atos", "especie"):
+            if f[nome] != era[nome]:
+                problemas.append(f"o assento {aid} mudou em {nome} — só a matrícula mudaria")
+        guardada = _ler_json(bd.um("SELECT dados_json FROM rc_assentos WHERE id = %s",
+                                   (aid,))["dados_json"], {}).get(CHAVE_DA_MATRICULA) or {}
+        if guardada.get("antes") != era["matricula"]:
+            problemas.append(f"o assento {aid} não guardou a matrícula antiga")
+        return problemas
+
+
 # ------------------------ 9. o dado do assento do acervo (RCPN)
 
 #: O que se corrige no assento: (campo do pedido, rótulo). LISTA FECHADA.
@@ -2818,7 +3227,8 @@ class DadosDoAssento(Tipo):
 CATALOGO: dict[str, Tipo] = {t.chave: t for t in (
     AtoSemEfeito(), SituacaoSustentada(), CadastroDoTitulo(), AtoDeCorrecao(),
     TituloDevolvido(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
-    TermoCanceladoNoLivro(), TermoCanceladoDesfeito(), DadosDoAssento())}
+    TermoCanceladoNoLivro(), TermoCanceladoDesfeito(), AssentoRepetidoDoAcervo(),
+    MatriculaDoAcervo(), DadosDoAssento())}
 
 
 def tipos_disponiveis() -> list[dict]:

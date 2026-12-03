@@ -258,6 +258,8 @@ def test_a_lista_fechada_do_cadastro_nao_tem_o_que_identifica_o_titulo():
                                  "RG_REGISTRO_REPETIDO", "RG_REGISTRO_REPETIDO_DESFEITO",
                                  # o Registro Civil: o termo cancelado no livro, e a volta
                                  "RC_TERMO_CANCELADO", "RC_TERMO_CANCELADO_DESFEITO",
+                                 # a cópia repetida e a matrícula errada do acervo
+                                 "RC_ASSENTO_REPETIDO", "RC_MATRICULA_DO_ACERVO",
                                  # e o dado de transcrição do assento do acervo
                                  "RC_DADOS_DO_ASSENTO"}
     assert CDO.TIPOS_QUE_SE_COPIAM == ("PAGAMENTO",)

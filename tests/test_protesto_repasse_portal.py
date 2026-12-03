@@ -506,6 +506,44 @@ def test_o_pdf_se_le_pela_linha_digitavel_e_a_errada_e_recusada():
         CRA.ler_boleto_pdf(pdf_do_boleto(linha=errada))
 
 
+def pdf_no_leiaute_da_cra(*, centavos: int = 20000) -> bytes:
+    """O texto na ordem em que o PDF real da CRA-MA sai (visto em 02/12/2026),
+    com dados fictícios: a data da impressão encosta no nosso número, que vem
+    como carteira/número-dígito, e o cabeçalho do cedente vem antes do nome."""
+    pymupdf = pytest.importorskip("pymupdf")
+    doc = pymupdf.open()
+    pagina = doc.new_page()
+    y = 72
+    for texto in ("Local de pagamento Vencimento",
+                  "Pagável preferencialmente nas agências do Banco de Teste "
+                  + VENCIMENTO.strftime("%d/%m/%Y"),
+                  "Cedente Agência/Código do cedente Espécie Quantidade Nosso número",
+                  "(IEPTB-XX) INSTITUTO DE TESTE DE PROTESTO 1234-5 / 0012345-6",
+                  "Data do documento Espécie doc. Aceite Data do processamento Nosso número",
+                  "02/12/2026 00000012345 DS N 02/12/2026 09/00000012345-4",
+                  "Valor documento 200,00",
+                  linha_digitavel(centavos)):
+        pagina.insert_text((72, y), texto)
+        y += 20
+    return doc.tobytes()
+
+
+def test_o_pdf_no_leiaute_real_le_o_nosso_numero_sem_a_data_e_o_nome_do_cedente():
+    lido = CRA.ler_boleto_pdf(pdf_no_leiaute_da_cra())
+    assert lido["nosso_numero"] == "000000123454"
+    assert lido["beneficiario"] == "(IEPTB-XX) INSTITUTO DE TESTE DE PROTESTO"
+    assert lido["vencimento_impresso"] == VENCIMENTO.isoformat()
+    # A lista do portal mostra o número com o dígito, sem um zero à esquerda: confere.
+    boleto = {"nosso_numero": "00000123454", "valor_centavos": 20000,
+              "repasse_centavos": 20000, "taxa_centavos": 0}
+    PRP._conferir_pdf(boleto, lido)
+
+
+def test_o_nosso_numero_com_digito_p_fica_com_o_p():
+    norm = CRA.normalizar("Nosso número 02/12/2026 09/00000008102-P")
+    assert CRA._nosso_numero_do_pdf(norm) == "00000008102P"
+
+
 # ------------------------------------------------------------ o robô, com o banco
 
 

@@ -1,0 +1,106 @@
+<!doctype html>
+{# O LIVRO DE CONTROLE DE DEPÓSITO PRÉVIO (F015), em papel — página própria, sem
+   o menu. A folha já vem contada e o texto já vem quebrado
+   (`livro_deposito_previo_relatorio.folhas`): por isso a letra é de largura
+   fixa e a altura da linha é em pontos. Quem mudar a letra, a entrelinha ou a
+   margem refaz `COLUNAS` e `LINHAS_POR_FOLHA` e confere no PDF. #}
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Livro de Controle de Depósito Prévio — {{ sv.unit_name }}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm 12mm; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: #111; margin: 1cm; }
+  .barra { background: #f2f2f2; border: 1px solid #ccc; padding: .5em .8em; margin-bottom: 1em; }
+  .barra a, .barra button { margin-right: 1em; }
+  .folha { position: relative; width: 273mm; height: 189mm; margin: 0 auto 1em; break-after: page; break-inside: avoid; }
+  .folha:last-child { break-after: auto; }
+  .topo { display: flex; justify-content: space-between; border-bottom: 1pt solid #111; padding-bottom: 2pt; margin-bottom: 4pt; }
+  .topo h1 { font-size: 12pt; margin: 0; }
+  .topo p { margin: 1pt 0 0; font-size: 8pt; }
+  .topo .num { text-align: right; white-space: nowrap; }
+  .pe { position: absolute; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-between; font-size: 7.5pt; color: #333; border-top: .5pt solid #999; padding-top: 2pt; }
+  table.livro { border-collapse: collapse; }
+  .livro th, .livro td { border: .5pt solid #999; padding: 1.5pt 2.5pt; vertical-align: top; text-align: left;
+    font-family: Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace; font-size: 6.5pt; line-height: 8.5pt; white-space: pre; color: #000; }
+  .livro th { background: #eee; font-weight: bold; }
+  .livro td.n, .livro th.n { text-align: right; }
+  .fecho { margin-top: 8pt; }
+  .fecho h2 { font-size: 9pt; margin: 4pt 0 2pt; }
+  .fecho p { margin: 2pt 0; font-size: 8pt; }
+  .fecho td { border: .5pt solid #999; padding: 1pt 5pt; font-size: 8pt; }
+  .fecho table { border-collapse: collapse; }
+  .fecho td.n { text-align: right; white-space: nowrap; }
+  .termo { max-width: 200mm; margin: 20mm auto 0; font-size: 11pt; line-height: 1.5; text-align: justify; }
+  .termo h2 { text-align: center; font-size: 13pt; }
+  .assinatura { margin-top: 20mm; text-align: center; }
+  @media screen { .folha { border: 1px solid #ccc; padding: 10mm 12mm; } }
+  @media print { .barra { display: none; } body { margin: 0; } .folha { margin: 0; } }
+</style>
+</head>
+<body>
+<div class="barra">
+  <a href="{{ url_for('livro_deposito_previo_relatorio', **f.periodo) }}">← Relatório do depósito prévio</a>
+  <button type="button" onclick="window.print()">Imprimir</button>
+</div>
+{% set emissao = emitido_em[8:10] ~ '/' ~ emitido_em[5:7] ~ '/' ~ emitido_em[:4] ~ ' às ' ~ emitido_em[11:16] %}
+{% for folha in folhas %}
+<section class="folha">
+  <div class="topo">
+    <div><h1>Livro de Controle de Depósito Prévio{% if numero %} nº {{ numero }}{% endif %}</h1>
+      <p>{{ sv.unit_name }}{% if sv.ri_cns %} — CNS {{ sv.ri_cns }}{% endif %}{% if sv.serventia_cnpj %} — CNPJ {{ sv.serventia_cnpj }}{% endif %}{% if sv.ri_cidade %} — {{ sv.ri_cidade }}{% if sv.ri_uf %}/{{ sv.ri_uf }}{% endif %}{% endif %}</p></div>
+    <div class="num"><strong>Folha {{ folha.numero }} de {{ folhas|length }}</strong><p>{{ f.rotulo }}</p></div>
+  </div>
+  {% if folha.tipo == 'LIVRO' %}
+    {% if folha.linhas %}
+    <table class="livro">
+      <tr>{% for chave, titulo, largura in colunas %}<th{% if chave in ('valor', 'saldo') %} class="n"{% endif %}>{{ titulo.ljust(largura) if chave not in ('valor', 'saldo') else titulo.rjust(largura) }}</th>{% endfor %}</tr>
+      {% for p in folha.linhas %}
+      <tr>{% for chave, titulo, largura in colunas %}<td{% if chave in ('valor', 'saldo') %} class="n"{% endif %}>{{ p.celulas[chave] | join('\n') }}{% if chave == 'saldo' and p.continua %}{{ '\n' if p.celulas[chave] }}(continua){% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </table>
+    {% elif not livro.linhas %}
+    <p>Nenhum depósito prévio no período.</p>
+    {% endif %}
+    {% if folha.fecho %}
+    <div class="fecho">
+      <h2>Totais dos depósitos do período ({{ livro.linhas|length }})</h2>
+      <table><tr><td>Depositado</td><td class="n">R$ {{ reais(livro.total_depositado) }}</td>
+        <td>Convertido em emolumentos</td><td class="n">R$ {{ reais(livro.total_convertido) }}</td>
+        <td>Devolvido</td><td class="n">R$ {{ reais(livro.total_devolvido) }}</td>
+        {% if livro.total_diferenca %}<td>Sem rastro</td><td class="n">R$ {{ reais(livro.total_diferenca) }}</td>{% endif %}
+        <td>Saldo</td><td class="n">R$ {{ reais(livro.saldo) }}</td></tr></table>
+      <h2>Movimento no período, pelas datas</h2>
+      <table><tr><td>Saldo anterior</td><td class="n">R$ {{ reais(movimento.anterior) }}</td>
+        <td>Depositado</td><td class="n">R$ {{ reais(movimento.depositado) }}</td>
+        <td>Convertido</td><td class="n">R$ {{ reais(movimento.convertido) }}</td>
+        <td>Devolvido</td><td class="n">R$ {{ reais(movimento.devolvido) }}</td>
+        <td>Saldo no fim do período</td><td class="n">R$ {{ reais(movimento.final) }}</td></tr></table>
+      <p>As colunas I a VI são as indicações do art. 198 do Código de Normas do Foro Extrajudicial do MA (Prov. COGEX nº 28/2026).
+        O depósito entra pela data em que foi feito e leva todas as conversões e devoluções dele até a emissão.
+        {% if movimento.sem_rastro %}No livro inteiro, R$ {{ reais(movimento.sem_rastro) }} saíram do saldo sem uso nem devolução no
+        rastro; sem data, não entram no movimento do período.{% endif %}</p>
+    </div>
+    {% endif %}
+  {% else %}
+  <div class="termo">
+    <h2>Termo de {{ 'abertura' if folha.tipo == 'ABERTURA' else 'encerramento' }}</h2>
+    {% if folha.tipo == 'ABERTURA' %}
+    <p>Este é o Livro de Controle de Depósito Prévio nº {{ numero or '________' }}, destinado ao controle das importâncias
+      recebidas dos usuários para a prática futura de atos notariais e de registro, referente a: {{ f.rotulo }}.
+      Contém {{ folhas|length }} folha(s), numeradas de 1 a {{ folhas|length }}, esta inclusive, todas por mim rubricadas.</p>
+    {% else %}
+    <p>Encerro este Livro de Controle de Depósito Prévio nº {{ numero or '________' }}, referente a: {{ f.rotulo }},
+      com {{ folhas|length }} folha(s), numeradas de 1 a {{ folhas|length }}, esta inclusive, todas por mim rubricadas.</p>
+    {% endif %}
+    <p>{% if sv.ri_cidade %}{{ sv.ri_cidade }}{% if sv.ri_uf %}/{{ sv.ri_uf }}{% endif %}, {% endif %}____ de ______________ de ________.</p>
+    <p class="assinatura">________________________________________<br>{{ sv.serventia_titular or '' }}<br>{{ sv.serventia_titulo or '' }}</p>
+  </div>
+  {% endif %}
+  <div class="pe"><span>Emitido em {{ emissao }} por {{ emitido_por }}</span>
+    {% if termos and folha.tipo == 'LIVRO' %}<span>Rubrica: ______________</span>{% endif %}
+    <span>Folha {{ folha.numero }}/{{ folhas|length }}</span></div>
+</section>
+{% endfor %}
+</body>
+</html>

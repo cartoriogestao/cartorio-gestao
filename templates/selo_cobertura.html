@@ -53,8 +53,9 @@
 
 {% if pedidos %}
 <section class="card">
-  {# Os protocolos pagos da atribuição do ato — 22/10/2026. O escrevente
-     escolhe; o candidato único vem marcado, e nada se escolhe sozinho. #}
+  {# Os protocolos pagos com o item do ato — 22/10/2026; de qualquer
+     atribuição desde 03/12/2026, a do ato primeiro. O escrevente escolhe; o
+     candidato único vem marcado, e nada se escolhe sozinho. #}
   {% from '_protocolo_do_selo.html' import protocolo_do_selo %}
   {{ protocolo_do_selo(candidatos, pedidos, atendendo=atendendo,
                        url_de_selar=url_de_selar, csrf_token=csrf_token) }}

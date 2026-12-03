@@ -10,8 +10,9 @@ O que estes testes protegem:
     - a tela não marca RI sozinha, e o servidor recusa abrir sem escolha;
     - RI, RCPN, RTD, RCPJ, Protesto, Notas e Firmas continuam abrindo quando
       a pessoa escolhe;
-    - o protocolo em atendimento que ficou de fora aparece com o motivo e
-      sem botão de escolher;
+    - o protocolo aberto como RI com o item da firma pago serve à firma
+      (decisão do titular, 03/12/2026: o que decide é o item pago, e não a
+      atribuição), e a tela diz «protocolo de RI» só como informação;
     - a lista vazia do reconhecimento diz os códigos 13.17.2, 13.17.3 e
       13.17.4.
 """
@@ -72,7 +73,7 @@ def test_as_atribuicoes_do_balcao_abrem_quando_a_pessoa_escolhe(cg_casa_logada):
         assert gravada == atrib
 
 
-def test_a_firma_mostra_o_protocolo_de_ri_com_o_motivo_e_os_codigos(cg_casa_logada):
+def test_a_firma_aceita_o_protocolo_de_ri_com_o_item_pago_e_mostra_os_codigos(cg_casa_logada):
     casa = cg_casa_logada
     c, db = casa["c"], casa["db"]
     hoje = date.today().isoformat()
@@ -100,15 +101,17 @@ def test_a_firma_mostra_o_protocolo_de_ri_com_o_motivo_e_os_codigos(cg_casa_loga
     for codigo in ("13.17.2", "13.17.3", "13.17.4"):
         assert codigo in tela
     assert "2099.10.77" in tela
-    assert "atribuição incompatível" in tela
-    assert "não dá para escolher" in tela
-    assert f'name="protocolo_selo" value="{pid}"' not in tela
+    assert "atribuição incompatível" not in tela
+    assert "não dá para escolher" not in tela
+    assert "protocolo de RI" in tela
+    assert f'name="protocolo_selo" value="{pid}"' in tela
 
     cobertura = c.get("/selo/cobertura", query_string={
         "tabela": "nt_reconhecimentos", "pedido": "13.*:1",
     }).get_data(as_text=True)
     assert "item do grupo 13" in cobertura
     assert "2099.10.77" in cobertura
-    assert "atribuição incompatível" in cobertura
-    assert "não dá para escolher" in cobertura
-    assert f'name="protocolo_selo" value="{pid}"' not in cobertura
+    assert "atribuição incompatível" not in cobertura
+    assert "não dá para escolher" not in cobertura
+    assert "protocolo de RI" in cobertura
+    assert f'name="protocolo_selo" value="{pid}"' in cobertura

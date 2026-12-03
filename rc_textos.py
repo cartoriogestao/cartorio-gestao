@@ -59,6 +59,7 @@ CLAROS_FECHADOS: tuple[str, ...] = (
     "RC_EDITAL_PROCLAMAS",
     "RC_EDITAL_PROCLAMAS_FOLHA",
     "RC_CERTIDAO_HABILITACAO",
+    "RC_REQUERIMENTO_INTEIRO_TEOR",
 )
 
 _LEITOR: ContextVar[Callable[[str], str] | None] = ContextVar(

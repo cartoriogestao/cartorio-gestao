@@ -252,6 +252,15 @@ ATOS_QUE_A_SUSTACAO_BLOQUEIA = ("PROTESTO", "PAGAMENTO", "DESISTENCIA",
 
 ORIGENS_TITULO = ("CRA", "CENPROT", "MANUAL")
 
+# A ORIGEM DO ATO QUE A AUTOMACAO LAVRAR (PR012, 02/12/2026). O selo em lote
+# do protesto e da intimacao so aceitava `origem = 'MANUAL'`: o ato que o
+# robo lavrar com a propria marca cairia em «fora do que a casa lavrou» e
+# ficaria sem selo. O robo nao sela — quem sela e o escrevente, no lote —,
+# mas o ato dele e da casa. Quem lavrar por automacao grava esta origem; o
+# acervo (EOFICIO) e qualquer outra continuam de fora.
+ORIGEM_DA_AUTOMACAO = "AUTOMACAO"
+ORIGENS_DO_ATO_DA_CASA = ("MANUAL", ORIGEM_DA_AUTOMACAO)
+
 # A GRATUIDADE NO PROTESTO (05/11/2026, decisao do oficial): NAO HA — so o
 # diferimento. A unica excecao e o cumprimento de mandado judicial de gratuidade
 # da justica (CPC art. 98, par. 1o, IX; Tabela XVII, item 17.8), com o motivo
@@ -1617,7 +1626,6 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
                     modelo_do_termo: str | None = None,
                     conferir_triduo: bool = False,
                     motivo_atraso: str | None = None,
-                    afirmacao: str | None = None,
                     afirmo_falimentar: bool = False,
                     afirmacao_falimentar: str | None = None,
                     robo: bool = False) -> dict:
@@ -1632,10 +1640,10 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
     para desligar, ao contrário do tríduo: guarda que se pode esquecer de
     pedir é guarda que um dia não é pedido, e em outubro de 2026 os 21
     protestos que o sistema lavrou não a teriam passado. A régua é
-    `protesto_prova.exigir`; sem a prova, só lavra com a `afirmacao`
-    expressa de quem está no balcão, e ela fica no `detalhe_json` do ato
-    (`afirmacao_expressa`) e volta no retorno, para a rota gravar a
-    auditoria fora da transação.
+    `protesto_prova.exigir`; sem a prova, NÃO lavra, e não há afirmação
+    expressa que a vença (ordem do oficial, 02/12/2026: «bloquear a
+    afirmação expressa no protesto, precisa de comprovante»). Por isso esta
+    função não recebe mais a `afirmacao` da prova.
 
     O TRÍDUO (tarefa 56, 23/10/2026): com `conferir_triduo`, recusa antes do
     termo inicial e, depois do termo final, exige `motivo_atraso` — a conta é
@@ -1675,17 +1683,13 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
         import protesto_triduo as TRIDUO
         triduo = TRIDUO.conferir_lavratura(con, titulo_id, hoje=str(agora)[:10],
                                            motivo_atraso=motivo_atraso)
-    # A PROVA DEPOIS DO TRÍDUO: o «ainda não é dia» não se vence por
-    # afirmação nenhuma, e a afirmação escrita para a prova não pode ser
-    # pedida a quem nem poderia protestar hoje.
+    # A PROVA DEPOIS DO TRÍDUO: a recusa de quem nem poderia protestar hoje
+    # diz primeiro o dia. Nenhuma das duas se vence por afirmação.
     import protesto_prova as PROVA
-    prova = PROVA.exigir(con, titulo_id, hoje=str(agora)[:10],
-                         afirmacao=afirmacao)
+    prova = PROVA.exigir(con, titulo_id, hoje=str(agora)[:10])
     detalhe: dict = {"prova": PROVA.resumo_para_o_ato(prova)}
     if triduo:
         detalhe["triduo"] = triduo
-    if prova["afirmacao_expressa"]:
-        detalhe["afirmacao_expressa"] = prova["afirmacao_expressa"]
     # O FALIMENTAR POR EDITAL (decisão do oficial, 03/11/2026, ensaio de atos do Protesto, «k»): a CRA o
     # recusa (69) e o STJ quer saber quem recebeu (Súmula 361); a jurisprudência o admite quando a empresa
     # não é achada. Aqui se lavra só com a afirmação de que a procura se esgotou.
@@ -1768,7 +1772,6 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
     bd.escrever("UPDATE pt_titulos SET situacao='PROTESTADO' WHERE id=%s",
                (titulo_id,))
     return {"ato_id": ato_id, "titulo_id": titulo_id, **lugar,
-            "afirmacao_expressa": prova["afirmacao_expressa"],
             "falimentar_por_edital": falimentar,
             "motivo_trocado": motivo_trocado}
 

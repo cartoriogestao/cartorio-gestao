@@ -235,6 +235,97 @@ def test_a_rodada_que_vence_com_a_anterior_de_pe_vira_pulada_uma_vez(casa):
     assert [e["situacao"] for e in hist] == [SCH.PULADA, SCH.RODANDO]
 
 
+# ------------------------------------------- a trava geral por setor (PR012)
+
+
+def _parar(db, codigo, motivo="conferência da remessa"):
+    setor = _processo(db, codigo)["setor"]
+    with db.transaction() as con:
+        AU.parar_setor(con, setor, usuario="mario", motivo=motivo, agora=SEG)
+    return setor
+
+
+def test_setor_parado_nao_comeca_rodada_e_fica_no_historico_uma_vez(casa):
+    db = casa["db"]
+    _ligar(db, "CASA_DISCO", SEG - timedelta(hours=3))
+    setor = _parar(db, "CASA_DISCO")
+    lancados = []
+    r = _tique(db, agora=SEG.replace(minute=1), lancar=lambda i: lancados.append(i) or 1)
+    assert lancados == [] and r["puladas"] == ["CASA_DISCO"]
+    # O horário fica consumido: o minuto seguinte não repete a pulada.
+    r = _tique(db, agora=SEG.replace(minute=2), lancar=lambda i: lancados.append(i) or 1)
+    assert lancados == [] and r["puladas"] == []
+    with db.connect() as con:
+        [e] = AU.execucoes(con, _processo(db, "CASA_DISCO")["id"])
+        linha = next(l for l in AU.painel(con) if l["codigo"] == "CASA_DISCO")
+    assert e["situacao"] == SCH.PULADA
+    assert f"setor {setor} está PARADA" in e["relato"]
+    assert "conferência da remessa" in e["relato"] and "mario" in e["relato"]
+    assert linha["setor_parado"] is True
+    # Retomado, o próximo horário roda.
+    with db.transaction() as con:
+        AU.retomar_setor(con, setor, usuario="mario")
+    _tique(db, agora=SEG.replace(hour=10, minute=0), lancar=lambda i: lancados.append(i) or 2)
+    assert len(lancados) == 1
+
+
+def test_setor_parado_segura_tambem_o_rodar_agora(casa):
+    db = casa["db"]
+    p = _processo(db, "CASA_DISCO")
+    with db.transaction() as con:
+        AU.pedir_rodada(con, p["id"], usuario="mario", agora=SEG)
+    _parar(db, "CASA_DISCO")
+    lancados = []
+    _tique(db, agora=SEG.replace(minute=1), lancar=lambda i: lancados.append(i) or 1)
+    assert lancados == []
+    with db.connect() as con:
+        [e] = AU.execucoes(con, p["id"])
+    assert e["situacao"] == SCH.PULADA and e["disparo"] == SCH.MANUAL
+    assert not _processo(db, "CASA_DISCO")["pedido_manual_em"], "o pedido não fica pendurado"
+
+
+def test_parar_o_setor_pede_motivo_e_setor_que_existe(casa):
+    db = casa["db"]
+    setor = _processo(db, "CASA_DISCO")["setor"]
+    with db.transaction() as con:
+        with pytest.raises(AU.AutomacaoError, match="motivo"):
+            AU.parar_setor(con, setor, usuario="mario", motivo="  ")
+        with pytest.raises(AU.AutomacaoError, match="Não há processo"):
+            AU.parar_setor(con, "SETOR_QUE_NAO_EXISTE", usuario="mario", motivo="teste de parada")
+        with pytest.raises(AU.AutomacaoError, match="não está parada"):
+            AU.retomar_setor(con, setor, usuario="mario")
+        AU.parar_setor(con, setor.lower(), usuario="mario", motivo="teste de parada")
+        with pytest.raises(AU.AutomacaoError, match="já está parada"):
+            AU.parar_setor(con, setor, usuario="mario", motivo="teste de parada")
+        assert set(AU.setores_parados(con)) == {setor.upper()}
+
+
+def test_o_gerente_para_o_setor_e_so_o_oficial_retoma(casa):
+    db = casa["db"]
+    setor = _processo(db, "PROTESTO_CENPROT")["setor"]
+    g = _entrar(casa, "beatriz", "MANAGER")
+    html = g.get("/automacao").get_data(as_text=True)
+    assert f"Parar a automação do setor {setor}" in html
+    r = g.post("/automacao/setor/parar", data={"setor": setor, "motivo": "conferir a fila",
+                                               "csrf_token": _token(html)},
+               follow_redirects=True)
+    assert "PARADA" in r.get_data(as_text=True)
+    with db.connect() as con:
+        assert setor in AU.setores_parados(con)
+    html = g.get("/automacao").get_data(as_text=True)
+    assert f"Retomar a automação do setor {setor}" not in html
+    r = g.post("/automacao/setor/retomar", data={"setor": setor, "csrf_token": _token(html)})
+    assert r.status_code == 403
+    a = _entrar(casa, "mario", "ADMIN")
+    html = a.get("/automacao").get_data(as_text=True)
+    assert f"Retomar a automação do setor {setor}" in html and "conferir a fila" in html
+    a.post("/automacao/setor/retomar", data={"setor": setor, "csrf_token": _token(html)})
+    with db.connect() as con:
+        assert AU.setores_parados(con) == {}
+        assert banco(con).valor("SELECT COUNT(*) FROM audit_logs WHERE action IN "
+                                "('AUTOMACAO_SETOR_PARADO','AUTOMACAO_SETOR_RETOMADO')") == 2
+
+
 def test_despacho_imediato_so_lanca_o_pedido_e_preserva_batida(casa):
     db = casa["db"]
     p = _processo(db, "COBRANCA_ACOMPANHAR")
@@ -741,22 +832,128 @@ def test_o_disco_tem_as_duas_faixas(casa, tmp_path):
     assert PROC.verificar_disco(_ctx(db, tmp_path, {"aviso_gb": 0, "critico_gb": 0}))["situacao"] == SCH.OK
 
 
-def test_o_backup_e_julgado_pelo_arquivo_de_estado(casa, tmp_path):
+def test_o_backup_do_servidor_e_julgado_pelo_arquivo_de_estado(casa, tmp_path):
+    """O estado do servidor continua lido — agora como informação do `CASA_BACKUP`."""
     db = casa["db"]
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.AVISO     # sem caminho
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.AVISO     # sem caminho
     estado = tmp_path / "ESTADO_DO_BACKUP.json"
     with db.transaction() as con:
         SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(estado))
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # não existe: não mediu
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # não existe: não mediu
     estado.write_text(json.dumps({"ok": True, "ok_local": True, "ok_fora": True, "avisos": [],
                                   "terminou": (SEG - timedelta(hours=3)).isoformat()}), encoding="utf-8")
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.OK
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.OK
     estado.write_text(json.dumps({"ok": True, "terminou": (SEG - timedelta(hours=40)).isoformat()}),
                       encoding="utf-8")
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # velho
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.ERRO      # velho
     estado.write_text(json.dumps({"ok": False, "ok_local": True,
                                   "terminou": (SEG - timedelta(hours=2)).isoformat()}), encoding="utf-8")
-    assert PROC.verificar_backup(_ctx(db, tmp_path))["situacao"] == SCH.AVISO
+    assert PROC._backup_do_servidor(_ctx(db, tmp_path))["situacao"] == SCH.AVISO
+
+
+# O CASA_BACKUP JULGA O BACKUP DO MAC (02/12/2026). Desde 15/11/2026 o backup
+# sai no Mac, que deixa o recibo em `<backups>/mac/` do servidor; o processo
+# lia só o estado do backup do servidor e saía em AVISO todo dia.
+
+
+def _recibo_do_mac(pasta_dados: Path, *, banco_ha_h: float | None = 13, completo_ha_d: float = 3,
+                   texto: str | None = None, com_fuso: bool = False, **extra) -> Path:
+    import gestor_conferencia as GC
+    alvo = pasta_dados / "backups" / GC.PASTA_DO_RECIBO / GC.NOME_DO_RECIBO
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    if texto is None:
+        def hora(quando: datetime) -> str:
+            # com fuso, como o Mac grava; `astimezone()` lê a hora como local
+            return quando.astimezone().isoformat() if com_fuso else quando.isoformat()
+        corpo: dict = {"gerado_em": hora(SEG - timedelta(hours=13)), "origem": "backup_mac.py"}
+        if banco_ha_h is not None:
+            corpo["banco"] = {"arquivo": "backup_banco_2026-10-25.zip",
+                              "terminou": hora(SEG - timedelta(hours=banco_ha_h)),
+                              "bytes": 1000, "sha256": "a" * 64}
+        corpo["completo"] = {"arquivo": "backup_completo_2026-10-23.zip",
+                             "terminou": hora(SEG - timedelta(days=completo_ha_d)),
+                             "bytes": 2000, "sha256": "b" * 64}
+        corpo.update(extra)
+        texto = json.dumps(corpo)
+    alvo.write_text(texto, encoding="utf-8")
+    return alvo
+
+
+def _servidor_com_copia_fora_pendente(db, pasta_dados: Path) -> None:
+    """O estado do servidor que deixava o processo em AVISO todo dia."""
+    estado = pasta_dados / "ESTADO_DO_BACKUP.json"
+    estado.write_text(json.dumps({"ok": False, "ok_local": True, "ok_fora": False,
+                                  "terminou": (SEG - timedelta(hours=2)).isoformat()}), encoding="utf-8")
+    with db.transaction() as con:
+        SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(estado))
+
+
+def test_casa_backup_com_o_recibo_do_mac_em_dia_fica_ok_mesmo_com_o_servidor_pendente(
+        casa, tmp_path, monkeypatch):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _servidor_com_copia_fora_pendente(db, tmp_path)
+    _recibo_do_mac(tmp_path, com_fuso=True, campo_que_ainda_nao_existe={"qualquer": 1})
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == SCH.OK, r["relato"]
+    assert r["relato"].startswith("Backup do Mac OK (o banco terminou há 13 h")
+    mac, servidor = r["achados"]
+    assert mac["banco"] == "backup_banco_2026-10-25.zip" and mac["horas"] == 13.0
+    # o servidor vai junto, só como informação
+    assert servidor["backup_do_servidor"] == SCH.AVISO and servidor["so_informacao"] is True
+    assert "cópia fora da casa ficou pendente" in servidor["relato"]
+
+
+def test_casa_backup_sem_recibo_velho_ou_ilegivel_e_erro(casa, tmp_path, monkeypatch):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    ctx = _ctx(db, tmp_path, {"horas": 26})
+    r = PROC.verificar_backup(ctx)                                    # ausente
+    assert r["situacao"] == SCH.ERRO and r["relato"].startswith("Não há recibo do backup do Mac")
+    assert "RECIBO_DO_BACKUP.json" in r["relato"]
+    _recibo_do_mac(tmp_path, banco_ha_h=27)                           # velho: passou das 26 h
+    r = PROC.verificar_backup(ctx)
+    assert r["situacao"] == SCH.ERRO and "terminou há 27 h" in r["relato"]
+    assert "o limite é 26 h" in r["relato"]
+    _recibo_do_mac(tmp_path, banco_ha_h=None)                         # sem a hora do banco
+    assert PROC.verificar_backup(ctx)["situacao"] == SCH.ERRO
+    _recibo_do_mac(tmp_path, texto="{ quebrado")                      # ilegível
+    r = PROC.verificar_backup(ctx)
+    assert r["situacao"] == SCH.ERRO and "não se leu" in r["relato"]
+    # o servidor em dia não salva o recibo velho: quem vale é o Mac
+    estado = tmp_path / "ESTADO_DO_BACKUP.json"
+    estado.write_text(json.dumps({"ok": True, "ok_local": True, "ok_fora": True,
+                                  "terminou": (SEG - timedelta(hours=1)).isoformat()}), encoding="utf-8")
+    with db.transaction() as con:
+        SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(estado))
+    _recibo_do_mac(tmp_path, banco_ha_h=50)
+    r = PROC.verificar_backup(ctx)
+    assert r["situacao"] == SCH.ERRO and r["achados"][1]["backup_do_servidor"] == SCH.OK
+
+
+@pytest.mark.parametrize("extra, trecho", [
+    ({"replica_atrasada": True}, "a réplica estava atrasada"),
+    ({"replica": {"atrasada": True, "atraso_s": 5400}}, "a réplica estava atrasada"),
+    ({"avisos": ["réplica 90 min atrás do servidor"]}, "réplica 90 min atrás do servidor"),
+    ({"aviso": "réplica atrasada"}, "réplica atrasada"),
+    ({"ok": False}, "não terminou bem"),
+])
+def test_casa_backup_com_aviso_no_recibo_e_aviso(casa, tmp_path, monkeypatch, extra, trecho):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _recibo_do_mac(tmp_path, **extra)
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == SCH.AVISO, r["relato"]
+    assert r["relato"].startswith("Backup do Mac em dia, com aviso(s): ") and trecho in r["relato"]
+    assert r["relato"].count("réplica estava atrasada") <= 1
+
+
+def test_casa_backup_com_o_completo_fora_da_semana_e_aviso(casa, tmp_path, monkeypatch):
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _recibo_do_mac(tmp_path, completo_ha_d=9)
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == SCH.AVISO and "o último completo é de 17/10/2026" in r["relato"]
 
 
 def test_o_log_da_rotina_de_fora(casa, tmp_path):
@@ -1365,7 +1562,7 @@ def test_a_verificacao_so_le_arquivo_das_pastas_da_casa_e_nao_mostra_o_texto(cas
     for caminho in (fora / "ESTADO_DO_BACKUP.json", dados / "outro.json"):
         with db.transaction() as con:
             SCH.gravar_config(con, SCH.CHAVE_BACKUP_ESTADO, str(caminho))
-        assert PROC.verificar_backup(_ctx(db, dados))["situacao"] == SCH.AVISO, caminho
+        assert PROC._backup_do_servidor(_ctx(db, dados))["situacao"] == SCH.AVISO, caminho
 
 
 def test_o_robo_nao_alcanca_a_central_da_automacao(casa):
@@ -1457,6 +1654,7 @@ def _sem_os_passos_do_vigia(monkeypatch, feitos=None):
                         lambda db, **k: feitos.append("avisos") or 0)
     monkeypatch.setattr(COBRANCA, "cobrar",
                         lambda db, **k: feitos.append("cobrados") or 0)
+    monkeypatch.setattr(COBRANCA, "encerrar_avisos_atendidos", lambda db, **k: 0)
     monkeypatch.setattr(ROTINA, "encerrar_paradas",
                         lambda db, **k: feitos.append("encerradas") or 0)
     return feitos
@@ -1508,3 +1706,130 @@ def test_o_corredor_nasce_com_console_sem_janela_e_nao_desacoplado():
     assert flags & 0x08000000, "sem CREATE_NO_WINDOW"
     assert not flags & 0x00000008, "DETACHED_PROCESS volta a abrir a janela do python filho"
     assert flags & subprocess.CREATE_NEW_PROCESS_GROUP
+
+
+# --------------------------------------------- o roteiro do protesto (PR012, PR2)
+
+
+def _obrig(chave, situacao, *, faltam=0, atrasados=0, rotulo=None):
+    return {"chave": chave, "rotulo": rotulo or chave, "regra": "r", "situacao": situacao,
+            "faltam": faltam, "atrasados": atrasados,
+            "lista": [{"texto": f"item de {chave}", "atrasado": bool(atrasados)}],
+            "motivo": "sem tabela" if situacao == "SEM_MEDIDA" else ""}
+
+
+def _roteiro(monkeypatch, *obrigacoes):
+    import protesto_roteiro as PRT
+    monkeypatch.setattr(PRT, "cobrar_o_dia", lambda con, *, agora, papel=None: [
+        {"n": 1, "chave": "c", "titulo": "Conduta", "obrigacoes": list(obrigacoes)}])
+
+
+def test_roteiro_atrasado_vira_aviso_com_numeros(casa, tmp_path, monkeypatch):
+    _roteiro(monkeypatch, _obrig("repasse_do_dia", "ATRASADO", faltam=2, atrasados=2,
+                                 rotulo="Repasse"),
+             _obrig("cenprot_pendencias", "PENDENTE", faltam=1))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.AVISO
+    assert "Passaram da hora" in r["relato"] and "2 em «Repasse»" in r["relato"]
+    assert [a["situacao"] for a in r["achados"]] == ["ATRASADO", "PENDENTE"]
+
+
+def test_roteiro_so_pendente_e_ok_e_conta(casa, tmp_path, monkeypatch):
+    _roteiro(monkeypatch, _obrig("cenprot_pendencias", "PENDENTE", faltam=3, rotulo="CENPROT"),
+             _obrig("edital", "FEITO"))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.OK and "3 em «CENPROT»" in r["relato"]
+
+
+def test_roteiro_nao_repete_o_que_a_cra_ja_cobra(casa, tmp_path, monkeypatch):
+    _roteiro(monkeypatch, _obrig("atos_sem_retorno", "ATRASADO", faltam=1, atrasados=1),
+             _obrig("edital", "FEITO"))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.OK, "o retorno é do PROTESTO_CRA; não toca duas vezes"
+
+
+def test_roteiro_sem_medida_em_tudo_e_erro(casa, tmp_path, monkeypatch):
+    """Não medir não é estar em dia."""
+    _roteiro(monkeypatch, _obrig("edital", "SEM_MEDIDA"))
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.ERRO and "sem tabela" in r["relato"]
+
+
+def test_roteiro_que_estoura_e_erro_e_nao_ok(casa, tmp_path, monkeypatch):
+    import protesto_roteiro as PRT
+
+    def estoura(con, *, agora, papel=None):
+        raise RuntimeError("tabela sumiu")
+
+    monkeypatch.setattr(PRT, "cobrar_o_dia", estoura)
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.ERRO and "tabela sumiu" in r["relato"]
+
+
+def test_roteiro_roda_na_casa_de_verdade(casa, tmp_path):
+    """Sem dublê: a conta do roteiro roda no banco de teste e não vira ERRO."""
+    r = PROC.verificar_roteiro_do_protesto(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] in (SCH.OK, SCH.AVISO), r["relato"]
+
+
+def test_roteiro_nasce_desligado_nos_horarios_do_papel():
+    [s] = [s for s in PROC.SEMENTES if s["codigo"] == "PROTESTO_ROTEIRO"]
+    assert s["agenda"]["horarios"] == ["08:00", "10:30", "13:30", "17:00"]
+    assert PROC.CATALOGO[s["alvo"]] is PROC.verificar_roteiro_do_protesto
+    assert "ativo" not in s and "pode_agir" not in s
+
+
+# ------------------------------------------- o agendador (PR012, 2.3, 02/12/2026)
+
+
+def test_quem_age_nao_tenta_de_novo_a_rodada_inteira(casa):
+    """A segunda volta de quem age mandaria de novo o que saiu antes do erro."""
+    db = casa["db"]
+    p = _processo(db, "CASA_DISCO")
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_processos SET max_tentativas=3, pode_agir=1 WHERE id=%s",
+                            (p["id"],))
+        e = AU._criar_execucao(con, AU.obter(con, p["id"]), disparo=SCH.MANUAL,
+                               agendada_para=None, quem="mario", agora=SEG)
+    voltas = []
+
+    def rodar(*a, **k):
+        voltas.append(1)
+        return {"codigo": 1, "saida": "", "erro": "caiu", "esgotou": False, "segundos": 0}
+
+    final = AU.executar(db, e, rodar=rodar, pausa=lambda s: None)
+    assert final["situacao"] == SCH.ERRO and len(voltas) == 1 and final["tentativas"] == 1
+
+
+def test_quem_so_le_ainda_tenta_de_novo():
+    assert AU.tentativas_da_rodada({"max_tentativas": 3, "pode_agir": 0}) == 3
+    assert AU.tentativas_da_rodada({"max_tentativas": 3, "pode_agir": 1}) == 1
+    assert AU.tentativas_da_rodada({"max_tentativas": None}) == 1
+
+
+def test_rodar_agora_no_desligado_so_mede(casa, tmp_path, monkeypatch):
+    import automacao_processos as PROC_
+    db = casa["db"]
+    p = _processo(db, "CASA_DISCO")
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_processos SET ativo=0, pode_agir=1 WHERE id=%s", (p["id"],))
+        e = AU._criar_execucao(con, AU.obter(con, p["id"]), disparo=SCH.MANUAL,
+                               agendada_para=None, quem="mario", agora=SEG)
+    visto = {}
+
+    def verificacao(ctx):
+        visto["pode_agir"] = ctx.pode_agir
+        return {"situacao": "OK", "relato": "medi"}
+
+    monkeypatch.setattr(PROC_, "verificar_disco", verificacao)
+    r = AU.trabalho(db, e, pasta_dados=tmp_path)
+    assert visto["pode_agir"] is False
+    assert r["relato"].startswith("Processo desligado") and "medi" in r["relato"]
+
+
+def test_rodar_agora_no_ligado_age_como_sempre():
+    ligado = {"ativo": 1, "pode_agir": 1}
+    assert AU.processo_da_rodada(ligado, {"disparo": SCH.MANUAL}) is ligado
+    desligado = {"ativo": 0, "pode_agir": 1}
+    assert AU.processo_da_rodada(desligado, {"disparo": SCH.AGENDA}) is desligado
+    assert AU.processo_da_rodada(desligado, {"disparo": SCH.MANUAL})["pode_agir"] == 0

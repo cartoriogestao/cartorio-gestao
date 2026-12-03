@@ -130,6 +130,14 @@
         Ligue só quando a Meta tiver aprovado os cinco (Gerenciador do WhatsApp → Modelos
         de mensagem).{% endif %}
     </p>
+    <p class="small muted">
+      <strong>Um a um:</strong> a coluna «Aprovado» da tabela liga só o modelo marcado,
+      sem o interruptor geral. Marcar só «Retomar o atendimento» deixa o balcão
+      reabrir a conversa depois das 24 h, e o aviso automático e a pesquisa continuam
+      desligados.
+      {% if modelos.retomar %}{% if modelos.falta_retomar %}<span class="badge media">retomar marcado, mas não sai</span>
+        {{ modelos.falta_retomar }}.{% else %}<span class="badge ok">retomar ligado</span>{% endif %}{% endif %}
+    </p>
     <p>
       <label>nome do cartório no modelo (o que vem depois de «Cartório»)<br>
         <input type="text" name="{{ SCH.CHAVE_NOME_NO_MODELO }}"
@@ -144,10 +152,13 @@
       com a preposição: «de …», «do …» ou «da …».
     </p>
     <div class="table-wrap"><table>
-      <thead><tr><th>Para quê</th><th>Nome cadastrado na Meta</th><th>Variáveis, nesta ordem</th><th>Como sai (exemplo)</th></tr></thead>
+      <thead><tr><th>Aprovado</th><th>Para quê</th><th>Nome cadastrado na Meta</th><th>Variáveis, nesta ordem</th><th>Como sai (exemplo)</th></tr></thead>
       <tbody>
       {% for m in modelos.modelos %}
         <tr>
+          <td><input type="checkbox" name="{{ m.campo_aprovado }}" value="1"
+                     aria-label="{{ m.rotulo }}: aprovado pela Meta"
+                     {% if m.aprovado %}checked{% endif %}></td>
           <td>{{ m.rotulo }}</td>
           <td><input type="text" name="{{ m.campo }}" value="{{ m.gravado or '' }}"
                      placeholder="{{ m.padrao }}" autocomplete="off"

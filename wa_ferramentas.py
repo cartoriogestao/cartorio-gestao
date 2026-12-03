@@ -68,8 +68,8 @@ def definicoes() -> list[dict]:
              "tarefa dele no sistema. Use quando a pessoa quer o serviço feito, pede para "
              "falar com alguém, traz caso concreto, manda documento para conferir, ou "
              "quando a resposta não está nas suas fontes. Chamar de novo com o mesmo "
-             "serviço COMPLETA o pedido que já existe (não duplica): use para acrescentar "
-             "o que a pessoa contou depois. O resumo é para o escrevente, e o cliente não "
+             "serviço COMPLETA o pedido que já existe (não duplica): use só quando a pessoa "
+             "trouxer fato novo (não para agradecimento ou confirmação). O resumo é para o escrevente, e o cliente não "
              "o vê: escreva o fato (o que ela quer, de quem ou de qual imóvel, o que já "
              "tem em mãos), sem dado pessoal além do que ela mesma escreveu. A resposta "
              "diz o número do pedido, o setor, quem é o responsável e quando o cartório "
@@ -175,6 +175,19 @@ def responsavel_do_setor(con: Any, setor: str) -> dict:
     return dono_do_balcao(con)
 
 
+def quem_recebe_o_aviso(con: Any, setor: str) -> dict:
+    """{user_id, nome} de quem recebe a tarefa e o aviso do pedido. SÓ LÊ.
+
+    O responsável do setor (ou o dono do balcão). Sem nenhum dos dois, o
+    responsável pela gestão (02/12/2026): até aqui a tarefa nascia sem dono e
+    ninguém a via — o pedido 7 de 01/12/2026 ficou assim. Ao cliente continua se
+    dizendo «o escrevente do balcão» (`responsavel_do_setor`)."""
+    dono = responsavel_do_setor(con, setor)
+    if dono.get("user_id") or setor == "GESTAO":
+        return dono
+    return responsavel_do_setor(con, "GESTAO")
+
+
 def dono_do_balcao(con: Any) -> dict:
     """{user_id, nome} de quem responde pelo balcão geral, gravado na tela do
     atendente; vazio se ninguém foi escolhido ou se a pessoa não está ativa. SÓ LÊ."""
@@ -207,8 +220,9 @@ def numero_do_protocolo(pedido_id: int, quando: str) -> str:
     """O protocolo de atendimento do WhatsApp. Só calcula.
 
     NÃO É O PROTOCOLO DO CAIXA NEM A PRENOTAÇÃO: é o número do pedido, com o ano
-    e o prefixo que o distingue dos dois («2026.11.4» é do Caixa)."""
-    return f"WA-{str(quando)[:4]}-{int(pedido_id):05d}"
+    e o prefixo que o distingue dos dois («2026.11.4» é do Caixa). Desde
+    02/12/2026 é o MESMO número do pedido (`wa_pedido.numero`), dito sempre."""
+    return PEDIDO.numero({"id": pedido_id, "aberto_em": quando})
 
 
 # ------------------------------------------------------------- abrir_pedido
@@ -268,6 +282,7 @@ def abrir_pedido(ctx: Contexto, args: dict) -> tuple[str, bool]:
         return ("O pedido não pôde ser gravado agora. Diga ao cliente que o recado será "
                 "passado ao escrevente, sem prometer número.", True)
     pid = int(gravado["id"])
+    numero = gravado.get("numero") or numero_do_protocolo(pid, ctx.agora)
     tarefa = None
     if ctx.abrir_tarefa:
         tarefa = ctx.abrir_tarefa(pid, setor=setor, servico=servico, resumo=texto,
@@ -276,8 +291,16 @@ def abrir_pedido(ctx: Contexto, args: dict) -> tuple[str, bool]:
     ctx.abertos.append({"id": pid, "setor": setor, "servico": servico, "resumo": texto,
                         "novo": bool(gravado.get("novo")), "urgente": urgente,
                         "tarefa": tarefa})
-    partes = [f"Pedido nº {pid} {'aberto' if gravado.get('novo') else 'completado'} para "
-              f"{nome_setor} — {OFICIO.nome_do_servico(servico)}."]
+    # 02/12/2026: o número é dito UMA vez. Até aqui a ferramenta devolvia «Pedido nº 5
+    # completado» a cada volta, e a IA repetia o número em todas as respostas.
+    if gravado.get("novo"):
+        partes = [f"Pedido {numero} aberto para {nome_setor} — "
+                  f"{OFICIO.nome_do_servico(servico)}. Diga este número à pessoa nesta "
+                  "resposta: é o número do atendimento, que a equipe acha no sistema."]
+    else:
+        partes = [f"Pedido {numero} completado ({nome_setor} — "
+                  f"{OFICIO.nome_do_servico(servico)}). O número já foi dito: não o repita, "
+                  "a não ser que a pessoa pergunte."]
     partes.append(f"Responsável: {dono['nome']}." if dono.get("nome")
                   else "Responsável: o escrevente do balcão (ainda sem nome definido).")
     if ctx.arquivos:
@@ -287,9 +310,9 @@ def abrir_pedido(ctx: Contexto, args: dict) -> tuple[str, bool]:
         partes.append(volta)
     if quer_protocolo:
         partes.append(
-            f"Protocolo de atendimento: {numero_do_protocolo(pid, ctx.agora)}. Informe este "
-            "número e diga que é o recebimento para análise do escrevente, e não o "
-            "protocolo oficial do título.")
+            f"Comprovante pedido: o número {numero} serve de comprovante do recebimento "
+            "para análise do escrevente. Informe-o e diga que é o recebimento para análise, e "
+            "não o protocolo oficial do título.")
     partes.append("Não prometa data de entrega.")
     return (" ".join(partes), False)
 

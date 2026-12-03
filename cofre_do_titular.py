@@ -46,11 +46,12 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 import backup as BKP
 
-TABELAS = ("dp_despesas", "dp_eventos", "dp_recorrentes", "cl_marcacoes", "cl_lancamentos",
-           "ld_despesas", "ld_geracoes")
-#: `dp_eventos` aponta para `dp_despesas`, e `cl_marcacoes` para `ld_despesas`: saem antes.
-NA_ORDEM_DE_APAGAR = ("dp_eventos", "dp_despesas", "dp_recorrentes", "cl_marcacoes", "cl_lancamentos",
-                      "ld_geracoes", "ld_despesas")
+TABELAS = ("dp_despesas", "dp_eventos", "dp_debitos_extrato", "dp_recorrentes", "cl_marcacoes",
+           "cl_lancamentos", "ld_despesas", "ld_geracoes")
+#: `dp_eventos` e `dp_debitos_extrato` apontam para `dp_despesas`, e `cl_marcacoes` para
+#: `ld_despesas`: saem antes.
+NA_ORDEM_DE_APAGAR = ("dp_eventos", "dp_debitos_extrato", "dp_despesas", "dp_recorrentes",
+                      "cl_marcacoes", "cl_lancamentos", "ld_geracoes", "ld_despesas")
 #: A pasta dos anexos das despesas dentro de `arquivos` (`despesas_web._pasta`).
 PASTA_DOS_ANEXOS = "despesas"
 NOME_DAS_TABELAS = "privado_do_titular/tabelas.cgt"

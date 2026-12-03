@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+{% block title %}Depósito prévio — relatório{% endblock %}
+{% block heading %}<h1>Depósito prévio — relatório por período</h1>{% endblock %}
+{% block content %}
+{# O RELATÓRIO DO LIVRO DE DEPÓSITO PRÉVIO (F015). Só LÊ, e soma as mesmas
+   linhas da tela do livro. #}
+<section class="panel">
+  <p><a href="{{ url_for('livro_deposito_previo') }}">Livro de Controle de Depósito Prévio</a> ·
+     <a href="{{ url_for('livro_deposito_previo_pendencias', **f.args) }}">Pendências a conferir</a></p>
+  {% set destino = 'livro_deposito_previo_relatorio' %}
+  {% include '_livro_deposito_previo_filtro.html' %}
+  <p><strong>{{ f.rotulo }}</strong>: {{ livro.linhas|length }} depósito(s).
+     Depositado R$ {{ reais(livro.total_depositado) }} · convertido em emolumentos R$ {{ reais(livro.total_convertido) }} ·
+     devolvido R$ {{ reais(livro.total_devolvido) }} · saldo R$ {{ reais(livro.saldo) }}
+     {% if livro.total_diferenca %}· sem rastro R$ {{ reais(livro.total_diferenca) }}{% endif %}
+     {% if livro.com_falta %}<span class="badge warning">{{ livro.com_falta }} depósito(s) com falta para o art. 198</span>{% endif %}</p>
+  <p><a class="button" href="{{ url_for('livro_deposito_previo_relatorio', formato='csv', **f.args) }}">Baixar planilha (CSV)</a></p>
+</section>
+
+<section class="panel">
+  <h2>Movimento no período</h2>
+  <p>Saldo anterior R$ {{ reais(movimento.anterior) }} · depositado R$ {{ reais(movimento.depositado) }} ·
+     convertido R$ {{ reais(movimento.convertido) }} · devolvido R$ {{ reais(movimento.devolvido) }} ·
+     <strong>saldo no fim do período R$ {{ reais(movimento.final) }}</strong></p>
+  <p class="muted">Pelas datas do rastro, de todos os depósitos, sem o filtro de situação e de protocolo.
+  {% if movimento.sem_rastro %}No livro inteiro, R$ {{ reais(movimento.sem_rastro) }} saíram do saldo sem uso nem
+  devolução no rastro; sem data, não entram nesta conta.{% endif %}</p>
+</section>
+
+<section class="panel">
+  <h2>Imprimir o livro</h2>
+  <form method="get" action="{{ url_for('livro_deposito_previo_imprimir') }}" target="_blank">
+    {% for chave, valor in f.periodo.items() %}<input type="hidden" name="{{ chave }}" value="{{ valor }}">{% endfor %}
+    <p>Período: <strong>{{ f.rotulo }}</strong>. O livro sai inteiro no período, sem o filtro de situação e de protocolo.</p>
+    <div class="inline-form"><label class="check"><input type="checkbox" style="width:auto" name="termos" value="1"> Com termos de abertura e de encerramento, rubrica e assinatura</label>
+       <label>Número do livro <input type="text" name="numero" inputmode="numeric" maxlength="6"></label></div>
+    <p><button class="button" type="submit" name="formato" value="html">Abrir para imprimir</button>
+       <button class="button" type="submit" name="formato" value="pdf">Gerar PDF</button></p>
+  </form>
+  <p class="muted">A escrituração é eletrônica (CN-MA, art. 196) e o livro se imprime quando a autoridade judiciária
+  determinar (Código Nacional de Normas, art. 188, parágrafo único). O termo de abertura é o do art. 186 do Código Nacional.</p>
+</section>
+
+<section class="panel">
+  {% if livro.linhas %}
+  <div class="table-wrap"><table>
+    <tr><th>Depósito</th><th>Protocolo ou pedido</th><th>Data</th><th>Valor</th><th>Convertido</th>
+        <th>Devolvido</th><th>Saldo</th><th>Sem rastro</th><th>Situação</th></tr>
+    {% for x in livro.linhas %}
+    <tr>
+      <td>{{ x.numero }}<br><span class="small">{{ x.depositante }}</span></td>
+      <td>{{ x.protocolo or '—' }}</td>
+      <td>{{ data_br(x.data) }}</td>
+      <td>R$ {{ reais(x.valor) }}</td>
+      <td>R$ {{ reais(x.convertido) }}</td>
+      <td>R$ {{ reais(x.devolvido) }}</td>
+      <td>R$ {{ reais(x.saldo) }}</td>
+      <td>{% if x.diferenca %}R$ {{ reais(x.diferenca) }}{% else %}—{% endif %}</td>
+      <td class="small">{{ x.situacao }}</td>
+    </tr>
+    {% endfor %}
+    <tr><th>Total</th><th></th><th></th><th>R$ {{ reais(livro.total_depositado) }}</th>
+        <th>R$ {{ reais(livro.total_convertido) }}</th><th>R$ {{ reais(livro.total_devolvido) }}</th>
+        <th>R$ {{ reais(livro.saldo) }}</th><th>R$ {{ reais(livro.total_diferenca) }}</th><th></th></tr>
+  </table></div>
+  {% else %}<p class="muted">Nenhum depósito prévio no período, com este filtro.</p>{% endif %}
+</section>
+{% endblock %}

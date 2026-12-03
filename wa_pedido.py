@@ -28,6 +28,17 @@ FEITO = "feito"
 SITUACOES = (ABERTO, FEITO)
 
 
+def numero(pedido: dict) -> str:
+    """O número que o cliente recebe: «WA-2026-00005». Só calcula.
+
+    ÚNICO E REAL (02/12/2026): é o id do pedido, que a casa acha na tela do
+    WhatsApp, no título da tarefa e no aviso do escrevente. O ano é o de quando o
+    pedido nasceu. Até aqui a IA dizia «pedido nº 5» — número de contador, que se
+    confunde com o protocolo do Caixa («2026.11.4») — e repetia em toda resposta."""
+    ano = str(pedido.get("aberto_em") or pedido.get("quando") or "")[:4]
+    return f"WA-{ano if ano.isdigit() else '0000'}-{int(pedido['id']):05d}"
+
+
 def _resumo(texto: Any) -> str:
     return " ".join(str(texto or "").split())[:300]
 
@@ -40,7 +51,7 @@ def abrir(con: Any, conversa_id: int, *, setor: str, servico: str, resumo: str,
     texto = _resumo(resumo) or OFICIO.nome_do_servico(chave)
     bd = banco(con)
     ja = bd.um(
-        """SELECT id FROM wa_pedido
+        """SELECT id, aberto_em, quando FROM wa_pedido
             WHERE conversa_id=%s AND servico=%s AND situacao=%s
             ORDER BY id DESC LIMIT 1""",
         (int(conversa_id), chave, ABERTO))
@@ -49,7 +60,8 @@ def abrir(con: Any, conversa_id: int, *, setor: str, servico: str, resumo: str,
             """UPDATE wa_pedido SET resumo=%s, orientacao=%s, setor=%s, quando=%s
                 WHERE id=%s""",
             (texto, (orientacao or "")[:2000], destino, quando, int(ja["id"])))
-        return {"id": int(ja["id"]), "novo": False, "setor": destino, "servico": chave}
+        return {"id": int(ja["id"]), "novo": False, "setor": destino, "servico": chave,
+                "numero": numero(dict(ja))}
     linhas = bd.escrever(
         """INSERT INTO wa_pedido
              (conversa_id, quando, setor, servico, resumo, orientacao, situacao, por,
@@ -69,7 +81,7 @@ def abrir(con: Any, conversa_id: int, *, setor: str, servico: str, resumo: str,
         con, int(conversa_id), FILA.EV_PEDIDO, quando=quando, por=por,
         nota=f"{OFICIO.nome_do_servico(chave)}: {texto}")
     return {"id": pid, "novo": True, "setor": destino, "servico": chave,
-            "de": atual}
+            "de": atual, "numero": numero({"id": pid, "aberto_em": quando})}
 
 
 def _com_nome(linhas: list) -> list[dict]:
@@ -77,6 +89,7 @@ def _com_nome(linhas: list) -> list[dict]:
     for linha in linhas:
         item = dict(linha)
         item["servico_nome"] = OFICIO.nome_do_servico(item.get("servico"))
+        item["numero"] = numero(item)
         item["setor_nome"] = WA.SETORES.get(item.get("setor") or "", item.get("setor") or "")
         saida.append(item)
     return saida

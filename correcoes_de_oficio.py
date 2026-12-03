@@ -2037,6 +2037,7 @@ VINCULOS_DO_ASSENTO: tuple[tuple[str, str, str], ...] = (
     ("rc_certidoes", "assento_id", "certidão"),
     ("rc_certidoes_eletronicas", "assento_id", "certidão eletrônica"),
     ("rc_pedidos", "assento_id", "pedido de certidão"),
+    ("rc_requerimentos_inteiro_teor", "assento_id", "requerimento de inteiro teor"),
     ("rc_anotacoes", "assento_id", "anotação que ele manda fazer"),
     ("rc_anotacoes", "assento_alvo_id", "anotação a fazer nele"),
     ("rc_crc_lote_assentos", "assento_id", "envio à CRC"),

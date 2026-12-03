@@ -253,6 +253,35 @@ def _ler_json(texto: str) -> list[dict]:
     return [a for a in achados if isinstance(a, dict) and a.get("o_que")]
 
 
+#: O começo do erro da tentativa que não falou com a IA por falta de chave. O
+#: compliance procura por ele (copiado lá, e `tests/test_compliance.py` exige igual).
+ERRO_SEM_CHAVE = "SemChave"
+
+
+def _registrar_sem_chave(con, provedor: str) -> bool:
+    """Grava UMA linha de erro no primeiro ato pendente. ESCREVE. Sem pendente, nada."""
+    bd = banco(con)
+    for c in candidatos(con):
+        h = _hash(dossie(c), _instrucao(c))
+        if bd.um("""SELECT 1 FROM ge_leituras WHERE tabela=%s AND ato_id=%s
+                         AND hash_dossie=%s AND erro IS NULL""", (c["tabela"], c["id"], h)):
+            continue
+        bd.escrever(
+            """INSERT INTO ge_leituras (tabela, ato_id, hash_dossie, lido_em, provedor, erro)
+               VALUES (%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (tabela, ato_id, hash_dossie) DO UPDATE SET
+                   lido_em = EXCLUDED.lido_em, provedor = EXCLUDED.provedor,
+                   modelo = NULL, erro = EXCLUDED.erro, achados_json = NULL,
+                   tokens_entrada = NULL, tokens_saida = NULL,
+                   revisado_em = NULL, revisado_por = NULL""",
+            (c["tabela"], c["id"], h, datetime.now().isoformat(timespec="seconds"), provedor,
+             f"{ERRO_SEM_CHAVE}: falta a chave do provedor «{provedor}»; a leitura não foi "
+             "tentada"))
+        con.commit()
+        return True
+    return False
+
+
 def ler_pendentes(con, pasta_dados: Path, *,
                   teto: int = TETO_POR_DIA, conversar=None) -> dict:
     """Lê o que ainda não foi lido nesta versão. FALA COM A REDE, fora de transação."""
@@ -272,7 +301,12 @@ def ler_pendentes(con, pasta_dados: Path, *,
                     configurado)
     modelo = None if provedor != configurado else (AS.ler_config(con, AS.CHAVE_MODELO) or None)
     if not AP.tem_chave(pasta_dados, provedor):
-        return {"lidos": 0, "sem_chave": provedor}
+        # A TENTATIVA SEM CHAVE DEIXA RASTRO (C003, 02/12/2026): voltar calado
+        # deixava a leitura parada sem uma linha que o compliance pudesse ver.
+        # Com ato à espera, o primeiro pendente ganha a linha de erro que uma
+        # falha da API ganharia; sem nada à espera, o silêncio é falta de trabalho.
+        registrado = _registrar_sem_chave(con, provedor)
+        return {"lidos": 0, "sem_chave": provedor, "registrado": registrado}
 
     def modelo_do(c: dict):
         # O Sonnet da procuração só vale no Claude: noutro provedor o nome

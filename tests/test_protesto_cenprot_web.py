@@ -394,7 +394,8 @@ def test_o_preco_segue_a_TABELA_DO_DIA_e_nao_um_numero_fixo(s):
 # ------------------------------------------------- o edital eletronico, na tela
 
 
-def edital_publicado(s, *, dia, nome="DENIS PACHECO DOS TELES"):
+def edital_publicado(s, *, dia, nome="DENIS PACHECO DOS TELES",
+                     canhoto=True):
     con = _con(s)
     with con:
         cur = con.execute(
@@ -420,8 +421,30 @@ def edital_publicado(s, *, dia, nome="DENIS PACHECO DOS TELES"):
                    publicado_em, teor, criado_em)
                VALUES (1,2026,?,?,?,'teor',?)""",
             (int(av.lastrowid), tid, dia, AGORA))
+        if canhoto:
+            # O canhoto da tentativa: sem ele o edital fica suspenso.
+            con.execute(
+                """INSERT INTO attachments(entity_type, entity_id,
+                       original_name, stored_name, stored_path, sha256,
+                       size_bytes, uploaded_at)
+                   VALUES ('PT_AVISO',?,'canhoto.pdf','canhoto.pdf',
+                           'canhoto.pdf',?,9,?)""",
+                (int(av.lastrowid), f"canhoto-{av.lastrowid}", AGORA))
     con.close()
     return tid
+
+
+def test_o_edital_suspenso_nao_desce_e_a_tela_diz_por_que(s):
+    """Regra do oficial, 30/11/2026: sem o comprovante da tentativa de
+    entrega, o edital não sobe à CENPROT."""
+    edital_publicado(s, dia="2026-08-14", canhoto=False)
+    tela = s["c"].get("/protesto/cenprot").get_data(as_text=True)
+    r = s["c"].post("/protesto/cenprot/edital",
+                    data={"csrf_token": _token(tela), "dia": "2026-08-14"},
+                    follow_redirects=True)
+    html = r.get_data(as_text=True)
+    assert "Nenhum edital de 2026-08-14 pode subir" in html
+    assert "comprovante da tentativa" in html
 
 
 def test_a_tela_oferece_gerar_o_edital_eletronico(s):

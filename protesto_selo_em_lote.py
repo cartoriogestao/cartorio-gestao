@@ -34,6 +34,7 @@ from __future__ import annotations
 from typing import Any
 
 import ato_selado as AS
+import protesto as PT
 import protesto_posteriori as POST
 import selo_robo as SR
 from bd_nativo import banco
@@ -41,6 +42,9 @@ from bd_nativo import banco
 TABELA = "pt_atos"
 TIPO = "PROTESTO"
 ORIGEM_DA_CASA = "MANUAL"
+#: A casa lavra no balcão (MANUAL) e, desde o PR012, por automação: o ato do
+#: robô também se sela aqui, pelo escrevente (`protesto.ORIGENS_DO_ATO_DA_CASA`).
+ORIGENS_DA_CASA = PT.ORIGENS_DO_ATO_DA_CASA
 MARCA_DO_ACERVO = "EOFICIO"
 
 #: A auditoria do clique. O dinheiro não entra: `entrou_no_caixa` vai false.
@@ -141,7 +145,7 @@ def _classificar(con, bd, linha: dict, *, hoje: str) -> tuple[str, str, list]:
     """'selavel' ou 'de_fora', o motivo, e os itens da tabela. Só LÊ."""
     ato_id = int(linha["ato_id"] if "ato_id" in linha else linha["id"])
     origem = str(linha.get("origem") or "").strip().upper()
-    if origem == MARCA_DO_ACERVO or origem != ORIGEM_DA_CASA:
+    if origem == MARCA_DO_ACERVO or origem not in ORIGENS_DA_CASA:
         texto = ("acervo ou E-Ofício" if origem == MARCA_DO_ACERVO
                  else f"origem {origem or 'vazia'}, fora do que a casa lavrou")
         return "de_fora", texto, []

@@ -16,9 +16,11 @@ O QUE ESTES TESTES GUARDAM
     quais; o mesmo texto em duas regras é recusado;
   - `vencer_todas` (a entrega e o comprovante do aviso): o mesmo, regra a regra;
   - os códigos das regras que a tela dos avisos desenha são os do domínio;
-  - a ficha desenha um campo por trava quando a prova e o irmão pedem juntos,
-    a rota recusa a caixa comum e o texto repetido, e grava uma linha por
-    regra, cada uma com o seu texto;
+  - a prova da intimação NÃO se afirma desde 02/12/2026 (ordem do oficial):
+    sem ela, nada se lavra, com as afirmações das outras travas que forem;
+    com ela, as vizinhas (o irmão e o falimentar por edital) continuam
+    vencíveis — a rota recusa a caixa comum para as duas e o texto repetido,
+    e grava uma linha por regra, cada uma com o seu texto;
   - os ganchos do roteiro ligados na integração (#116, #119) e a conduta 10
     lendo a lista do #118.
 """
@@ -156,12 +158,12 @@ def test_a_tela_dos_avisos_desenha_os_codigos_do_dominio():
 
 def _intimar_sem_prova_e_pagar(s, *, intimado: int, pago: int) -> None:
     """O irmão posterior PAGO (trava do #113) e o intimado por edital SEM o
-    comprovante do envio (trava do #106): as duas pedem afirmação no mesmo
-    protesto."""
+    comprovante do envio (trava do #106), num protesto PARA FINS
+    FALIMENTARES (a trava do falimentar por edital, 03/11/2026, «k»)."""
     con = _con_tela(s)
     with con:
-        con.execute("UPDATE pt_titulos SET situacao='INTIMADO' WHERE id=?",
-                    (intimado,))
+        con.execute("UPDATE pt_titulos SET situacao='INTIMADO', "
+                    "tipo_protesto='F' WHERE id=?", (intimado,))
         con.execute("UPDATE pt_titulos SET situacao='PAGO' WHERE id=?", (pago,))
         for tipo, data, detalhe in (("APONTAMENTO", "2026-08-18", "{}"),
                                     ("INTIMACAO", "2026-08-20",
@@ -181,42 +183,73 @@ def _protestos(s) -> int:
     return n
 
 
-def test_a_prova_e_o_irmao_no_mesmo_protesto_pedem_uma_afirmacao_cada(s):
+def _auditadas(s) -> list:
+    con = _con_tela(s)
+    linhas = con.execute(
+        "SELECT details FROM audit_logs WHERE action='AFIRMACAO_EXPRESSA'"
+    ).fetchall()
+    con.close()
+    return linhas
+
+
+def test_a_prova_nao_se_afirma_e_as_vizinhas_pedem_uma_afirmacao_cada(s):
+    """Até 02/12/2026 este teste vencia a prova e o irmão, cada um com a sua
+    afirmação. A ordem do oficial daquele dia («bloquear a afirmação expressa
+    no protesto, precisa de comprovante») tirou a prova do caminho: sem ela
+    nada se lavra, com as afirmações que forem; juntada a prova, as outras
+    travas do mesmo protesto (o irmão e o falimentar por edital) continuam
+    vencíveis, uma afirmação para cada."""
+    from prova_de_intimacao import juntar_prova
+    FALIMENTAR = (f"{FRASE} o devedor foi procurado na sede, nas filiais e no "
+                  f"endereço da Receita, sem sucesso")
     p1, p2 = _parcelas_na_tela(s)
     _intimar_sem_prova_e_pagar(s, intimado=p1, pago=p2)
     ficha = s["c"].get(f"/protesto/{p1}").get_data(as_text=True)
-    assert 'name="afirmo_prova"' in ficha and 'name="afirmo_irmaos"' in ficha
-    assert "data-afirmacao-por-trava" in ficha
+    assert 'name="afirmo_prova"' not in ficha
+    assert 'name="afirmo_falimentar"' in ficha
 
-    # a caixa comum não vence as duas travas
+    # sem a prova: nada se lavra, nem com a afirmação de todas as travas
+    html = _lancar(s, p1, ato="PROTESTO", motivo_atraso=MOTIVO,
+                   afirmo_prova="1", afirmacao_prova=OUTRA,
+                   afirmo_irmaos="1", afirmacao_irmaos=AFIRMACAO_BOA,
+                   afirmo_falimentar="1", afirmacao_falimentar=FALIMENTAR,
+                   selo=SELO_DIGITADO)
+    assert "Não se protesta sem a prova da intimação" in html
+    assert "não se vence por afirmação expressa" in html
+    assert _protestos(s) == 0
+    assert _auditadas(s) == []
+
+    con = _con_tela(s)
+    with con:
+        juntar_prova(con, p1)
+    con.close()
+
+    # a caixa comum não vence duas travas
     html = _lancar(s, p1, ato="PROTESTO", motivo_atraso=MOTIVO, afirmo="1",
-                   afirmacao=OUTRA, selo=SELO_DIGITADO)
+                   afirmacao=AFIRMACAO_BOA, afirmo_falimentar="1",
+                   afirmacao_falimentar=FALIMENTAR, selo=SELO_DIGITADO)
     assert "cada uma pede a SUA" in html
     assert _protestos(s) == 0
 
     # o mesmo texto nos dois campos também não
     html = _lancar(s, p1, ato="PROTESTO", motivo_atraso=MOTIVO,
-                   afirmo_prova="1", afirmacao_prova=OUTRA,
                    afirmo_irmaos="1", afirmacao_irmaos=OUTRA,
+                   afirmo_falimentar="1", afirmacao_falimentar=OUTRA,
                    selo=SELO_DIGITADO)
     assert "mesmo texto" in html
     assert _protestos(s) == 0
 
     # cada uma com a sua: lavra, e cada regra fica na auditoria com o seu texto
     _lancar(s, p1, ato="PROTESTO", motivo_atraso=MOTIVO,
-            afirmo_prova="1", afirmacao_prova=OUTRA,
             afirmo_irmaos="1", afirmacao_irmaos=AFIRMACAO_BOA,
+            afirmo_falimentar="1", afirmacao_falimentar=FALIMENTAR,
             selo=SELO_DIGITADO)
     assert _protestos(s) == 1
-    con = _con_tela(s)
-    linhas = con.execute(
-        "SELECT details FROM audit_logs WHERE action='AFIRMACAO_EXPRESSA'"
-    ).fetchall()
-    con.close()
     por_regra = {json.loads(r["details"])["regra"]:
-                 json.loads(r["details"])["afirmacao"] for r in linhas}
-    assert por_regra[PROVA.REGRA_PROTESTO] == OUTRA
+                 json.loads(r["details"])["afirmacao"] for r in _auditadas(s)}
     assert por_regra[IRM.REGRA_PROTESTO] == AFIRMACAO_BOA
+    assert por_regra["PROTESTO_FALIMENTAR_POR_EDITAL"] == FALIMENTAR
+    assert PROVA.REGRA_PROTESTO not in por_regra
 
 
 # ----------------------------------------------------------- o roteiro

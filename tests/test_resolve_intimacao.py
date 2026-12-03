@@ -723,6 +723,13 @@ def _edital(s, *, dia="2026-10-22", numero=41199) -> int:
         """INSERT INTO pt_editais(numero, ano, aviso_id, titulo_id,
                publicado_em, teor, criado_em) VALUES (?,?,?,?,?,?,?)""",
         (numero, 2026, aid, tid, dia, "teor do edital", dia)).lastrowid
+    # O canhoto da tentativa: sem ele o edital fica suspenso (30/11/2026) e
+    # não recebe o comprovante do envio.
+    con.execute(
+        """INSERT INTO attachments(entity_type, entity_id, original_name,
+               stored_name, stored_path, sha256, size_bytes, uploaded_at)
+           VALUES ('PT_AVISO',?,'canhoto.pdf','canhoto.pdf','canhoto.pdf',?,9,?)""",
+        (aid, f"canhoto-{aid}", dia))
     con.commit()
     con.close()
     return int(eid)

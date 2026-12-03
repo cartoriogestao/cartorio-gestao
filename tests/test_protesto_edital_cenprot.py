@@ -22,7 +22,11 @@ O QUE ESTES TESTES GUARDAM
       - a fonte sao os editais JA PUBLICADOS no dia: o ato vem antes do
         arquivo;
       - **edital de ato tornado sem efeito nao sai no arquivo nem recebe o
-        comprovante do envio**; o vivo e o do acervo, sem `ato_id`, continuam.
+        comprovante do envio**; o vivo e o do acervo, sem `ato_id`, continuam;
+      - **o edital SUSPENSO tambem nao** (regra do oficial, 30/11/2026): o
+        aviso sem o comprovante da tentativa de entrega nao prova a entrega
+        infrutifera, e o edital dele nao sobe, nao se afixa e nao recebe o
+        comprovante do envio. Juntado o canhoto, a suspensao cai sozinha.
 """
 from __future__ import annotations
 
@@ -38,10 +42,11 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
 from banco_de_teste import conexao_de_teste  # noqa: E402
-from prova_de_intimacao import PDF_DE_TESTE, garantir_anexos  # noqa: E402
+from prova_de_intimacao import PDF_DE_TESTE, _anexar, garantir_anexos  # noqa: E402
 
 import protesto_aviso as AV
 import protesto_cenprot as CP
+from bd_nativo import banco as nativo
 from nucleo_schema import init_nucleo_schema
 from pt_schema import init_pt_schema
 
@@ -68,7 +73,7 @@ def titulo_com_edital(con, *, nome="FULANO EXEMPLO DOS REIS",
                       numero="31000005739", nosso="31000005739",
                       valor=24344, motivo="Falecido", numero_edital=1,
                       bairro="VAQUEJADA", cep="65936000",
-                      cidade="CIDADE EXEMPLO") -> int:
+                      cidade="CIDADE EXEMPLO", canhoto=True) -> int:
     cur = con.execute(
         """INSERT INTO pt_titulos(especie, numero_titulo, nosso_numero,
                valor_centavos, saldo_centavos, situacao, protocolo,
@@ -99,7 +104,16 @@ def titulo_com_edital(con, *, nome="FULANO EXEMPLO DOS REIS",
                publicado_em, teor, criado_em)
            VALUES (?,2026,?,?,?,'teor',?)""",
         (numero_edital, int(aviso.lastrowid), tid, DIA, AGORA))
+    if canhoto:
+        # O EDITAL DE VERDADE TEM O CANHOTO DA TENTATIVA no aviso; sem ele, o
+        # edital fica suspenso (30/11/2026) — `canhoto=False` monta esse caso.
+        _canhoto(con, int(aviso.lastrowid))
     return tid
+
+
+def _canhoto(con, aviso_id: int) -> None:
+    """O comprovante da tentativa de entrega, anexado ao aviso."""
+    _anexar(nativo(con), AV.ENTIDADE_DO_COMPROVANTE, aviso_id, AGORA)
 
 
 def gerar(con, **kw):
@@ -322,6 +336,81 @@ def test_dia_so_com_edital_de_ato_cancelado_recusa_o_comprovante(tmp_path):
     tid = titulo_com_edital(con, motivo=None)
     _com_ato(con, tid, cancelado=1)
     with pytest.raises(AV.AvisoError, match="sem efeito"):
+        AV.guardar_comprovante_do_envio(
+            con, DIA, nome="envio.pdf", conteudo=PDF_DE_TESTE,
+            pasta_de_arquivos=tmp_path, agora=AGORA)
+    assert _comprovantes(con, tid) == 0
+    assert not (tmp_path / "Protesto").exists(), "nada foi gravado em disco"
+
+
+# ------------------------------------------- o edital suspenso (30/11/2026)
+
+
+def _aviso_do_titulo(con, tid: int) -> int:
+    return int(con.execute("SELECT aviso_id FROM pt_editais WHERE titulo_id=?",
+                           (tid,)).fetchone()["aviso_id"])
+
+
+def test_edital_sem_o_comprovante_da_tentativa_fica_SUSPENSO_e_nao_sobe():
+    """O caso de 30/11: o arquivo do dia levava o edital com canhoto e os
+    sem canhoto juntos. Agora so o com canhoto sobe; o outro sai com o
+    motivo, que a tela mostra."""
+    con = banco()
+    titulo_com_edital(con, numero_edital=1, numero="COM-CANHOTO")
+    titulo_com_edital(con, numero_edital=2, numero="SEM-CANHOTO",
+                      canhoto=False)
+    r = gerar(con)
+    assert r["editais"] == 1
+    assert [e.findtext("numerotitulo")
+            for e in ET.fromstring(r["conteudo"]).iter("edital")] == [
+        "COM-CANHOTO"]
+    [fora] = r["fora"]
+    assert fora["edital"] == 2 and fora["suspenso"] is True
+    assert "suspenso" in fora["motivo"]
+    assert "comprovante da tentativa" in fora["motivo"]
+    assert "aviso 2/2026" in fora["motivo"]
+
+
+def test_juntado_o_canhoto_a_suspensao_cai_sozinha():
+    con = banco()
+    tid = titulo_com_edital(con, canhoto=False)
+    assert gerar(con)["editais"] == 0
+    _canhoto(con, _aviso_do_titulo(con, tid))
+    r = gerar(con)
+    assert r["editais"] == 1 and r["fora"] == []
+
+
+def test_o_edital_do_EOFICIO_nao_se_suspende():
+    """O canhoto dele e do arquivo do sistema antigo, como no quadro."""
+    con = banco()
+    garantir_anexos(con)
+    tid = titulo_com_edital(con, canhoto=False)
+    con.execute("UPDATE pt_editais SET origem='EOFICIO' WHERE titulo_id=?",
+                (tid,))
+    assert gerar(con)["editais"] == 1
+
+
+def test_o_comprovante_do_envio_nao_vai_para_o_suspenso(tmp_path):
+    """O anexo afirmaria a publicacao na CENPROT de um edital que nao subiu
+    — e abriria a contagem do protesto por edital."""
+    con = banco()
+    garantir_anexos(con)
+    livre = titulo_com_edital(con, numero_edital=1, numero="LIVRE")
+    suspenso = titulo_com_edital(con, numero_edital=2, numero="SUSPENSO",
+                                 canhoto=False)
+    r = AV.guardar_comprovante_do_envio(
+        con, DIA, nome="envio.pdf", conteudo=PDF_DE_TESTE,
+        pasta_de_arquivos=tmp_path, agora=AGORA)
+    assert r["editais"] == 1 and r["suspensos"] == 1
+    assert _comprovantes(con, livre) == 1
+    assert _comprovantes(con, suspenso) == 0
+
+
+def test_dia_so_com_suspensos_recusa_o_comprovante_do_envio(tmp_path):
+    con = banco()
+    garantir_anexos(con)
+    tid = titulo_com_edital(con, canhoto=False)
+    with pytest.raises(AV.AvisoError, match="todos suspensos"):
         AV.guardar_comprovante_do_envio(
             con, DIA, nome="envio.pdf", conteudo=PDF_DE_TESTE,
             pasta_de_arquivos=tmp_path, agora=AGORA)

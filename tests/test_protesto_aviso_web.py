@@ -280,6 +280,7 @@ def test_a_folha_do_dia_junta_os_editais(s):
     emitir(s, tid)
     aid = aviso_id(s)
     registrar(s, aid, entregue="0", motivo="11")
+    canhoto_da_tentativa(s, aid)
     tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
     s["c"].post(f"/protesto/avisos/{aid}/edital",
                 data={"csrf_token": _token(tela)}, follow_redirects=True)
@@ -289,9 +290,24 @@ def test_a_folha_do_dia_junta_os_editais(s):
     assert r.data[:2] == b"PK"
 
 
-def _edital_na_folha(s, numero: int, teor: str, *, ato_cancelado=None) -> None:
+def canhoto_da_tentativa(s, aid: int):
+    """O canhoto com a tentativa anotada, anexado ao aviso não entregue: sem
+    ele o edital fica suspenso (regra do oficial, 30/11/2026)."""
+    tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
+    return s["c"].post(
+        f"/protesto/avisos/{aid}/comprovante",
+        data={"csrf_token": _token(tela),
+              "comprovante": (io.BytesIO(b"%PDF-1.4 tentativa do aviso "
+                                         + str(aid).encode()),
+                              f"tentativa-aviso-{aid}.pdf")},
+        follow_redirects=True)
+
+
+def _edital_na_folha(s, numero: int, teor: str, *, ato_cancelado=None,
+                     canhoto=True) -> None:
     """Edital do dia 2026-08-14. Sem `ato_cancelado` ele fica sem ato, como o do
-    acervo; com ele, amarrado a uma intimação cancelada (1) ou viva (0)."""
+    acervo; com ele, amarrado a uma intimação cancelada (1) ou viva (0). Com
+    `canhoto=False`, o aviso fica sem o comprovante da tentativa: suspenso."""
     dia = "2026-08-14"
     con = _con(s)
     with con:
@@ -314,7 +330,37 @@ def _edital_na_folha(s, numero: int, teor: str, *, ato_cancelado=None) -> None:
                    publicado_em, teor, ato_id, criado_em)
                VALUES (?,2026,?,?,?,?,?,?)""",
             (numero, aviso, tid, dia, teor, ato, dia))
+        if canhoto:
+            con.execute(
+                """INSERT INTO attachments(entity_type, entity_id,
+                       original_name, stored_name, stored_path, sha256,
+                       size_bytes, uploaded_at)
+                   VALUES ('PT_AVISO',?,?,?,?,?,?,?)""",
+                (aviso, "canhoto.pdf", "canhoto.pdf", "canhoto.pdf",
+                 f"canhoto-{aviso}", 9, dia))
     con.close()
+
+
+def test_a_folha_do_dia_nao_leva_o_edital_SUSPENSO_e_diz_qual(s):
+    """Regra do oficial, 30/11/2026: sem o comprovante da tentativa, o edital
+    não se afixa."""
+    _edital_na_folha(s, 1, "TEOR-COM-CANHOTO")
+    _edital_na_folha(s, 2, "TEOR-SEM-CANHOTO", canhoto=False)
+    r = s["c"].get("/protesto/editais/dia.odt?dia=2026-08-14")
+    assert r.status_code == 200 and r.data[:2] == b"PK"
+    conteudo = zipfile.ZipFile(io.BytesIO(r.data)).read("content.xml").decode("utf-8")
+    assert "TEOR-COM-CANHOTO" in conteudo
+    assert "TEOR-SEM-CANHOTO" not in conteudo
+    html = s["c"].get("/protesto/avisos").get_data(as_text=True)
+    assert "SEM 1 edital(is) suspenso(s)" in html
+
+
+def test_folha_de_dia_so_com_suspensos_diz_por_que_e_volta(s):
+    _edital_na_folha(s, 1, "TEOR-SEM-CANHOTO", canhoto=False)
+    html = s["c"].get("/protesto/editais/dia.odt?dia=2026-08-14",
+                      follow_redirects=True).get_data(as_text=True)
+    assert "Nenhum edital de 2026-08-14 pode ser afixado" in html
+    assert "comprovante da tentativa" in html
 
 
 def test_a_folha_do_dia_nao_leva_edital_de_ato_cancelado(s):

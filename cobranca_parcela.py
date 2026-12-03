@@ -41,6 +41,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import cobranca as CB
@@ -562,9 +563,17 @@ class ClienteCobrancaParcela:
         confirma quando sobra UMA venda paga da maquininha. Um PIX de link
         no mesmo valor não conta no lugar do PIX da maquininha. Duas da
         maquininha, e não se escolhe.
+
+        A VENDA FEITA ANTES DA COBRANÇA NÃO É DELA (30/11/2026). Pelo dia e
+        pelo valor, a cobrança de um cliente tomava a venda de outro, paga
+        antes de ela existir: o preço repetido do balcão cai sempre aqui. A
+        venda sem hora também não se usa, porque não se confirma por palpite.
+        Se a venda já é de outra cobrança, ou se há outra cobrança aberta
+        igual, quem decide é `cobranca.gravar_resposta`, que vê o banco.
         """
         dia = str(c.get("criada_em") or "")[:10]
-        if len(dia) != 10:
+        criada = _hora_local(c.get("criada_em"))
+        if len(dia) != 10 or criada is None:
             return None
         try:
             esperado = int(c["valor"])
@@ -595,6 +604,9 @@ class ClienteCobrancaParcela:
                 continue
             if not _mesmo_centavos(venda, esperado):
                 continue
+            feita = _hora_da_venda(venda)
+            if feita is None or feita < criada - FOLGA_DO_RELOGIO:
+                continue
             pagas.append(venda)
         if forma_pedida == "PIX":
             da_maquina = [v for v in pagas if str(v.get("form_payment") or "").upper() == "PIX_POS"]
@@ -608,9 +620,19 @@ class ClienteCobrancaParcela:
         return achada
 
     def _da_maquina(self, achada, c, aguardando):
+        if achada is not None:
+            return self._ler_venda_da_maquina(achada)
+        achada = self._venda_paga_no_terminal(c)
         if achada is None:
-            achada = self._venda_paga_no_terminal(c)
-        return aguardando if achada is None else self._ler_venda_da_maquina(achada)
+            return aguardando
+        lido = self._ler_venda_da_maquina(achada)
+        # Achada pelo dia e pelo valor, e não pelo service_id: quem grava
+        # confere se há outra cobrança aberta que também poderia ser a dona.
+        lido[CB.ACHADA_POR_DIA_E_VALOR] = True
+        feita = _hora_da_venda(achada)
+        if feita is not None:
+            lido[CB.HORA_DA_VENDA] = feita.isoformat(timespec="seconds")
+        return lido
 
     def pdf(self, c: Mapping[str, Any]) -> bytes:
         raise Recusa(
@@ -684,6 +706,32 @@ class ClienteCobrancaParcela:
             return ""
         raise Recusa(_frase(r.corpo) or
                      f"A Parcela Express recusou o cancelamento (HTTP {r.status}).")
+
+
+#: O relógio da casa e o da Parcela não batem ao segundo: a venda até dois
+#: minutos «antes» da cobrança ainda pode ser dela. Nos casos de 30/11/2026, a
+#: venda alheia era de onze minutos a duas horas mais velha.
+FOLGA_DO_RELOGIO = CB.FOLGA_DO_RELOGIO
+FUSO_DA_CASA = timezone(timedelta(hours=-3))
+
+
+def _hora_local(texto: Any) -> datetime | None:
+    """A hora no relógio da casa, sem fuso. A Parcela fala em UTC («Z»)."""
+    bruto = str(texto or "").strip()
+    if not bruto:
+        return None
+    try:
+        dt = datetime.fromisoformat(bruto.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(FUSO_DA_CASA).replace(tzinfo=None)
+    return dt.replace(microsecond=0)
+
+
+def _hora_da_venda(venda: Mapping[str, Any]) -> datetime | None:
+    """Quando a venda começou; sem isso, quando ela mudou pela última vez."""
+    return _hora_local(venda.get("created_at")) or _hora_local(venda.get("updated_at"))
 
 
 def _service_id(c: Mapping[str, Any]) -> str:

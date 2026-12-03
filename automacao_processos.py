@@ -187,6 +187,47 @@ def _remessas_baixadas(ctx: Contexto) -> tuple[dict | None, str | None]:
                       else f"{type(erro).__name__}: {erro}")
 
 
+#: O TESTE DE LIGAÇÃO DA CRA TEM TETO PRÓPRIO (G018, 03/12/2026). A rodada
+#: tem 120 s, e o teste baixa a lista de apresentantes (uns 3 MB) com o prazo
+#: de socket de 180 s e mais duas tentativas — sem teto nenhum para a chamada
+#: inteira. Em 03/11, 24/11 e 01/12 (terças) a rodada foi morta aos 120 s sem
+#: dizer nada, e o que ela existe para dizer — a remessa não tinha sido baixada
+#: nem às 11:30 nem às 14:10 — ficou calado. O banco leva décimos de segundo.
+PRAZO_DO_TESTE_DA_CRA_S = 45
+
+
+def _prazo_do_teste_da_cra(ctx: Contexto) -> int:
+    """Metade da rodada, no máximo `PRAZO_DO_TESTE_DA_CRA_S`: sobra tempo para o
+    resto da rodada dizer o que mediu mesmo quando a CRA não responde."""
+    try:
+        rodada = int(ctx.processo.get("timeout_s") or 120)
+    except (TypeError, ValueError):
+        rodada = 120
+    return max(1, min(PRAZO_DO_TESTE_DA_CRA_S, rodada // 2))
+
+
+def _com_teto(medir, segundos: float, estourou: str) -> dict:
+    """`medir()` com teto de relógio. O prazo do socket vale para cada leitura,
+    e uma resposta grande que chega aos pedaços passa dele sem estourar; aqui o
+    teto é da chamada inteira. A linha que estourou fica para trás (daemon) e
+    morre com o processo da rodada, que termina logo depois."""
+    import threading
+    caixa: dict = {}
+
+    def correr():
+        try:
+            caixa["r"] = medir()
+        except Exception as erro:                   # noqa: BLE001 — vira «não respondeu»
+            caixa["r"] = {"ok": False, "motivo": f"{type(erro).__name__}: {erro}"}
+
+    linha = threading.Thread(target=correr, name="teste-de-ligacao", daemon=True)
+    linha.start()
+    linha.join(segundos)
+    if linha.is_alive() or "r" not in caixa:
+        return {"ok": False, "estourou": True, "motivo": estourou}
+    return caixa["r"]
+
+
 def verificar_cra(ctx: Contexto) -> dict:
     """A casa está em dia com a CRA? Toda remessa baixada foi recebida, alguém
     consultou hoje, a ligação responde, e nenhum prazo da casa passou: o
@@ -252,14 +293,9 @@ def verificar_cra(ctx: Contexto) -> dict:
         r["achados"] = prazos
         return r
     achados, acoes = list(prazos), []
-    if ctx.parametros.get("testar_conexao", True):
-        import cra21_api as CRA
-        diag = CRA.diagnostico(CRED.PRODUCAO, pasta=ctx.pasta_dados)
-        if not diag.get("ok"):
-            return resultado(SCH.ERRO, (f"A CRA não respondeu como devia: {diag.get('motivo')}."
-                                        + atraso)[:600],
-                             achados, erro=str(diag.get("motivo"))[:500])
-        achados.append({"ligacao": "ok", "motivo": diag.get("motivo")})
+    # O BANCO ANTES DA CENTRAL (G018): a baixa e os prazos se medem em décimos
+    # de segundo; a ligação com a CRA pode demorar. Medidos antes, eles entram
+    # no relato mesmo quando a CRA não responde.
     with ctx.db.connect() as con:
         bd = banco(con)
         if not bd.tem_tabela("centrais_log"):
@@ -270,16 +306,33 @@ def verificar_cra(ctx: Contexto) -> dict:
                   AND nivel <> 'ERRO' AND quando >= %s""",
             (CRED.CRA, ctx.hoje.isoformat()))
     baixadas = int(linha["n"] or 0)
+    if baixadas:
+        feito = (f"A CRA foi consultada hoje ({baixadas} chamada(s), a última às "
+                 f"{str(linha['ultima'])[11:16]}).")
+    else:
+        feito = f"Ninguém baixou a remessa da CRA hoje até as {ctx.agora:%H:%M}."
+    if ctx.parametros.get("testar_conexao", True):
+        import cra21_api as CRA
+        segundos = _prazo_do_teste_da_cra(ctx)
+        diag = _com_teto(
+            lambda: CRA.diagnostico(CRED.PRODUCAO, pasta=ctx.pasta_dados, prazo=segundos,
+                                    tentativas=1),
+            segundos, f"a lista de apresentantes não chegou inteira em {segundos} s")
+        if not diag.get("ok"):
+            achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"]})
+            motivo = str(diag.get("motivo") or "").rstrip(". ")
+            return resultado(SCH.ERRO, (f"A CRA não respondeu como devia: {motivo}. "
+                                        + feito + atraso)[:600],
+                             achados, erro=str(diag.get("motivo"))[:500])
+        achados.append({"ligacao": "ok", "motivo": diag.get("motivo")})
     achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"],
                     "copias_conferidas": medida["lidas"], "dias_das_copias": medida["dias"]})
     if not baixadas:
         return resultado(
             SCH.AVISO,
-            f"Ninguém baixou a remessa da CRA hoje até as {ctx.agora:%H:%M}. Pelo roteiro "
-            "das Centrais, o retorno e o andamento vão até as 11:30 e a confirmação até as "
-            "14:10. Baixe em Protesto → O dia da CRA." + atraso, achados, acoes)
-    feito = (f"A CRA foi consultada hoje ({baixadas} chamada(s), a última às "
-             f"{str(linha['ultima'])[11:16]}).")
+            feito + " Pelo roteiro das Centrais, o retorno e o andamento vão até as 11:30 e a "
+            "confirmação até as 14:10. Baixe em Protesto → O dia da CRA." + atraso,
+            achados, acoes)
     if falta_receber or atrasadas:
         return resultado(SCH.AVISO, feito + atraso, achados, acoes)
     return resultado(

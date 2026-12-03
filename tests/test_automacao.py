@@ -1230,6 +1230,69 @@ def test_cra_a_medida_das_remessas_so_le(casa, tmp_path, monkeypatch):
     assert len(list((tmp_path / "arquivos" / "Protesto" / "RemessasCRA").iterdir())) == 1
 
 
+# ---------------------------- G018: a rodada morta aos 120 s, calada (01/12/2026)
+
+
+def test_cra_com_a_central_lenta_diz_a_remessa_dentro_do_prazo(casa, tmp_path, monkeypatch):
+    """03/11, 24/11 e 01/12/2026 (terças): o teste de ligação baixava a lista de
+    apresentantes sem teto, a rodada foi morta aos 120 s sem relato, e o «ninguém
+    baixou a remessa» das 11:30 e das 14:10 não chegou a ninguém — a remessa só
+    foi baixada depois das 14:10 nos dois dias."""
+    import threading
+    import time
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    solta, pedidos = threading.Event(), []
+
+    def lenta(ambiente, **k):
+        pedidos.append((k.get("prazo"), k.get("tentativas")))
+        solta.wait(10)
+        return {"ok": True, "motivo": "chegou tarde demais"}
+
+    monkeypatch.setattr(CRA, "diagnostico", lenta)
+    inicio = time.monotonic()
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path, timeout_s=2))
+    gasto = time.monotonic() - inicio
+    solta.set()
+    assert gasto < 2, f"o teste de ligação segurou a rodada {gasto:.1f} s"
+    assert pedidos == [(1, 1)]
+    assert r["situacao"] == SCH.ERRO
+    assert "não chegou inteira em 1 s" in r["relato"]
+    assert "Ninguém baixou a remessa da CRA hoje até as 09:00" in r["relato"]
+    assert {"baixadas_hoje": 0, "ultima": None} in r["achados"]
+
+
+def test_cra_o_teste_de_ligacao_tem_metade_da_rodada_e_no_maximo_45_s(casa, tmp_path,
+                                                                        monkeypatch):
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    _remessa_baixada(casa["db"])
+    pedidos = []
+    monkeypatch.setattr(CRA, "diagnostico",
+                        lambda ambiente, **k: pedidos.append(k) or {"ok": True, "motivo": "ok"})
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path, timeout_s=120))
+    assert r["situacao"] == SCH.OK
+    assert pedidos[-1]["prazo"] == PROC.PRAZO_DO_TESTE_DA_CRA_S == 45
+    PROC.verificar_cra(_ctx(casa["db"], tmp_path, timeout_s=60))
+    assert pedidos[-1]["prazo"] == 30
+    # a ordem dos achados de antes: a ligação, depois a baixa
+    chaves = [next(iter(a)) for a in r["achados"]]
+    assert chaves.index("ligacao") < chaves.index("baixadas_hoje")
+
+
+def test_cra_que_estoura_dentro_do_teste_vira_nao_respondeu(casa, tmp_path, monkeypatch):
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+
+    def quebra(ambiente, **k):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(CRA, "diagnostico", quebra)
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.ERRO and "TimeoutError" in r["relato"]
+    assert "Ninguém baixou a remessa" in r["relato"]
+
+
 def test_o_sirc_vazio_esta_em_dia(casa, tmp_path):
     assert PROC.verificar_sirc(_ctx(casa["db"], tmp_path))["situacao"] == SCH.OK
 

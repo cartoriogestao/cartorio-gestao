@@ -390,16 +390,22 @@ def test_sem_id_no_envio_a_venda_se_acha_pelo_service_id():
     assert not any(c[1].endswith("/sales/CG9") for c in t.chamadas)
 
 
+#: A cobrança destes testes nasce às 12:40 do dia 4 (hora da casa); a
+#: venda, um minuto depois, em UTC, como a Parcela a devolve.
+CRIADA = "2031-03-04T12:40:00"
+DEPOIS = {"created_at": "2031-03-04T15:41:00Z"}
+
+
 def test_sem_service_id_a_venda_paga_do_dia_no_terminal_confirma():
     cliente, t = _maquina({
         "/service-id": Resposta(200, []),
         "/sales?": Resposta(200, {"results": [
-            _venda("venda-paga", "succeeded", amount=15000),
-            _venda("outra", "succeeded", amount=999),
+            _venda("venda-paga", "succeeded", amount=15000, **DEPOIS),
+            _venda("outra", "succeeded", amount=999, **DEPOIS),
         ], "has_more": False}),
     })
     lido = cliente.consultar({**NA_MAQUINA, "banco_id": "pos:CG9",
-                              "criada_em": "2026-11-17T12:49:19"})
+                              "criada_em": "2031-03-04T12:40:00"})
     assert lido["situacao"] == CB.RECEBIDA
     assert lido["banco_id"] == "pos:venda-paga"
     assert lido["valor_recebido"] == 15000
@@ -411,13 +417,13 @@ def test_o_pix_do_link_nao_esconde_o_pix_da_maquininha():
     cliente, _t = _maquina({
         "/service-id": Resposta(200, []),
         "/sales?": Resposta(200, {"results": [
-            _venda("link", "succeeded", form_payment="pix"),
-            _venda("maquina", "succeeded", form_payment="pix_pos"),
-            _venda("abortada", "abort", form_payment="pix_pos"),
+            _venda("link", "succeeded", form_payment="pix", **DEPOIS),
+            _venda("maquina", "succeeded", form_payment="pix_pos", **DEPOIS),
+            _venda("abortada", "abort", form_payment="pix_pos", **DEPOIS),
         ], "has_more": False}),
     })
     lido = cliente.consultar({**NA_MAQUINA, "banco_id": "pos:CG9",
-                              "criada_em": "2026-11-17T12:49:19"})
+                              "criada_em": "2031-03-04T12:40:00"})
     assert lido["situacao"] == CB.RECEBIDA
     assert lido["banco_id"] == "pos:maquina"
 
@@ -426,13 +432,72 @@ def test_duas_vendas_do_mesmo_valor_no_terminal_nao_escolhe():
     cliente, _t = _maquina({
         "/service-id": Resposta(404, {"message": "not found"}),
         "/sales?": Resposta(200, {"results": [
-            _venda("uma", "succeeded"),
-            _venda("duas", "succeeded"),
+            _venda("uma", "succeeded", **DEPOIS),
+            _venda("duas", "succeeded", **DEPOIS),
         ], "has_more": False}),
     })
     lido = cliente.consultar({**NA_MAQUINA, "banco_id": "pos:CG9",
-                              "criada_em": "2026-11-17T12:49:19"})
+                              "criada_em": "2031-03-04T12:40:00"})
     assert lido["situacao"] == CB.ABERTA and lido["banco_status"] == "AGUARDANDO_TERMINAL"
+
+
+# ---- a venda do dia e do valor que não é desta cobrança (30/11/2026) ----
+
+def _pelo_dia(*vendas):
+    return _maquina({
+        "/service-id": Resposta(200, []),
+        "/sales?": Resposta(200, {"results": list(vendas), "has_more": False}),
+    })[0].consultar({**NA_MAQUINA, "banco_id": "pos:CG9", "criada_em": CRIADA})
+
+
+def test_venda_paga_antes_da_cobranca_nao_e_dela():
+    # Paga às 11:00 da casa; a cobrança nasceu às 12:40. Era de outro cliente.
+    lido = _pelo_dia(_venda("de-outro", "succeeded", created_at="2031-03-04T14:00:00Z"))
+    assert lido["situacao"] == CB.ABERTA and lido["banco_status"] == "AGUARDANDO_TERMINAL"
+    assert "banco_pagamento_id" not in lido
+
+
+def test_venda_sem_hora_nao_confirma():
+    lido = _pelo_dia(_venda("sem-hora", "succeeded", updated_at=None))
+    assert lido["situacao"] == CB.ABERTA
+
+
+@pytest.mark.parametrize("hora,confirma", [
+    ("2031-03-04T15:39:11Z", True),    # 49 s «antes»: o relógio da Parcela adiantado
+    ("2031-03-04T15:36:41Z", False),   # 3 min 19 s antes: passa da folga
+])
+def test_a_folga_do_relogio_e_de_dois_minutos(hora, confirma):
+    lido = _pelo_dia(_venda("perto", "succeeded", created_at=hora))
+    assert (lido["situacao"] == CB.RECEBIDA) is confirma
+
+
+def test_sem_created_at_vale_a_hora_da_ultima_mudanca():
+    lido = _pelo_dia(_venda("so-updated", "succeeded", updated_at="2031-03-04T15:52:00Z"))
+    assert lido["situacao"] == CB.RECEBIDA and lido["banco_pagamento_id"] == "so-updated"
+
+
+def test_a_venda_velha_nao_impede_a_nova_e_a_leitura_leva_a_marca():
+    lido = _pelo_dia(
+        _venda("de-outro", "succeeded", created_at="2031-03-04T13:10:00Z"),
+        _venda("desta", "succeeded", created_at="2031-03-04T15:55:00Z"))
+    assert lido["situacao"] == CB.RECEBIDA and lido["banco_pagamento_id"] == "desta"
+    assert lido[CB.ACHADA_POR_DIA_E_VALOR] is True
+    assert lido[CB.HORA_DA_VENDA] == "2031-03-04T12:55:00"
+
+
+def test_o_pix_do_link_de_outra_cobranca_nao_vira_pix_da_maquininha():
+    # Sem Pix da maquininha no dia, a busca aceita o Pix de link. O link de
+    # outra cobrança nasceu antes desta, e a venda dele também.
+    lido = _pelo_dia(_venda("link-alheio", "succeeded", form_payment="pix",
+                            type="payment_link", created_at="2031-03-04T14:20:00Z"))
+    assert lido["situacao"] == CB.ABERTA
+
+
+def test_achada_pelo_service_id_nao_leva_a_marca():
+    cliente, _t = _maquina({"/service-id": Resposta(200, [_venda("venda-9", "succeeded")])})
+    lido = cliente.consultar({**NA_MAQUINA, "banco_id": "pos:CG9", "criada_em": CRIADA})
+    assert lido["situacao"] == CB.RECEBIDA
+    assert CB.ACHADA_POR_DIA_E_VALOR not in lido
 
 
 def test_sem_venda_alguma_continua_aguardando():

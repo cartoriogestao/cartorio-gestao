@@ -168,6 +168,10 @@ CHAVE_MODELO_PRONTO = "modelo_pronto_retirar"
 CHAVE_MODELO_PRAZO = "modelo_prenotacao_vencendo"
 CHAVE_MODELO_PESQUISA = "modelo_pesquisa_satisfacao"
 CHAVE_MODELO_RETOMAR = "modelo_retomar_atendimento"
+# UM A UM (02/12/2026): a lista dos modelos que a Meta já aprovou, separados por
+# vírgula («RETOMAR,PRONTO»). Liga só aqueles, sem o interruptor geral — o
+# titular quis reabrir a conversa sem ligar, junto, o aviso automático e a pesquisa.
+CHAVE_MODELOS_UM_A_UM = "modelos_aprovados_um_a_um"
 
 # O BALCÃO QUE FUNCIONA SOZINHO (29/10/2026). Pedido do oficial: «preciso que
 # o whatsapp seja mais funcional, preciso que atualize em tempo real (se nao
@@ -209,7 +213,7 @@ CHAVES_CONFIG = (
     CHAVE_PRAZO_MINUTOS,
     CHAVE_MODELOS_APROVADOS, CHAVE_NOME_NO_MODELO, CHAVE_MODELO_EXIGENCIA,
     CHAVE_MODELO_PRONTO, CHAVE_MODELO_PRAZO, CHAVE_MODELO_PESQUISA,
-    CHAVE_MODELO_RETOMAR,
+    CHAVE_MODELO_RETOMAR, CHAVE_MODELOS_UM_A_UM,
     CHAVE_VIGIA_SEGUNDOS, CHAVE_HORARIO, CHAVE_FORA_HORARIO_LIGADO,
     CHAVE_FORA_HORARIO_TEXTO, CHAVE_RESPOSTAS_PRONTAS, CHAVE_ENCERRAR_DIAS,
 )

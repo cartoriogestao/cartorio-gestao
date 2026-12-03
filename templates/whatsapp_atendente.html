@@ -184,6 +184,13 @@
     <p><label class="check"><input type="checkbox" name="ia_escrevente" value="1" {% if ia.escrevente %}checked{% endif %}>
       Atendimento do escrevente: responde com o sistema, o cartório e a norma, e abre o pedido
       para o escrevente fazer o serviço — a conversa fica com a IA</label></p>
+    <p><label class="check"><input type="checkbox" name="ler_documento" value="1" {% if ia.ler_documento %}checked{% endif %}>
+      Ler o documento que o cliente manda (foto ou PDF) e procurar o ato no sistema</label>
+      <br><span class="small muted">Até duas páginas de cada arquivo, e até dois arquivos por mensagem, sobem sem máscara ao
+      modelo de leitura (Anthropic,
+      retenção de 30 dias da API), como na leitura do balcão. Volta só o tipo do documento e os números
+      (selo, livro, folha, termo, matrícula, protocolo); a resposta ao cliente diz se o ato está no
+      sistema, sem nomes. Protesto não é procurado.</span></p>
     <p><label class="check"><input type="checkbox" name="audio_ligado" value="1" {% if ia.audio_ligado %}checked{% endif %}>
       Transcrever o áudio do cliente ({{ escolhas_de_transcricao[ia.audio_onde] }})</label></p>
     <p><label class="check"><input type="checkbox" name="aviso_passagem" value="1" {% if ia.aviso_passagem %}checked{% endif %}>

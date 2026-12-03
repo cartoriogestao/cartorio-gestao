@@ -208,8 +208,11 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "avisado como urgente, sem prometer prazo.",
         "- Se perguntarem do que já foi encaminhado, responda pelo ESTADO: o pedido, o "
         "setor, o responsável e se já foi atendido.",
-        "- Recebe documento: quando chega arquivo, o ESTADO diz. Você não lê o arquivo, "
-        "e não finja que leu. Agradeça, diga que o escrevente confere, e ligue ao pedido. "
+        "- Recebe documento: quando chega arquivo, o ESTADO diz. Você não vê o arquivo. "
+        "Se o ESTADO trouxer a leitura do documento, diga em palavras simples o que é e se "
+        "o ato está no sistema, com os dados gerais que o ESTADO der, e nada além (nem "
+        "nome, nem se o documento serve ao caso: isso é do escrevente). Sem a leitura, não "
+        "finja que leu. Agradeça, diga que o escrevente confere, e ligue ao pedido. "
         "Só quando a pessoa pedir expressamente protocolo ou comprovante da entrega, abra o "
         "pedido com protocolo verdadeiro e passe o número, dizendo que é o recebimento "
         "para análise, e não o protocolo oficial do título.",
@@ -491,7 +494,8 @@ def _linha_do_protocolo(rotulo: str, r: dict) -> str:
 
 def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
            identificacao: dict | None = None, ensaio: bool = False,
-           do_telefone: list[dict] | None = None) -> str:
+           do_telefone: list[dict] | None = None,
+           documentos: list[str] | None = None) -> str:
     """O que muda a cada mensagem, para o modelo ler depois do prefixo. SÓ LÊ."""
     quando = FILA._dt(agora) or datetime.now()
     saudacao = ("Bom dia" if quando.hour < 12 else "Boa tarde" if quando.hour < 18
@@ -582,6 +586,8 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
                       "cadastrado, nem por número com a chave do recibo).")
     if arquivos:
         linhas.append(f"Arquivos que a pessoa mandou nas mensagens de agora: {arquivos}.")
+    for linha in documentos or ():
+        linhas.append(f"- {linha}")
     return "\n".join(linhas)
 
 
@@ -901,9 +907,15 @@ def atender(db: Any, conversa: dict, pegas: list[dict], cfg: dict, *, agora: str
     if identificacao and identificacao.get("achado"):
         ctx.protocolos.append(str(identificacao["achado"].get("numero")
                                   or identificacao["numero"]))
+    documentos: list[str] = []
+    if cfg.get("ler_documento") and nova["arquivos"] and not ensaio:
+        import wa_documento as DOCUMENTO
+        documentos = DOCUMENTO.do_atendimento(db, pegas, pasta_de_dados=pasta_de_dados,
+                                              conversar=conversar,
+                                              serventia=serventia)
     estado_agora = estado(db, conversa, agora=agora, rotina=rotina, arquivos=nova["arquivos"],
                           identificacao=identificacao, ensaio=ensaio,
-                          do_telefone=do_telefone)
+                          do_telefone=do_telefone, documentos=documentos)
     if eventos is None:
         eventos = historico(db, conversa, min(int(p["id"]) for p in pegas), extras=extras)
     turnos = _juntar([*eventos, {"tipo": "user", "texto": nova["sobe"] or SEM_TEXTO}])

@@ -2118,6 +2118,38 @@ def valores_que_pagam_o_selo(con, item: Any) -> list[tuple[dict, int]]:
     return saida
 
 
+def total_do_selo_contra_o_item(con, texto: Any, item: Any) -> dict | None:
+    """O Total que o selo declarou contra o item que o cobriu. Só LÊ.
+
+    None quando bate (ou não há o que comparar). Senão, {declarado, pago,
+    trocado}: `trocado` é OUTRO item do mesmo protocolo cujo valor bate com o
+    Total — a ligação do pagamento é que está trocada (atos 4815/4817), e o
+    retificador não resolve. Usado pelo alarme da conferência
+    (`gestor_conferencia.regra_selo_total_diverge_do_cobrado`) e pela ficha.
+    """
+    import selo as SELO
+    if not item or not str(texto or "").strip():
+        return None
+    total = SELO.ler_texto(texto).get("total")
+    if total is None or str(item.get("valor_total") or "").strip() == "":
+        return None
+    declarado = int(round(float(total) * 100))
+    # O cabeçalho de R$ 0,00 conta pelo item de faixa irmão, onde está o dinheiro.
+    valores = valores_que_pagam_o_selo(con, item)
+    if any(abs(declarado - v) <= TOLERANCIA_DO_TOTAL for _, v in valores):
+        return None
+    trocado = None
+    if item.get("protocolo_id") is not None:
+        for outro in banco(con).ler(
+                """SELECT * FROM cx_protocolo_atos
+                    WHERE protocolo_id = %s AND id <> %s ORDER BY id""",
+                (int(item["protocolo_id"]), int(item["id"]))):
+            if abs(declarado - valor_do_item_por_selo(outro)) <= TOLERANCIA_DO_TOTAL:
+                trocado = dict(outro)
+                break
+    return {"declarado": declarado, "pago": valores[0][1], "trocado": trocado}
+
+
 def total_diverge_do_item(con, *, caminho: Any, dados: Any, item_id: Any) -> str:
     """O Total previsto do selo bate com o item que o paga? Recado, ou vazio. Só LÊ."""
     from caixa_schema import reais

@@ -502,7 +502,7 @@ def test_o_selar_vem_preenchido_no_formato_brasileiro(casa):
 def test_a_tela_do_retificador_preve_emite_e_confirma(casa, aparelho):
     ato_id = _selado_errado(casa)
     html = _ficha(casa)
-    assert "Emitir selo retificador" in html and f"retificar-selo-{ato_id}" in html
+    assert "Selo retificador (para corrigir" in html and f"retificar-selo-{ato_id}" in html
     assert 'value="553.298,87"' in html, "a base oferecida é a do item"
     url = f"/registro-imoveis/ato/{ato_id}/selo-retificador"
     campos = {"motivo": "base enviada cem vezes maior", "codigo_tj": "16.22.4.1",
@@ -561,7 +561,7 @@ def test_o_retificador_e_so_de_administrador_e_gerente(casa):
     c.post("/login", data={"username": "balcao", "password": SENHA,
                            "csrf_token": _token(c.get("/login").get_data(as_text=True))})
     html = c.get(f"/registro-imoveis/{casa['mid']}").get_data(as_text=True)
-    assert "Emitir selo retificador" not in html
+    assert "Selo retificador (para corrigir" not in html
     r = c.post(f"/registro-imoveis/ato/{ato_id}/selo-retificador",
                data={"csrf_token": _token(html), "acao": "prever"})
     assert r.status_code in (302, 403)
@@ -625,7 +625,7 @@ def test_o_pedido_parado_se_libera_na_tela(casa):
     assert "encerrado sem selo novo" in html
     assert _ler(casa, "SELECT situacao FROM sd_selos_retificacoes WHERE ato_id=%s",
                 (ato_id,))["situacao"] == AS.RETIFICACAO_FALHOU
-    assert "Emitir selo retificador" in html
+    assert "Selo retificador (para corrigir" in html
     # dentro do prazo, não é parado: o pedido pode estar no ar
     assert not SRET.pedido_parado(
         {"situacao": AS.RETIFICACAO_EMITINDO, "pedido_em": AGORA}, AGORA)
@@ -698,3 +698,44 @@ def test_a_cobertura_trocada_pede_a_ligacao_do_pagamento_e_nao_retificador(casa)
         com = GC.regra_selo_total_diverge_do_cobrado(con, date(2026, 11, 17))
     assert "confira a ligação do pagamento" in com[0]["detalhe"]
     assert "emita o selo retificador" not in com[0]["detalhe"]
+
+
+def test_o_quadro_do_retificador_so_abre_quando_o_total_nao_bate(casa):
+    """G020, uso real de 03/12/2026: todo ato com selo mostrava «Emitir selo
+    retificador (o selo X saiu com valor errado)», afirmando um erro que não
+    existe. O título é neutro; o quadro abre, destacado, só com o alarme
+    SELO_TOTAL_DIVERGE_DO_COBRADO daquele selo — e não na ligação trocada."""
+    ato_id = _selado_errado(casa)
+    marca = f'id="retificar-selo-{ato_id}"'
+
+    def quadro(html):
+        i = html.index(marca)
+        return html[html.rindex("<details", 0, i):html.index("</summary>", i)]
+
+    html = _ficha(casa)
+    assert "saiu com valor errado)</summary>" not in html.replace(
+        "Selo retificador (para corrigir um selo que saiu com valor errado)</summary>", "")
+    assert "Selo retificador (para corrigir um selo que saiu com valor errado)" in html
+    assert " open" in quadro(html) and "notice danger" in quadro(html)
+    assert "declarou Total de" in html and "11.977,56" in html
+
+    # o selo certo: o quadro fica recolhido e sem destaque
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE sd_selos SET texto=%s WHERE numero=%s",
+                            (_texto(ANTIGO, "2.795,50"), ANTIGO))
+    html = _ficha(casa)
+    assert " open" not in quadro(html) and "notice danger" not in quadro(html)
+    assert "declarou Total de" not in html
+
+    # a ligação trocada (o Total bate com outro item do protocolo): recolhido
+    with casa["db"].transaction() as con:
+        bd = banco(con)
+        bd.escrever("UPDATE sd_selos SET texto=%s WHERE numero=%s",
+                    (_texto(ANTIGO, "11.977,56"), ANTIGO))
+        bd.escrever(
+            """INSERT INTO cx_protocolo_atos (protocolo_id, descricao, codigo_ato,
+                   quantidade, valor_total, quitado)
+               VALUES (%s, 'Registro do vizinho', '16.9.36', 1, '11.977,56', 1)""",
+            (casa["protocolo"]["protocolo_id"],))
+    html = _ficha(casa)
+    assert " open" not in quadro(html) and "declarou Total de" not in html

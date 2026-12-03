@@ -2475,8 +2475,15 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
       {% elif not a.isento %}
       {% set _prev = a.previa_retificador %}
       {% set _it = a.item_do_selo %}
-      <details id="retificar-selo-{{ a.id }}" class="small" style="margin-top:6px"{% if _prev %} open{% endif %}>
-        <summary>Emitir selo retificador (o selo {{ a.selo_texto }} saiu com valor errado)</summary>
+      {% set _alerta = a.alerta_total %}
+      <details id="retificar-selo-{{ a.id }}" class="small{% if _alerta %} notice danger{% endif %}" style="margin-top:6px"{% if _prev or _alerta %} open{% endif %}>
+        <summary>Selo retificador (para corrigir um selo que saiu com valor errado)</summary>
+        {% if _alerta %}
+        <p style="margin:6px 0"><strong>O selo {{ _alerta.numero }} declarou Total de
+          R$ {{ _alerta.declarado|centavos_reais }}, e o item que o pagou é de
+          R$ {{ _alerta.pago|centavos_reais }}.</strong> Confira a base de cálculo: se a
+          base do selo está errada, emita o selo retificador abaixo.</p>
+        {% endif %}
         <form method="post" class="form-grid" style="margin-top:6px"
               action="{{ url_for('ri_selo_retificador', ato_id=a.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

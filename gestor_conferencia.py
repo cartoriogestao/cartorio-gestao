@@ -666,7 +666,7 @@ def regra_selo_cancelado_so_no_sistema(con, hoje: date) -> list[dict]:
 
 
 #: Diferença tolerada entre o Total do selo e o item que o pagou (R$ 1,00).
-TOLERANCIA_DO_TOTAL_DO_SELO = 100
+TOLERANCIA_DO_TOTAL_DO_SELO = 100  # a mesma de `ato_selado.TOLERANCIA_DO_TOTAL`
 #: Prazo da restituição do selo retificado (art. 28-A da Lei 9.109/2009): até
 #: 180 dias da geração do selo.
 PRAZO_DA_RESTITUICAO_DO_SELO = 180
@@ -683,7 +683,6 @@ def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
     protocolo; o selo que está sendo retificado já tem quem cuide dele.
     """
     import ato_selado as AS
-    import selo as SELO
     from caixa_schema import reais
     bd = banco(con)
     if not all(bd.tem_tabela(t) for t in ("sd_selos", "cx_selo_coberturas",
@@ -706,31 +705,17 @@ def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
                  WHERE s.cancelado_em IS NULL AND s.atribuicao = 'IMOVEL'
                    AND s.caminho LIKE %s AND s.obtido_em >= %s{em_retificacao}
                  ORDER BY s.id""", ("%com-valor%", IMPLANTACAO)):
-        total = SELO.ler_texto(r["texto"]).get("total") if r["texto"] else None
-        if total is None or str(r["valor_total"] or "").strip() == "":
-            continue
-        declarado = int(round(float(total) * 100))
         item = {k: r[k] for k in ("codigo_ato", "valor_total", "quantidade",
                                   "protocolo_id")} | {"id": r["item_id"]}
-        # O cabeçalho de R$ 0,00 conta pelo item de faixa irmão, onde está o
-        # dinheiro (`ato_selado.valores_que_pagam_o_selo`).
-        valores = AS.valores_que_pagam_o_selo(con, item)
-        if any(abs(declarado - v) <= TOLERANCIA_DO_TOTAL_DO_SELO for _, v in valores):
+        # A comparação mora em `ato_selado.total_do_selo_contra_o_item` (a
+        # ficha usa a mesma): o cabeçalho de R$ 0,00 conta pela faixa irmã, e
+        # o Total que bate com OUTRO item do protocolo é ligação trocada
+        # (revisão do #685, atos 4815/4817) — retificador não resolve.
+        diverge = AS.total_do_selo_contra_o_item(con, r["texto"], item)
+        if not diverge:
             continue
-        pago = valores[0][1]
-        # A LIGAÇÃO TROCADA (revisão do #685, atos 4815/4817): o Total do selo
-        # bate com OUTRO item do mesmo protocolo — o selo está certo, a
-        # cobertura é que pegou o item do vizinho. Retificador não resolve (a
-        # própria trava o barraria); o que se confere é a ligação do pagamento.
-        trocado = None
-        if r["protocolo_id"] is not None:
-            for outro in bd.ler(
-                    """SELECT * FROM cx_protocolo_atos
-                        WHERE protocolo_id = %s AND id <> %s ORDER BY id""",
-                    (int(r["protocolo_id"]), int(r["item_id"]))):
-                if abs(declarado - AS.valor_do_item_por_selo(outro)) <= TOLERANCIA_DO_TOTAL_DO_SELO:
-                    trocado = outro
-                    break
+        declarado, pago, trocado = (diverge["declarado"], diverge["pago"],
+                                    diverge["trocado"])
         if trocado:
             o_que_fazer = (
                 f"O Total do selo bate com outro item do mesmo protocolo "

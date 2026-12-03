@@ -1928,6 +1928,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         # oferece, e a prévia vista fica na sessão.
         _retif: dict[int, dict] = {}
         _item_do_selo: dict[int, dict] = {}
+        _alerta_total: dict[int, dict] = {}
         from selo_retificador import pedido_parado as SRET_parado
         if atos:
             _ids = [int(x["id"]) for x in atos]
@@ -1942,18 +1943,36 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         _retif[int(r["ato_id"])] = dict(r)
                 if _bd.tem_tabela("cx_selo_coberturas"):
                     for r in _bd.ler(
-                            """SELECT c.ato_id, i.codigo_ato, i.base_calculo,
-                                      i.valor_total, i.quantidade
+                            """SELECT c.ato_id, i.id, i.protocolo_id, i.codigo_ato,
+                                      i.base_calculo, i.valor_total, i.quantidade
                                  FROM cx_selo_coberturas c
                                  JOIN cx_protocolo_atos i ON i.id = c.item_id
                                 WHERE c.tabela = 'ri_atos' AND c.ato_id = ANY(%s)
                                 ORDER BY c.id""", (_ids,)):
                         _item_do_selo.setdefault(int(r["ato_id"]), dict(r))
+                # O MESMO ALARME DA CONFERÊNCIA (SELO_TOTAL_DIVERGE_DO_COBRADO,
+                # G020 no uso real de 03/12/2026): o quadro do retificador só
+                # abre, destacado, no selo cujo Total não bate com o item que o
+                # pagou. Ligação trocada (o Total bate com outro item do
+                # protocolo) não abre: retificador não resolve.
+                if _item_do_selo and _bd.tem_tabela("sd_selos"):
+                    for r in _bd.ler(
+                            """SELECT ato_id, numero, texto FROM sd_selos
+                                WHERE tabela = 'ri_atos' AND ato_id = ANY(%s)
+                                  AND cancelado_em IS NULL AND caminho LIKE %s
+                                ORDER BY id""",
+                            (list(_item_do_selo), "%com-valor%")):
+                        _d = AS.total_do_selo_contra_o_item(
+                            _cr, r["texto"], _item_do_selo.get(int(r["ato_id"])))
+                        if _d and not _d["trocado"]:
+                            _alerta_total.setdefault(
+                                int(r["ato_id"]), _d | {"numero": r["numero"]})
         atos = [dict(a) | {"carimbo": carimbo_da_tela(a),
                            "ja_selado": motivo_ja_selado(a, _n_razao.get(int(a["id"]), 0)),
                            "retificacao": _retif.get(int(a["id"])),
                            "retificacao_parada": SRET_parado(_retif.get(int(a["id"]))),
                            "item_do_selo": _item_do_selo.get(int(a["id"])),
+                           "alerta_total": _alerta_total.get(int(a["id"])),
                            "previa_retificador": session.get(
                                f"ri_selo_retificador:{int(a['id'])}")}
                 for a in atos]

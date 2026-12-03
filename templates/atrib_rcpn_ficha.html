@@ -550,6 +550,17 @@
           <strong>requisição judicial</strong>, que substitui o requerimento.</p>
         {% endif %}
       </div>
+      {# RC012, opção B (decisão do titular, 03/12/2026): o termo de nascimento
+         que escreveu o estado civil dos pais não se averba; o inteiro teor é
+         elemento restrito, e o balcão é avisado. Achado pelo teor. #}
+      {% for e in restritos_it %}
+      <div class="card warning" style="margin:10px 0" id="elemento-restrito-it">
+        <p style="margin:0"><strong>Atenção: {{ e.aviso }}</strong>
+          <em class="small">(achado pelo teor: {{ e.achado|join(', ') }}; confira no livro)</em>.</p>
+        <p class="small" style="margin:6px 0 0">O inteiro teor só sai com requerimento escrito ou
+          requisição judicial. O breve relato sai sem esse dado. {{ e.fundamento }}</p>
+      </div>
+      {% endfor %}
       {% if reservas_it %}
       <div class="card warning" style="margin:10px 0" id="reservas-it">
         <p style="margin:0"><strong>Matéria que a norma reserva ao juiz</strong> —
@@ -741,6 +752,7 @@
       <p class="small" style="margin:0 0 8px">A certidão de inteiro teor do Registro Civil sai
         <strong>só depois</strong> do requerimento escrito e assinado, com o motivo do pedido —
         exceto a de <strong>óbito</strong>, que a norma dispensa (CNN, art. 118).
+        {% for e in restritos_it %}<strong>Atenção: {{ e.aviso }}.</strong> {% endfor %}
         O papel vem com a serventia, o assento (livro, folha, termo, matrícula e data) e, se informados,
         o nome e o CPF do requerente; motivo, vínculo, finalidade, documento, endereço, telefone, data e
         assinatura saem <strong>em branco</strong>, para o requerente preencher à mão.
@@ -766,6 +778,10 @@
             ofício acima como «Requisição judicial», com o juízo e o número do processo; escolhida na emissão, ela vale
             também como a ordem do juiz na matéria reservada — a norma ressalva «autorizações ou requisições judiciais»
             (Lei 8.560/1992, art. 6º, § 2º).</li>
+          <li><strong>Estado civil dos pais no termo de nascimento:</strong> vedado no registro (Lei 8.560/1992,
+            art. 5º; CN-TJMA, art. 233, § 1º). Os termos que o escreveram não se averbam (decisão do titular,
+            03/12/2026): o inteiro teor deles é elemento restrito (Lei 8.560/1992, art. 6º; CNN, art. 116, § 2º)
+            e só sai com requerimento ou requisição judicial, com aviso ao balcão. O sistema acha pelo teor.</li>
           <li>A decisão inteira está em <code>docs/decisoes/06_registro_civil.md</code>.</li>
         </ul>
       </details>

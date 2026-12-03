@@ -1,0 +1,39 @@
+{% extends 'base.html' %}
+{% block title %}Depósito prévio — a conferir{% endblock %}
+{% block heading %}<h1>Depósito prévio — pendências a conferir</h1>{% endblock %}
+{% block content %}
+{# AS PENDÊNCIAS DO LIVRO DE DEPÓSITO PRÉVIO (F015). Só LÊ. É lista de
+   CONFERÊNCIA: nada aqui afirma que o depósito se repetiu. #}
+<section class="panel">
+  <p><a href="{{ url_for('livro_deposito_previo') }}">Livro de Controle de Depósito Prévio</a> ·
+     <a href="{{ url_for('livro_deposito_previo_relatorio', **f.args) }}">Relatório por período</a></p>
+  {% set destino = 'livro_deposito_previo_pendencias' %}
+  {% include '_livro_deposito_previo_filtro.html' %}
+  <p><strong>{{ f.rotulo }}</strong>: {{ notas|length }} ponto(s) a conferir.
+    <a class="button" href="{{ url_for('livro_deposito_previo_pendencias', formato='csv', **f.args) }}">Baixar planilha (CSV)</a></p>
+  <p class="muted">São pontos a conferir, e não erros provados: dois depósitos iguais no mesmo protocolo podem ser duas
+  entradas de dinheiro, e quem diz é o extrato. «Muito próximo» é até R$ {{ reais(proximo) }} e até {{ porcento }}% do maior valor.
+  Nada se corrige por esta tela.</p>
+</section>
+
+{% for chave, nome in especies.items() %}
+{% set desta = notas | selectattr('especie', 'equalto', chave) | list %}
+<section class="panel">
+  <h2>{{ nome }} <span class="badge">{{ desta|length }}</span></h2>
+  {% if desta %}
+  <div class="table-wrap"><table>
+    <tr><th>Depósito</th><th>Data</th><th>Protocolo</th><th>Valor do depósito</th><th>A conferir</th></tr>
+    {% for n in desta %}
+    <tr>
+      <td>{{ n.deposito }}<br><span class="small">{{ n.depositante }}</span></td>
+      <td>{{ data_br(n.data) }}</td>
+      <td>{{ n.protocolo or '—' }}</td>
+      <td>R$ {{ reais(n.valor_do_deposito) }}</td>
+      <td class="small">{{ n.texto }}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<p class="muted">Nada a conferir.</p>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

@@ -751,6 +751,9 @@ PAI: dict[str, tuple[str, str]] = {
     "atribuicoes_importar": ("LIVROS", "Importar"),
     "nucleo_livro": ("LIVROS", "Livros e termos"),
     "livro_deposito_previo": ("LIVROS", "Livros obrigatórios"),
+    "livro_deposito_previo_imprimir": ("LIVROS", "Livros obrigatórios"),
+    "livro_deposito_previo_pendencias": ("LIVROS", "Livros obrigatórios"),
+    "livro_deposito_previo_relatorio": ("LIVROS", "Livros obrigatórios"),
     "livro_visitas": ("LIVROS", "Livros obrigatórios"),
     "livro_visitas_imprimir": ("LIVROS", "Livros obrigatórios"),
     # Finanças

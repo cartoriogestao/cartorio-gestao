@@ -1,0 +1,16 @@
+{# O filtro do relatório e das pendências do Livro de Depósito Prévio (F015).
+   `destino` é a rota da tela; `f` é o `livro_deposito_previo_relatorio.filtro`. #}
+<form method="get" class="inline-form" action="{{ url_for(destino) }}">
+  <label>Ano <input type="number" name="ano" value="{{ f.periodo.ano or '' }}" min="2000" max="2100"></label>
+  <label>Mês <input type="month" name="mes" value="{{ f.periodo.mes or '' }}" placeholder="AAAA-MM"></label>
+  <label>De <input type="date" name="de" value="{{ f.periodo.de or '' }}"></label>
+  <label>Até <input type="date" name="ate" value="{{ f.periodo.ate or '' }}"></label>
+  <label>Situação <select name="situacao">
+    <option value="">Todas</option>
+    {% for chave, nome in situacoes.items() %}<option value="{{ chave }}"{% if f.situacao == chave %} selected{% endif %}>{{ nome }}</option>
+    {% endfor %}</select></label>
+  <label>Protocolo <input type="text" name="protocolo" value="{{ f.protocolo }}" maxlength="60" placeholder="número inteiro"></label>
+  <button class="button" type="submit">Filtrar</button>
+</form>
+<p class="muted">O período é o da data do depósito. O intervalo vale sobre o mês, e o mês sobre o ano.
+  As situações não se excluem: o depósito aberto pode já ter conversão.</p>

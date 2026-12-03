@@ -12508,9 +12508,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return voltar
         audit("PROTESTO_EDITAL_ENVIO_CENPROT", "pt_editais", None,
               {"dia": dia, "editais": r["editais"], "anexos": r["anexos"],
-               "nome": r["nome"]})
+               "nome": r["nome"], "suspensos": r.get("suspensos", 0)})
         flash(f"Comprovante do envio à CENPROT anexado aos {r['editais']} "
-              f"edital(is) de {dia}.", "success")
+              f"edital(is) de {dia}." + (
+                  f" {r['suspensos']} edital(is) suspenso(s) do dia ficaram "
+                  f"sem ele: não foram no arquivo." if r.get("suspensos")
+                  else ""), "success")
         return voltar
 
     @app.route("/protesto/avisos/<int:aviso_id>/resolve", methods=["POST"])
@@ -13141,18 +13144,31 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         import protesto_pecas as PECAS
         dia = (request.args.get("dia") or hoje())[:10]
         with db.connect() as con:
-            editais = AV.editais_do_dia(con, dia)
+            # O SUSPENSO NÃO SE AFIXA (regra do oficial, 30/11/2026): sem o
+            # comprovante da tentativa, a folha da parede fica sem ele.
+            editais, suspensos = AV.separar_suspensos(
+                con, AV.editais_do_dia(con, dia))
             separador = PECAS.rotulos(con, "PT_MOLDURAS")("editais_separador")
+        avisar = "; ".join(f"edital {s['numero']}/{s['ano']}, "
+                           f"{s['motivo_da_suspensao']}" for s in suspensos)
         if not editais:
-            flash(f"Nenhum edital publicado em {dia}.", "warning")
+            if suspensos:
+                flash(f"Nenhum edital de {dia} pode ser afixado: {avisar}.",
+                      "danger")
+            else:
+                flash(f"Nenhum edital publicado em {dia}.", "warning")
             return redirect(url_for("protesto_avisos"))
+        if suspensos:
+            flash(f"A folha de {dia} saiu SEM {len(suspensos)} edital(is) "
+                  f"suspenso(s): {avisar}.", "warning")
         partes = []
         for e in editais:
             partes.append("<p>" + "</p><p>".join(
                 (x or "&#160;") for x in str(e["teor"]).split("\n")) + "</p>")
         html = f"<p>&#160;</p><p>{separador}</p><p>&#160;</p>".join(partes)
         audit("PROTESTO_EDITAIS_DIA", "pt_editais", 0,
-              {"dia": dia, "editais": len(editais)})
+              {"dia": dia, "editais": len(editais),
+               "suspensos": len(suspensos)})
         return Response(
             _papel_do_protesto(html, titulo=f"Editais de {dia}"),
             mimetype="application/vnd.oasis.opendocument.text",
@@ -14721,17 +14737,30 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         except PCEN.CenprotError as erro:
             flash(str(erro), "danger")
             return redirect(url_for(volta))
+        # O SUSPENSO NÃO SOBE (30/11/2026), e a tela diz quais e por quê.
+        suspensos = [f for f in arquivo["fora"] if f.get("suspenso")]
         if not arquivo["editais"]:
             # ARQUIVO SEM UM EDITAL NÃO SE MANDA: ele diria à Central que a
             # casa publicou nada naquele dia, que é diferente de não ter
             # gerado o arquivo.
+            if arquivo["fora"]:
+                flash(f"Nenhum edital de {dia} pode subir: " + "; ".join(
+                    f"edital {f['edital']}, {f['motivo']}"
+                    for f in arquivo["fora"]) + ".", "danger")
+                return redirect(url_for(volta))
             flash(f"Nenhum edital foi publicado em {dia}. O arquivo sai do que "
                   f"já foi publicado — publique em Avisos e editais primeiro.",
                   "warning")
             return redirect(url_for(volta))
+        if suspensos:
+            flash(f"O arquivo de {dia} saiu SEM {len(suspensos)} edital(is) "
+                  f"suspenso(s): " + "; ".join(
+                      f"edital {f['edital']}, {f['motivo']}"
+                      for f in suspensos) + ".", "warning")
         audit("PROTESTO_CENPROT_EDITAL", "pt_editais", None,
               {"arquivo": arquivo["nome"], "dia": dia,
-               "editais": arquivo["editais"], "fora": len(arquivo["fora"])})
+               "editais": arquivo["editais"], "fora": len(arquivo["fora"]),
+               "suspensos": len(suspensos)})
         return Response(
             arquivo["conteudo"].encode("utf-8"),
             mimetype="application/xml; charset=utf-8",

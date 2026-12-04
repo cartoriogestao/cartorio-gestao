@@ -241,3 +241,40 @@ def test_o_boleto_fora_das_guias_nao_muda(db, inter):
                                           "cpfCnpjRecebedor": CNPJ}})
     assert _conciliar(db, inter) == [i]
     assert _recebedor(db, i) == [] and _d(db, i)["situacao"] == DP.CONCILIADA
+
+
+# ------------------------------------------------------------- o CNPJ nos quatro lados
+# (revisão do #705): o cadastro e o banco desta guia, e o cadastro e o banco da aceita.
+
+def _aceite_com_cnpj_trocado(db, inter):
+    """A guia 1 é de CNPJ, mas o banco diz OUTRO_CNPJ; o oficial aceita assim mesmo."""
+    a = _guia(db, 1)
+    inter.pagou(a, documento=OUTRO_CNPJ)
+    assert _conciliar(db, inter) == [] and _travada(db, a)
+    _aceitar(db, a)
+    assert _conciliar(db, inter) == [a]
+    return a
+
+
+def test_o_banco_diz_o_cnpj_de_outro_fundo_com_nome_ja_aceito_trava(db, inter):
+    """Cadastro CNPJ; o banco diz OUTRO_CNPJ, cujo nome já foi aceito noutra guia de OUTRO_CNPJ."""
+    _aceite_anterior(db, inter, documento=OUTRO_CNPJ)
+    b = _guia(db, 2)
+    inter.pagou(b, documento=OUTRO_CNPJ)
+    assert b not in _conciliar(db, inter) and _travada(db, b)
+
+
+def test_aceite_de_cadastro_com_outro_cnpj_nao_vale(db, inter):
+    """O aceite da guia de cadastro CNPJ paga a OUTRO_CNPJ não serve à guia de OUTRO_CNPJ."""
+    _aceite_com_cnpj_trocado(db, inter)
+    b = _guia(db, 2, documento=OUTRO_CNPJ)
+    inter.pagou(b, documento=OUTRO_CNPJ)
+    assert b not in _conciliar(db, inter) and _travada(db, b)
+
+
+def test_aceite_pago_a_outro_cnpj_nao_vale_para_o_mesmo_cadastro(db, inter):
+    """O aceite da guia de CNPJ paga a OUTRO_CNPJ não serve à guia de CNPJ paga a CNPJ."""
+    _aceite_com_cnpj_trocado(db, inter)
+    b = _guia(db, 2)
+    inter.pagou(b)
+    assert b not in _conciliar(db, inter) and _travada(db, b)

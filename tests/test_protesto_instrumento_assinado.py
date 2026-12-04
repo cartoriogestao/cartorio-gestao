@@ -276,7 +276,7 @@ def test_o_servico_local_responde_na_rota_do_windows(monkeypatch):
                                                     "thumbprint": "ABC"})
     servidor = SVC.ThreadingHTTPServer(("127.0.0.1", 0), SVC.Manipulador)
     porta = servidor.server_address[1]
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     try:
         corpo = json.dumps({"pdf_b64": base64.b64encode(PDF).decode()}).encode()
         pedido = urllib.request.Request(

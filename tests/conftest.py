@@ -200,6 +200,20 @@ import database as _database  # noqa: E402
 
 _database.DEFAULT_SETTINGS.update(SERVENTIA_DE_TESTE)
 
+# O PBKDF2 DOS TESTES É CURTO (04/12/2026, otimização da suíte). Cada login de
+# teste pagava duas vezes as 310 mil voltas de `security.PBKDF2_ITERATIONS`
+# (o `create_user` e a conferência do `authenticate`), ~27 ms cada no Mac, em
+# milhares de testes. `hash_password` e `verify_password` leem a constante na
+# hora da chamada, e todo hash dos testes nasce no próprio processo (nenhuma
+# semente, dado ou arquivo de teste traz hash pronto): os dois lados usam o
+# mesmo número, e a senha certa continua entrando e a errada continua barrada.
+# O sistema instalado não passa por aqui. `CG_TESTE_PBKDF2_REAL=1` volta ao
+# número de verdade.
+import security as _security  # noqa: E402
+
+if (os.environ.get("CG_TESTE_PBKDF2_REAL") or "").strip() != "1":
+    _security.PBKDF2_ITERATIONS = 1_000
+
 # A SUÍTE RODA NA MOLDURA NOVA (02/11/2026). O padrão de fábrica é o layout novo desde
 # 30/10/2026, e o oficial decidiu que ninguém volta ao antigo: «ninguém vai usar esse botão».
 # `CG_TESTE_MOLDURA=antigo` ainda passa a suíte pela moldura antiga, se um dia for preciso.
@@ -724,6 +738,80 @@ def pytest_configure(config):
     # A marca existia só no pytest.ini da instalação (fora do GitHub).
     config.addinivalue_line("markers", "lento: teste demorado; o gate rápido usa -m 'not lento'")
     config.addinivalue_line("markers", "moldura_antiga: teste da moldura antiga; não roda mais (CG_TESTE_MOLDURA_ANTIGA=1 roda)")
+
+
+# O ARQUIVO MAIS CARO SAI PRIMEIRO (04/12/2026, otimização da suíte). Com
+# `--dist loadfile`, o xdist põe os arquivos na fila pelo NÚMERO de testes, do
+# maior para o menor; o tempo de um arquivo não acompanha esse número (os do
+# layout têm poucos testes e levam minutos), e o arquivo pesado que sai por
+# último prende um processo enquanto os outros já acabaram. Se existir
+# `tests/tempos_da_suite.csv` (o `tempos.csv` de uma rodada medida, colunas
+# arquivo,teste,segundos), a fila é refeita pelo tempo somado de cada arquivo,
+# do mais caro para o mais barato. Arquivo que não está na tabela vale o seu
+# número de testes vezes a média por teste da tabela. Muda só a ORDEM em que os
+# arquivos são entregues aos processos: cada arquivo continua inteiro num
+# processo só, e nenhum teste entra ou sai. Sem a tabela (ou com uma ilegível),
+# ou com outro `--dist`, o gancho devolve None e o xdist escolhe como sempre.
+_TEMPOS_DA_SUITE = Path(__file__).with_name("tempos_da_suite.csv")
+
+
+def _ler_tempos_da_suite(caminho: Path) -> tuple[dict[str, float], float] | None:
+    """{nome do arquivo de teste: segundos somados} e a média por teste, ou None."""
+    import csv
+    import math
+
+    try:
+        with caminho.open(newline="", encoding="utf-8") as entrada:
+            linhas = list(csv.DictReader(entrada))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return None
+    por_arquivo: dict[str, float] = {}
+    casos = 0
+    for linha in linhas:
+        try:
+            segundos = float(linha.get("segundos") or "")
+        except ValueError:
+            continue
+        arquivo = (linha.get("arquivo") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if not arquivo.endswith(".py") or not math.isfinite(segundos) or segundos < 0:
+            continue
+        por_arquivo[arquivo] = por_arquivo.get(arquivo, 0.0) + segundos
+        casos += 1
+    if not casos:
+        return None
+    return por_arquivo, sum(por_arquivo.values()) / casos
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_make_scheduler(config, log):
+    if config.getvalue("dist") != "loadfile" or not _TEMPOS_DA_SUITE.is_file():
+        return None
+    tempos = _ler_tempos_da_suite(_TEMPOS_DA_SUITE)
+    if tempos is None:
+        return None
+    from xdist.scheduler import LoadFileScheduling
+
+    por_arquivo, media = tempos
+
+    class _MaisCaroPrimeiro(LoadFileScheduling):
+        _reordenada = False
+
+        def _custo(self, escopo: str, testes: dict) -> float:
+            nome = escopo.replace("\\", "/").rsplit("/", 1)[-1]
+            return por_arquivo.get(nome, len(testes) * media)
+
+        def _assign_work_unit(self, node):
+            # A fila nasce no `schedule()` (pela contagem de testes) e a primeira
+            # entrega vem logo em seguida: é aqui que ela é posta na ordem do
+            # tempo, uma vez só. A ordenação é estável: empate fica como estava.
+            if not self._reordenada:
+                self._reordenada = True
+                fila = sorted(self.workqueue.items(), key=lambda par: -self._custo(*par))
+                self.workqueue.clear()
+                self.workqueue.update(fila)
+            super()._assign_work_unit(node)
+
+    return _MaisCaroPrimeiro(config, log)
 
 
 def pytest_collection_modifyitems(config, items):

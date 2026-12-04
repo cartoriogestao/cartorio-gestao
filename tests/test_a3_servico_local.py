@@ -230,7 +230,7 @@ def test_handler_saude_via_servidor(monkeypatch):
 
     servidor = SVC.ThreadingHTTPServer(("127.0.0.1", 0), SVC.Manipulador)
     porta = servidor.server_address[1]
-    t = threading.Thread(target=servidor.serve_forever, daemon=True)
+    t = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     t.start()
     try:
         with urllib.request.urlopen(

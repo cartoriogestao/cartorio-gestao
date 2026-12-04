@@ -192,6 +192,8 @@ def digito_verificador(base30: str) -> str:
 
 
 def _so_digitos(valor: Any, o_que: str) -> str:
+    # Termo «1537-A» no papel: a CRC só tem 7 dígitos — a letra some aqui.
+    # O sufixo mora em `rc_assentos.numero_sufixo`, não na matrícula.
     texto = "" if valor is None else str(valor)
     limpo = "".join(c for c in texto if c.isdigit())
     if not limpo:

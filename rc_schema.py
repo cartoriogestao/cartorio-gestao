@@ -867,6 +867,10 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     # a mãe não estava (falecida, ausente, registro tardio...); a linha é a
     # mesma tabela dos termos, sem CHECK novo — `tipo` já é texto livre.
     ("rc_termos_paternidade", "motivo_ausencia_mae", "TEXT"),
+    # TERMO COM LETRA NO PAPEL (03/12/2026) — «1537-A». `numero` continua o
+    # inteiro da matrícula CRC (7 dígitos); o sufixo distingue o assento no
+    # livro físico e no `conferir` do lote, sem inventar outro termo numérico.
+    ("rc_assentos", "numero_sufixo", "TEXT"),
 )
 
 #: O INSTANTE A PARTIR DO QUAL O REGISTRO LAVRADO TEM DE TER O TERMO

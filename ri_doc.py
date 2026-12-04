@@ -30,16 +30,25 @@ O QUE ESTE MODULO FAZ
 O QUE ELE NAO FAZ
     Nao decide qual versao vale. Matricula e ato registral: quem confere e o
     registrador, contra o livro. O sistema separa, mede e mostra lado a lado.
+
+O CAMINHO CONSCIENTE DO DIVERGENTE
+    O lote de importacao continua recusando DIVERGENTE. ADMIN/MANAGER pode
+    abrir a comparacao e trazer um a um, com motivo, declaracao de
+    responsabilidade, backup em `teor_anterior` e auditoria dos sha — sem
+    mexer em `ri_atos` nem na cadeia de hash. Ver `ri_matriculas_doc_divergente`.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
+
+import afirmacoes_expressas as AFX
 
 # Abaixo disto, os textos sao considerados diferentes o bastante para conferir
 # a olho. Acima, tratamos como o mesmo texto com variacao de digitacao.
@@ -50,6 +59,16 @@ TEXTO_MINIMO = 40
 # substituir seja acrescentar. Nao e 1,00 porque a carga do E-Oficio traz
 # residuo de marcacao e quebra de palavra que a digitacao nao repete.
 LIMIAR_CONTIDO = 0.97
+
+# Caminho consciente do DIVERGENTE (ADMIN/MANAGER): justificativa escrita +
+# declaração de responsabilidade. O lote de NOVA/SO_NO_DOC/AMPLIADA não muda.
+REGRA_DIVERGENTE = "RI_DOC_DIVERGENTE"
+MINIMO_MOTIVO_LETRAS = 20
+PASTA_TEOR_ANTERIOR = "teor_anterior"
+
+
+class DivergenteError(ValueError):
+    """Impedimento do caminho consciente — mensagem pronta para a tela."""
 
 # Teor de matricula com quarenta anos de averbacao chega a 280 mil letras, e o
 # alinhamento do difflib e quadratico: um unico par desse tamanho leva minutos.
@@ -217,3 +236,117 @@ def teor_html(texto: str) -> str:
 
 def _escapa(t: str) -> str:
     return (t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def sha_do_teor(texto: str | None) -> str:
+    """SHA-256 do teor como está gravado (ou como vai entrar)."""
+    return hashlib.sha256((texto or "").encode("utf-8")).hexdigest()
+
+
+def teor_para_comparar(teor: str | None) -> str:
+    """Teor do sistema sem marcação HTML, para a tela lado a lado."""
+    if not teor:
+        return ""
+    t = re.sub(r"<br\s*/?>", "\n", teor, flags=re.I)
+    t = re.sub(r"</p\s*>", "\n", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", " ", t)
+    t = (t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+           .replace("&quot;", '"').replace("&#39;", "'"))
+    return re.sub(r"[ \t]+\n", "\n", re.sub(r"[ \t]{2,}", " ", t)).strip()
+
+
+def carimbo_do_backup(agora: str | None) -> str:
+    """Carimbo `YYYYMMDD-HHMMSS` a partir do relógio da casa."""
+    digitos = "".join(c for c in (agora or "") if c.isdigit())
+    if len(digitos) >= 14:
+        return f"{digitos[:8]}-{digitos[8:14]}"
+    return digitos or "00000000-000000"
+
+
+def exigir_motivo(motivo: Any) -> str:
+    """Justificativa escrita: pelo menos 20 letras além de espaços."""
+    limpo = " ".join(str(motivo or "").split())
+    tem = AFX.letras(limpo)
+    if tem < MINIMO_MOTIVO_LETRAS:
+        raise DivergenteError(
+            f"Escreva o motivo com pelo menos {MINIMO_MOTIVO_LETRAS} letras "
+            f"(vieram {tem}). Ele fica na auditoria com o seu nome.")
+    return limpo
+
+
+def gravar_backup_teor_anterior(
+        raiz_ri: str | Path, *, matricula_id: int, numero: str,
+        teor: str | None, agora: str, meta: dict | None = None) -> dict:
+    """Cópia do teor atual em `teor_anterior/{id}/{carimbo}_PRE_WORD_{n}.*`.
+
+    Grava o HTML e um `.linha.json` com sha256 e metadados. Não mexe no banco.
+    """
+    pasta = (Path(raiz_ri) / PASTA_TEOR_ANTERIOR / str(int(matricula_id)))
+    pasta.mkdir(parents=True, exist_ok=True)
+    # O número vem da rota: só letras, dígitos e hífen entram no nome do
+    # arquivo, para nada sair da pasta nem trocar a extensão.
+    numero_arquivo = re.sub(r"[^0-9A-Za-z-]", "_", str(numero or ""))[:40] or "sem_numero"
+    base = pasta / f"{carimbo_do_backup(agora)}_PRE_WORD_{numero_arquivo}"
+    html_path = Path(str(base) + ".html")
+    conteudo = teor or ""
+    html_path.write_text(conteudo, encoding="utf-8")
+    sha = sha_do_teor(conteudo)
+    linha = {
+        "matricula_id": int(matricula_id),
+        "numero": str(numero),
+        "sha256": sha,
+        "bytes": len(conteudo.encode("utf-8")),
+        "gravado_em": agora,
+        "arquivo": html_path.name,
+    }
+    if meta:
+        linha.update(meta)
+    json_path = Path(str(base) + ".linha.json")
+    json_path.write_text(json.dumps(linha, ensure_ascii=False, indent=2) + "\n",
+                         encoding="utf-8")
+    return {"caminho": str(html_path), "linha_json": str(json_path),
+            "sha256": sha, "pasta": str(pasta)}
+
+
+def achar_divergente(linhas: list[dict], numero: str) -> dict:
+    """A linha DIVERGENTE daquele número, ou recusa."""
+    alvo = str(numero or "").strip()
+    for linha in linhas:
+        if str(linha.get("numero") or "") == alvo:
+            if linha.get("situacao") != "DIVERGENTE":
+                raise DivergenteError(
+                    f"A matrícula {alvo} está classificada como "
+                    f"{linha.get('situacao')}, e não como DIVERGENTE. "
+                    "Este caminho só traz o que se contradiz.")
+            if not linha.get("matricula_id"):
+                raise DivergenteError(
+                    f"A matrícula {alvo} divergente não tem ficha no sistema.")
+            return linha
+    raise DivergenteError(
+        f"A matrícula {alvo} não está na leitura atual das digitadas em Word.")
+
+
+def aplicar_teor_divergente(con: Any, *, matricula_id: int,
+                            teor_novo: str, agora: str) -> dict:
+    """Troca só o teor da ficha. Não mexe em `ri_atos` nem na cadeia de hash.
+
+    Devolve sha antigo, sha novo e o teor antigo (para o backup na rota).
+    """
+    from bd_nativo import banco
+
+    bd = banco(con)
+    m = bd.um("SELECT id, numero, teor, conferido FROM ri_matriculas WHERE id=%s",
+              (int(matricula_id),))
+    if not m:
+        raise DivergenteError("Ficha não encontrada.")
+    teor_antigo = m["teor"] or ""
+    sha_antigo = sha_do_teor(teor_antigo)
+    sha_novo = sha_do_teor(teor_novo)
+    bd.escrever("""UPDATE ri_matriculas
+                   SET teor=%s, teor_formato='html',
+                       conferido=0, atualizado_em=%s
+                   WHERE id=%s""",
+                (teor_novo, agora, int(matricula_id)))
+    return {"matricula_id": int(matricula_id), "numero": str(m["numero"]),
+            "teor_antigo": teor_antigo, "sha_antigo": sha_antigo,
+            "sha_novo": sha_novo, "conferido_antes": m["conferido"]}

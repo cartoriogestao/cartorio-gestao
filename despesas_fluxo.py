@@ -15,6 +15,15 @@ from bd_nativo import banco
 CAMPOS = ('forma', 'codigo', 'codigo_barras', 'valor', 'vencimento',
           'beneficiario_nome', 'beneficiario_documento')
 
+#: AS DESPESAS QUE NASCEM SEM O CODIGO PORQUE O DOCUMENTO DE PAGAMENTO SO EXISTE
+#: DEPOIS (pedido do oficial, 04/12/2026). A guia de repasse da CENPROT entra em
+#: Despesas pela rotina do Protesto antes de alguem fazer a liquidacao no portal,
+#: e e a liquidacao que emite o boleto. Ela nasce 'pago fora do banco', e esta e
+#: a unica porta para receber o boleto (ou o Pix) depois: a correcao, pelo
+#: oficial, com nova autorizacao. A despesa manual de outra origem continua sem
+#: correcao - nela 'fora do banco' e a forma de fato, e nao a falta do codigo.
+ORIGENS_QUE_RECEBEM_O_CODIGO = frozenset({'AUTOMACAO:PROTESTO_REPASSE_GUIA'})
+
 
 def ler_codigo(codigo: Any, *, hoje: date) -> dict:
     """Dados contidos no codigo, nunca uma consulta ou ordem ao banco."""
@@ -57,7 +66,9 @@ def pode_corrigir(d: dict) -> bool:
     """Resposta incerta ou referencia bancaria exige consulta, nunca novo envio."""
     if d.get('situacao') not in (DP.AGUARDANDO, DP.AUTORIZADA, DP.FALHOU):
         return False
-    if d.get('forma') == DP.MANUAL or d.get('banco_codigo') or d.get('banco_e2e'):
+    if d.get('forma') == DP.MANUAL and d.get('origem') not in ORIGENS_QUE_RECEBEM_O_CODIGO:
+        return False
+    if d.get('banco_codigo') or d.get('banco_e2e'):
         return False
     if d.get('paga_em') or d.get('extrato_id'):
         return False

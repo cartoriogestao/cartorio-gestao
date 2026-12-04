@@ -262,6 +262,23 @@
         Partes:
         {% for p in l.partes %}{{ p.nome }}{% if p.papel %} ({{ p.papel }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
       </div>
+      {# A PARTICIPAÇÃO NA OPERAÇÃO, À VISTA — 04/12/2026. Antes o campo não aparecia e cada «Guardar» o
+         apagava. Quando o título não diz a fração, marca-se «não consta» (o DOI-Web tem o indicador
+         próprio) em vez de inventar um número; o lado inteiro vai assim, ou nenhum. #}
+      {% if l.partes_doi %}
+      <div class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 18px">
+        <span class="muted">Participação na operação (DOI):</span>
+        {% for d in l.partes_doi %}
+        <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap">{{ d.p.nome }}
+          <span class="muted">({{ 'alienou' if d.lado == 'ALIENANTE' else 'adquiriu' }})</span>
+          <input name="i{{ l.ato.id }}_participacao_{{ d.p.id }}" value="{{ d.valor }}" size="6"
+                 style="width:6em" placeholder="%" {% if fechada %}disabled{% endif %}> %
+          <label style="display:inline-flex;align-items:center;gap:4px;margin:0"><input type="checkbox" name="i{{ l.ato.id }}_participacao_nao_consta_{{ d.p.id }}"
+                 value="1" {% if d.nao_consta %}checked{% endif %} {% if fechada %}disabled{% endif %}> não consta</label>
+        </span>
+        {% endfor %}
+      </div>
+      {% endif %}
 
       {% if l.pendencias %}
       <div class="notice warning" style="margin-top:10px">

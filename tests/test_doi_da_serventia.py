@@ -355,11 +355,14 @@ def test_a_conferencia_conta_as_escrituras_paradas_antes_de_gerar(casa):
     _anotar_imovel(casa, aid, com_imovel="1")      # sem operação nem matrícula
     html = casa["cliente"].get(
         "/registro-imoveis/doi?competencia=2026-07").get_data(as_text=True)
-    # a conta no alto, ANTES das ações — a ordem da tela do IBGE
+    # a conta no alto do mês, ANTES das ações do mês — a ordem da tela do
+    # IBGE. O ajuste do início da obrigação fica acima do mês, de propósito.
     assert "O que falta" in html
     assert "1 parada" in html
-    assert (html.index("falta a operação imobiliária")
-            < html.index('name="acao"'))
+    acoes_do_mes = [m.start() for m in re.finditer(
+        r'name="acao" value="(?!obrigacao_desde")', html)]
+    assert acoes_do_mes
+    assert html.index("falta a operação imobiliária") < min(acoes_do_mes)
 
 
 def test_o_resumo_nao_estoura_com_escritura_parada(casa):

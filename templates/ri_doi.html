@@ -261,15 +261,36 @@
     </div>
     {% endif %}
 
-    {% if remessa and remessa.arquivo_nome and not remessa.negativa %}
-    <form method="post" style="margin-top:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+    {# O RECIBO SE ACRESCENTA — 04/12/2026. O formulário vinha preenchido com o recibo gravado, e mandar
+       outro número o trocava. Agora os números gravados ficam à vista e o campo é para o NOVO: a
+       competência entregue continua aceitando recibo (retificadora, declaração atrasada). E o mês sem
+       arquivo do sistema aceita recibo quando tem declaração anotada (feita fora da tela). #}
+    {% set anotadas_do_mes = (declaracoes_do_mes or [])|selectattr('anotada')|list %}
+    {% if (remessa and remessa.arquivo_nome and not remessa.negativa) or anotadas_do_mes %}
+    {% if remessa and remessa.recibo %}
+    <p class="small" style="margin-top:12px">Recibos anotados na competência: <strong>{{ remessa.recibo }}</strong>
+      {% if remessa.protocolo %}<br><span class="muted">{{ remessa.protocolo }}</span>{% endif %}</p>
+    {% endif %}
+    {% set faltam_entregar = (declaracoes_do_mes or [])|rejectattr('situacao', 'equalto', 'ENTREGUE')|selectattr('anotada')|list %}
+    {% if not entregue and faltam_entregar %}
+    <p class="small" style="margin-top:8px">Registrar a entrega do mês marca como entregues
+      {{ faltam_entregar|length }} declaraç{{ 'ão' if faltam_entregar|length == 1 else 'ões' }} anotada{{ '' if faltam_entregar|length == 1 else 's' }}
+      que ainda não estão:
+      {% for d in faltam_entregar %}{{ d.rotulo }}{{ ', ' if not loop.last }}{% endfor %}.
+      Só registre depois de <strong>todas</strong> entregues no DOI-Web. Com um recibo por declaração,
+      separados por «;», na ordem desta lista, cada uma leva o seu.</p>
+    {% endif %}
+    <form method="post" style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="acao" value="recibo">
       <input type="hidden" name="competencia" value="{{ competencia }}">
-      <input name="recibo" size="24" placeholder="número do recibo" value="{{ remessa.recibo or '' }}">
-      <input name="protocolo" size="20" placeholder="protocolo" value="{{ remessa.protocolo or '' }}">
-      <button>Registrar a entrega</button>
-      <span class="small muted">Guarde o recibo: é a comprovação que o AUDITUS pede.</span>
+      <input name="recibo" size="24" placeholder="{{ 'recibo a acrescentar' if entregue else 'número do recibo' }}">
+      <input name="protocolo" size="20" placeholder="protocolo">
+      <label class="small" style="display:flex;gap:4px;align-items:center;margin:0">entregue em
+        <input type="date" name="data_entrega" value="{{ hoje }}" max="{{ hoje }}"></label>
+      <button>{{ 'Acrescentar recibo' if entregue else 'Registrar a entrega' }}</button>
+      <span class="small muted">Guarde o recibo: é a comprovação que o AUDITUS pede.
+        {% if entregue %}Os recibos já anotados continuam.{% endif %}</span>
     </form>
     {% endif %}
   </div>
@@ -309,6 +330,147 @@
   </table></div>
 {% endmacro %}
 
+{# AS DECLARAÇÕES, UMA A UMA — 04/12/2026. «O sistema precisa ter um controle das DOIs que foram geradas
+   e entregues e o que está pendente.» A remessa diz do mês; o DOI-Web trabalha por declaração. Aqui cada
+   uma tem a situação (pendente de dado, pronta, gerada, importada, gravada, entregue), o número de
+   controle do DOI-Web, o recibo, e o que falta e com quem. «Pendente» e «pronta» se calculam dos atos;
+   o resto se anota, porque acontece fora do sistema. #}
+{# No layout antigo nada se dobra nem ganha estilo próprio: o mesmo conteúdo vai aberto. #}
+{% macro dobravel(titulo, classe='small', estilo='') %}
+  {% if layout_novo %}<details class="{{ classe }}" style="{{ estilo }}"><summary>{{ titulo }}</summary>{{ caller() }}</details>
+  {% else %}<div class="{{ classe }}" style="{{ estilo }}"><strong>{{ titulo }}</strong>{{ caller() }}</div>{% endif %}
+{% endmacro %}
+
+{% macro quadro(id, titulo, aberto=False) %}
+  {% if layout_novo %}<details class="panel cg-doi-quadro" id="{{ id }}"{% if aberto %} open{% endif %}>
+    <summary class="panel-head">{{ titulo }}</summary>{{ caller() }}</details>
+  {% else %}<section class="panel" id="{{ id }}"><div class="panel-head">{{ titulo }}</div>{{ caller() }}</section>{% endif %}
+{% endmacro %}
+
+{% macro situacao_doi(d) %}
+  <span class="badge{% if d.situacao == 'ENTREGUE' and d.recibo %} ok{% elif d.situacao == 'PENDENTE_DADO' %} warn{% endif %}">{{ d.situacao_texto }}</span>
+  {% if d.pela_remessa %}<br><span class="small muted">pelo arquivo do mês</span>{% endif %}
+{% endmacro %}
+
+{% macro form_da_declaracao(d) %}
+  {% call dobravel('anotar') %}
+  <form method="post" action="{{ url_for('ri_doi', competencia=d.competencia) }}"
+        style="display:grid;gap:4px;margin-top:4px;min-width:16em">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="acao" value="declaracao">
+    <input type="hidden" name="competencia" value="{{ d.competencia }}">
+    <input type="hidden" name="chave" value="{{ d.chave }}">
+    <label>No DOI-Web
+      <select name="situacao" required>
+        {% if d.situacao not in ANOTAVEIS_DOI %}<option value="" selected>— escolha —</option>{% endif %}
+        {% for s in ANOTAVEIS_DOI %}
+        <option value="{{ s }}" {% if s == d.situacao %}selected{% endif %}>{{ SITUACAO_DOI[s] }}</option>
+        {% endfor %}
+      </select></label>
+    <label>Nº de controle <input name="controle" value="{{ d.controle or '' }}" size="10"
+           {% if d.controle %}readonly{% endif %}></label>
+    <label>Recibo {% if d.recibo %}<span class="muted">(acrescenta a {{ d.recibo }})</span>{% endif %}
+      <input name="recibo" size="14"></label>
+    <label>Entregue em <input type="date" name="data_entrega" value="{{ d.entregue_em or '' }}" max="{{ hoje }}"></label>
+    <label>Observação <input name="observacao" size="20"></label>
+    <button>Anotar</button>
+  </form>{% endcall %}
+{% endmacro %}
+
+{% macro tabela_das_declaracoes(lista, com_competencia=False, com_form=True) %}
+  <div class="table-wrap"><table>
+    <thead><tr>
+      {% if com_competencia %}<th>Competência</th><th>Prazo</th>{% endif %}
+      <th>Ato</th><th>Onde</th><th>Matrícula</th><th>Situação</th><th>Controle</th>
+      <th>Recibo</th><th>Entregue em</th><th>O que falta</th><th>Com quem</th>{% if com_form %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for d in lista %}
+      <tr>
+        {% if com_competencia %}
+        <td><a href="{{ url_for('ri_doi', competencia=d.competencia) }}#declaracoes">{{ d.competencia }}</a></td>
+        <td class="small {% if d.vencida %}danger{% endif %}">{{ d.prazo }}{% if d.vencida %} &mdash; <strong>vencido</strong>{% endif %}</td>
+        {% endif %}
+        <td class="small">{{ d.rotulo }}</td>
+        <td class="small">{{ ORIGEM_DOI.get(d.origem, d.origem) }}</td>
+        <td class="small">{{ d.matricula or '—' }}</td>
+        <td class="small">{{ situacao_doi(d) }}</td>
+        <td class="small">{{ d.controle or '—' }}</td>
+        <td class="small">{{ d.recibo or '—' }}</td>
+        <td class="small">{{ d.entregue_em or '—' }}</td>
+        <td class="small">{{ d.falta or '—' }}{% if d.observacao %}<br><span class="muted">{{ d.observacao }}</span>{% endif %}</td>
+        <td class="small">{{ d.com_quem or '—' }}</td>
+        {% if com_form %}<td>{% if not (d.situacao == 'ENTREGUE' and d.recibo) %}{{ form_da_declaracao(d) }}{% endif %}</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+{% endmacro %}
+
+{% set as_pendentes %}
+{# DE QUANDO A DOI É DESTA TITULARIDADE (04/12/2026): o ato de mês anterior é da titularidade anterior,
+   continua à vista no mês dele, mas não entra nas pendentes. Configuração da casa; só o administrador muda. #}
+<div class="small muted" style="margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap" id="obrigacao">
+  {% if obrigacao_desde %}A DOI desta titularidade conta a partir de
+    <strong>{{ obrigacao_desde[5:7] }}/{{ obrigacao_desde[:4] }}</strong>: o que é de antes não entra nas pendentes.
+  {% else %}Sem início da obrigação configurado: toda declaração anotada conta nas pendentes.{% endif %}
+  {% if e_admin %}
+  <form method="post" style="display:inline-flex;gap:6px;align-items:center;margin:0;padding:0">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="acao" value="obrigacao_desde">
+    <input type="hidden" name="competencia" value="{{ competencia }}">
+    <input type="month" name="obrigacao_desde" value="{{ obrigacao_desde or '' }}" style="width:auto">
+    <button>Mudar o início</button>
+  </form>
+  {% endif %}
+</div>
+{% if pendentes_doi %}
+{% set vencidas = pendentes_doi|selectattr('vencida')|list %}
+{% set titulo_pendentes %}
+    <span><strong>Declarações em aberto, de todos os meses: {{ pendentes_doi|length }}</strong>{% if vencidas %},
+      <strong class="danger">{{ vencidas|length }} com prazo vencido</strong>{% endif %}</span>
+    <span class="small muted">Da mais atrasada para a mais folgada</span>
+{% endset %}
+{% call quadro('pendentes', titulo_pendentes, True) %}
+  <p class="small muted" style="padding:0 14px">Do corte da implantação ({{ corte_da_implantacao }}) em diante entram
+    os atos parados e os prontos; antes dele, e nos meses já registrados, só as declarações anotadas &mdash; como a
+    declaração atrasada de um mês antigo.</p>
+{{ tabela_das_declaracoes(pendentes_doi, com_competencia=True, com_form=False) }}
+{% endcall %}
+{% endif %}
+{% endset %}
+
+{% set as_do_mes %}
+{% set titulo_do_mes %}
+    <span><strong>Declarações de {{ competencia }}: {{ (declaracoes_do_mes or [])|length }}</strong></span>
+    <span class="small muted">Cada uma, do ato ao recibo</span>
+{% endset %}
+{% call quadro('declaracoes', titulo_do_mes, declaracoes_do_mes and declaracoes_do_mes|length <= 12) %}
+  {% if declaracoes_do_mes %}
+{{ tabela_das_declaracoes(declaracoes_do_mes) }}
+  {% endif %}
+  {# A DECLARAÇÃO FEITA FORA DA TELA — a montada à mão, ou feita direto no DOI-Web — também se anota, com
+     o ato por extenso. Quando o ato está na lista acima, use o «anotar» da linha dele. #}
+  {% call dobravel('Anotar declaração que não está na lista acima', 'small', 'padding:8px 14px') %}
+  <form method="post" style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end;margin-top:6px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="acao" value="declaracao">
+    <input type="hidden" name="competencia" value="{{ competencia }}">
+    <label>Ato <input name="rotulo" size="18" placeholder="R-3/1234" required></label>
+    <label>Matrícula <input name="matricula" size="8"></label>
+    <label>Data do ato <input type="date" name="data_ato"></label>
+    <label>No DOI-Web
+      <select name="situacao" required>
+        {% for s in ANOTAVEIS_DOI %}<option value="{{ s }}" {% if s == 'GRAVADA' %}selected{% endif %}>{{ SITUACAO_DOI[s] }}</option>{% endfor %}
+      </select></label>
+    <label>Nº de controle <input name="controle" size="10"></label>
+    <label>Recibo <input name="recibo" size="14"></label>
+    <label>Entregue em <input type="date" name="data_entrega" max="{{ hoje }}"></label>
+    <label>Observação <input name="observacao" size="24"></label>
+    <button>Anotar</button>
+  </form>{% endcall %}
+{% endcall %}
+{% endset %}
+
 {% macro tabela_das_resolvidas() %}
   <div class="table-wrap"><table>
     <thead><tr><th>Competência</th><th>Situação</th><th>Declarações</th>
@@ -344,7 +506,11 @@
 
 {{ o_seletor }}
 
+{{ as_pendentes }}
+
 {{ a_competencia }}
+
+{{ as_do_mes }}
 
 {% if linhas %}
 <section class="panel">
@@ -390,7 +556,11 @@
 </details>
 {% endif %}
 
+{{ as_pendentes }}
+
 {{ a_competencia }}
+
+{{ as_do_mes }}
 
 {% if linhas %}
 {% set os_parados = linhas|rejectattr('entra')|selectattr('incluir')|list %}

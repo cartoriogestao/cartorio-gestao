@@ -414,7 +414,9 @@ def test_a_doi_do_mes_traz_cada_venda_com_quem_aliena_e_quem_adquire(casa):  # n
     r1 = f"R-01/{F.PRIMEIRA_MATRICULA}"
     r2 = f"R-02/{F.PRIMEIRA_MATRICULA}"
     assert r1 in t and r2 in t, t[:2000]
-    linha_r2 = t[t.index(r2):].split("O que é a DOI", 1)[0]
+    # A LINHA DA TABELA DE ATOS, que é a última da tela: desde 04/12/2026 o ato também aparece antes, no
+    # painel das declarações em aberto e no quadro das declarações do mês (`doi_controle`).
+    linha_r2 = t[t.rindex(r2):].split("O que é a DOI", 1)[0]
     for quem in (F.COMPRADORA, TERCEIRO, CONJUGE):
         assert quem["nome"] in linha_r2, linha_r2
     assert F.VENDEDOR["nome"] not in linha_r2, linha_r2

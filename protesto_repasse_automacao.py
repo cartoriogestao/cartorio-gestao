@@ -233,7 +233,8 @@ def cadastrar_despesas_das_guias(con, *, agora: datetime) -> tuple[list[dict], l
                            f"{', '.join(g['titulos'])}. Paga-se pela liquidação "
                            f"dos títulos pagos no portal da CENPROT, conferindo o "
                            f"pedido de cada título; depois, registre o pagamento "
-                           f"aqui e na guia (Protesto → Repasses ao apresentante)."),
+                           f"só aqui, como pago fora do banco — a guia em Repasses "
+                           f"se dá por paga sozinha na rodada seguinte da rotina."),
                 categoria=CATEGORIA_DA_DESPESA,
                 documento_especie="Guia de repasse ao IEPTB (CENPROT)",
                 documento_numero=nome,

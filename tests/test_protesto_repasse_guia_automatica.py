@@ -479,6 +479,8 @@ def test_a_guia_da_cenprot_vira_despesa_esperando_o_oficial_e_a_da_cra_nao(casa)
     assert d["origem"] == RA.ORIGEM_DA_DESPESA
     assert d["chave_origem"] == f"CENPROT:GUIA:{guia['numero']}/{guia['ano']}"
     assert "portal da CENPROT" in d["descricao"]
+    # O pagamento se registra uma vez, em Despesas: a guia se acerta sozinha.
+    assert "só aqui" in d["descricao"] and "aqui e na guia" not in d["descricao"]
     assert "Cadastrada(s) em Despesas" in r["relato"]
     assert [a["acao"] for a in r["acoes"]].count("cadastrou a despesa da guia") == 1
     assert [args[2] for args, _ in ctx.db.rastro].count("DESPESA_CADASTRADA_PELO_ROBO") == 1

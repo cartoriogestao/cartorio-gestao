@@ -440,21 +440,17 @@ def test_o_despacho_so_fala_do_caixa_com_problema(con):
     assert len(gestor_caixa.com_problema(con)) == 1
 
 
-def test_o_caixa_com_problema_avisa_no_despacho_e_nao_vira_tarefa(con):
-    """Até 04/12/2026 o caixa com ponto virava tarefa (30/11/2026: «aviso só se
-    aparecer algum problema»). S012, ordem do titular de 04/12/2026: aviso não
-    é tarefa. O aviso do problema continua no despacho do oficial e na
-    Checklist do dia (CAIXA_COM_PONTOS é ATENCAO e de TI_ADMIN); a tarefa, não."""
+def test_o_caixa_com_problema_vira_tarefa_e_o_que_fecha_nao(con):
+    """Decisão do titular de 30/11/2026: sem a revisão manual, a tarefa é o
+    aviso de problema que ele pediu. O S012 (04/12/2026) mantém: CAIXA_COM_PONTOS
+    está em `GDS.REGRAS_TI_ADMIN_COM_TAREFA`, e o ATENCAO dela pede ato."""
     _caixa(con)
     GR.rodar(con, HOJE)
     sql = "SELECT count(*) FROM tasks WHERE title LIKE '%Caixas fechados com ponto%'"
     assert con.execute(sql).fetchone()[0] == 0
     _caixa(con, data="2026-09-21", dif="-5,00")
     GR.rodar(con, HOJE)
-    assert con.execute(sql).fetchone()[0] == 0
-    assert con.execute("SELECT count(*) FROM ge_achados WHERE regra='CAIXA_COM_PONTOS' "
-                       "AND resolvido_em IS NULL").fetchone()[0] == 1
-    assert "2. CAIXAS" in GR.despacho_do_oficial(con, HOJE, {}, None)
+    assert con.execute(sql).fetchone()[0] == 1
 
 
 def test_a_verificacao_que_nao_mede_avisa_e_segura_o_problema(con, monkeypatch):

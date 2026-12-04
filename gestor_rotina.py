@@ -225,8 +225,8 @@ REGRAS_SEM_TAREFA = frozenset({
     # do admin: sem tarefa, ninguém os veria. Ver `gestor_destino`.
     # CAIXA_COM_PONTOS saiu desta lista em 30/11/2026: sem a revisão manual, a
     # tarefa é o aviso que o oficial pediu quando a verificação acha problema.
-    # S012 (04/12/2026): nem por isso abre tarefa — é ATENCAO e de TI_ADMIN
-    # (`GDS.abre_tarefa`); o aviso do problema é o do despacho do oficial.
+    # S012 (04/12/2026): continua abrindo tarefa — está em
+    # `GDS.REGRAS_TI_ADMIN_COM_TAREFA` e `GDS.REGRAS_EM_QUE_ATENCAO_PEDE_ATO`.
     "CAIXA_PRONTO_PARA_VISTO",   # extinta em 30/11/2026; fica pelos achados antigos
     "FECHAMENTO_DO_MES",
     "DADO_DE_TESTE",
@@ -261,7 +261,8 @@ REGRAS_QUE_SE_REPARTEM += ("FISCAL_SELO_FORA_DO_PORTAL", "FISCAL_CANCELADO_NO_PO
 #: há 30 dias ou mais sem o PDF assinado.
 #: S012 (04/12/2026), por cima desta lista: só abre tarefa o grupo que
 #: `GDS.abre_tarefa` aceita. Backup, disco, corrente do RI e o resto da TI e do
-#: administrador ficam na Checklist do dia; a cópia do CNIB parada é a faixa das
+#: administrador ficam na Checklist do dia (menos a gratuidade indeferida e o caixa
+#: com ponto, `GDS.REGRAS_TI_ADMIN_COM_TAREFA`); a cópia do CNIB parada é a faixa das
 #: cadeias automáticas; o rascunho da quinzena fechada é `REGRAS_DE_AVISO`; e o
 #: grupo só com ATENCAO é aviso.
 

@@ -245,7 +245,9 @@ def _historico(db, tid) -> list[dict]:
 
 def test_o_criterio_do_aviso_e_explicito():
     assert GDS.GRAVIDADES_DE_ATO == set(GC.GRAVIDADES) - {"ATENCAO"}
-    assert GDS.REGRAS_TI_ADMIN_COM_TAREFA == {"FISCAL_GRATUIDADE_INDEFERIDA"}
+    assert GDS.REGRAS_TI_ADMIN_COM_TAREFA == {"FISCAL_GRATUIDADE_INDEFERIDA",
+                                              "CAIXA_COM_PONTOS"}
+    assert GDS.REGRAS_EM_QUE_ATENCAO_PEDE_ATO == {"CAIXA_COM_PONTOS"}
     assert "NOTAS_RASCUNHO_QUINZENA_FECHADA" in GDS.REGRAS_DE_AVISO
     assert GR.REGRAS_DE_AVISO is GDS.REGRAS_DE_AVISO
     # conceito próprio: o aviso não volta a REGRAS_SEM_TAREFA calado
@@ -260,6 +262,10 @@ def test_o_criterio_do_aviso_e_explicito():
         assert not GDS.abre_tarefa(regra, ["CRITICO"]), regra
     assert GDS.abre_tarefa("FISCAL_GRATUIDADE_INDEFERIDA", ["PRAZO"])
     assert not GDS.abre_tarefa("FISCAL_GRATUIDADE_INDEFERIDA", ["ATENCAO"])
+    # 30/11/2026, decisão do titular: o caixa com ponto continua virando tarefa
+    assert GDS.abre_tarefa("CAIXA_COM_PONTOS", ["CRITICO"])
+    assert GDS.abre_tarefa("CAIXA_COM_PONTOS", ["ATENCAO"])
+    assert not GDS.abre_tarefa("CAIXA_COM_PONTOS", [])
     assert "não há mais pendência" not in GDS.NOTA_DO_AVISO
     assert GDS.nota_do_aviso("NOTAS_RASCUNHO_QUINZENA_FECHADA") == GDS.NOTA_DA_REGRA_DE_AVISO
     assert "revisão" in GDS.NOTA_DA_REGRA_DE_AVISO
@@ -292,7 +298,9 @@ def test_regra_de_escrevente_vencida_continua_abrindo(cg_casa):
     assert t["GESTOR:PRENOTACAO_VENCIDA:RI"]["priority"] == "CRITICA"
 
 
-def test_ti_admin_nao_abre_tarefa_salvo_a_gratuidade_indeferida(cg_casa):
+def test_ti_admin_nao_abre_tarefa_salvo_a_gratuidade_e_o_caixa_com_ponto(cg_casa):
+    """O caixa com ponto fica com tarefa por decisão do titular de 30/11/2026:
+    sem a revisão manual, a tarefa é o aviso de problema que ele pediu."""
     db = cg_casa["db"]
     _sincronizar(db, [
         _a("B:1", "BACKUP", "CRITICO", setor="TI"),
@@ -301,8 +309,10 @@ def test_ti_admin_nao_abre_tarefa_salvo_a_gratuidade_indeferida(cg_casa):
         _a("S:1", "SELO_TOTAL_DIVERGE_DO_COBRADO", "CRITICO", setor="RI"),
         _a("N:1", "REGRA_QUE_NASCEU_ONTEM", "VENCIDO", setor="TI"),
         _a("G:1", "FISCAL_GRATUIDADE_INDEFERIDA", "PRAZO", setor="GESTAO",
-           prazo="2026-12-10")])
-    assert set(_tarefas(db)) == {"GESTOR:FISCAL_GRATUIDADE_INDEFERIDA:GESTAO"}
+           prazo="2026-12-10"),
+        _a("C:1", "CAIXA_COM_PONTOS", "CRITICO", setor="GESTAO")])
+    assert set(_tarefas(db)) == {"GESTOR:FISCAL_GRATUIDADE_INDEFERIDA:GESTAO",
+                                 "GESTOR:CAIXA_COM_PONTOS:GESTAO"}
 
 
 def test_regra_de_aviso_nao_abre_e_a_aberta_fecha_com_a_nota_sem_reabrir(cg_casa):

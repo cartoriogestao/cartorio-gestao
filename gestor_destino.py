@@ -65,10 +65,12 @@ AVISO NÃO VIRA TAREFA — SÓ O QUE PEDE ATO (S012, ordem do titular de 04/12/2
     `abre_tarefa`, que olha a regra E a gravidade do grupo. Um grupo (regra,
     setor) só vira tarefa se:
       a) a regra é de ESCREVENTE, ou é de TI_ADMIN e está em
-         `REGRAS_TI_ADMIN_COM_TAREFA` (decisão do oficial com prazo: hoje só a
-         gratuidade indeferida, que tem prazo de recurso); e
+         `REGRAS_TI_ADMIN_COM_TAREFA` (a gratuidade indeferida, que tem prazo
+         de recurso, e o caixa com ponto, por decisão do titular de
+         30/11/2026); e
       b) algum achado do grupo pede ato (`GRAVIDADES_DE_ATO`: CRITICO, VENCIDO,
-         PRAZO ou NAO_MEDIU). O grupo só com ATENCAO é aviso.
+         PRAZO ou NAO_MEDIU). O grupo só com ATENCAO é aviso — salvo em
+         `REGRAS_EM_QUE_ATENCAO_PEDE_ATO` (o caixa com ponto só sai ATENCAO).
     E `REGRAS_DE_AVISO` nunca vira tarefa, por grave que seja: é a possível
     falha futura cujo defeito de origem é pego antes, na revisão (o rascunho
     das Notas com data de quinzena da CENSEC já fechada é pego na lavratura).
@@ -281,10 +283,20 @@ def motivo(regra: str | None) -> str:
 #: mostram, e ninguém recebe tarefa por isso (ordem do titular, 04/12/2026).
 GRAVIDADES_DE_ATO = frozenset({"CRITICO", "VENCIDO", "PRAZO", "NAO_MEDIU"})
 
-#: As regras de TI_ADMIN que ainda viram tarefa: decisão do oficial COM PRAZO,
-#: que não pode esperar alguém abrir a checklist. A gratuidade indeferida tem
-#: prazo de recurso (recorrer ou recolher), e a tarefa vai ao setor Gestão.
-REGRAS_TI_ADMIN_COM_TAREFA = frozenset({"FISCAL_GRATUIDADE_INDEFERIDA"})
+#: As regras de TI_ADMIN que ainda viram tarefa:
+#:   - FISCAL_GRATUIDADE_INDEFERIDA: decisão do oficial COM PRAZO, que não pode
+#:     esperar alguém abrir a checklist (recorrer ou recolher; setor Gestão);
+#:   - CAIXA_COM_PONTOS: decisão do titular de 30/11/2026 — sem a revisão
+#:     manual do caixa, a tarefa é justamente o aviso de problema que ele pediu
+#:     («quero receber aviso só se aparecer algum problema da verificação
+#:     automática»). O S012 não desfaz essa decisão sem ele.
+REGRAS_TI_ADMIN_COM_TAREFA = frozenset({"FISCAL_GRATUIDADE_INDEFERIDA", "CAIXA_COM_PONTOS"})
+
+#: As regras em que ATENCAO já pede ato. A verificação do caixa só grava
+#: CAIXA_COM_PONTOS como ATENCAO (`gestor_conferencia`), e o caixa que fecha
+#: não gera achado: todo achado dela é o problema que o titular quer ver como
+#: tarefa (30/11/2026). Sem isto, o critério b a calaria.
+REGRAS_EM_QUE_ATENCAO_PEDE_ATO = frozenset({"CAIXA_COM_PONTOS"})
 
 #: As regras que são só aviso, por graves que sejam (S012, 04/12/2026): a
 #: possível falha futura cujo defeito de origem é pego antes, na revisão.
@@ -333,8 +345,11 @@ def abre_tarefa(regra: str | None, gravidades) -> bool:
     `gestor_rotina.sincronizar_tarefas` pergunta isto a cada grupo, depois de
     tirar `REGRAS_SEM_TAREFA` (as ordens antigas continuam valendo). O que
     responde não é aviso: não abre, não reabre, e a aberta fecha com
-    `nota_do_aviso`.
+    `nota_do_aviso`. Em `REGRAS_EM_QUE_ATENCAO_PEDE_ATO`, todo achado pede ato.
     """
+    gravidades = list(gravidades)
+    if str(regra or "").upper() in REGRAS_EM_QUE_ATENCAO_PEDE_ATO:
+        return regra_com_tarefa(regra) and bool(gravidades)
     return regra_com_tarefa(regra) and pede_ato(gravidades)
 
 

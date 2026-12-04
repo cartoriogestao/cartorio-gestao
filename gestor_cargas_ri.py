@@ -79,6 +79,7 @@ from typing import Any
 
 import banco_pg
 import onr_conformidade as OC
+import ri_onr
 import tetos_de_entrada as TETO
 from bd_nativo import banco as _bd_de
 from gestor_schema import init_gestor_schema
@@ -808,7 +809,6 @@ def _ultima_parte_levada(con) -> int | None:
 
 
 def xml_do_pessoal(con, lista: list[dict]) -> str:
-    import ri_onr
     return ri_onr.gerar_indicador_pessoal(lista, _cns(con))
 
 
@@ -896,7 +896,7 @@ def cuidar_do_pessoal(con, hoje: date, banco: Path | None = None) -> dict:
             bd.escrever("UPDATE ge_onr_cargas SET situacao='SUBSTITUIDO' WHERE id=%s",
                         (velho["id"],))
         sem_doc = sum(1 for v in lista
-                      if len(re.sub(r"\D", "", v["documento"] or "")) not in (11, 14))
+                      if ri_onr.documento_para_onr(v["documento"]) == ri_onr.DOC_DESCONHECIDO)
         _registrar(con, CANAL_PESSOAL, "COMPLETA", situacao="PREPARADO", arquivo=str(arq),
                    sha256=sha, quantos=len(lista), periodo_de="1976-01-01",
                    periodo_ate=agora, detalhe={"sem_documento": sem_doc})
@@ -918,7 +918,6 @@ def cuidar_do_pessoal(con, hoje: date, banco: Path | None = None) -> dict:
         con.commit()
         return {"fase": "INCREMENTAL", "acao": "pasta do IPS não existe",
                 "pasta": str(p["ips"]), "vinculos": len(lista), "levados": levados}
-    import ri_onr
     inicio = date.fromisoformat(desde[:10])
     arq = p["ips"] / ri_onr.nome_arquivo("PESSOAL", inicio, hoje)
     if arq.exists():
@@ -966,8 +965,8 @@ def gerar_complemento(con, hoje: date, banco: Path | None = None, *, desde: str 
     sha = _sha_texto(xml)
     detalhe = {"ate_parte_id": ate_parte, "acima_da_parte": acima_da_parte,
                "matriculas": len({v["matricula"] for v in lista}),
-               "sem_documento": sum(1 for v in lista if len(
-                   re.sub(r"\D", "", v["documento"] or "")) not in (11, 14))}
+               "sem_documento": sum(1 for v in lista if ri_onr.documento_para_onr(
+                   v["documento"]) == ri_onr.DOC_DESCONHECIDO)}
     _registrar(con, CANAL_PESSOAL, "COMPLEMENTO", situacao="PREPARADO", arquivo=str(arq),
                sha256=sha, quantos=len(lista), periodo_de=desde, detalhe=detalhe)
     con.commit()

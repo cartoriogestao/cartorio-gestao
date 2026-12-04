@@ -68,8 +68,8 @@ from ri_doc_extrair import extrair as extrair_doc
 from ri_naturezas import nomes as nomes_natureza
 from serventia import (dados as dados_serventia, mascarar_documento,
                        mascarar_email, mascarar_telefone, mascarar_texto)
-from ri_onr import (TIPO_IMOVEL_ONR, gerar_indicador_pessoal,
-                    nome_arquivo)
+from ri_onr import (DOC_DESCONHECIDO, TIPO_IMOVEL_ONR, documento_para_onr,
+                    gerar_indicador_pessoal, nome_arquivo)
 from ri_odt import (MIOLO_DA_CERTIDAO,
                     bloco_selo_html, bloco_selo_odf,
                     carimbo_da_certidao_odf, png_do_qr_do_selo,
@@ -9540,7 +9540,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         # Conferência antes de gerar: o que sairia com documento desconhecido.
         sem_doc = sum(1 for v in vinculos
-                      if len(so_digitos(v["documento"])) not in (11, 14))
+                      if documento_para_onr(v["documento"]) == DOC_DESCONHECIDO)
         # O QUE O XML LEVARIA, antes do clique, e a digitalização nova que o ONR
         # ainda não tem (revisão de telas, 30/10/2026). Da lista, um a mais que o
         # limite: é assim que a tela sabe que ficou matrícula de fora, e diz.

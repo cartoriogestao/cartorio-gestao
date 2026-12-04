@@ -267,6 +267,23 @@ def _where_da_fila(tipo: str, apresentante: str | None, *,
     return " AND ".join(onde), params
 
 
+#: O ato com selo. A régua da automação do retorno (`pendentes(so_selados=...)`).
+SQL_ATO_SELADO = "COALESCE(TRIM(a.selo), '') <> ''"
+
+#: Quem a automação do retorno grava em `pt_retornos.gerado_por`
+#: (`protesto_retorno_automacao`). O arquivo dela, AINDA NÃO ENVIADO, é
+#: rascunho: o balcão pode devolver os atos à fila (`devolver_atos_do_recusado`).
+GERADO_PELA_AUTOMACAO = "automação (retorno à CRA)"
+
+
+def e_rascunho_da_automacao(linha: dict) -> bool:
+    """O arquivo que a automação gerou e ninguém enviou. Só calcula."""
+    return (str(linha.get("gerado_por") or "") == GERADO_PELA_AUTOMACAO
+            and not linha.get("cra_enviado_em")
+            and not linha.get("cra_recusado_em")
+            and str(linha.get("cra_enviado_ambiente") or "") != "EOFICIO")
+
+
 #: Motivo escrito da marca manual — o mesmo piso das outras razoes da casa.
 MINIMO_DO_MOTIVO = 10
 
@@ -395,7 +412,7 @@ def _data_arquivo(data: Any) -> str:
 
 def pendentes(con: sqlite3.Connection, *,
               apresentante_codigo: str | None = None,
-              tipo: str = "SDTBFORTP") -> list[dict]:
+              tipo: str = "SDTBFORTP", so_selados: bool = False) -> list[dict]:
     """Os atos lavrados que a CRA ainda nao sabe. So LE.
 
     So entra titulo que VEIO DA CRA — o digitado no balcao nao tem para onde
@@ -406,6 +423,12 @@ def pendentes(con: sqlite3.Connection, *,
     31/08/2026 os dois liam a mesma lista, e o andamento saia dizendo
     «Apontamento» sobre um titulo que acabara de ser protestado. Ver
     `ATOS_POR_TIPO_DE_ARQUIVO`, com a medicao ao lado.
+
+    `so_selados` — SÓ ATO COM SELO, para a automação (PR012, 04/12/2026). O
+    selo é a porta do ato (decisão D2 do titular, 01/12/2026): o robô não põe
+    no retorno ato que o escrevente ainda não selou. Vale só para o RETORNO:
+    o andamento leva o apontamento, que não espera selo. A tela continua sem
+    o filtro, como sempre foi.
     """
     # TÍTULO QUE VEIO DA CENPROT NÃO VOLTA PELA CRA — 21/10/2026. Até aqui
     # entrava `t.origem IN ('CRA', 'CENPROT')`, e o retorno do 900001/2
@@ -436,6 +459,8 @@ def pendentes(con: sqlite3.Connection, *,
     # foi aceita, ou que o oficial marcou como já informada.
     onde, params = _where_da_fila(
         str(tipo), apresentante_codigo, ja_aceita=False)
+    if so_selados and str(tipo) == "SDTBFORTP":
+        onde += " AND " + SQL_ATO_SELADO
 
     #
     # E O PROTOCOLO COM DOIS TÍTULOS — 29/10/2026. A mesma régua alcança o
@@ -890,7 +915,7 @@ def _titulo_completo(con: sqlite3.Connection, a: dict) -> dict:
 
 def montar(con: sqlite3.Connection, *, apresentante_codigo: str, dia: str,
            marca: str | None = None, numero_da_remessa: Any = 1,
-           tipo: str = "SDTBFORTP") -> dict:
+           tipo: str = "SDTBFORTP", so_selados: bool = False) -> dict:
     """Monta o arquivo de saida do apresentante, com o que falta informar.
 
     So LE — quem grava e `gerar()`. Devolve o arquivo escrito e os atos que
@@ -908,7 +933,8 @@ def montar(con: sqlite3.Connection, *, apresentante_codigo: str, dia: str,
     # aceita, a frase diz quais atos ficaram de fora — e não só «não há ato».
     pulados = pulados_por_ocorrencia_aceita(
         con, apresentante_codigo=codigo, tipo=tipo)
-    atos = pendentes(con, apresentante_codigo=codigo, tipo=tipo)
+    atos = pendentes(con, apresentante_codigo=codigo, tipo=tipo,
+                     so_selados=so_selados)
     if not atos:
         if pulados:
             raise RetornoError(frase_dos_pulados(pulados))
@@ -1152,7 +1178,8 @@ def hash_retorno(conteudo: str) -> str:
 def gerar(con: sqlite3.Connection, *, apresentante_codigo: str, dia: str,
           agora: str, marca: str | None = None, numero_da_remessa: Any = 1,
           usuario: str | None = None,
-          tipos: tuple[str, ...] = ("SDTBFORTP", "SDTBFOAND")) -> dict:
+          tipos: tuple[str, ...] = ("SDTBFORTP", "SDTBFOAND"),
+          so_selados: bool = False) -> dict:
     """Gera o RETORNO e o ANDAMENTO e marca os atos de cada um. ESCREVE.
 
     OS DOIS SAEM JUNTOS, E ISSO E REGRA DA CASA. O roteiro do protesto que o
@@ -1178,6 +1205,8 @@ def gerar(con: sqlite3.Connection, *, apresentante_codigo: str, dia: str,
     UM ARQUIVO SEM CONTEUDO NAO DERRUBA O OUTRO. Ha dia em que chega remessa e
     nao se lavra ato final nenhum — e ha dia em que e o contrario. Recusar os
     dois porque um esta vazio faria o balcao deixar de mandar o que tem.
+
+    `so_selados`: o retorno leva só ato com selo (a automação; ver `pendentes`).
     """
     def grava(montado: dict, par_id: int | None) -> int:
         conteudo = montado["conteudo"]
@@ -1211,7 +1240,7 @@ def gerar(con: sqlite3.Connection, *, apresentante_codigo: str, dia: str,
                                   apresentante_codigo=apresentante_codigo,
                                   dia=dia, marca=marca,
                                   numero_da_remessa=numero_da_remessa,
-                                  tipo=qual)
+                                  tipo=qual, so_selados=so_selados)
         except RetornoSemCustasError:
             # Nao e dia vazio: ha ato esperando e a frase tem de chegar a tela.
             # Sobe antes de qualquer gravacao, e a transacao nao deixa nada.
@@ -1373,6 +1402,9 @@ def devolver_atos_do_recusado(con: sqlite3.Connection, retorno_id: int, *,
     resposta. `continuam_de_fora` são esses: a tela avisa, em vez de dizer
     que voltaram a «Esperando retorno».
 
+    E O RASCUNHO DA AUTOMAÇÃO (04/12/2026), o arquivo que o robô gerou e
+    ninguém enviou, também solta: ver `e_rascunho_da_automacao`.
+
     E O ARQUIVO NÃO ENVIADO QUE LEVA ATO DESFEITO (29/10/2026) também solta
     os atos: `protesto_cra_envio._preparar` recusa enviá-lo (a CRA ouviria
     uma ocorrência sem ato que a sustente), e sem esta saída os atos VÁLIDOS
@@ -1394,8 +1426,13 @@ def devolver_atos_do_recusado(con: sqlite3.Connection, retorno_id: int, *,
         """SELECT 1 AS um FROM pt_atos
             WHERE retorno_id = %s AND COALESCE(cancelado, 0) <> 0 LIMIT 1""",
         (int(retorno_id),)) is not None)
+    # O RASCUNHO DA AUTOMAÇÃO TAMBÉM SOLTA (PR012, 04/12/2026): o arquivo que
+    # o robô gerou e ninguém enviou não disse nada à CRA, e quem o confere no
+    # balcão pode desistir dele e gerar outro à mão. Não vale para o arquivo
+    # gerado por gente: esse segue a decisão de 29/10/2026 (sem resposta segura).
     if linha.get("cra_enviado_em") or not (linha.get("cra_recusado_em")
-                                           or leva_desfeito):
+                                           or leva_desfeito
+                                           or e_rascunho_da_automacao(linha)):
         raise RetornoNaoRecusadoError(
             f"«{linha['nome_arquivo']}» não está recusado pela CRA — "
             + ("ela o aceitou, e os atos dele estão informados."

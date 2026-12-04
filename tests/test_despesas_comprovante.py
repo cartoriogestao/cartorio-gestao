@@ -262,14 +262,14 @@ def test_o_papel_tem_os_blocos_do_app_e_continua_dizendo_o_que_e():
     import pymupdf
     d = {**_despesa_paga_para_o_papel(), "banco_e2e": E2E_INTER, "data_pagamento": "2026-11-30",
          "forma": DP.PIX_CHAVE}
-    srv = {"unit_name": "SERVENTIA EXEMPLO", "serventia_cnpj": "00.000.000/0001-91",
+    srv = {"unit_name": "SERVENTIA EXEMPLO", "serventia_cnpj": "00.000.000/0001-00",
            "serventia_brasao": "static/brasao.jpg"}
     pdf = DC.pdf_do_demonstrativo(d, srv, AGORA)
     with pymupdf.open(stream=pdf, filetype="pdf") as doc:
         lido = " ".join(doc[0].get_text().split())
         assert doc[0].get_images(), "o brasão da serventia vai no alto"
     for trecho in ("Pix enviado", "Sobre a transação", "Quem recebeu", "Quem pagou",
-                   "20:32 (Brasília)", "Banco Inter S.A.", "00.000.000/0001-91",
+                   "20:32 (Brasília)", "Banco Inter S.A.", "00.000.000/0001-00",
                    "DEMONSTRATIVO DE PAGAMENTO emitido pela serventia",
                    "Não substitui o comprovante emitido pelo banco"):
         assert trecho in lido, trecho

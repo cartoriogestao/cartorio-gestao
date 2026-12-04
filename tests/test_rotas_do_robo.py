@@ -124,9 +124,11 @@ def test_a_lista_nao_volta_a_ser_o_modulo_inteiro():
     (60 -> 62 em 12/11/2026: `rascunho_salvar` e `rascunhos`, o salvar rascunho do
     assento que o robô precisa — ver `DO_RASCUNHO_DO_ASSENTO`.
     62 -> 67 em 04/12/2026: as cinco de rascunho/minuta do RI —
-    ver `DO_RASCUNHO_E_MINUTA_DO_RI`.)"""
+    ver `DO_RASCUNHO_E_MINUTA_DO_RI`.
+    67 -> 69 em 04/12/2026 17h16: `ri_matriculas` e `ri_nova_matricula`, a lista
+    e a abertura de matrícula sem selar, por autorização expressa do oficial.)"""
     import rotas_do_robo as RR
-    assert len(RR.ROTAS_PERMITIDAS_AO_ROBO) <= 67, len(RR.ROTAS_PERMITIDAS_AO_ROBO)
+    assert len(RR.ROTAS_PERMITIDAS_AO_ROBO) <= 69, len(RR.ROTAS_PERMITIDAS_AO_ROBO)
 
 
 # ------------------------------------------------- contra o app de verdade
@@ -393,26 +395,26 @@ def test_o_robo_nao_apaga_nem_abre_processo_pelo_rascunho(cg_casa):
 #
 # Ordem do oficial: o robô da Leidiane (login CG «agente») lê a ficha do RI e
 # não conseguia incluir nem editar. Liberar guardar rascunho/minuta, sem selo
-# e sem descartar. `ri_matriculas` e `ri_nova_matricula` ficam de fora (não são
-# rascunho: criam matrícula de verdade).
+# e sem descartar. Às 17h16 (UTC-3) o oficial liberou também a lista do RI e
+# a abertura de matrícula nova, sem selar.
 
 
 @pytest.mark.parametrize("nome", [
     "ri_rascunho_guardar", "ri_rascunho_ver", "ri_rascunhos",
     "ri_minuta_criar", "ri_minuta_guardar",
+    "ri_matriculas", "ri_nova_matricula",
 ])
-def test_rascunho_e_minuta_do_ri_sao_do_robo(nome):
+def test_rascunho_minuta_lista_e_nova_do_ri_sao_do_robo(nome):
     import selo_robo as SR
     assert SR.rota_permitida_ao_robo(nome) is True
 
 
 @pytest.mark.parametrize("nome", [
     "ri_selar_ato", "ri_selar_abertura", "ri_cancelar_ato",
-    "ri_descartar_minuta", "ri_matriculas", "ri_nova_matricula",
+    "ri_descartar_minuta",
 ])
-def test_selo_descartar_e_abrir_matricula_continuam_de_gente(nome):
-    """A lista negra sem exceção nova: selar, cancelar, descartar e abrir
-    matrícula seguem fora — a liberação do rascunho não abre essas portas."""
+def test_selo_cancelar_e_descartar_continuam_de_gente(nome):
+    """A lista negra sem exceção nova: selar, cancelar e descartar seguem fora."""
     import selo_robo as SR
     assert SR.rota_permitida_ao_robo(nome) is False
 
@@ -447,3 +449,64 @@ def test_o_robo_nao_joga_fora_o_rascunho_do_ri(cg_casa):
     r = c.post("/registro-imoveis/1/rascunho",
                data={"csrf_token": token, "acao": "apagar_rascunho"})
     assert r.status_code == 403
+
+
+def _token_do_robo(c):
+    html = c.get("/").get_data(as_text=True)
+    return re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
+
+
+def _ler(db, sql, params=()):
+    from bd_nativo import banco
+    with db.connect() as con:
+        return [dict(r) for r in banco(con).ler(sql, params)]
+
+
+def test_o_robo_abre_a_lista_do_ri_e_a_tela_de_matricula_nova(cg_casa):
+    """GET /registro-imoveis e GET /registro-imoveis/nova: 200 para o robô."""
+    c = _robo_logado(cg_casa)
+    assert c.get("/registro-imoveis").status_code == 200
+    assert c.get("/registro-imoveis/nova").status_code == 200
+
+
+def test_o_robo_abre_matricula_nova_e_ela_nao_sai_selada(cg_casa):
+    """POST /registro-imoveis/nova pelo robô abre a matrícula SEM selo de
+    abertura, mesmo que o formulário traga `selo_abertura_texto`. O selo fica
+    com o escrevente, pelo botão `ri_selar_abertura`."""
+    from bd_nativo import banco
+    from ri_schema import PRIMEIRA_MATRICULA_DO_SISTEMA as PRIMEIRA
+    db = cg_casa["db"]
+    with db.transaction() as con:
+        bd = banco(con)
+        if not bd.um("SELECT 1 AS um FROM ri_numeracao WHERE livro=%s", ("2",)):
+            bd.escrever("""INSERT INTO ri_numeracao(livro, proximo_numero, maior_em_uso, fixado_em)
+                           VALUES (%s,%s,%s,'2026-12-04')""", ("2", PRIMEIRA, PRIMEIRA - 1))
+    c = _robo_logado(cg_casa)
+    antes = int(_ler(db, "SELECT COUNT(*) AS n FROM ri_matriculas")[0]["n"])
+    r = c.post("/registro-imoveis/nova", data={
+        "csrf_token": _token_do_robo(c), "rural_urbano": "U",
+        "logradouro": "Rua Exemplo", "cidade": "Cidade Exemplo", "uf": "MA",
+        "area_unidade": "m2",
+        "selo_abertura_texto": "SELO-QUE-O-ROBO-NAO-PODE-GRAVAR",
+    }, follow_redirects=False)
+    assert r.status_code in (302, 303), r.status_code
+    depois = int(_ler(db, "SELECT COUNT(*) AS n FROM ri_matriculas")[0]["n"])
+    assert depois == antes + 1
+    m = _ler(db, "SELECT * FROM ri_matriculas ORDER BY id DESC LIMIT 1")[0]
+    assert not str(m.get("selo_abertura_texto") or "").strip()
+    selos = _ler(db, "SELECT id FROM sd_selos WHERE tabela=%s AND ato_id=%s",
+                 ("ri_matriculas", m["id"]))
+    assert selos == []
+
+
+@pytest.mark.parametrize("rota,metodo", [
+    ("/registro-imoveis/1/selar-abertura", "POST"),
+    ("/registro-imoveis/ato/1/selar", "POST"),
+    ("/registro-imoveis/atos/1/cancelar", "POST"),
+    ("/registro-imoveis/minuta/1/descartar", "POST"),
+])
+def test_o_robo_continua_barrado_em_selar_cancelar_e_descartar(cg_casa, rota, metodo):
+    c = _robo_logado(cg_casa)
+    token = _token_do_robo(c)
+    r = c.open(rota, method=metodo, data={"csrf_token": token})
+    assert r.status_code == 403, (rota, r.status_code)

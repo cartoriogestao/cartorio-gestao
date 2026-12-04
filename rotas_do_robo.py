@@ -198,19 +198,25 @@ DO_RASCUNHO_DO_ASSENTO: tuple[str, ...] = (
     "rascunhos",         # GET /rascunhos - a lista, para onde o salvar redireciona
 )
 
-# RASCUNHO E MINUTA DO RI (04/12/2026, ordem do oficial: o robô da Leidiane
-# lê a ficha e não conseguia incluir nem editar). As cinco rotas abaixo só
-# preparam texto: nenhuma chama o selador nem `pode_selar_automatico`. FICAM
-# DE FORA `ri_descartar_minuta` (descartar é decisão de gente), a lista/
-# abertura de matrícula (`ri_matriculas`, `ri_nova_matricula`) e a ação
-# «Jogar fora» dentro de `ri_rascunho_guardar` (`acao=apagar_rascunho`), que
-# a própria rota recusa ao robô por dentro.
+# RASCUNHO E MINUTA DO RI, A LISTA E A MATRÍCULA NOVA (04/12/2026, ordem do
+# oficial: o robô da Leidiane lia a ficha e não conseguia incluir nem editar).
+# Às 17h16 (UTC-3) o oficial autorizou expressamente: «Pode liberar ao robô a
+# lista do RI e abrir matrícula nova, sem selar». As rotas abaixo não chamam o
+# selador nem `pode_selar_automatico`. `ri_nova_matricula` abre a matrícula sem
+# selo de abertura: o selo fica para o escrevente, por `ri_selar_abertura`, e
+# quando quem abre é robô a própria rota ignora um `selo_abertura_texto` que
+# venha no formulário. FICAM DE FORA `ri_descartar_minuta` (descartar é decisão
+# de gente), os botões de selar e a ação «Jogar fora» dentro de
+# `ri_rascunho_guardar` (`acao=apagar_rascunho`), que a própria rota recusa ao
+# robô por dentro.
 DO_RASCUNHO_E_MINUTA_DO_RI: tuple[str, ...] = (
     "ri_rascunho_guardar",  # POST …/rascunho — guardar (sem lavrar); apagar recusa o robô
     "ri_rascunho_ver",      # GET …/como-ficara — só lê; para onde o guardar redireciona
     "ri_rascunhos",         # GET /registro-imoveis/rascunhos — lista, só lê
     "ri_minuta_criar",      # POST …/minuta — minuta A_REVISAR («Nenhum ato foi lavrado»)
     "ri_minuta_guardar",    # POST …/minuta/<id>/guardar — guardar a revisão sem lavrar
+    "ri_matriculas",        # GET /registro-imoveis — a lista (oficial, 04/12/2026 17h16)
+    "ri_nova_matricula",    # GET/POST /registro-imoveis/nova — abrir matrícula, sem selar
 )
 
 #: A LISTA FECHADA. `selo_robo.rota_permitida_ao_robo` a consulta; vedada

@@ -857,7 +857,8 @@ def test_o_backup_do_servidor_e_julgado_pelo_arquivo_de_estado(casa, tmp_path):
 
 
 def _recibo_do_mac(pasta_dados: Path, *, banco_ha_h: float | None = 13, completo_ha_d: float = 3,
-                   texto: str | None = None, com_fuso: bool = False, **extra) -> Path:
+                   texto: str | None = None, com_fuso: bool = False,
+                   ensaio_ha_d: float | None = 2, ensaio_ok: bool = True, **extra) -> Path:
     import gestor_conferencia as GC
     alvo = pasta_dados / "backups" / GC.PASTA_DO_RECIBO / GC.NOME_DO_RECIBO
     alvo.parent.mkdir(parents=True, exist_ok=True)
@@ -873,6 +874,8 @@ def _recibo_do_mac(pasta_dados: Path, *, banco_ha_h: float | None = 13, completo
         corpo["completo"] = {"arquivo": "backup_completo_2026-10-23.zip",
                              "terminou": hora(SEG - timedelta(days=completo_ha_d)),
                              "bytes": 2000, "sha256": "b" * 64}
+        if ensaio_ha_d is not None:
+            corpo["ensaio"] = {"terminou": hora(SEG - timedelta(days=ensaio_ha_d)), "ok": ensaio_ok}
         corpo.update(extra)
         texto = json.dumps(corpo)
     alvo.write_text(texto, encoding="utf-8")
@@ -954,6 +957,26 @@ def test_casa_backup_com_o_completo_fora_da_semana_e_aviso(casa, tmp_path, monke
     _recibo_do_mac(tmp_path, completo_ha_d=9)
     r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
     assert r["situacao"] == SCH.AVISO and "o último completo é de 17/10/2026" in r["relato"]
+
+
+@pytest.mark.parametrize("como, situacao, trecho", [
+    ({"ensaio_ha_d": None}, "AVISO", "não há ensaio de restauração registrado"),
+    ({"ensaio_ha_d": 9}, "AVISO", "o último ensaio de restauração é de 17/10/2026"),
+    ({"ensaio_ha_d": -2}, "AVISO", "data adiante de agora"),
+    ({"ensaio_ha_d": None, "ensaio": {"terminou": "2026-10-25T10:00:00"}}, "AVISO", "não diz se o ensaio"),
+    ({"ensaio_ha_d": None, "ensaio": "ontem"}, "AVISO", "não há ensaio de restauração registrado"),
+    ({"ensaio_ok": False}, "ERRO", "REPROVOU"),
+    ({"ensaio_ha_d": 8}, "OK", "ensaio de restauração de 18/10/2026"),
+])
+def test_casa_backup_so_fica_ok_com_ensaio_de_restauracao_aprovado_e_recente(
+        casa, tmp_path, monkeypatch, como, situacao, trecho):
+    """Banco e completo em dia não bastam: sem ensaio medido, não fica verde."""
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _recibo_do_mac(tmp_path, **como)
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == getattr(SCH, situacao), r["relato"]
+    assert trecho in r["relato"]
 
 
 def test_o_log_da_rotina_de_fora(casa, tmp_path):

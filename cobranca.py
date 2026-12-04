@@ -1041,6 +1041,14 @@ def vincular_recebimento_existente(con, cobranca_id: int, *, ids: list[int], cie
 # de qualquer dia ou forma — e a cobrança se encerra sem nova entrada. Nunca
 # associa por palpite: mesmo protocolo e mesmo valor, ou recusa.
 
+#: As formas em que o dinheiro entrou de verdade no caixa. Lista FECHADA (04/12/2026,
+#: verificação do 07): ato gratuito, uso do depósito prévio, «a receber pela CRA» e o
+#: PG feito pela ONR ou pela CRC não provam que o dinheiro desta cobrança está no caixa,
+#: e forma nova não entra sem alguém a pôr aqui.
+FORMAS_QUE_PROVAM_DINHEIRO = ("DINHEIRO", "PIX", "DEBITO", "CREDITO", "TRANSFERENCIA",
+                              "DEPOSITO", "BOLETO")
+
+
 def pode_encerrar(c: Mapping[str, Any]) -> bool:
     """A cobrança está numa situação que se encerra sem lançar. Só calcula.
 
@@ -1070,7 +1078,7 @@ def candidatos_ao_encerramento(con, c: Mapping[str, Any]) -> dict:
     """Onde o dinheiro desta cobrança pode já estar. Só LÊ; não escolhe.
 
     Outras cobranças LANÇADAS do mesmo protocolo e do mesmo valor, e os
-    recebimentos do mesmo protocolo que nenhuma cobrança tomou."""
+    recebimentos do mesmo protocolo, em forma que é dinheiro, que nenhuma cobrança tomou."""
     if not pode_encerrar(c):
         return {"cobrancas": [], "lancamentos": []}
     bd = banco(con)
@@ -1083,8 +1091,10 @@ def candidatos_ao_encerramento(con, c: Mapping[str, Any]) -> dict:
     lancamentos = [l for l in bd.ler(
         """SELECT id, data, hora, forma_pagamento, valor, descricao FROM cx_lancamentos
             WHERE protocolo_id = %s AND natureza = 'RECEBIMENTO' AND sentido = 'ENTRADA'
+              AND forma_pagamento = ANY(%s)
               AND coalesce(excluido, 0) = 0 AND coalesce(estornado, 0) = 0
-            ORDER BY id""", (int(c["protocolo_id"]),)) if int(l["id"]) not in usados]
+            ORDER BY id""", (int(c["protocolo_id"]), list(FORMAS_QUE_PROVAM_DINHEIRO)))
+        if int(l["id"]) not in usados]
     return {"cobrancas": cobrancas, "lancamentos": lancamentos}
 
 
@@ -1118,7 +1128,7 @@ def encerrar_sem_lancar(con, cobranca_id: int, *, referencia_cobranca: Any = Non
     if not c:
         raise CobrancaError("Cobrança não encontrada.")
     if c["situacao"] == ENCERRADA:
-        return c
+        return {**c, "ja_encerrada": True}   # o segundo clique: nada muda e nada se audita
     if not pode_encerrar(c):
         raise CobrancaError("Esta cobrança não se encerra sem lançar: só a paga ainda sem "
                             "lançamento, ou a da maquininha aberta, com protocolo e sem pedido ao banco.")
@@ -1138,9 +1148,12 @@ def encerrar_sem_lancar(con, cobranca_id: int, *, referencia_cobranca: Any = Non
         if len(linhas) != len(ids) or any(
                 l["protocolo_id"] != c["protocolo_id"] or l["natureza"] != "RECEBIMENTO"
                 or l["sentido"] != "ENTRADA" or int(l["excluido"] or 0) or int(l["estornado"] or 0)
+                or l["forma_pagamento"] not in FORMAS_QUE_PROVAM_DINHEIRO
                 for l in linhas) or sum(centavos(l["valor"]) for l in linhas) != alvo:
             raise CobrancaError("Os lançamentos precisam ser recebimentos válidos do mesmo "
-                                "protocolo, somando o valor da cobrança.")
+                                "protocolo, em dinheiro que entrou de verdade (não ato gratuito, "
+                                "uso de depósito prévio, a receber pela CRA nem PG da ONR ou da CRC), "
+                                "somando o valor da cobrança.")
         if set(ids) & _lancamentos_de_outras(bd, int(c["id"])):
             raise CobrancaError("Este recebimento já está vinculado a outra cobrança.")
         onde = f"lançamentos {ids}"
@@ -1149,7 +1162,7 @@ def encerrar_sem_lancar(con, cobranca_id: int, *, referencia_cobranca: Any = Non
     _evento(bd, int(cobranca_id), "ENCERRAR_SEM_LANCAR", "OK",
             f"Sem entrada no caixa: o dinheiro já está em {onde}. Era {c['situacao']}. "
             f"Motivo: {texto}", por, _carimbo(agora))
-    return cobranca(bd, cobranca_id)
+    return {**cobranca(bd, cobranca_id), "ja_encerrada": False}
 
 
 def lancar_no_caixa(con, cobranca_id: int, *, por: str, agora: datetime,

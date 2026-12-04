@@ -99,7 +99,7 @@
 {% if (encerrar.cobrancas or encerrar.lancamentos) and papel in ['ADMIN','MANAGER'] %}
 <section class="card" id="cg-encerrar-sem-lancar"><h2>Encerrar sem lançar</h2>
   <p>Use quando o dinheiro desta cobrança <strong>já está no caixa</strong> por outro registro: outra cobrança
-    do mesmo protocolo já lançada, ou um recebimento lançado à mão, de qualquer dia ou forma. Nenhuma entrada
+    do mesmo protocolo já lançada, ou um recebimento lançado à mão, de qualquer dia, em forma que é dinheiro (ato gratuito, uso de depósito prévio e «a receber pela CRA» não servem). Nenhuma entrada
     é criada, e a cobrança não volta a ser lançada. Não se desfaz pela tela.</p>
   <form method="post" action="{{ url_for('cobranca_acao', cobranca_id=c.id, acao='encerrar_sem_lancar') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -110,7 +110,7 @@
       · paga em {{ o.data_pagamento or '?' }}</label>{% endfor %}{% endif %}
     {% if encerrar.lancamentos %}<p>{% if encerrar.cobrancas %}Ou n{% else %}N{% endif %}estes lançamentos do caixa (a soma deve dar o valor da cobrança):</p>
     {% for l in encerrar.lancamentos %}<label><input type="checkbox" name="lancamento_ref" value="{{ l.id }}">
-      #{{ l.id }} · {{ l.data }}{% if l.hora %} {{ l.hora }}{% endif %} · {{ l.forma_pagamento }} · R$ {{ l.valor }} · {{ l.descricao }}</label>{% endfor %}{% endif %}
+      #{{ l.id }} · {{ l.data }}{% if l.hora %} {{ l.hora }}{% endif %} · {{ l.forma_pagamento }} · R$ {{ l.valor }}{% if l.descricao %} · {{ l.descricao }}{% endif %}</label>{% endfor %}{% endif %}
     <label>Motivo <input name="motivo" minlength="10" maxlength="500" required></label>
     <label><input type="checkbox" name="ja_no_caixa" value="1" required> Conferi que o dinheiro desta cobrança já está no caixa pelo registro escolhido e que ela não deve entrar de novo.</label>
     <button type="submit">Encerrar sem lançar</button>

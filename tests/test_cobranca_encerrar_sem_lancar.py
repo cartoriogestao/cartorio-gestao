@@ -286,6 +286,10 @@ def test_a_ficha_oferece_e_encerra_pela_tela(cg_casa_logada):
     texto = r.get_data(as_text=True)
     assert r.status_code == 200 and "Nenhuma entrada de dinheiro foi criada" in texto
     assert "Encerrada sem lançamento" in texto and 'id="cg-encerrar-sem-lancar"' not in texto
+    r = c.post(f"/caixa/cobranca/{segunda}/encerrar_sem_lancar",   # duplo clique ou F5
+               data={"csrf_token": token, "cobranca_ref": str(primeira), "ja_no_caixa": "1", "motivo": MOTIVO},
+               follow_redirects=True)
+    assert r.status_code == 200 and "já estava encerrada" in r.get_data(as_text=True)
     with db.connect() as con:
         assert CB.cobranca(con, segunda)["situacao"] == CB.ENCERRADA
         assert _contas(con, p) == (1, 1)
@@ -302,3 +306,78 @@ def test_a_tela_sem_ciencia_nao_encerra(cg_casa_logada):
     assert r.status_code == 200 and "Confirme" in r.get_data(as_text=True)
     with db.connect() as con:
         assert CB.cobranca(con, segunda)["situacao"] == CB.RECEBIDA
+
+
+# --- Verificação independente do 07 (04/12/2026) --------------------------------------
+
+@pytest.mark.parametrize("forma", ["GRATUITO", "DEPOSITO_PREVIO", "A_RECEBER_CRA", "PG_ONR", "PG_CRC"])
+def test_lancamento_que_nao_e_dinheiro_nao_prova_que_o_dinheiro_esta_no_caixa(cg_casa_logada, forma):
+    """Ato gratuito, uso do depósito prévio, «a receber pela CRA» e PG da ONR ou da CRC
+    entram na lista do caixa sem ser o dinheiro desta cobrança: nem sozinhos, nem
+    completando a soma de um recebimento de verdade."""
+    db = cg_casa_logada["db"]
+    with db.transaction() as con:
+        b = banco(con); p = _protocolo(b)
+        inteiro = _manual(b, p, forma=forma, data="2031-03-05")
+        real, resto = _manual(b, p, valor="30,00", forma="PIX"), _manual(b, p, valor="23,58", forma=forma)
+        i = _cobranca(con, p)
+        CB.gravar_resposta(con, i, {"banco_id": "pos:aberta", "situacao": CB.ABERTA}, por="automacao", agora=AGORA)
+    with db.connect() as con:
+        assert [l["id"] for l in CB.candidatos_ao_encerramento(con, CB.cobranca(con, i))["lancamentos"]] == [real]
+    for ids in ([inteiro], [real, resto]):
+        with pytest.raises(CB.CobrancaError, match="dinheiro que entrou de verdade"), db.transaction() as con:
+            _encerrar(con, i, lancamentos=ids)
+    with db.connect() as con:
+        assert CB.cobranca(con, i)["situacao"] == CB.ABERTA
+
+
+def test_a_outra_cobranca_precisa_estar_lancada(cg_casa_logada):
+    """Duas pagas presas não se encerram uma pela outra: ficaria zero dinheiro no caixa."""
+    db = cg_casa_logada["db"]
+    p, primeira, segunda = _repetida(db)
+    with db.transaction() as con:
+        terceira = _cobranca(con, p, repetir=True)
+        assert _paga(con, terceira, venda="terceira") == CB.RECEBIDA
+    with db.connect() as con:
+        assert [o["id"] for o in CB.candidatos_ao_encerramento(con, CB.cobranca(con, terceira))["cobrancas"]] == [primeira]
+    with pytest.raises(CB.CobrancaError, match="já lançada"), db.transaction() as con:
+        _encerrar(con, terceira, referencia_cobranca=segunda)
+    with db.connect() as con:
+        assert {CB.cobranca(con, x)["situacao"] for x in (segunda, terceira)} == {CB.RECEBIDA}
+
+
+def test_a_outra_cobranca_precisa_ter_o_mesmo_valor(cg_casa_logada):
+    db = cg_casa_logada["db"]
+    with db.transaction() as con:
+        b = banco(con); p = _protocolo(b)
+        primeira = _cobranca(con, p)
+        assert _paga(con, primeira) == CB.LANCADA
+        segunda = _cobranca(con, p, repetir=True)
+        assert _paga(con, segunda, valor=6000, venda="segunda") == CB.RECEBIDA
+    with db.connect() as con:
+        assert CB.candidatos_ao_encerramento(con, CB.cobranca(con, segunda))["cobrancas"] == []
+    with pytest.raises(CB.CobrancaError, match="mesmo valor"), db.transaction() as con:
+        _encerrar(con, segunda, referencia_cobranca=primeira)
+    with db.connect() as con:
+        assert CB.cobranca(con, segunda)["situacao"] == CB.RECEBIDA
+
+
+def test_a_rota_recusa_quem_nao_e_oficial_nem_gerente(cg_casa_logada):
+    from tests.conftest import cg_login
+    db = cg_casa_logada["db"]
+    p, primeira, segunda = _repetida(db)
+    token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"',
+                      cg_casa_logada["c"].get(f"/caixa/cobranca/{segunda}").get_data(as_text=True)).group(1)
+    db.create_user("ana", "Ana Exemplo", "Senha#12345", "USER")
+    c = cg_casa_logada["app"].test_client()
+    cg_login(c, "ana", "Senha#12345")
+    html = c.get(f"/caixa/cobranca/{segunda}").get_data(as_text=True)
+    assert 'id="cg-encerrar-sem-lancar"' not in html
+    achado = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html)
+    r = c.post(f"/caixa/cobranca/{segunda}/encerrar_sem_lancar",
+               data={"csrf_token": achado.group(1) if achado else token, "cobranca_ref": str(primeira),
+                     "ja_no_caixa": "1", "motivo": MOTIVO})
+    assert r.status_code == 403
+    with db.connect() as con:
+        assert CB.cobranca(con, segunda)["situacao"] == CB.RECEBIDA
+        assert banco(con).valor("SELECT count(*) FROM audit_logs WHERE action = 'COBRANCA_ENCERRADA_SEM_LANCAR'") == 0

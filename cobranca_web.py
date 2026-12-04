@@ -270,10 +270,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 if papel not in QUEM_DECIDE:
                     abort(403)
                 with db.transaction() as con:
-                    CB.encerrar_sem_lancar(
+                    feito = CB.encerrar_sem_lancar(
                         con, cobranca_id, referencia_cobranca=f.get("cobranca_ref") or None,
                         lancamentos=f.getlist("lancamento_ref"), ciencia=f.get("ja_no_caixa") == "1",
                         motivo=f.get("motivo") or "", por=por, papel=papel, agora=agora)
+                if feito["ja_encerrada"]:   # duplo clique ou F5: não grava outra auditoria
+                    flash("Esta cobrança já estava encerrada sem lançamento. Nada mudou.", "info")
+                    return _ficha(cobranca_id)
                 audit("COBRANCA_ENCERRADA_SEM_LANCAR", "cb_cobrancas", cobranca_id,
                       {"cobranca_ref": f.get("cobranca_ref") or None,
                        "lancamentos": f.getlist("lancamento_ref"), "motivo": f.get("motivo")})

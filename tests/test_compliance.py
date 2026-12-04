@@ -407,23 +407,23 @@ def test_regra_que_quebra_vira_nao_mediu_e_nao_resolve_o_que_ela_achou(con, monk
     assert resumo["resolvidos"] == 0
 
 
-def test_a_rodada_grava_relata_e_abre_uma_tarefa_so_com_critico(con, tmp_path, monkeypatch):
+def test_a_rodada_grava_relata_e_nao_abre_tarefa_nem_com_critico(con, tmp_path, monkeypatch):
+    """CONTRATO MUDADO EM 04/12/2026 (S012, ordem do titular): o relatório do dia
+    não abre mais tarefa — vai ao oficial como aviso de ciência
+    (`tests/test_s012_aviso_nao_tarefa.py`). Esta casa não tem conta de robô para
+    assinar o aviso: ele não sai, diz por quê, e nem assim vira tarefa."""
     critico = [CP._achado("X:1", "AGENTES", "X", "CRITICO", "Algo crítico", "detalhe",
                           o_que_fazer="fazer isto")]
     monkeypatch.setattr(CP, "REGRAS", (("X", lambda ctx: list(critico)),))
     resumo = CP.rodar(con, _ctx(con), tmp_path)
-    assert resumo["tarefa"]
+    assert resumo["aviso"] is None and "robô" in resumo["aviso_recusado"]
     html = Path(resumo["relatorio"]).read_text(encoding="utf-8")
     assert "Algo crítico" in html and "O que o compliance ainda não mede" in html
-    tarefa = con.execute("SELECT title, status, assigned_user_id FROM tasks WHERE id=?",
-                         (resumo["tarefa"],)).fetchone()
-    assert tarefa[1] == "ABERTA" and "[Compliance]" in tarefa[0] and tarefa[2]
-    # sem crítico: a tarefa fecha, e nenhuma nova se abre
+    assert con.execute("SELECT count(*) FROM tasks WHERE source_type='COMPLIANCE'"
+                       ).fetchone()[0] == 0
     monkeypatch.setattr(CP, "REGRAS", (("X", lambda ctx: []),))
     resumo2 = CP.rodar(con, _ctx(con), tmp_path)
-    assert resumo2["tarefa"] is None
-    assert con.execute("SELECT status FROM tasks WHERE id=?", (resumo["tarefa"],)).fetchone()[0] \
-        == "CONCLUIDA"
+    assert resumo2["aviso"] is None and resumo2["aviso_recusado"] is None
     assert con.execute("SELECT count(*) FROM cp_execucoes WHERE terminada_em IS NOT NULL"
                        ).fetchone()[0] == 2
 

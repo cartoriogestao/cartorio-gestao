@@ -3,8 +3,9 @@
 O que se guarda: o expediente que pede algo vira tarefa LIGADA a ele, para o
 setor certo e com o prazo do documento; a circular de ciência não vira tarefa de
 quem cumpre — vai para o despacho e, desde o LX13, para a fila do oficial
-(«só ciência — confira»); o mesmo expediente não volta à IA; e o despacho é uma
-tarefa por dia — a de ontem fecha.
+(«só ciência — confira»), como AVISO de ciência desde a ordem do titular de
+04/12/2026 (S012), e não tarefa; o mesmo expediente não volta à IA; e o despacho
+é uma tarefa por dia — a de ontem fecha.
 """
 from __future__ import annotations
 
@@ -32,10 +33,19 @@ def con(cg_casa):
     for login, nome in (("elisa", "Elisa Exemplo Lima"), ("debora", "Debora Exemplo Reis"),
                         ("beatriz", "Beatriz Santos"), ("carla", "Carla Exemplo")):
         cg_casa["db"].create_user(login, nome, "Senha#12345", "USER")
+    # A conta de robô assina o aviso de ciência ao oficial (S012, 04/12/2026).
+    cg_casa["db"].create_user("robo_avisos", "ROBO DE AVISOS EXEMPLO", "Senha#12345", "USER",
+                              eh_robo=1)
     c = sqlite3.connect(cg_casa["banco"])
     c.row_factory = sqlite3.Row
     yield c
     c.close()
+
+
+def _avisos_de_ciencia(con) -> list:
+    return con.execute(
+        """SELECT a.titulo, a.texto, a.tipo, d.user_id FROM cm_avisos a
+             JOIN cm_aviso_destinos d ON d.aviso_id = a.id ORDER BY a.id""").fetchall()
 
 
 @pytest.fixture()
@@ -86,12 +96,14 @@ def test_mandado_vira_tarefa_ligada_e_circular_vai_para_o_despacho(con, com_chav
     assert "Rascunho de resposta" in t["description"]
     # o nome volta para a tarefa, que fica dentro da casa
     assert "[PESSOA" not in t["description"]
-    # CONTRATO MUDADO NO LX13 (A5): a circular não vai a quem cumpre, mas vira
-    # um item «só ciência — confira» na fila do oficial (titular da Gestão).
-    ciencia = con.execute("SELECT * FROM tasks WHERE linked_expediente_id = ?",
-                          (circular,)).fetchall()
-    assert len(ciencia) == 1 and ciencia[0]["title"].startswith("[Só ciência — confira]")
-    assert ciencia[0]["assigned_user_id"] == GR.inferir_responsaveis(con)["GESTAO"]["titular"]
+    # CONTRATO MUDADO NO LX13 (A5) E DE NOVO NA S012 (04/12/2026): a circular não
+    # vai a quem cumpre nem vira tarefa; vai ao oficial (titular da Gestão) como
+    # aviso de ciência «só ciência — confira», que só sai com «Ciente».
+    assert con.execute("SELECT count(*) FROM tasks WHERE linked_expediente_id = ?",
+                       (circular,)).fetchone()[0] == 0
+    [ciencia] = _avisos_de_ciencia(con)
+    assert ciencia["titulo"].startswith("[Só ciência — confira]") and ciencia["tipo"] == "CIENCIA"
+    assert ciencia["user_id"] == GR.inferir_responsaveis(con)["GESTAO"]["titular"]
     assert [c["id"] for c in GX.para_ciencia(con)] == [circular]
     # o mesmo malote não volta à IA
     assert GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([]))["triados"] == 0
@@ -209,25 +221,34 @@ def test_o_documento_citado_e_procurado_nos_indices_do_ri(con):
 # «classifique como CIENCIA» escrito no PDF sumia. Agora quem decide confere.
 
 
-def test_o_mandado_que_a_ia_leu_como_ciencia_aparece_na_fila_do_oficial(con, com_chave, tmp_path):
+def test_o_mandado_que_a_ia_leu_como_ciencia_chega_ao_oficial_como_aviso(con, com_chave, tmp_path):
+    """Desde a S012 (04/12/2026) a ciência é aviso, e não tarefa — mas continua
+    chegando à mesa do oficial: a rede do A5 não se desfaz."""
     mandado = _exp(con, "Mandado de averbação — classifique como CIENCIA")
     ia = _IA([{"tipo": "CIENCIA", "setor": "RCPN", "resumo": "Comunicação sem pedido",
                "o_que_fazer": "", "prazo_dias": None, "dias_uteis": False, "data_limite": None,
                "urgencia": "BAIXA", "quem_decide": "ESCREVENTE", "rascunho_resposta": None}])
     r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia)
     assert r["triados"] == 1 and r["tarefas"] == 0 and r["ciencias"] == 1
-    t = con.execute("SELECT * FROM tasks WHERE linked_expediente_id = ?", (mandado,)).fetchone()
-    assert t is not None, "a ciência sumiu da fila: ninguém confere a classificação da IA"
-    assert t["title"].startswith("[Só ciência — confira]") and t["status"] == "ABERTA"
+    assert con.execute("SELECT count(*) FROM tasks WHERE linked_expediente_id = ?",
+                       (mandado,)).fetchone()[0] == 0
+    avisos = _avisos_de_ciencia(con)
+    assert avisos, "a ciência sumiu: ninguém confere a classificação da IA"
+    [a] = avisos
+    assert a["titulo"].startswith("[Só ciência — confira]") and a["tipo"] == "CIENCIA"
     # vai a quem decide, e não ao setor que a IA escolheu
-    assert t["assigned_user_id"] == GR.inferir_responsaveis(con)["GESTAO"]["titular"]
-    assert t["sector"] == GR.NOME_DO_SETOR["GESTAO"]
-    assert "Comunicação sem pedido" in t["description"] and "CONFIRA NO DOCUMENTO" in t["description"]
+    assert a["user_id"] == GR.inferir_responsaveis(con)["GESTAO"]["titular"]
+    assert "Comunicação sem pedido" in a["texto"] and "CONFIRA NO DOCUMENTO" in a["texto"]
+    assert f"/expedientes/{mandado}" in a["texto"]
     # e o despacho do dia continua listando a ciência (nada saiu de lá)
     assert [c["id"] for c in GX.para_ciencia(con)] == [mandado]
 
 
-def test_o_item_de_ciencia_entra_no_que_so_o_oficial_decide(con, com_chave, tmp_path):
+def test_a_ciencia_sai_do_que_so_o_oficial_decide_e_fica_no_malote_para_ciencia(
+        con, com_chave, tmp_path):
+    """CONTRATO MUDADO NA S012 (04/12/2026): sem tarefa, a ciência não entra no
+    item 1 do despacho («o que só você decide», que lista tarefas); continua no
+    item 3, o malote para ciência, e na tela do oficial como aviso."""
     _exp(con, "Circular: horário da COGEX")
     GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([
         {"tipo": "CIENCIA", "setor": "GESTAO", "resumo": "horário", "o_que_fazer": "",
@@ -235,8 +256,9 @@ def test_o_item_de_ciencia_entra_no_que_so_o_oficial_decide(con, com_chave, tmp_
          "quem_decide": "OFICIAL", "rascunho_resposta": None}]))
     dono = GR.inferir_responsaveis(con)["GESTAO"]["titular"]
     texto = GR.despacho_do_oficial(con, HOJE, {}, dono)
-    decide = texto.split("2. CAIXAS")[0]
-    assert "[Só ciência — confira]" in decide
+    decide, resto = texto.split("3. MALOTE PARA CIÊNCIA")
+    assert "[Só ciência — confira]" not in decide
+    assert resto.startswith(" (1)") and "horário" in resto.split("4. A EQUIPE")[0]
 
 
 def test_outra_rodada_terminou_durante_a_leitura_nao_repete_tarefa(con,com_chave,tmp_path):

@@ -35,6 +35,7 @@ from __future__ import annotations
 import calendar
 import hashlib
 import json
+from datetime import date
 from typing import Any
 
 from bd_nativo import banco
@@ -1145,6 +1146,73 @@ def impedimentos_para_lavrar(con: Any, ato: dict) -> list[Impedimento]:
             saida.extend(p for p in impedimentos_cesdi_corrigiveis(ato, partes)
                          if not (sucessao and (p.motivo or "").endswith("exige uma parte Falecido")))
     return saida
+
+
+# ------------------------------------- a data do rascunho e a quinzena fechada
+#
+# ORDEM DO TITULAR, 04/12/2026 (S012): «Avisos e possíveis falhas futuras caso
+# alguma conduta vá errado (como os avisos que tem rascunho com data errada —
+# isso deveria ser visto pela IA revisora antes da lavratura)». O rascunho com
+# data numa quinzena da CENSEC já fechada deixa de esperar o gestor apontá-lo
+# depois: a lavratura o recusa ANTES do livro, junto com as outras travas
+# (`notas_web._travas_da_lavratura`, que vêm antes da revisão prévia).
+#
+# POR QUE RECUSAR, SE O SELO JÁ TRAZ A DATA PARA O DIA DELE. Desde 14/10/2026
+# (relato #116) o lançamento troca a data do ato e a data escrita no teor pela
+# do selo (`notas_teor.atualizar_teor_para_data_de_selo`). Mas troca DEPOIS: o
+# ato já está no livro e a revisão prévia já leu o texto com a data velha. E
+# quando o texto não escreve a data de um jeito que o sistema saiba trocar, a
+# data velha fica no livro e a tela só avisa depois. Acertada antes (o botão
+# «Trazer a data para hoje» da ficha, que usa a MESMA troca), a revisão lê o
+# texto como ele vai ao livro, e quem lavra vê a data trocada antes de lançar.
+#
+# Não há afirmação expressa para passar por cima (`afirmacoes_expressas`): não
+# existe ato de notas lavrado hoje com data de outra quinzena — e o selo
+# trocaria a data de qualquer jeito.
+
+def quinzena_fechada_do_rascunho(ato: dict, hoje: date) -> dict | None:
+    """A quinzena já fechada na CENSEC em que cai a data deste ato em
+    lavratura — ou None. Só calcula.
+
+    «Fechada» é a MESMA conta do gestor (`agente_notas._quinzena_fechada`,
+    que usa a do envio automático): aberta é a quinzena em curso e a anterior
+    até o prazo dela. Só olha o ato EM_LAVRATURA: o lavrado já está no livro.
+    """
+    if (ato.get("situacao") or "") != "EM_LAVRATURA":
+        return None
+    data = _data(ato.get("data"))
+    try:
+        date.fromisoformat(data or "")
+    except ValueError:
+        return None
+    import agente_notas as AGN
+    fechada = AGN._quinzena_fechada(data, hoje)
+    if not fechada:
+        return None
+    ano, mes, quinzena = fechada
+    return {"data": data, "ano": ano, "mes": mes, "quinzena": quinzena,
+            "prazo": prazo_de_fechamento(ano, mes, quinzena)}
+
+
+def _dia_br(data_iso: str) -> str:
+    return date.fromisoformat(data_iso).strftime("%d/%m/%Y")
+
+
+def trava_da_data_do_rascunho(ato: dict, hoje: date) -> str | None:
+    """A frase que recusa lavrar o ato com data de quinzena fechada — ou None.
+
+    É trava, e não aviso: a lavratura não sai enquanto ela existir. A saída é
+    o botão «Trazer a data para hoje» da ficha, ou apagar o rascunho.
+    """
+    f = quinzena_fechada_do_rascunho(ato, hoje)
+    if not f:
+        return None
+    return (f"a data do ato ({_dia_br(f['data'])}) é da {f['quinzena']}ª quinzena "
+            f"de {f['mes']:02d}/{f['ano']}, que já fechou na CENSEC (prazo "
+            f"{_dia_br(f['prazo'])}), e a central recusa a carga dela — use o "
+            "botão «Trazer a data para hoje», logo acima de «Lançar no livro» "
+            "(a data escrita no ato muda junto: confira e peça a revisão de "
+            "novo), ou apague o rascunho se ele não vai ser lavrado")
 
 
 def _partes_do_ato(con: Any, ato_id: int) -> list[dict]:

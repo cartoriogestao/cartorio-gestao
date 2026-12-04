@@ -23,6 +23,14 @@ O QUE ELES CONFEREM
       - a rotina da central de automação só gera com «pode agir», avisa
         enquanto a guia espera o portal, vira ERRO com o motivo quando falha,
         e deixa rastro com `agente` — sem dado de pessoa;
+      - a guia da CENPROT aberta vira despesa esperando o oficial, uma por
+        guia, com o vencimento no prazo do repasse — inclusive a que já
+        existia; a da CRA não (o robô do boleto a cadastra com a linha
+        digitável); a despesa que não se cadastra vira ERRO (04/12/2026);
+      - o pagamento se registra uma vez, em Despesas: a despesa paga dá a
+        guia por paga na rodada; valor diferente não acerta; a guia paga ou
+        cancelada em Repasses com a despesa aberta vira aviso, porque fechar
+        a despesa é do oficial (04/12/2026);
       - a rotina nasce no catálogo da automação, e não fala com rede nenhuma;
       - a tela mostra o que falta e onde a guia se emite, e o botão gera as
         relações do dia com rastro.
@@ -424,6 +432,218 @@ def test_a_falha_da_rotina_vira_erro_com_o_motivo(monkeypatch):
     assert r["situacao"] == "ERRO"
     assert "NÃO foi gerada" in r["relato"]
     assert "banco indisponível no teste" in r["erro"]
+
+
+
+# ------------------------------------- a guia da CENPROT vira despesa (04/12)
+
+
+@pytest.fixture()
+def casa(cg_casa):
+    """O banco inteiro da casa: as despesas leem a configuração em `settings`
+    e gravam o contato e a recorrência — o banco mínimo de cima não tem.
+    Fecha no fim: conexão aberta segura o banco que o teste seguinte restaura."""
+    import sqlite3
+    con = sqlite3.connect(cg_casa["banco"])
+    con.row_factory = sqlite3.Row
+    yield con
+    con.rollback()
+    con.close()
+
+
+def _despesas(con) -> list[dict]:
+    return [dict(r) for r in nativo(con).ler(
+        """SELECT id, situacao, natureza, categoria, forma, valor, vencimento, origem,
+                  chave_origem, documento_numero, descricao
+             FROM dp_despesas ORDER BY id""")]
+
+
+def test_a_guia_da_cenprot_vira_despesa_esperando_o_oficial_e_a_da_cra_nao(casa):
+    import despesas as DP
+    con = casa
+    _as_tres(con)
+    ctx = _contexto(con, pode_agir=True)
+    r = RA.gerar_a_relacao_do_dia(ctx)
+    assert r["situacao"] == "AVISO"
+    [d] = _despesas(con)
+    guia = nativo(con).um(
+        "SELECT numero, ano FROM pt_repasse_guias g WHERE EXISTS (SELECT 1 FROM "
+        "pt_repasses r JOIN pt_titulos t ON t.id = r.titulo_id WHERE r.guia_id = g.id "
+        "AND t.origem = 'CENPROT')")
+    assert d["situacao"] == DP.AGUARDANDO
+    assert (d["categoria"], d["natureza"], d["forma"]) == (
+        "REPASSE_APRESENTANTE", DP.REPASSE, DP.MANUAL)
+    assert int(d["valor"]) == 148278
+    # O vencimento é o prazo do repasse: o 1º dia útil depois do pagamento.
+    assert str(d["vencimento"])[:10] == "2026-10-19"
+    assert d["origem"] == RA.ORIGEM_DA_DESPESA
+    assert d["chave_origem"] == f"CENPROT:GUIA:{guia['numero']}/{guia['ano']}"
+    assert "portal da CENPROT" in d["descricao"]
+    # O pagamento se registra uma vez, em Despesas: a guia se acerta sozinha.
+    assert "só aqui" in d["descricao"] and "aqui e na guia" not in d["descricao"]
+    assert "Cadastrada(s) em Despesas" in r["relato"]
+    assert [a["acao"] for a in r["acoes"]].count("cadastrou a despesa da guia") == 1
+    assert [args[2] for args, _ in ctx.db.rastro].count("DESPESA_CADASTRADA_PELO_ROBO") == 1
+    assert "DEVEDOR" not in r["relato"] and "CREDOR" not in r["relato"]
+
+
+def test_a_despesa_e_uma_por_guia_mesmo_rodando_de_novo(casa):
+    con = casa
+    pago(con)
+    RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert len(_despesas(con)) == 1
+    assert "Cadastrada(s) em Despesas" not in r["relato"]
+
+
+def test_a_guia_que_ja_existia_ganha_a_despesa_na_rodada(casa):
+    con = casa
+    pago(con)
+    [g] = REP.gerar_guias_do_dia(con, hoje=HOJE, agora=AGORA, usuario="mario")
+    REP.registrar_guia(con, g["guia_id"], identificador="LIQ-12345", vencimento=None,
+                       agora=AGORA, usuario="mario")
+    assert _despesas(con) == []
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    [d] = _despesas(con)
+    assert d["documento_numero"] == f"{g['numero']}/{g['ano']}"
+    assert r["acoes"] == [{"acao": "cadastrou a despesa da guia",
+                           "guia": f"{g['numero']}/{g['ano']}", "central": "CENPROT",
+                           "despesa_id": d["id"], "total": "1.482,78",
+                           "vencimento": "2026-10-19"}]
+
+
+def test_sem_pode_agir_a_rotina_nao_cadastra_despesa(casa):
+    con = casa
+    pago(con)
+    REP.gerar_guias_do_dia(con, hoje=HOJE, agora=AGORA, usuario="mario")
+    RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=False))
+    assert _despesas(con) == []
+
+
+def test_a_guia_paga_ou_cancelada_nao_ganha_despesa(casa):
+    con = casa
+    pago(con, chave="GR:1", numero="GR/1")
+    [g] = REP.gerar_guias_do_dia(con, hoje=HOJE, agora=AGORA, usuario="mario")
+    REP.cancelar_guia(con, g["guia_id"], motivo="relação refeita no teste",
+                      agora=AGORA, usuario="mario")
+    assert RA.guias_da_cenprot_sem_despesa(con) == []
+
+
+def test_a_despesa_que_nao_se_cadastra_vira_erro_com_o_motivo(casa, monkeypatch):
+    import despesas as DP
+    con = casa
+    pago(con)
+
+    def recusa(*_a, **_k):
+        raise DP.DespesaError("categoria fora do catálogo no teste")
+
+    monkeypatch.setattr(DP, "cadastrar", recusa)
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert r["situacao"] == "ERRO"
+    assert "NÃO foi cadastrada" in r["relato"]
+    assert "categoria fora do catálogo no teste" in r["erro"]
+    # A relação da guia saiu mesmo assim: uma falha não desfaz a outra.
+    assert len(nativo(con).ler("SELECT id FROM pt_repasse_guias")) == 1
+
+
+
+# ----------------------------- a despesa paga dá a guia por paga (04/12)
+
+
+def _guia_com_despesa(con) -> tuple[dict, dict]:
+    """Uma guia da CENPROT e a despesa que a rotina cadastrou para ela."""
+    pago(con)
+    RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    g = dict(nativo(con).um("SELECT * FROM pt_repasse_guias ORDER BY id DESC LIMIT 1"))
+    [d] = _despesas(con)
+    return g, d
+
+
+def _pagar_fora(con, despesa_id: int, dia: str = "2026-10-19") -> None:
+    import despesas as DP
+    DP.registrar_pago_fora(con, despesa_id, agora=datetime(2026, 10, 19, 10, 0),
+                           hoje="2026-10-19", por="mario", papel="ADMIN",
+                           data_pagamento=dia)
+
+
+def test_a_despesa_paga_da_a_guia_por_paga_na_rodada(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    _pagar_fora(con, d["id"])
+    ctx = _contexto(con, pode_agir=True)
+    r = RA.gerar_a_relacao_do_dia(ctx)
+    guia = REP.guia(con, g["id"])
+    assert guia["situacao"] == "PAGA"
+    assert str(guia["paga_em"])[:10] == "2026-10-19"
+    assert guia["identificador"] == f"despesa {d['id']}"
+    assert f"despesa {d['id']}" in guia["comprovante"]
+    assert {x["situacao"] for x in nativo(con).ler(
+        "SELECT situacao FROM pt_repasses WHERE guia_id = %s", (g["id"],))} == {"REPASSADO"}
+    assert REP.pendencias_do_repasse(con, hoje=HOJE) == []
+    assert r["situacao"] == "OK"
+    assert "dada(s) por paga(s) pela despesa paga" in r["relato"]
+    assert {"acao": "deu a guia por paga pela despesa", "guia": f"{g['numero']}/{g['ano']}",
+            "despesa_id": d["id"], "paga_em": "2026-10-19"} in r["acoes"]
+    assert [a[2] for a, _ in ctx.db.rastro].count(
+        "PROTESTO_REPASSE_GUIA_PAGA_PELA_DESPESA") == 1
+    # Rodar de novo não paga duas vezes.
+    r2 = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert "dada(s) por paga(s)" not in r2["relato"]
+
+
+def test_a_guia_ja_registrada_guarda_o_numero_do_portal(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    REP.registrar_guia(con, g["id"], identificador="LIQ-98765", vencimento=None,
+                       agora=AGORA, usuario="mario")
+    _pagar_fora(con, d["id"])
+    RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    guia = REP.guia(con, g["id"])
+    assert guia["situacao"] == "PAGA" and guia["identificador"] == "LIQ-98765"
+
+
+def test_a_despesa_aberta_nao_mexe_na_guia(casa):
+    con = casa
+    g, _d = _guia_com_despesa(con)
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert REP.guia(con, g["id"])["situacao"] == "GERADA"
+    assert r["situacao"] == "AVISO"
+
+
+def test_valor_diferente_nao_da_a_guia_por_paga_e_vira_erro(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    nativo(con).escrever("UPDATE dp_despesas SET valor = valor + 100 WHERE id = %s",
+                         (d["id"],))
+    _pagar_fora(con, d["id"])
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert REP.guia(con, g["id"])["situacao"] == "GERADA"
+    assert r["situacao"] == "ERRO"
+    assert "NÃO foi dada por paga" in r["relato"] and "confira" in r["erro"]
+
+
+def test_a_guia_paga_em_repasses_com_a_despesa_aberta_vira_aviso(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    REP.registrar_guia(con, g["id"], identificador="LIQ-98765", vencimento=None,
+                       agora=AGORA, usuario="carla")
+    REP.pagar_guia(con, g["id"], paga_em=HOJE, comprovante="TED 123456",
+                   agora=AGORA, usuario="carla")
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert r["situacao"] == "AVISO"
+    assert f"despesa {d['id']}" in r["relato"] and "paga fora do banco" in r["relato"]
+    # O robô não fecha a despesa: é do oficial.
+    assert _despesas(con)[0]["situacao"] == "AGUARDANDO_AUTORIZACAO"
+
+
+def test_a_guia_cancelada_com_a_despesa_aberta_pede_o_cancelamento(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    REP.cancelar_guia(con, g["id"], motivo="relação refeita no teste", agora=AGORA,
+                      usuario="mario")
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert f"despesa {d['id']}" in r["relato"] and "cancele-a em Despesas" in r["relato"]
+    assert _despesas(con)[0]["situacao"] == "AGUARDANDO_AUTORIZACAO"
 
 
 def test_a_rotina_esta_no_catalogo_da_automacao():

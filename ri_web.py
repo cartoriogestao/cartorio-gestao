@@ -4449,9 +4449,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         a averbação, ver como a matrícula vai ler com ela dentro, e só então
         lavrar.
         """
+        acao = request.form.get("acao")
+        # «Jogar fora» é decisão de gente (04/12/2026): a rota entra na lista
+        # do robô para GUARDAR, e a ação de apagar recusa por dentro — o
+        # registro nem precisa existir, como o cancelamento das outras fichas.
+        if acao == "apagar_rascunho":
+            import selo_robo as SR
+            if SR.usuario_e_robo():
+                abort(403)
         if not q1("SELECT id FROM ri_matriculas WHERE id=%s", (matricula_id,)):
             abort(404)
-        acao = request.form.get("acao")
         try:
             with db.transaction() as con:
                 if acao == "apagar_rascunho":
@@ -8440,6 +8447,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                        e_acervo=False, do_arquivo=None, form=request.form,
                                        rascunho_id=request.form.get("_rascunho_id_tela", type=int))
             donos = []
+        import selo_robo as _SR_ABERTURA
+        _abertura_por_robo = _SR_ABERTURA.usuario_e_robo()
         with db.transaction() as con:
             # O numero vem da SERIE, nao do volume. Contar por volume abriu a
             # matricula 4011 em 18/08/2026 quando a serventia ja tinha a 4013 no
@@ -8549,7 +8558,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  # A abertura de acervo nao ganha selo do sistema. Mesmo que
                  # um cliente antigo ainda envie o campo escondido, ele e
                  # ignorado abaixo de 4.015.
-                 "selo_texto": (None if e_acervo else
+                 # ROBÔ NÃO ABRE MATRÍCULA SELADA (oficial, 04/12/2026 17h16:
+                 # «abrir matrícula nova, sem selar»). Nenhuma tela oferece o
+                 # campo, mas um POST montado poderia trazê-lo: para conta de
+                 # robô ele é ignorado, e o selo fica com o escrevente.
+                 "selo_texto": (None if (e_acervo or _abertura_por_robo) else
                                  (request.form.get("selo_abertura_texto") or "").strip()
                                  or None),
                  "qr1": None, "mime1": None, "qr2": None, "mime2": None,

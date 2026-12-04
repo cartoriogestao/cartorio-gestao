@@ -258,6 +258,13 @@
               {% if custas.fora %}<small class="muted">— por exemplo:
                 {% for f in custas.fora[:3] %}protocolo {{ f.protocolo or '—' }} ({{ f.motivo }}){% if not loop.last %}; {% endif %}{% endfor %}
               </small>{% endif %}</td></tr>
+        {% set c_retidos = custas.retidos|default([]) %}
+        {% if c_retidos %}
+        <tr><td><strong>Retidos por recusa da CRA</strong></td>
+            <td>{{ c_retidos|length }} título(s) <small class="muted">— reenviar não resolve; não vão até mudar o apresentante do título ou serem liberados:
+                {% for r in c_retidos[:3] %}protocolo {{ r.protocolo or '—' }} ({{ r.motivo }}){% if not loop.last %}; {% endif %}{% endfor %}
+              </small></td></tr>
+        {% endif %}
         <tr><td><strong>Tabela</strong></td>
             <td>{{ custas.vigencia or '—' }} · vigência {{ custas.fim or 'indefinida' }}</td></tr>
         <tr><td><strong>Nesta rodada</strong></td>

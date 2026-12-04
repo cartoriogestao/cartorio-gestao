@@ -986,6 +986,23 @@ CREATE TABLE IF NOT EXISTS pt_cra_custas_informadas (
     informado_em TEXT NOT NULL,
     PRIMARY KEY (titulo_id, tipo)
 );
+-- AS CUSTAS QUE A CRA RECUSOU E QUE REENVIAR NAO RESOLVE (T048, 04/12/2026)
+-- — o 2324 "Apresentante ... nao cadastrado na CRA.". O titulo fica RETIDO:
+-- a rodada nao o manda de novo enquanto o apresentante for o mesmo da recusa
+-- e ninguem o liberar (`protesto_cra_custas.liberar_retido`, que preenche
+-- `liberado_*` e deixa a linha como registro). Uma linha por titulo; a recusa
+-- nova sobre o titulo liberado o retem outra vez.
+CREATE TABLE IF NOT EXISTS pt_cra_custas_retidos (
+    titulo_id bigint PRIMARY KEY REFERENCES pt_titulos(id),
+    codigo TEXT NOT NULL,                   -- o codigo da CRA, ex. 2324
+    descricao TEXT,                         -- a descricao dela
+    apresentante_codigo TEXT,               -- o do titulo quando ela recusou
+    origem TEXT,
+    envio_id bigint REFERENCES pt_cra_custas_envios(id),
+    recusado_em TEXT NOT NULL,
+    liberado_em TEXT,
+    liberado_por TEXT
+);
 -- OS PASSOS DA AUTOMACAO DO PROTESTO, um por operacao (PR012, 02/12/2026;
 -- relatorio de 01/12, itens 6 e 11). A CHAVE e passo + titulo + versao do
 -- fato (o hash da remessa, o codigo do pedido) e e UNIQUE: a mesma operacao

@@ -4370,9 +4370,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         a averbação, ver como a matrícula vai ler com ela dentro, e só então
         lavrar.
         """
+        acao = request.form.get("acao")
+        # «Jogar fora» é decisão de gente (04/12/2026): a rota entra na lista
+        # do robô para GUARDAR, e a ação de apagar recusa por dentro — o
+        # registro nem precisa existir, como o cancelamento das outras fichas.
+        if acao == "apagar_rascunho":
+            import selo_robo as SR
+            if SR.usuario_e_robo():
+                abort(403)
         if not q1("SELECT id FROM ri_matriculas WHERE id=%s", (matricula_id,)):
             abort(404)
-        acao = request.form.get("acao")
         try:
             with db.transaction() as con:
                 if acao == "apagar_rascunho":

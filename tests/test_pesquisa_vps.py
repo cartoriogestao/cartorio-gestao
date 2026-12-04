@@ -54,7 +54,7 @@ def vps(tmp_path):
     pesquisa = m.Pesquisa(str(tmp_path / "pesquisa.sqlite3"), TOKEN, prefixo="/pesquisa",
                           serventia="Serventia de Exemplo")
     servidor = m.servir(pesquisa, "127.0.0.1", 0)
-    fio = threading.Thread(target=servidor.serve_forever, daemon=True)
+    fio = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     fio.start()
     base = f"http://127.0.0.1:{servidor.server_address[1]}/pesquisa"
     yield {"m": m, "pesquisa": pesquisa, "base": base, "banco": tmp_path / "pesquisa.sqlite3"}

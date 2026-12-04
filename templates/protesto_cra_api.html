@@ -296,6 +296,13 @@
     <p class="muted"><small>Do filtro, sem custa a informar (já em dia, sem dado
       para ir, ou não vieram da CRA): {{ custas.filtro_sem_pendencia|join(', ') }}.</small></p>
     {% endif %}
+    {% if not custas.erro_filtro and custas.filtro_retidos|default([]) %}
+    <div class="alert alert-warning" data-custas-filtro-retidos="{{ custas.filtro_retidos|length }}">
+      Do filtro, retido(s) por recusa da CRA que reenviar não resolve:
+      {% for r in custas.filtro_retidos %}título {{ r.titulo_id }} (protocolo {{ r.protocolo or '—' }}) — {{ r.motivo }}, recusado em {{ r.recusado_dia }}{% if not loop.last %}; {% endif %}{% endfor %}.
+      {{ como_liberar_custas|default('') }}
+    </div>
+    {% endif %}
     <div class="actions">
       <form method="post" action="{{ url_for('protesto_cra_custas_enviar') }}" style="display:inline"
             onsubmit="return confirm('Enviar à CRA as custas de {{ c_vao|length }} título(s) nesta rodada{% if custas.so_titulos %} (só os do filtro){% endif %}? {{ c_ficam }} ficam para as rodadas seguintes.')">

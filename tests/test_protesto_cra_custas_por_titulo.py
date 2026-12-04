@@ -373,3 +373,179 @@ def test_o_retido_volta_se_mudar_o_apresentante_ou_for_liberado(monkeypatch, cre
     # 902 recusado de novo: retido outra vez, sem a marca de liberado.
     assert presos[do_tab[902]]["liberado_em"] is None
     assert informados(con) == {do_tab[901]}
+
+
+# ------------------------------------------------------------------ revisão do #687
+
+
+def test_varias_mensagens_no_mesmo_titulo_vale_a_recusa():
+    """Com mais de uma `<mensagem>` no `<titulo>`, vale a primeira RECUSA —
+    não a primeira mensagem. Gravar uma custa que a CRA não aceitou seria o
+    pior erro possível aqui."""
+    dupla = bloco_do_banco(1).replace(
+        "</mensagem></titulo>",
+        "</mensagem><mensagem><codigo>2324</codigo>"
+        f"<descricao>{TAB_NAO_CADASTRADO}</descricao></mensagem></titulo>")
+    lido = CC.interpretar_resposta(resposta([("001", [dupla, bloco_do_banco(2)])]))
+    assert lido["protocolos_aceitos"] == {protocolo(2)}
+    assert [(m["protocolo"], m["codigo"]) for m in lido["recusados"]] == [
+        (protocolo(1), "2324")]
+    invertida = bloco_do_banco(3, "2292", "Campos inválidos.").replace(
+        "</mensagem></titulo>",
+        f"</mensagem><mensagem><codigo>2318</codigo><descricao>{ATUALIZADAS}"
+        "</descricao></mensagem></titulo>")
+    lido = CC.interpretar_resposta(resposta([("001", [invertida, bloco_do_banco(2)])]))
+    assert lido["protocolos_aceitos"] == {protocolo(2)}
+    assert [m["codigo"] for m in lido["recusados"]] == ["2292"]
+
+
+def dois_do_mesmo_protocolo(con, n: int) -> list[int]:
+    """Dois títulos do mesmo protocolo (um por devedor), como no acervo."""
+    ids = []
+    for devedor in (1, 2):
+        cur = con.execute(
+            """INSERT INTO pt_titulos(especie, numero_titulo, nosso_numero,
+                   valor_centavos, saldo_centavos, situacao, protocolo,
+                   apresentante_codigo, origem, criado_em)
+               VALUES ('DMI',?,?,10000,10000,'APONTADO',?,'TAB','CRA',?)""",
+            (f"DM-{n}", f"{n:015d}", protocolo(n), AGORA))
+        tid = int(cur.lastrowid)
+        con.execute(
+            "INSERT INTO pt_devedores(titulo_id, nome, documento_numero) VALUES (?,?,?)",
+            (tid, f"DEVEDOR EXEMPLO {devedor}", "000.000.000-00"))
+        ids.append(tid)
+    con.commit()
+    return ids
+
+
+def test_protocolo_repetido_aceito_e_recusado_a_recusa_vence(monkeypatch, credencial):
+    lido = CC.interpretar_resposta(resposta([
+        ("001", [bloco_do_banco(1)]),
+        ("TAB", [bloco_do_tab(901, "2318", ATUALIZADAS), bloco_do_tab(901)])]))
+    assert lido["protocolos_aceitos"] == {protocolo(1)}
+    assert [m["protocolo"] for m in lido["recusados"]] == [protocolo(901)]
+
+    con = banco()
+    um = titulos(con, [1], "001")
+    par = dois_do_mesmo_protocolo(con, 901)
+    monkeypatch.setattr(
+        API, "enviar_custas_titulo",
+        lambda *a, **k: resposta([
+            ("001", [bloco_do_banco(1)]),
+            ("TAB", [bloco_do_tab(901, "2318", ATUALIZADAS), bloco_do_tab(901)])]))
+    r = CC.enviar(transacao_de(con), hoje=HOJE)
+    assert informados(con) == {um[1]}, "nenhum dos dois do protocolo recusado"
+    assert set(retidos(con)) == set(par), "o 2324 retém os dois"
+    assert r["informados"] == 1
+
+
+def test_protocolo_repetido_com_recusa_que_nao_retem_fica_pendente(monkeypatch, credencial):
+    con = banco()
+    um = titulos(con, [1], "001")
+    par = dois_do_mesmo_protocolo(con, 901)
+    chamadas = []
+
+    def falso(nome, xml, *a, **k):
+        chamadas.append(xml)
+        return resposta([
+            ("001", [bloco_do_banco(1)]),
+            ("TAB", [bloco_do_tab(901, "2196", "Título não encontrado."),
+                     bloco_do_tab(901, "2318", ATUALIZADAS)])])
+
+    monkeypatch.setattr(API, "enviar_custas_titulo", falso)
+    CC.enviar(transacao_de(con), hoje=HOJE)
+    assert informados(con) == {um[1]} and retidos(con) == {}
+    CC.enviar(transacao_de(con), hoje=HOJE)
+    assert len(chamadas) == 2 and protocolo(901) in chamadas[1]
+    assert {i["titulo_id"] for i in CC.pendentes(con, hoje=HOJE.isoformat())["itens"]} == set(par)
+
+
+def test_todos_recusados_com_codigo_que_nao_retem_e_erro(monkeypatch, credencial):
+    con = banco()
+    titulos(con, [1, 2], "001")
+    monkeypatch.setattr(
+        API, "enviar_custas_titulo",
+        lambda *a, **k: resposta([("001", [bloco_do_banco(n, "2292", "Campos inválidos.")
+                                           for n in (1, 2)])]))
+    r = CC.rodar(_Ctx(con))
+    assert r["situacao"] == "ERRO", r
+    assert "2292" in r["relato"] and protocolo(1) in r["relato"]
+    assert retidos(con) == {} and informados(con) == set()
+
+
+def test_todos_recusados_misturando_2324_e_outro_codigo_e_erro(monkeypatch, credencial):
+    con = banco()
+    titulos(con, [1], "001")
+    do_tab = titulos(con, [901], "TAB")
+    monkeypatch.setattr(
+        API, "enviar_custas_titulo",
+        lambda *a, **k: resposta([("001", [bloco_do_banco(1, "9999", "Código de exemplo.")]),
+                                  ("TAB", [bloco_do_tab(901)])]))
+    r = CC.rodar(_Ctx(con))
+    assert r["situacao"] == "ERRO", r
+    assert set(retidos(con)) == {do_tab[901]}, "o 2324 retém mesmo na rodada em ERRO"
+
+
+def test_aceitos_sem_protocolo_legivel_e_erro_e_nao_diz_que_recusou(monkeypatch, credencial):
+    """Todos 2318, mas sem protocolo legível: nada se grava (seguro), a rodada
+    é ERRO, e a frase não diz que a CRA recusou."""
+    con = banco()
+    titulos(con, [1, 2], "001")
+    sem = [bloco_do_banco(n).replace(f"<protocolo>{protocolo(n)}</protocolo>", "")
+           for n in (1, 2)]
+    monkeypatch.setattr(API, "enviar_custas_titulo",
+                        lambda *a, **k: resposta([("001", sem)]))
+    with pytest.raises(API.CraRecusou) as e:
+        CC.enviar(transacao_de(con), hoje=HOJE)
+    assert "recusou" not in str(e.value) and "protocolo" in str(e.value)
+    r = CC.rodar(_Ctx(con))
+    assert r["situacao"] == "ERRO", r
+    assert "recusou todos" not in r["relato"] and "Nenhum título" in r["relato"]
+    assert informados(con) == set() and retidos(con) == {}
+
+
+def test_titulo_do_envio_sem_resposta_deixa_a_rodada_em_aviso(monkeypatch, credencial):
+    con = banco()
+    ids = titulos(con, [1, 2], "001")
+    monkeypatch.setattr(API, "enviar_custas_titulo",
+                        lambda *a, **k: resposta([("001", [bloco_do_banco(1)])]))
+    r = CC.rodar(_Ctx(con))
+    assert r["situacao"] == "AVISO", r
+    assert "1 título(s) sem resposta" in r["relato"]
+    assert informados(con) == {ids[1]}
+
+
+def test_o_filtro_com_titulo_retido_diz_que_esta_retido(monkeypatch, credencial):
+    con = banco()
+    do_tab = titulos(con, TAB, "TAB")
+    monkeypatch.setattr(API, "enviar_custas_titulo",
+                        lambda *a, **k: resposta([("TAB", [bloco_do_tab(n) for n in TAB])]))
+    with pytest.raises(API.CraRecusou):
+        CC.enviar(transacao_de(con), hoje=HOJE)
+    alvo = do_tab[902]
+    p = CC.rodada(con, hoje=HOJE.isoformat(), so_titulos=str(alvo))
+    assert [r["titulo_id"] for r in p["filtro_retidos"]] == [alvo]
+    assert p["filtro_sem_pendencia"] == []
+    r = CC.enviar(transacao_de(con), hoje=HOJE, so_titulos=str(alvo))
+    assert not r["enviado"]
+    assert "Retido" in r["motivo"] and "2324" in r["motivo"]
+    assert protocolo(902) in r["motivo"] and "liber" in r["motivo"]
+    assert "recusado em" in r["motivo"]
+
+
+def test_a_tela_com_filtro_de_titulo_retido_diz_codigo_data_e_como_liberar(cg_casa, monkeypatch):
+    from test_cra21_web import _sessao
+    s = _sessao(cg_casa)
+    monkeypatch.setattr(CRED, "tem", lambda *a, **k: True)
+    retido = {"titulo_id": 77, "protocolo": protocolo(901), "numero_titulo": "DM",
+              "situacao": "APONTADO", "codigo": "2324",
+              "motivo": f"2324 {TAB_NAO_CADASTRADO}",
+              "recusado_em": "2026-11-18T12:00:00", "recusado_dia": "18/11/2026",
+              "envio_id": 1}
+    monkeypatch.setattr(CC, "pendentes", lambda con, *, hoje: {
+        "itens": [], "fora": [], "retidos": [retido], "vigencia": 1, "fim": "",
+        "erro": None, "em_dia": 0})
+    html = s["c"].get("/protesto/cra/api?custas_titulos=77").get_data(as_text=True)
+    assert 'data-custas-filtro-retidos="1"' in html
+    assert "2324" in html and "18/11/2026" in html and "libere" in html
+    assert "Do filtro, sem custa a informar" not in html

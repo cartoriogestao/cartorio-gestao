@@ -400,6 +400,8 @@ def pendentes(con: Any, *, hoje: str) -> dict:
                             "motivo": (f"{preso['codigo']} "
                                        f"{preso['descricao'] or ''}").strip(),
                             "recusado_em": preso["recusado_em"],
+                            "recusado_dia": (_data_br(preso["recusado_em"])
+                                             or str(preso["recusado_em"] or "")),
                             "envio_id": preso["envio_id"]})
             continue
         p = precos(tabela, int(t["valor_centavos"]))
@@ -548,10 +550,37 @@ def rodada(con: Any, *, hoje: str, limite: Any = None, so_titulos: Any = None) -
         candidatos = [i for i in candidatos if i["titulo_id"] in quero]
         achados = {i["titulo_id"] for i in candidatos}
         sem_pendencia = [t for t in filtro if t not in achados]
+    # O título retido que está no filtro se diz retido (código, data e como
+    # liberar), e não «sem custa a informar».
+    filtro_retidos = [r for r in p.get("retidos") or []
+                      if filtro is not None and r["titulo_id"] in set(filtro)]
+    if filtro_retidos:
+        presos = {r["titulo_id"] for r in filtro_retidos}
+        sem_pendencia = [t for t in sem_pendencia if t not in presos]
     escolhidos = {i["titulo_id"] for i in sorted(candidatos, key=ordem_da_rodada)[:teto]}
     vao = [i for i in candidatos if i["titulo_id"] in escolhidos]
     return {**p, "vao": vao, "ficam": len(p["itens"]) - len(vao), "limite": teto,
-            "so_titulos": filtro, "filtro_sem_pendencia": sem_pendencia}
+            "so_titulos": filtro, "filtro_sem_pendencia": sem_pendencia,
+            "filtro_retidos": filtro_retidos}
+
+
+#: Como se libera um título retido — vai à tela e ao relato.
+COMO_LIBERAR = ("Ele volta sozinho se o apresentante do título mudar; para "
+                "mandá-lo de novo com o mesmo apresentante, peça à TI que o "
+                "libere (função liberar_retido das custas da CRA).")
+
+
+def frase_do_retido_no_filtro(retidos: list[dict]) -> str:
+    """O título do filtro que está retido: código, data e como liberar. Só
+    calcula."""
+    if not retidos:
+        return ""
+    quais = "; ".join(
+        f"título {r['titulo_id']} (protocolo {r['protocolo']}): {r['motivo']}, "
+        f"recusado em {r['recusado_dia']}"
+        for r in retidos[:5])
+    return (f"Retido(s) por recusa da CRA que reenviar não resolve — {quais}. "
+            + COMO_LIBERAR)
 
 
 def montar_xml(itens: list[dict]) -> str:
@@ -653,7 +682,7 @@ def _respostas(bruto: str) -> tuple[list[dict], list[dict]]:
 
 def _frase(m: dict) -> str:
     qual = (f"protocolo {m['protocolo']}: " if m["protocolo"]
-            else "título sem protocolo na resposta: ")
+            else "título sem protocolo legível na resposta (não se grava): ")
     return (f"{qual}{m['codigo']} "
             f"{m['descricao'] or CODIGOS_DO_MANUAL.get(m['codigo'], '')}").strip()
 
@@ -671,9 +700,11 @@ def interpretar_resposta(texto: str) -> dict:
       descrição) e em `recusas` (a frase). O título da resposta SEM protocolo
       não se casa com nenhum do envio: não grava nada (nem como aceito, nem
       como retido) e só aparece na frase — pior seria gravar o título errado.
+    - O protocolo que volta aceito num `<titulo>` e recusado noutro (dois
+      títulos do mesmo protocolo) conta como RECUSADO: a recusa vence.
     - Por título e NENHUM aceito → `CraRecusou`, como antes, mas com
-      `por_titulo=True` e os `recusados` no erro, para o envio reter os que
-      reenviar não resolve e a rotina dizer quais foram.
+      `por_titulo=True`, os `recusados` e os `sem_protocolo` no erro, para o
+      envio reter os que reenviar não resolve e a rotina dizer quais foram.
     - Resposta sem `<mensagem>` nenhuma, ou recusa geral (`<erro>`,
       `<relatorio>`) → `CraRecusou`.
     """
@@ -699,21 +730,31 @@ def interpretar_resposta(texto: str) -> dict:
         return {"ok": True, "codigo": do_arquivo[0]["codigo"],
                 "protocolos_aceitos": None, "recusas": [], "recusados": [],
                 "resposta": bruto[:CORTE_DA_RESPOSTA]}
-    aceitos = [m for m in por_titulo
-               if m["protocolo"] and m["codigo"] in CODIGOS_ATUALIZADO]
-    # O aceito sem protocolo não se casa com título nenhum: fica pendente, e
-    # a rodada seguinte o manda de novo (a operação atualiza).
-    sem_protocolo = [m for m in por_titulo if not m["protocolo"]]
     recusados = [m for m in por_titulo
                  if m["protocolo"] and m["codigo"] not in CODIGOS_ATUALIZADO]
+    # PROTOCOLO REPETIDO (dois títulos do mesmo protocolo, um por devedor):
+    # se a CRA aceitou num `<titulo>` e recusou noutro, a RECUSA VENCE — não
+    # se grava como informado o que ela também recusou.
+    protocolos_recusados = {m["protocolo"] for m in recusados}
+    aceitos = [m for m in por_titulo
+               if m["protocolo"] and m["codigo"] in CODIGOS_ATUALIZADO
+               and m["protocolo"] not in protocolos_recusados]
+    # O título sem protocolo legível não se casa com título nenhum: fica
+    # pendente, e a rodada seguinte o manda de novo (a operação atualiza).
+    sem_protocolo = [m for m in por_titulo if not m["protocolo"]]
     recusas = [_frase(m) for m in recusados + sem_protocolo]
     if not aceitos:
         motivo = "; ".join(recusas[:10])
         primeiro = (recusados + sem_protocolo)[0]
-        erro = CRA.CraRecusou(f"A CRA recusou ao {o_que}: {motivo}", bruto=bruto,
+        frase = (f"A CRA recusou ao {o_que}, título a título: {motivo}"
+                 if recusados and not sem_protocolo else
+                 f"A CRA respondeu ao {o_que} título a título, e nenhum aceito "
+                 f"se casa pelo protocolo com um título do envio: {motivo}")
+        erro = CRA.CraRecusou(frase, bruto=bruto,
                               codigo=primeiro["codigo"], motivo=motivo)
         erro.por_titulo = True
         erro.recusados = recusados
+        erro.sem_protocolo = sem_protocolo
         erro.recusas = recusas
         raise erro
     return {"ok": not recusas,
@@ -898,6 +939,9 @@ def enviar(transacao: Callable[[], Any], *, hoje: date | None = None,
                 "em_dia": p["em_dia"], "envio_id": None, "ficam": p["ficam"],
                 "limite": p["limite"], "esgotado": False}
         if not vao:
+            if p["so_titulos"] and p.get("filtro_retidos"):
+                return {**nada, "motivo": frase_do_retido_no_filtro(
+                    p["filtro_retidos"])}
             if p["so_titulos"] and p["itens"]:
                 return {**nada, "motivo": (
                     "Nenhum dos títulos do filtro tem custa a informar à CRA "
@@ -991,6 +1035,7 @@ def enviar(transacao: Callable[[], Any], *, hoje: date | None = None,
     return {"enviado": True, "nome_arquivo": nome, "titulos": len(vao),
             "informados": informados, "recusas": lido["recusas"],
             "recusados": recusados, "retidos": p.get("retidos") or [],
+            "sem_resposta": max(0, sem_resposta),
             "fora": p["fora"], "em_dia": p["em_dia"], "envio_id": envio_id,
             "ficam": p["ficam"], "limite": p["limite"], "esgotado": False,
             "motivo": (f"{nome}: a CRA atualizou as custas de {informados} de "
@@ -1080,11 +1125,12 @@ def rodar(contexto) -> dict:
     (sem ele, `LIMITE_PADRAO_POR_RODADA`), e só os de `parametros.so_titulos`
     se o filtro estiver lá. Sem «pode agir», conta o que a rodada levaria.
 
-    A SITUAÇÃO (T048, 04/12/2026): a recusa de um título (com aceitos ao lado,
-    ou sem nenhum aceito) é AVISO, com os protocolos e o motivo — a rotina fez
-    o que devia, e a CRA disse não a títulos certos. ERRO fica para o que
-    impede a rodada: rede, credencial, recusa do arquivo inteiro. O título
-    retido (`pt_cra_custas_retidos`) mantém a rodada em AVISO enquanto não for
+    A SITUAÇÃO (T048, 04/12/2026): a recusa de títulos com aceitos ao lado é
+    AVISO, com os protocolos e o motivo; o título do envio sem resposta da CRA
+    também. Sem nenhum aceito, é AVISO só quando todos os recusados são de
+    código que retém (2324), e ERRO nos demais. ERRO também para o que impede
+    a rodada: rede, recusa do arquivo inteiro. O título retido
+    (`pt_cra_custas_retidos`) mantém a rodada em AVISO enquanto não for
     resolvido, como o título sem dado para ir.
     """
     processo = getattr(contexto, "processo", None) or {}
@@ -1145,18 +1191,26 @@ def rodar(contexto) -> dict:
     except CRA.CraRecusou as erro:
         if not getattr(erro, "por_titulo", False):
             return _rodada_com_erro(erro)
-        # TODOS OS TÍTULOS RECUSADOS, UM A UM: nada foi gravado como informado.
-        # AVISO, e não ERRO: a rodada correu e a CRA disse por que não, título
-        # a título; o que reenviar não resolve já ficou retido.
+        # NENHUM TÍTULO ACEITO, A RESPOSTA TÍTULO A TÍTULO: nada foi gravado
+        # como informado. AVISO só quando TODOS os recusados são de código que
+        # reenviar não resolve (2324) e já ficaram retidos: a rodada correu, e
+        # o que falta é cadastro, não conserto. Qualquer outro código (2292,
+        # 2196, desconhecido) ou título sem protocolo legível é ERRO: pode ser
+        # defeito do arquivo, e ninguém o veria num AVISO de toda rodada.
         retidos_agora = int(getattr(erro, "retidos_agora", 0) or 0)
         recusas = list(getattr(erro, "recusas", None) or [erro.motivo or str(erro)])
-        return {"situacao": "AVISO", "erro": None,
-                "relato": (f"A CRA recusou todos os títulos desta rodada, um a "
-                           f"um; nada foi gravado como informado."
-                           + _frase_das_recusas(recusas, retidos_agora))[:600],
-                "achados": [{"informados": 0, "recusas": recusas[:20],
-                             "retidos_agora": retidos_agora}],
-                "acoes": []}
+        recusados = list(getattr(erro, "recusados", None) or [])
+        so_retem = (bool(recusados) and not getattr(erro, "sem_protocolo", None)
+                    and all(m["codigo"] in CODIGOS_QUE_RETEM for m in recusados))
+        relato = ("Nenhum título desta rodada foi aceito pela CRA; nada foi "
+                  "gravado como informado." + _frase_das_recusas(recusas, retidos_agora))
+        achados = [{"informados": 0, "recusas": recusas[:20],
+                    "retidos_agora": retidos_agora}]
+        if not so_retem:
+            return {"situacao": "ERRO", "erro": f"{type(erro).__name__}: {erro}"[:500],
+                    "relato": relato[:600], "achados": achados, "acoes": []}
+        return {"situacao": "AVISO", "erro": None, "relato": relato[:600],
+                "achados": achados, "acoes": []}
     except Exception as erro:  # noqa: BLE001 — a falha vira ERRO com o motivo
         return _rodada_com_erro(erro)
     _auditar(contexto, r)
@@ -1169,7 +1223,7 @@ def rodar(contexto) -> dict:
                "titulos": r["titulos"], "informados": r["informados"]}]
              if r["enviado"] else [])
     situacao = ("AVISO" if (r["recusas"] or r["fora"] or r["esgotado"]
-                            or retidos) else "OK")
+                            or retidos or r.get("sem_resposta")) else "OK")
     relato = r["motivo"]
     if r["fora"]:
         relato += f" {len(r['fora'])} título(s) ficaram de fora por falta de dado."

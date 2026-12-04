@@ -27,6 +27,7 @@ sys.path.insert(0, str(RAIZ))
 
 import agente_notas as AN                                        # noqa: E402
 import gestor_conferencia as GC                                  # noqa: E402
+import gestor_destino as GDS                                     # noqa: E402
 import gestor_rotina as GR                                       # noqa: E402
 
 AGORA = "2026-10-09T08:00:00"
@@ -331,7 +332,11 @@ def _anexo(con, ato_id, descricao="PDF assinado do ato"):
         (ato_id, descricao, AGORA))
 
 
-def test_rascunho_com_data_de_quinzena_fechada_vira_tarefa_de_quem_abriu(con, cg_casa):
+def test_rascunho_com_data_de_quinzena_fechada_e_aviso_sem_tarefa(con, cg_casa):
+    """Até 04/12/2026 este rascunho virava tarefa de quem o abriu (18/11/2026).
+    S012, ordem do titular de 04/12/2026: «os avisos que tem rascunho com data
+    errada — isso deveria ser visto pela IA revisora antes da lavratura». O
+    achado continua medido, com quem abriu; a tarefa, não (`GR.REGRAS_DE_AVISO`)."""
     autor = _escrevente(cg_casa)
     # 29/09 é da 2ª quinzena de setembro, que fechou no dia 05/10.
     rascunho = _ato(con, tipo="PROCURACAO", situacao="EM_LAVRATURA", data="2026-09-29",
@@ -347,15 +352,12 @@ def test_rascunho_com_data_de_quinzena_fechada_vira_tarefa_de_quem_abriu(con, cg
     assert a["tarefa_para"] == f"PESSOA:{autor}"
     assert AN.RASCUNHO_QUINZENA_FECHADA not in GR.REGRAS_SEM_TAREFA
     assert AN.RASCUNHO_QUINZENA_FECHADA in GR.ROTULOS
+    assert AN.RASCUNHO_QUINZENA_FECHADA in GR.REGRAS_DE_AVISO
 
     GR.sincronizar_tarefas(con, achados, GR.inferir_responsaveis(con), HOJE)
-    t = con.execute(
-        """SELECT assigned_user_id, sector, due_date FROM tasks
-            WHERE source_ref = ?""",
-        (f"GESTOR:{AN.RASCUNHO_QUINZENA_FECHADA}:PESSOA:{autor}",)).fetchone()
-    assert t is not None
-    assert t["assigned_user_id"] == autor and t["sector"] == "Notas"
-    assert t["due_date"] == "2026-10-05"
+    assert con.execute(
+        "SELECT count(*) FROM tasks WHERE source_ref LIKE ?",
+        (f"GESTOR:{AN.RASCUNHO_QUINZENA_FECHADA}:%",)).fetchone()[0] == 0
 
 
 def test_rascunho_substituido_e_de_quinzena_fechada_diz_as_duas_coisas(con, cg_casa):
@@ -386,8 +388,12 @@ def test_rascunho_anterior_ao_corte_nao_vira_tarefa(con):
     assert _regra(achados, "NOTAS_RASCUNHO")
 
 
-def test_sem_saber_quem_abriu_a_tarefa_fica_com_o_setor(con, cg_casa):
+def test_sem_saber_quem_abriu_a_tarefa_fica_com_o_setor(con, cg_casa, monkeypatch):
+    """A MECÂNICA de quem recebe a tarefa sem dono no achado. Desde o S012
+    (04/12/2026) o rascunho da quinzena fechada é aviso e não abre tarefa; o
+    teste o devolve às regras com tarefa só para exercitar a mecânica."""
     import nome_humano
+    monkeypatch.setattr(GDS, "REGRAS_DE_AVISO", frozenset())
     _escrevente(cg_casa)
     oficial = cg_casa["db"].create_user("mario", "MARIO EXEMPLO DOS SANTOS", SENHA, "ADMIN")
     _ato(con, tipo="PROCURACAO", situacao="EM_LAVRATURA", data="2026-09-29",
@@ -434,7 +440,7 @@ def test_pdf_assinado_so_vira_tarefa_com_30_dias(con, cg_casa):
 def test_a_rodada_do_gestor_cobra_so_os_casos_de_risco(con, cg_casa):
     autor = _escrevente(cg_casa)
     _ato(con, tipo="PROCURACAO", situacao="EM_LAVRATURA", data="2026-09-29",
-         lavrado_nome="ESCREVENTE EXEMPLO")              # quinzena fechada: tarefa
+         lavrado_nome="ESCREVENTE EXEMPLO")              # quinzena fechada: aviso (S012)
     _ato(con, tipo="PROCURACAO", situacao="EM_LAVRATURA", data="2026-10-01")  # só relatório
     _ato(con, tipo="PROCURACAO", data="2026-09-10", livro="28", folha="30",
          lancado_em="2026-09-10T10:00:00", lavrado_nome="ESCREVENTE EXEMPLO")  # 30 dias
@@ -444,9 +450,9 @@ def test_a_rodada_do_gestor_cobra_so_os_casos_de_risco(con, cg_casa):
     refs = {r["source_ref"]: r for r in con.execute(
         "SELECT source_ref, assigned_user_id, priority FROM tasks "
         "WHERE source_ref LIKE 'GESTOR:NOTAS_%'")}
-    for ref in (f"GESTOR:{AN.RASCUNHO_QUINZENA_FECHADA}:PESSOA:{autor}",
-                f"GESTOR:{AN.PDF_30_DIAS}:PESSOA:{autor}"):
-        assert refs[ref]["assigned_user_id"] == autor
+    assert refs[f"GESTOR:{AN.PDF_30_DIAS}:PESSOA:{autor}"]["assigned_user_id"] == autor
+    # S012 (04/12/2026): o rascunho da quinzena fechada é aviso, sem tarefa.
+    assert not [r for r in refs if r.split(":")[1] == AN.RASCUNHO_QUINZENA_FECHADA]
     # Desde o G007 (25/11/2026) o PDF por anexar também vira tarefa.
     assert not [r for r in refs if r.split(":")[1] in AN.REGRAS_SEM_TAREFA]
     # O achado fica gravado com o setor das Notas — é ele que o semáforo lê.

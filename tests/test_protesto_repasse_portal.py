@@ -15,11 +15,19 @@ O QUE ELES CONFEREM
       - entrar pelo formulário, sem a senha ir ao rastro nem ao log;
       - CAPTCHA no login PARA o robô, sem enviar nada — e vira «emita à mão»;
       - as três listas se leem pelo título de cada uma;
-      - com «pode agir»: gera, confirma, baixa o PDF, confere a linha
-        digitável e a soma do retorno, registra a guia com o nosso número e o
-        PDF anexado, e lança a despesa AGUARDANDO a autorização do oficial;
-      - sem «pode agir»: entra, lê, e não clica nem grava;
-      - valor que não bate é ERRO, e a guia não se registra;
+      - com «pode agir»: confere o pendente contra os pagamentos da casa,
+        abre a tela «Gerar boleto» (a vista em 04/12/2026), envia a data do
+        retorno e o «OK» uma vez, confirma pela lista relida, baixa o PDF,
+        confere a linha digitável e a soma do retorno, registra a guia com o
+        nosso número e o PDF anexado, e lança a despesa AGUARDANDO a
+        autorização do oficial;
+      - valor da casa que não bate, «aguardando remessa» ou boleto do retorno
+        já na lista: NÃO gera, e avisa;
+      - tela «Gerar boleto» diferente da vista: nada se envia;
+      - sem «pode agir»: entra, lê, diz se geraria e por quê, e não clica nem
+        grava;
+      - boleto gerado à mão com valor que não bate é ERRO, e a guia não se
+        registra;
       - gerou e não confirmou: a marca fica, e a rodada seguinte NÃO gera de
         novo;
       - o boleto que o portal mostra «PAGO» concilia a guia;
@@ -131,6 +139,20 @@ INICIO = """<html><body><ul class="menu">
 <li><a href="admin.php?acao=U2Fpcg==">Sair</a></li></ul></body></html>"""
 
 
+TELA_GERAR = """<html><head><title>Gerar boleto - CRA</title></head><body>
+<div class="portlet"><div class="caption">Gerar boleto</div>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="NTISPOSTBACK" value="1">
+<input type="hidden" name="NTSUPERIORREF" id="NTSUPERIORREF" value="ref-de-teste">
+<label>Retorno</label>
+<input type="text" class="date-pick form-control" id="data" name="data" required>
+<button type="submit" id="confirmar" name="confirmar" class="confirmar-step">OK</button>
+<button type="button" id="cancelar" name="cancelar"
+ onclick="window.location='?acao=Qm9sZXRvcw=='">CANCELAR</button>
+</form></div></body></html>"""
+"""A tela «Gerar boleto» como o portal a mostrou em 04/12/2026, sem os dados."""
+
+
 def _linha_do_boleto(b: dict) -> str:
     return (f"<tr><td>{CONTA}</td><td>29/10/2026 09:45</td><td>26/10/2026</td>"
             f"<td>{b['nosso']}</td><td>{b['repasse']}</td><td>0,00</td>"
@@ -181,8 +203,8 @@ def pagina_real(boletos: list[dict], periodo: tuple[str, str] = HOJE_NO_PORTAL) 
               ("Detalhamento do repasse - Sintético", "U0lO", "fa-file-pdf-o"),
               ("Detalhamento do repasse - Analitico", "QU5B", "fa-file-pdf-o"))
     linhas = "".join(
-        f"<tr><td>{CONTA}</td><td>29/10/2026 - 09:45</td><td>26/10/2026</td>"
-        f"<td>{b['nosso']}</td><td>{b['repasse']}</td><td>0,00</td><td>{b['valor']}</td>"
+        f"<tr><td>{CONTA}</td><td>29/10/2026 - 09:45</td>"
+        f"<td>{b.get('retorno', '26/10/2026')}</td><td>{b['nosso']}</td><td>{b['repasse']}</td><td>0,00</td><td>{b['valor']}</td>"
         f"<td><span class='label'>{b['situacao']}</span></td><td>"
         + "".join(f"<a title=\"{r}\" href=\"?acao={t}{b['nosso']}\" target=\"_blank\">"
                   f"<i class=\"fa fa-lg {i}\"></i></a>" for r, t, i in icones)
@@ -238,8 +260,13 @@ class PortalFalso:
     def __init__(self, *, captcha: bool = False, gera: bool = True,
                  repasse: str = "200,00", pdf: bytes = b"", real: bool = False,
                  lista: str | None = None, mensagem: bool = False,
-                 ignora_periodo: bool = False):
+                 ignora_periodo: bool = False, fila: list[dict] | None = None,
+                 tela_gerar: str = TELA_GERAR, resposta_ok: str | None = None,
+                 valor_gerado: str | None = None):
         self.real, self.lista, self.mensagem = real, lista, mensagem
+        self.fila = list(fila or [])
+        self.tela_gerar, self.resposta_ok = tela_gerar, resposta_ok
+        self.valor_gerado = valor_gerado
         self.ignora_periodo = ignora_periodo
         self.periodo = HOJE_NO_PORTAL
         self.captcha, self.gera, self.pdf = captcha, gera, pdf
@@ -278,6 +305,21 @@ class PortalFalso:
                                      "valor": p["repasse"],
                                      "situacao": "AGUARDANDO PAGAMENTO"})
             return self.html(self.boletos_da_pagina(), url)
+        if metodo == "POST" and b'name="data"' in corpo:
+            achado = re.search(rb'name="data"\r\n\r\n([\d/]+)', corpo)
+            dia = CRA.data_iso(achado.group(1).decode()) if achado else None
+            linha = next((x for x in self.fila
+                          if CRA._dia_da_lista(x["dataMovimento"]) == dia), None)
+            if self.gera and linha is not None:
+                self.fila.remove(linha)
+                valor = self.valor_gerado or linha["valor"]
+                self.boletos.append({"nosso": NOSSO, "repasse": valor, "valor": valor,
+                                     "situacao": "AGUARDANDO PAGAMENTO",
+                                     "retorno": achado.group(1).decode()})
+            return self.html(self.resposta_ok if self.resposta_ok is not None
+                             else self.boletos_da_pagina(), url)
+        if metodo == "GET" and "acao=Q0FEQVNUUk8" in consulta:
+            return self.html(self.tela_gerar, url)
         if metodo == "POST" and b'name="filtroDataInicial"' in corpo:
             if not self.ignora_periodo:
                 datas = re.findall(rb'name="filtroData(?:Inicial|Final)"\r\n\r\n([\d/]+)',
@@ -288,15 +330,21 @@ class PortalFalso:
             self.periodo = HOJE_NO_PORTAL
             return self.html(MENSAGENS if self.mensagem else self.boletos_da_pagina(), url)
         if "CraAjaxCartorioListaBoleto.php" in url:
-            return _Resposta(url, ('{"data":[]}' if self.lista is None
+            return _Resposta(url, (json.dumps({"data": self.fila}) if self.lista is None
                                     else self.lista).encode("utf-8"))
         if "acao=cGRm" in consulta or "acao=Qk9M" in consulta:
             return _Resposta(url, self.pdf, "application/pdf")
         return self.html(INICIO, url)
 
     def posts_de_geracao(self) -> int:
-        return sum(1 for m, _, c in self.pedidos
-                   if m == "POST" and b'name="gerar_boleto"' in c)
+        return len(self.envios_de_geracao())
+
+    def envios_de_geracao(self) -> list[bytes]:
+        return [c for m, _, c in self.pedidos
+                if m == "POST" and (b'name="gerar_boleto"' in c or b'name="data"' in c)]
+
+    def abriu_a_tela_de_geracao(self) -> bool:
+        return any("Q0FEQVNUUk8" in u for _, u, _ in self.pedidos)
 
 
 # ------------------------------------------------------------ o portal, sozinho
@@ -440,12 +488,57 @@ def test_sem_a_tabela_dos_boletos_e_recusa_e_nao_vazio():
         CRA.ler_boletos(pagina)
 
 
-def test_o_gerar_boleto_do_alto_nao_se_abre():
+def _pagina_real(html: str | None = None) -> CRA.Pagina:
+    return CRA.Pagina(BASE, 200, "text/html; charset=utf-8",
+                      (html or pagina_real([])).encode())
+
+
+def test_a_tela_de_geracao_se_abre_por_get_e_so_pede_o_retorno():
     portal = PortalFalso(real=True)
-    pagina = CRA.Pagina(BASE, 200, "text/html; charset=utf-8", pagina_real([]).encode())
-    with pytest.raises(CRA.PaginaDesconhecida, match="leva a outra tela"):
-        CRA.gerar_boleto(CRA.Navegador(abrir=portal), pagina, conta=CONTA)
-    assert portal.pedidos == []
+    portal.logado = True
+    tela = CRA.abrir_tela_de_geracao(CRA.Navegador(abrir=portal), _pagina_real())
+    assert [(m, "Q0FEQVNUUk8" in u) for m, u, _ in portal.pedidos] == [("GET", True)]
+    assert [n for n, _ in tela.campos] == ["NTISPOSTBACK", "NTSUPERIORREF", "data"]
+    assert tela.metodo == "POST"
+
+
+def test_a_geracao_vai_com_a_data_do_retorno_e_o_ok_e_mais_nada():
+    portal = PortalFalso(real=True, fila=[_linha_da_lista()])
+    portal.logado = True
+    nav = CRA.Navegador(abrir=portal)
+    tela = CRA.abrir_tela_de_geracao(nav, _pagina_real())
+    CRA.enviar_geracao(nav, tela, retorno=date(2026, 10, 26))
+    [corpo] = portal.envios_de_geracao()
+    assert re.findall(rb'name="([^"]+)"', corpo) == [
+        b"NTISPOSTBACK", b"NTSUPERIORREF", b"data", b"confirmar"]
+    assert b'name="data"\r\n\r\n26/10/2026\r\n' in corpo
+    assert b"ref-de-teste" in corpo
+    assert [b["retorno"] for b in portal.boletos] == ["26/10/2026"]
+
+
+@pytest.mark.parametrize("troca", [
+    ('<label>Retorno</label>', '<select name="conta"><option>1</option></select>'),
+    ('<label>Retorno</label>', '<textarea name="obs"></textarea>'),
+    ('<label>Retorno</label>', '<input type="text" name="valor">'),
+    ('<label>Retorno</label>', '<button type="submit" name="gerar_todos">Todos</button>'),
+    ('name="data"', 'name="dataRetorno"'),
+    ('method="post"', 'method="get"'),
+])
+def test_tela_de_geracao_diferente_da_vista_nada_se_envia(troca):
+    portal = PortalFalso(real=True, tela_gerar=TELA_GERAR.replace(*troca),
+                         fila=[_linha_da_lista()])
+    portal.logado = True
+    nav = CRA.Navegador(abrir=portal)
+    with pytest.raises(CRA.PaginaDesconhecida):
+        tela = CRA.abrir_tela_de_geracao(nav, _pagina_real())
+        CRA.enviar_geracao(nav, tela, retorno=date(2026, 10, 26))
+    assert portal.envios_de_geracao() == []
+
+
+def test_a_tela_que_volta_depois_do_ok_se_reconhece():
+    assert CRA.tela_de_geracao_voltou(CRA.Pagina(BASE, 200, "text/html",
+                                                 TELA_GERAR.encode()))
+    assert not CRA.tela_de_geracao_voltou(_pagina_real())
 
 
 def test_o_pdf_e_o_boleto_e_nao_o_detalhamento():
@@ -486,13 +579,13 @@ def test_a_guia_se_acha_com_ou_sem_o_p():
     assert PRP.guia_do_boleto({"00000000124": g}, "00000000123P") is None
 
 
-def test_dois_botoes_sem_a_conta_na_linha_o_robo_nao_escolhe():
-    html = pagina_dos_boletos([], [{"repasse": "1,00"}]).replace(
-        "</form>", '<button type="submit" name="outro">GERAR BOLETO</button></form>')
-    html = html.replace(f"<option value=\"7\">{CONTA}</option>", "")
-    pagina = CRA.Pagina(BASE, 200, "text/html", html.encode())
+def test_dois_gerar_boleto_diferentes_o_robo_nao_escolhe():
+    html = pagina_real([]).replace(
+        "</form>", '<a href="?acao=T1VUUk8=">Gerar boleto</a></form>')
+    portal = PortalFalso(real=True)
     with pytest.raises(CRA.PaginaDesconhecida, match="não escolhe"):
-        CRA.gerar_boleto(CRA.Navegador(abrir=PortalFalso()), pagina, conta="Outra conta")
+        CRA.abrir_tela_de_geracao(CRA.Navegador(abrir=portal), _pagina_real(html))
+    assert portal.pedidos == []
 
 
 def test_o_pdf_se_le_pela_linha_digitavel_e_a_errada_e_recusada():
@@ -599,12 +692,18 @@ def _guias(db):
         return nativo(con).ler("SELECT * FROM pt_repasse_guias ORDER BY id")
 
 
+def _fila(**troca) -> list[dict]:
+    return [_linha_da_lista(**troca)]
+
+
 def test_o_robo_gera_registra_a_guia_e_lanca_a_despesa_sem_pagar(robo, tmp_path):
     p = _pago_da_cra(robo)
-    portal = PortalFalso(pdf=pdf_do_boleto())
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
     r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
     assert r["situacao"] == "AVISO", r["relato"]
-    assert portal.posts_de_geracao() == 1
+    [corpo] = portal.envios_de_geracao()
+    assert b'name="data"\r\n\r\n26/10/2026\r\n' in corpo
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {}
     assert [a["acao"] for a in r["acoes"]] == ["gerou o boleto no portal",
                                                "registrou a guia do boleto"]
     [g] = _guias(robo)
@@ -626,25 +725,70 @@ def test_o_robo_gera_registra_a_guia_e_lanca_a_despesa_sem_pagar(robo, tmp_path)
 
 def test_sem_pode_agir_o_robo_entra_le_e_nao_clica_nem_grava(robo, tmp_path):
     _pago_da_cra(robo)
-    portal = PortalFalso(pdf=pdf_do_boleto())
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
     r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, pode_agir=False))
     assert r["situacao"] == "AVISO" and r["acoes"] == []
+    assert portal.posts_de_geracao() == 0 and not portal.abriu_a_tela_de_geracao()
+    [achado] = r["achados"]
+    assert (achado["tipo"], achado["confere"], achado["titulos"]) == (
+        "PENDENTE_DE_GERACAO", True, 1)
+    assert "não clicou nem gravou nada" in r["relato"]
+    assert _guias(robo) == [] and r["estado"] is None
+
+
+def test_sem_pode_agir_a_sombra_diz_por_que_nao_geraria(robo, tmp_path):
+    _pago_da_cra(robo, saldo="150.00")
+    portal = PortalFalso(real=True, fila=_fila())
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, pode_agir=False))
+    [achado] = r["achados"]
+    assert achado["confere"] is False and "somam R$ 150,00" in achado["motivo"]
     assert portal.posts_de_geracao() == 0
-    assert [a["tipo"] for a in r["achados"]] == ["PENDENTE_DE_GERACAO"]
-    assert _guias(robo) == []
 
 
-def test_o_pendente_da_lista_o_robo_nao_gera_e_avisa(robo, tmp_path):
-    _pago_da_cra(robo)
-    portal = PortalFalso(real=True, pdf=pdf_do_boleto(),
-                         lista=json.dumps({"data": [_linha_da_lista()]}))
-    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, pode_agir=True))
+def test_valor_da_casa_que_nao_bate_o_robo_nao_gera(robo, tmp_path):
+    _pago_da_cra(robo, saldo="150.00")
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
     assert r["situacao"] == "AVISO" and r["acoes"] == []
-    assert [a["tipo"] for a in r["achados"]] == ["EMITA_A_MAO"]
-    assert "Gere à mão" in r["relato"]
+    assert [a["tipo"] for a in r["achados"]] == ["VALOR_NAO_CONFERE"]
+    assert "não confere com o que a casa recebeu" in r["relato"]
+    assert not portal.abriu_a_tela_de_geracao() and portal.posts_de_geracao() == 0
+    assert r["estado"] is None and _guias(robo) == []
+
+
+def test_sem_pagamento_na_casa_o_robo_nao_gera(robo, tmp_path):
+    portal = PortalFalso(real=True, fila=_fila())
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["tipo"] for a in r["achados"]] == ["VALOR_NAO_CONFERE"]
+    assert portal.posts_de_geracao() == 0
+
+
+def test_aguardando_remessa_o_robo_nao_gera(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, fila=_fila(registroViaRemessa="1"))
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["tipo"] for a in r["achados"]] == ["AGUARDA_REMESSA"]
+    assert not portal.abriu_a_tela_de_geracao() and portal.posts_de_geracao() == 0
+
+
+def test_com_boleto_do_retorno_na_lista_o_robo_nao_gera_outro(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    portal.boletos = [{"nosso": NOSSO, "repasse": "200,00", "valor": "200,00",
+                       "situacao": "AGUARDANDO PAGAMENTO"}]
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert "JA_HA_BOLETO_DO_RETORNO" in [a["tipo"] for a in r["achados"]]
+    assert portal.posts_de_geracao() == 0
+
+
+def test_tela_de_geracao_que_mudou_e_erro_e_nada_se_envia(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, fila=_fila(), tela_gerar=TELA_GERAR.replace(
+        "<label>Retorno</label>", '<select name="conta"><option>1</option></select>'))
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert r["situacao"] == "ERRO" and "Nada foi enviado" in r["relato"]
+    assert portal.abriu_a_tela_de_geracao() and portal.posts_de_geracao() == 0
     assert r["estado"] is None
-    assert not any("Q0FEQVNUUk8" in u or "gerarBoleto" in u for _, u, _ in portal.pedidos)
-    assert _guias(robo) == []
 
 
 def test_o_boleto_gerado_a_mao_na_tela_real_vira_guia(robo, tmp_path):
@@ -689,9 +833,11 @@ def test_mensagem_por_ler_e_aviso_e_nada_mais(robo, tmp_path):
     assert not any(m == "POST" and b"senha" not in c for m, _, c in portal.pedidos)
 
 
-def test_valor_que_nao_bate_e_erro_e_a_guia_nao_se_registra(robo, tmp_path):
+def test_boleto_a_mao_com_valor_que_nao_bate_e_erro_e_nao_se_registra(robo, tmp_path):
     _pago_da_cra(robo, saldo="150.00")
-    portal = PortalFalso(pdf=pdf_do_boleto())
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    portal.boletos = [{"nosso": NOSSO, "repasse": "200,00", "valor": "200,00",
+                       "situacao": "AGUARDANDO PAGAMENTO"}]
     r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
     assert r["situacao"] == "ERRO"
     assert "NÃO foi registrado" in r["relato"] and "somam R$ 150,00" in r["relato"]
@@ -700,20 +846,74 @@ def test_valor_que_nao_bate_e_erro_e_a_guia_nao_se_registra(robo, tmp_path):
 
 def test_gerou_e_nao_confirmou_a_rodada_seguinte_nao_gera_de_novo(robo, tmp_path):
     _pago_da_cra(robo)
-    portal = PortalFalso(gera=False, pdf=pdf_do_boleto())
+    portal = PortalFalso(real=True, gera=False, pdf=pdf_do_boleto(), fila=_fila())
     r1 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
     assert "não apareceu na lista" in r1["relato"]
-    assert CRA.normalizar(CONTA) in {CRA.normalizar(c)
-                                     for c in r1["estado"][PRP.CHAVE_DO_ESTADO]}
+    assert list(r1["estado"][PRP.CHAVE_DO_ESTADO]) == [f"{CRA.normalizar(CONTA)}|2026-10-26"]
     r2 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path,
                                              estado=r1["estado"]))
     assert portal.posts_de_geracao() == 1
     assert "não gera de novo sozinho" in r2["relato"]
+    assert [a["tipo"] for a in r2["achados"]] == ["GERACAO_INCERTA"]
+
+
+def test_a_marca_resolve_quando_o_boleto_aparece_depois(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, gera=False, pdf=pdf_do_boleto(), fila=_fila())
+    r1 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    portal.fila = []
+    portal.boletos = [{"nosso": NOSSO, "repasse": "200,00", "valor": "200,00",
+                       "situacao": "AGUARDANDO PAGAMENTO"}]
+    r2 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, estado=r1["estado"]))
+    assert r2["estado"][PRP.CHAVE_DO_ESTADO] == {}
+    assert [a["acao"] for a in r2["acoes"]] == ["registrou a guia do boleto"]
+
+
+def test_a_marca_antiga_por_conta_ainda_impede_gerar(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, fila=_fila())
+    estado = {PRP.CHAVE_DO_ESTADO: {CONTA: {"desde": "2026-10-28T14:30:00",
+                                            "nossos_antes": []}}}
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, estado=estado))
+    assert [a["tipo"] for a in r["achados"]] == ["GERACAO_INCERTA"]
+    assert portal.posts_de_geracao() == 0
+
+
+def test_o_portal_devolve_a_tela_e_a_marca_fica(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, gera=False, fila=_fila(), resposta_ok=TELA_GERAR)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert "recusou a data ou pede mais um passo" in r["relato"]
+    assert len(r["estado"][PRP.CHAVE_DO_ESTADO]) == 1
+    assert portal.posts_de_geracao() == 1
+
+
+def test_gerou_boleto_que_nao_bate_com_o_pedido_e_erro(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila(),
+                         valor_gerado="210,00")
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert r["situacao"] == "ERRO" and "não batem com o pedido" in r["relato"]
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {}
+    assert portal.posts_de_geracao() == 1
+    assert [g for g in _guias(robo) if g["situacao"] == "REGISTRADA"] == []
+
+
+def test_dois_pendentes_cada_um_pela_sua_data(robo, tmp_path):
+    _pago_da_cra(robo)
+    _pago_da_cra(robo, saldo="50.00", chave="CRAB:2")
+    fila = [_linha_da_lista(valor="250,00"), _linha_da_lista(
+        dataMovimento="2026-10-27", valor="9,99")]
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=fila)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 1
+    assert [a["tipo"] for a in r["achados"] if a["tipo"] != "BOLETO_NAO_CONFERE"] == [
+        "VALOR_NAO_CONFERE"]
 
 
 def test_o_boleto_pago_no_portal_concilia_a_guia(robo, tmp_path):
     p = _pago_da_cra(robo)
-    portal = PortalFalso(pdf=pdf_do_boleto())
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
     PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
     portal.boletos[0]["situacao"] = "PAGO"
     r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
@@ -737,7 +937,7 @@ def test_captcha_para_o_robo_e_vira_emita_a_mao(robo, tmp_path):
 
 def test_a_senha_nao_vai_ao_log_nem_a_auditoria_nem_ao_relato(robo, tmp_path):
     _pago_da_cra(robo)
-    portal = PortalFalso(pdf=pdf_do_boleto())
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
     r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
     with robo.connect() as con:
         logs = nativo(con).ler("SELECT * FROM centrais_log WHERE operacao=%s",

@@ -856,6 +856,19 @@ ACHADAS_EM_04_12_2026: dict[str, str] = {
     # Os avisos dos apontados limpos emitidos sozinhos (PR012, fase 2, PR7):
     # test_protesto_avisos_automacao guarda.
     "emitir_os_avisos": f"protesto_avisos_automacao — {_CATALOGO}",
+    # O bloco de 04/12/2026 juntou PRs que nunca tinham rodado o varredor:
+    # as três do repasse moram dentro de `gerar_a_relacao_do_dia`, já listada.
+    "cadastrar_despesas_das_guias": f"protesto_repasse_automacao — via gerar_a_relacao_do_dia; {_CATALOGO}",
+    "acertar_guias_pelas_despesas": f"protesto_repasse_automacao — via gerar_a_relacao_do_dia; {_CATALOGO}",
+    "guias_da_cenprot_sem_despesa": f"protesto_repasse_automacao — via cadastrar_despesas_das_guias; {_CATALOGO}",
+    # G023: a declaração para o script de suporte que grava por SQL cru
+    # (docs/IDENTIDADE_DOS_ROBOS.md). Não é operação de tela; o teste guarda.
+    "declarar_na_sessao": "identidade_do_robo — API do script de suporte (SQL cru), não de tela; test_identidade_do_robo guarda",
+    "opcoes_do_processo": "identidade_do_robo — PGOPTIONS do processo filho de script; test_identidade_do_robo e test_operador guardam",
+    # Sem tela ainda: liberar o título retido nas custas da CRA é decisão do
+    # oficial, e o botão não foi feito no PR das custas por título.
+    "liberar_retido": f"protesto_cra_custas — {_TESTE}: liberar título retido nas custas da CRA",
+    "linhas_do_demonstrativo": "despesas_comprovante — a lista plana do teste; o PDF e a tela usam `secoes_do_demonstrativo`",
 }
 
 

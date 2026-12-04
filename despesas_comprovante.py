@@ -26,7 +26,7 @@ from __future__ import annotations
 import mimetypes
 import smtplib
 import urllib.parse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -100,21 +100,72 @@ def nome_do_demonstrativo(d: dict) -> str:
     return f"demonstrativo_de_pagamento_{int(d['id'])}.pdf"
 
 
+#: O ISPB do Banco Inter: os 8 dígitos depois do «E» no identificador do Pix (E2E).
+ISPB_INTER = "00416968"
+
+#: O Maranhão não tem horário de verão: Brasília, UTC-3.
+_BRASILIA = timezone(timedelta(hours=-3))
+
+
+def quando_pelo_e2e(e2e: Any) -> datetime | None:
+    """A data e a hora do Pix, tiradas do próprio E2E (padrão do Banco Central).
+
+    O E2E é «E» + ISPB do pagador (8) + AAAAMMDDHHMM em UTC (12) + 11 caracteres. A hora
+    não vem de outro lugar: é a que o banco gravou no identificador. Só calcula.
+    """
+    e2e = str(e2e or "")
+    if len(e2e) != 32 or not e2e.startswith("E"):
+        return None
+    try:
+        return (datetime.strptime(e2e[9:21], "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
+                .astimezone(_BRASILIA))
+    except ValueError:
+        return None
+
+
+def _forma(d: dict) -> str:
+    forma = str(d.get("forma") or "")
+    if "COPIA" in forma:
+        return "Pix copia e cola"
+    if "PIX" in forma:
+        return "Pix por chave"
+    return "Pix"
+
+
+def secoes_do_demonstrativo(d: dict, serventia: dict) -> list[tuple[str, list[tuple[str, str]]]]:
+    """O papel em blocos, na ordem do comprovante do aplicativo do banco. Só calcula.
+
+    Pedido do oficial (04/12/2026, A028): «gerar o pagamento nos mesmos moldes do comprovante
+    do app». Os blocos e os rótulos são os do comprovante; o cabeçalho e o aviso continuam os
+    da serventia, porque é ela quem emite o papel. CPF sempre mascarado; a chave Pix não vai.
+    """
+    quando = quando_pelo_e2e(d.get("banco_e2e"))
+    e2e = str(d.get("banco_e2e") or "")
+    dia = _dia(d.get("data_pagamento")) or _dia(d.get("paga_em"))
+    transacao = [("Data do pagamento", dia),
+                 ("Horário", quando.strftime("%H:%M") + " (Brasília)"
+                  if quando and quando.strftime("%d/%m/%Y") == dia else ""),
+                 ("Tipo", _forma(d)),
+                 ("ID da transação (E2E)", e2e)]
+    recebeu = [("Nome", d.get("banco_recebedor_nome") or d["beneficiario_nome"]),
+               ("CPF/CNPJ", d.get("banco_recebedor_documento")
+                or SERV.mascarar_documento(d.get("beneficiario_documento"))),
+               ("Instituição", d.get("banco_recebedor_instituicao") or "")]
+    pagou = [("Nome", serventia.get("unit_name") or ""),
+             ("CNPJ", serventia.get("serventia_cnpj") or ""),
+             ("Instituição", "Banco Inter S.A." if e2e[1:9] == ISPB_INTER else "Banco Inter, por Pix")]
+    referente = [("Descrição", d["descricao"]), ("Despesa nº", str(d["id"]))]
+    secoes = [("Sobre a transação", transacao), ("Quem recebeu", recebeu),
+              ("Quem pagou", pagou), ("Referente a", referente)]
+    return [(titulo, [(r, v) for r, v in linhas if v]) for titulo, linhas in secoes]
+
+
 def linhas_do_demonstrativo(d: dict, serventia: dict) -> list[tuple[str, str]]:
-    """O que o papel diz, na ordem. Só calcula. CPF sempre mascarado; a chave Pix não vai."""
-    linhas = [("Pagador", serventia.get("unit_name") or ""),
-              ("Favorecido", d["beneficiario_nome"]),
-              ("CPF/CNPJ do favorecido", SERV.mascarar_documento(d.get("beneficiario_documento"))),
-              ("Referente a", d["descricao"]),
-              ("Valor", f"R$ {DP.reais(int(d['valor']))}"),
-              ("Data do pagamento", _dia(d.get("data_pagamento")) or _dia(d.get("paga_em"))),
-              ("Banco do pagador", "Banco Inter, por Pix"),
-              ("Identificador do Pix (E2E)", d.get("banco_e2e") or ""),
-              ("Recebedor informado pelo banco", d.get("banco_recebedor_nome") or ""),
-              ("CPF/CNPJ informado pelo banco", d.get("banco_recebedor_documento") or ""),
-              ("Instituição do recebedor", d.get("banco_recebedor_instituicao") or ""),
-              ("Despesa nº", str(d["id"]))]
-    return [(rotulo, valor) for rotulo, valor in linhas if valor]
+    """As mesmas linhas, sem os blocos, com o valor. Só calcula."""
+    linhas = [("Valor", f"R$ {DP.reais(int(d['valor']))}")]
+    for _titulo, itens in secoes_do_demonstrativo(d, serventia):
+        linhas.extend(itens)
+    return linhas
 
 
 def _para_a_fonte(valor: str) -> str:
@@ -124,26 +175,73 @@ def _para_a_fonte(valor: str) -> str:
     return valor.encode("latin-1", "replace").decode("latin-1")
 
 
+def _brasao(serventia: dict) -> Path | None:
+    """A imagem do brasão da serventia, se for arquivo da pasta do sistema. URL não se baixa aqui."""
+    nome = str(serventia.get("serventia_brasao") or "")
+    if not nome or "://" in nome:
+        return None
+    caminho = Path(nome) if Path(nome).is_absolute() else Path(__file__).resolve().parent / nome
+    return caminho if caminho.is_file() else None
+
+
 def pdf_do_demonstrativo(d: dict, serventia: dict, agora: datetime) -> bytes:
-    """O PDF do demonstrativo. Só calcula. Recusa o que não pode afirmar."""
+    """O PDF do demonstrativo, no molde do comprovante do aplicativo. Só calcula.
+
+    Recusa o que não pode afirmar. O papel é da serventia: brasão e nome dela no alto, e o
+    aviso de que não substitui o comprovante do banco. Não leva marca nem desenho do banco.
+    """
     if not pode_gerar(d):
         raise DP.DespesaError("O demonstrativo sai depois que a conferência do extrato trouxer o "
                               "identificador do Pix, e sem dúvida sobre quem recebeu.")
     import pymupdf
+    cinza, linha_cor = (0.38, 0.38, 0.38), (0.82, 0.82, 0.82)
+    esq, dir_ = 70, 525
     doc = pymupdf.open()
     pagina = doc.new_page(width=595, height=842)
-    pagina.insert_text((50, 70), "DEMONSTRATIVO DE PAGAMENTO", fontname="hebo", fontsize=16)
-    y = 100
-    for rotulo, valor in linhas_do_demonstrativo(d, serventia):
-        valor = _para_a_fonte(valor)
-        altura = 18 * (1 + len(valor) // 55)
-        pagina.insert_textbox(pymupdf.Rect(50, y, 215, y + altura), rotulo, fontname="hebo", fontsize=10)
-        pagina.insert_textbox(pymupdf.Rect(220, y, 545, y + altura), valor, fontname="helv", fontsize=10)
-        y += altura + 4
-    pagina.draw_line((50, y + 6), (545, y + 6), width=0.5)
-    pagina.insert_textbox(pymupdf.Rect(50, y + 14, 545, y + 60), AVISO_DO_PAPEL, fontname="helv", fontsize=9)
-    pagina.insert_text((50, y + 76), f"Emitido em {agora.strftime('%d/%m/%Y às %H:%M')}.",
-                       fontname="helv", fontsize=9)
+    # Cabeçalho da serventia
+    x_nome = esq
+    brasao = _brasao(serventia)
+    if brasao:
+        try:
+            pagina.insert_image(pymupdf.Rect(esq, 40, esq + 44, 84), filename=str(brasao),
+                                keep_proportion=True)
+            x_nome = esq + 54
+        except Exception:  # noqa: BLE001 — sem a imagem, o papel sai sem ela
+            x_nome = esq
+    pagina.insert_text((x_nome, 56), _para_a_fonte(serventia.get("unit_name") or ""),
+                       fontname="hebo", fontsize=11)
+    sub = " - ".join(v for v in (f"CNPJ {serventia['serventia_cnpj']}" if serventia.get("serventia_cnpj") else "",
+                                 serventia.get("cidade_uf") or "") if v)
+    if sub:
+        pagina.insert_text((x_nome, 71), _para_a_fonte(sub), fontname="helv", fontsize=9, color=cinza)
+    pagina.draw_line((esq, 96), (dir_, 96), width=0.6, color=linha_cor)
+    # Título e valor, como no aplicativo
+    pagina.insert_text((esq, 130), "Pix enviado", fontname="hebo", fontsize=18)
+    pagina.insert_text((esq, 148), "DEMONSTRATIVO DE PAGAMENTO emitido pela serventia",
+                       fontname="helv", fontsize=9, color=cinza)
+    pagina.insert_text((esq, 186), f"R$ {DP.reais(int(d['valor']))}", fontname="hebo", fontsize=26)
+    y = 214
+    for titulo, itens in secoes_do_demonstrativo(d, serventia):
+        if not itens:
+            continue
+        pagina.draw_line((esq, y), (dir_, y), width=0.5, color=linha_cor)
+        y += 20
+        pagina.insert_text((esq, y), _para_a_fonte(titulo), fontname="hebo", fontsize=11)
+        y += 8
+        for rotulo, valor in itens:
+            valor = _para_a_fonte(valor)
+            altura = 18 + 13 * (len(valor) // 52)
+            pagina.insert_textbox(pymupdf.Rect(esq, y, esq + 150, y + altura), _para_a_fonte(rotulo),
+                                  fontname="helv", fontsize=9.5, color=cinza)
+            pagina.insert_textbox(pymupdf.Rect(esq + 155, y, dir_, y + altura), valor,
+                                  fontname="helv", fontsize=9.5, align=pymupdf.TEXT_ALIGN_RIGHT)
+            y += altura - 1
+        y += 6
+    pagina.draw_line((esq, y), (dir_, y), width=0.5, color=linha_cor)
+    pagina.insert_textbox(pymupdf.Rect(esq, y + 12, dir_, y + 56), AVISO_DO_PAPEL,
+                          fontname="helv", fontsize=8.5, color=cinza)
+    pagina.insert_text((esq, y + 70), f"Emitido em {agora.strftime('%d/%m/%Y às %H:%M')}.",
+                       fontname="helv", fontsize=8.5, color=cinza)
     try:
         return doc.tobytes()
     finally:

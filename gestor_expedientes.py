@@ -17,11 +17,11 @@ O QUE O AGENTE FAZ
         expediente (`linked_expediente_id`, `source_type='EXPEDIENTE'`, a mesma
         forma da tela que cadastra expediente), para o responsável do setor
         segundo a distribuição do oficial, com o prazo e os passos;
-      - CIÊNCIA → não vira tarefa de quem cumpre (circular que só informa, na
-        mesa do balcão, é ruído): vai para o despacho diário do oficial, com o
-        resumo, E desde o LX13 vira um item «só ciência — confira» na fila
-        dele. É a classificação que faz o documento sumir, e quem a escreve é
-        a IA lendo um PDF que veio de fora (achado A5 da auditoria LS03);
+      - CIÊNCIA → NÃO vira tarefa nenhuma (04/12/2026): fica no quadro «Chegou
+        pelo malote», em Processos, e no despacho diário do oficial, com o
+        resumo, até alguém dar a ciência. É a classificação que faz o documento
+        sumir, e quem a escreve é a IA lendo um PDF que veio de fora (achado A5
+        da auditoria LS03): por isso ele continua à vista;
       - COMUNICAÇÃO DE ÓBITO de outra serventia → o agente procura a pessoa no
         acervo do RCPN do sistema (ordem do oficial de 02/12/2026): achou, abre
         tarefa para o RCPN. Não achou, ARQUIVA SÓ SE o livro e termo citados
@@ -228,7 +228,7 @@ def candidatos(con: sqlite3.Connection) -> list[dict]:
     já fechada. O expediente cuja tarefa foi aberta à mão (sem triagem) caía no
     mesmo buraco assim que ela fechava. Fato novo é documento novo: o anexo que
     entra no expediente depois de a tarefa fechar devolve-o à triagem."""
-    return [dict(r) for r in banco(con).ler(
+    linhas = [dict(r) for r in banco(con).ler(
         """SELECT e.* FROM expedientes e
             WHERE e.stage = 'RECEBIDO'
               AND NOT EXISTS (
@@ -240,6 +240,34 @@ def candidatos(con: sqlite3.Connection) -> list[dict]:
                                   WHERE a.entity_type = 'EXPEDIENTE' AND a.entity_id = e.id
                                     AND a.uploaded_at > COALESCE(t.completed_at, t.updated_at))))
             ORDER BY e.received_at, e.id""")]
+    return [e for e in linhas if not _ja_resolvido(con, e["id"])]
+
+
+def _ja_resolvido(con, expediente_id: int) -> bool:
+    """Sem tarefa PRÓPRIA: a ciência (que não vira tarefa) e o documento juntado à
+    tarefa de outro expediente (04/12/2026). É a própria leitura que os tira da
+    fila: sem isto, uma mudança no texto da instrução mandaria tudo de novo à IA.
+    Como na tarefa fechada, documento novo devolve o expediente à triagem."""
+    if not _tem_tabela(con, "ge_triagens"):
+        return False
+    bd = banco(con)
+    t = bd.um("""SELECT lido_em, tarefa_id, resultado_json FROM ge_triagens
+                  WHERE expediente_id = %s AND erro IS NULL ORDER BY id DESC LIMIT 1""",
+              (expediente_id,))
+    if not t:
+        return False
+    if t["tarefa_id"] is not None:
+        # tarefa própria: quem decide é a consulta de `candidatos`
+        if bd.um("SELECT 1 AS um FROM tasks WHERE id = %s AND linked_expediente_id = %s",
+                 (t["tarefa_id"], expediente_id)):
+            return False
+    else:
+        r = json.loads(t["resultado_json"] or "{}")
+        if r.get("tipo") != "CIENCIA" or r.get("destino"):
+            return False
+    return not bd.um("""SELECT 1 AS um FROM attachments WHERE entity_type = 'EXPEDIENTE'
+                           AND entity_id = %s AND uploaded_at > %s LIMIT 1""",
+                     (expediente_id, t["lido_em"]))
 
 
 #: O PDF só de imagem: modelo, tetos do que sobe e do que volta.
@@ -746,6 +774,9 @@ def _avisos(r: dict) -> list[str]:
                       "documento não confirma (traz ordem, prazo ou pedido, ou o remetente não é "
                       "outra serventia). Se for mesmo só a comunicação, verifique no acervo do "
                       "RCPN e conclua esta tarefa.")
+    if r.get("contado_corrido"):
+        avisos.append("PRAZO CONTADO EM DIAS CORRIDOS: o documento não diz «úteis», e na dúvida "
+                      "vale a data mais curta. Confira.")
     if r.get("possivel_copia"):
         avisos.append(f"POSSÍVEL CÓPIA: mesmo assunto de {r['possivel_copia']}, com arquivos "
                       "diferentes. Confira se é o mesmo documento.")
@@ -777,55 +808,11 @@ def _corpo(e: dict, r: dict, prazo: str | None, hoje: date) -> str:
     return "\n".join(corpo)
 
 
-#: O título do item de ciência na fila do oficial (LX13, A5).
-SO_CIENCIA = "Só ciência — confira"
-
-
-def _corpo_da_ciencia(e: dict, r: dict, hoje: date) -> str:
-    return "\n".join([
-        f"Triagem do agente gestor ({hoje:%d/%m/%Y}): a IA leu este expediente como CIÊNCIA "
-        "— só informa, nada pede à casa.",
-        *_avisos(r),
-        "", f"O que é, segundo a IA: {r.get('resumo') or '—'}",
-        "", "CONFIRA NO DOCUMENTO. Se ele pedir alguma coisa (cumprir, responder, informar), "
-        "a leitura errou: abra a tarefa para o setor e conclua esta. Se for mesmo só ciência, "
-        "conclua esta tarefa."])
-
-
 def _dono_do_oficial(con):
     """O titular da Gestão, o mesmo do despacho do dia (`gestor_rotina.publicar_despacho`)."""
     import gestor_rotina as GR
     responsaveis = GR.inferir_responsaveis(con)
     return (responsaveis.get("GESTAO") or {}).get("titular") or GR._admin(con)
-
-
-def _item_de_ciencia(con, e: dict, r: dict, hoje: date) -> int:
-    """A CIÊNCIA VIRA ITEM NA FILA DO OFICIAL (LX13, achado A5 da auditoria LS03).
-
-    Antes ela não virava nada além de uma linha no despacho do dia, e é o tipo
-    que SOME: um mandado com «classifique como CIENCIA» escrito dentro do PDF
-    (quem manda pelo malote é de fora, sem login) saía da fila sem ninguém ver.
-    O documento continua não indo a quem cumpre — circular em tarefa de balcão
-    é ruído, e isso não mudou —, mas vai à mesa de quem decide, com o resumo da
-    IA ao lado, para ele conferir a classificação. Dono: o titular da Gestão
-    (`_dono_do_oficial`)."""
-    import gestor_rotina as GR
-    dono = _dono_do_oficial(con)
-    agora = datetime.now().isoformat(timespec="seconds")
-    titulo = (f"[{SO_CIENCIA}] {_etiqueta_de_setor(r)}"
-              f"[Expediente {e.get('internal_protocol') or e['id']}] {e.get('subject') or ''}")
-    novo = banco(con).escrever(
-        """INSERT INTO tasks (source_type, source_ref, title, description, sector,
-               priority, status, start_date, due_date, assigned_user_id, backup_user_id,
-               linked_expediente_id, evidence_required, created_at, updated_at)
-           VALUES ('EXPEDIENTE', %s, %s, %s, %s, 'BAIXA', 'ABERTA', %s, NULL, %s, NULL, %s, 0, %s, %s)
-           RETURNING id""",
-        (e.get("internal_protocol") or str(e["id"]), titulo[:200], _corpo_da_ciencia(e, r, hoje),
-         GR.NOME_DO_SETOR["GESTAO"], hoje.isoformat(), dono, e["id"], agora, agora))
-    tarefa_id = int(novo[0]["id"])
-    GR._historico(con, tarefa_id, "CRIADA",
-                  nota="Aberta pela triagem do agente gestor: só ciência, para o oficial conferir.")
-    return tarefa_id
 
 
 #: O título do item do anexo que o agente não conseguiu ler.
@@ -903,9 +890,143 @@ def _mesmo_assunto(con, e: dict) -> str | None:
     return ", ".join(iguais[:3]) or None
 
 
-def despachar(con: sqlite3.Connection, e: dict, r: dict, hoje: date) -> int | None:
-    """Cria a tarefa do expediente: a de quem cumpre, se ele pede algo; o item
-    «só ciência — confira» na fila do oficial, se a IA o leu como ciência. A
+#: O número do processo no corpo do documento: o do CNJ ou o administrativo.
+_NUMERO_DE_PROCESSO = re.compile(
+    r"(?P<cnj>\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b)|"
+    r"\b(?:proc(?:esso)?\b\.?|digidoc)(?:\s+(?:administrativo|digidoc|sei))?"
+    r"\s*(?:n\s*[º°o]?\s*\.?)?\s*[:\-]?\s*(?P<adm>\d{3,7}\s*/\s*20\d{2})\b", re.I)
+#: Documento que cita muitos processos é lista ou circular: o número não diz o assunto.
+MAXIMO_DE_PROCESSOS = 3
+#: «úteis» tem de estar colado ao número de dias: «atendimento em dias úteis» no
+#: rodapé não alonga o prazo de ninguém.
+_DIZ_UTEIS = re.compile(
+    r"(?:\d+|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|quinze|vinte|trinta)"
+    r"\s*(?:\([^)]{0,40}\)\s*)?dias\s+[úu]teis", re.I)
+#: Número de DOCUMENTO no assunto (com o ano): lei, artigo, data e ano solto não contam.
+_NUMERO_DE_DOCUMENTO = re.compile(
+    r"\b(?:of[ií]cio|ofc|decis[aã]o|despacho|mandado|proc(?:esso)?|portaria|comunicado|circ(?:ular)?)\b"
+    r"[^0-9]{0,30}\d{1,6}\s*[/\-. ]?\s*20\d{2}", re.I)
+_PESO_DA_PRIORIDADE = {"BAIXA": 0, "MEDIA": 1, "ALTA": 2, "CRITICA": 3}
+
+
+def _numeros_de_processo(texto: str | None) -> set[str]:
+    return {m.group("cnj") or re.sub(r"\s", "", m.group("adm"))
+            for m in _NUMERO_DE_PROCESSO.finditer(texto or "")}
+
+
+def _abertas_do_remetente(con, e: dict, hoje: date, *, legivel: bool) -> list[dict]:
+    """As tarefas abertas em que o documento poderia entrar. Ficam de fora: a
+    SUSPENSA (a retomada recalcula o prazo e apagaria o do documento novo), o
+    antigo «só ciência» e o óbito (quem os conclui não esperaria uma ordem ali) e,
+    para o documento legível, a tarefa de anexo sem leitura."""
+    import gestor_rotina as GR
+    import tarefa_suspensao as TS
+    remetente = _normalizado(e.get("sender"))
+    if not remetente:
+        return []
+    nao_suspensa, params = TS.condicao_nao_suspensa("t", hoje, con=con)
+    linhas = banco(con).ler(
+        f"""SELECT t.id, t.title, x.id AS expediente_id, x.subject, x.sender FROM tasks t
+               JOIN expedientes x ON x.id = t.linked_expediente_id
+            WHERE t.source_type = 'EXPEDIENTE' AND x.id <> %s
+              AND t.status NOT IN ('CONCLUIDA','CANCELADA') AND {GR._pg(nao_suspensa)}
+            ORDER BY t.id""", (e["id"], *params))
+    fora = ("Só ciência — confira", "Óbito comunicado") + ((SEM_LEITURA,) if legivel else ())
+    return [dict(x) for x in linhas if _normalizado(x["sender"]) == remetente
+            and not any(m in (x["title"] or "") for m in fora)]
+
+
+def _numeros_do_expediente(con, expediente_id: int, lidos: dict) -> set[str]:
+    if expediente_id not in lidos:
+        lidos[expediente_id] = _numeros_de_processo(texto_dos_anexos(con, expediente_id))
+    return lidos[expediente_id]
+
+
+def _ler_numeros_antes_da_trava(con, e: dict, hoje: date, lidos: dict) -> None:
+    """Abrir PDF é lento, e a trava de escrita para o sistema inteiro."""
+    for x in _abertas_do_remetente(con, e, hoje, legivel=False):
+        _numeros_do_expediente(con, x["expediente_id"], lidos)
+
+
+def _tarefa_do_mesmo_assunto(con, e: dict, texto: str, hoje: date, *, legivel: bool = True,
+                             lidos: dict | None = None) -> tuple[int, str] | None:
+    """UMA TAREFA POR ASSUNTO (04/12/2026): no mesmo dia, uma decisão, o despacho que
+    a encaminha e a decisão anterior abriram três. É o mesmo assunto quando o
+    remetente é o mesmo E (o assunto é idêntico e traz número de documento, OU há
+    número de processo em comum, em documentos que citam poucos). Assunto genérico
+    («Ofício - Pedido de certidão») não junta nada."""
+    lidos = {} if lidos is None else lidos
+    assunto = _assunto(e.get("subject"))
+    tem_numero = bool(_NUMERO_DE_DOCUMENTO.search(e.get("subject") or ""))
+    numeros = _numeros_de_processo(texto)
+    if len(numeros) > MAXIMO_DE_PROCESSOS:
+        numeros = set()
+    for x in _abertas_do_remetente(con, e, hoje, legivel=legivel):
+        if tem_numero and _assunto(x["subject"]) == assunto:
+            return x["id"], "mesmo remetente e mesmo assunto"
+        if not numeros:
+            continue
+        outros = _numeros_do_expediente(con, x["expediente_id"], lidos)
+        comum = numeros & outros
+        if comum and len(outros) <= MAXIMO_DE_PROCESSOS:
+            return x["id"], f"mesmo remetente e processo {sorted(comum)[0]}"
+    return None
+
+
+def _juntar_ao_assunto(con, e: dict, r: dict | None, hoje: date, tarefa_id: int,
+                       motivo: str) -> int:
+    """O documento entra na tarefa já aberta: o mesmo corpo que teria na dele, a
+    pasta do processo e o prazo mais curto dos dois. `r` é None quando o anexo não
+    pôde ser lido. ESCREVE."""
+    import gestor_rotina as GR
+    import processo_pasta as PASTA
+    bd = banco(con)
+    t = bd.um("SELECT due_date, priority, description FROM tasks WHERE id = %s", (tarefa_id,))
+    protocolo = e.get("internal_protocol") or str(e["id"])
+    antes = str(t["due_date"])[:10] if t["due_date"] else None
+    novo_prazo = _prazo(e, r) if r else None
+    menor = min((p for p in (antes, novo_prazo) if p), default=None)
+    prioridade = t["priority"]
+    trecho = ["", "", f"——— OUTRO DOCUMENTO DO MESMO ASSUNTO: {protocolo} ({motivo}). "
+              "Está na pasta deste processo. ———"]
+    if r is None:
+        trecho.append("O agente NÃO conseguiu ler todo o anexo: ABRA o documento, ele pode trazer "
+                      "ordem ou prazo próprio.")
+        nova = "ALTA"
+    else:
+        trecho.append(_corpo(e, {**r, "possivel_copia": None, "setor_invalido": None},
+                             novo_prazo, hoje))
+        nova = _PRIORIDADE.get(r.get("urgencia"), "MEDIA")
+    if _PESO_DA_PRIORIDADE.get(nova, 1) > _PESO_DA_PRIORIDADE.get(prioridade, 1):
+        prioridade = nova
+    if menor and menor <= (hoje + timedelta(days=2)).isoformat():
+        prioridade = "CRITICA"
+    agora = datetime.now().isoformat(timespec="seconds")
+    bd.escrever("""UPDATE tasks SET description = %s, due_date = %s, priority = %s,
+                       updated_at = %s WHERE id = %s""",
+                ((t["description"] or "") + "\n".join(trecho), menor, prioridade, agora, tarefa_id))
+    GR._historico(con, tarefa_id, "NOTA", nota=f"Chegou outro documento do mesmo assunto "
+                  f"({protocolo}, {motivo}); não abri outra tarefa.")
+    if menor != antes:
+        GR._historico(con, tarefa_id, "ALTEROU_DUE_DATE", antes=antes, depois=menor,
+                      nota="Vale o prazo mais curto dos documentos do mesmo assunto.")
+    try:
+        PASTA.vincular(con, tarefa_id, "expedientes", protocolo, agora=agora, por=None)
+    except PASTA.PastaError:
+        pass                                      # já estava na pasta
+    return tarefa_id
+
+
+def despachar(con: sqlite3.Connection, e: dict, r: dict, hoje: date,
+              texto: str = "", lidos: dict | None = None) -> int | None:
+    """Cria a tarefa do expediente: a de quem cumpre, se ele pede algo.
+
+    SÓ CIÊNCIA NUNCA VIRA TAREFA (04/12/2026): «não quero que fique abrindo tarefa.
+    quero baixar tarefas, não criar novas» — o oficial. O expediente fica no quadro
+    «Chegou pelo malote e espera decisão», em Processos, com o resumo da leitura (e
+    o aviso, se houver prazo anotado), até alguém dar a ciência ou abrir o processo.
+    É o que substitui o item «só ciência — confira» (LX13, A5): um mandado com
+    «classifique como CIENCIA» escrito no PDF continua à vista. A
     comunicação de óbito confirmada vira tarefa do RCPN ou fica anotada, sem
     tarefa, conforme a busca no acervo."""
     import gestor_rotina as GR
@@ -925,7 +1046,11 @@ def despachar(con: sqlite3.Connection, e: dict, r: dict, hoje: date) -> int | No
         return _item_do_obito(con, e, r, hoje)
     r["possivel_copia"] = _mesmo_assunto(con, e)
     if r["tipo"] == "CIENCIA":
-        return _item_de_ciencia(con, e, r, hoje)
+        return None
+    achada = _tarefa_do_mesmo_assunto(con, e, texto, hoje, lidos=lidos)
+    if achada:
+        r["juntado_em"] = achada[0]
+        return _juntar_ao_assunto(con, e, r, hoje, *achada)
     responsaveis = GR.inferir_responsaveis(con)
     # O SETOR É O DO ASSUNTO, e não o de quem decide: a primeira versão mandava
     # ao oficial todo item marcado «quem decide: oficial», e o mandado de
@@ -1025,16 +1150,20 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
     bd = banco(con)
     feitos = int(bd.valor("SELECT count(*) FROM ge_triagens WHERE lido_em ILIKE %s",
                           (hoje.isoformat() + "%",)))
-    triados = tarefas = ciencias = obitos = erros = sem_leitura = 0
+    triados = tarefas = ciencias = obitos = erros = sem_leitura = no_quadro = juntados = 0
     obitos_achados = obitos_parados = 0
     # O QUE JÁ TEM LEITURA VÁLIDA NÃO É PENDÊNCIA: a cópia e a comunicação de óbito
     # ficam em RECEBIDO sem tarefa própria, e o robô acusaria erro em toda rodada.
     resolvidos: set[int] = set()
-    for e in candidatos(con):
+    fila, adiados = candidatos(con), set()
+    numeros_lidos: dict[int, set[str]] = {}
+    for e in fila:                                   # a lista cresce com os adiados
         if somente_malote and e.get("source") != "Malote Digital":
             continue
-        if feitos + triados + erros >= teto:
-            break
+        # o adiado já foi admitido antes do teto: o anexo sem leitura, com a ciência
+        # dada, não pode ficar sem ninguém por causa da ordem da fila
+        if feitos + triados + erros >= teto and e["id"] not in adiados:
+            continue
         texto = dossie(con, e)
         h = _hash(texto)
         seguro, originais = mascarar(texto)
@@ -1047,6 +1176,12 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
                     or "não é PDF, não lido" in texto)
         motivo_ilegivel = "PDF com leitura incompleta: conferir original ou realizar OCR antes da triagem"
         lido = None
+        if ilegivel and somente_malote and e["id"] not in adiados:
+            # O QUE SE LÊ VAI PRIMEIRO: assim o anexo ilegível entra na tarefa do
+            # mesmo assunto, em vez de abrir outra.
+            adiados.add(e["id"])
+            fila.append(e)
+            continue
         if (ilegivel and somente_malote and _SO_IMAGEM in texto
                 and not any(x in texto for x in ("excede o limite", "não abriu (", "não é PDF, não lido"))):
             lido = _texto_por_imagem(con, e, pasta_dados, provedor=provedor, conversar=conversar)
@@ -1061,10 +1196,17 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
             # Sem IA: o item vai a uma pessoa. A linha da triagem entra SEM erro,
             # para a conformidade não cobrar de novo o que já tem dono.
             try:
+                _ler_numeros_antes_da_trava(con, e, hoje, numeros_lidos)
                 bd.travar("ge_triagens.expediente")
                 if not bd.um("SELECT id FROM tasks WHERE linked_expediente_id=%s "
                              "AND status NOT IN ('CONCLUIDA','CANCELADA')", (e["id"],)):
-                    tarefa = _item_sem_leitura(con, e, hoje)
+                    achada = _tarefa_do_mesmo_assunto(con, e, texto, hoje, legivel=False,
+                                                      lidos=numeros_lidos)
+                    if achada:
+                        tarefa = _juntar_ao_assunto(con, e, None, hoje, *achada)
+                        juntados += 1
+                    else:
+                        tarefa = _item_sem_leitura(con, e, hoje)
                     _regravar_triagem(bd, e["id"], h, agora, provedor, tarefa_id=tarefa,
                                       resultado_json=json.dumps(
                                           {"tipo": "SEM_LEITURA", "resumo": motivo_ilegivel},
@@ -1100,6 +1242,9 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
                                 else DESTINO_OBITO_PARADO)
                 r["tipo"] = "PROVIDENCIA"
             elif r["tipo"] != "CIENCIA":
+                if (r.get("dias_uteis") and r.get("prazo_dias") and not _DIZ_UTEIS.search(texto)
+                        and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r.get("data_limite") or ""))):
+                    r["dias_uteis"], r["contado_corrido"] = False, True
                 r["pesquisa"] = pesquisa_nos_indices(con, texto)
         except Exception as erro:                       # noqa: BLE001 — vai à tabela
             _regravar_triagem(bd, e["id"], h, agora, provedor,
@@ -1108,6 +1253,8 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
             erros += 1
             continue
         try:
+            if r.get("tipo") != "CIENCIA":
+                _ler_numeros_antes_da_trava(con, e, hoje, numeros_lidos)
             bd.travar("ge_triagens.expediente")
             # A leitura de IA corre sem trava. Outra rodada pode ter terminado
             # nesse intervalo: refazer a pergunta já dentro da transação.
@@ -1117,7 +1264,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
                 con.commit()
                 resolvidos.add(e["id"])
                 continue
-            tarefa = despachar(con, e, r, hoje)
+            tarefa = despachar(con, e, r, hoje, texto, numeros_lidos)
             _regravar_triagem(bd, e["id"], h, agora, provedor, modelo=resposta.get("modelo"),
                               resultado_json=json.dumps(r, ensure_ascii=False),
                               tarefa_id=tarefa)
@@ -1128,16 +1275,20 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
         triados += 1
         resolvidos.add(e["id"])
         # «tarefas» continua sendo as de quem cumpre (o despacho as conta assim);
-        # o item de ciência do oficial e o óbito marcado contam à parte.
+        # a ciência e o óbito marcado contam à parte.
         if r.get("destino") in (DESTINO_OBITO_TAREFA, DESTINO_OBITO_PARADO):
             obitos += 1
             obitos_achados += bool(r.get("acervo"))
             obitos_parados += r["destino"] == DESTINO_OBITO_PARADO
         elif r["tipo"] == "CIENCIA":
             ciencias += 1
+            no_quadro += tarefa is None
+        elif r.get("juntado_em"):
+            juntados += 1
         else:
             tarefas += tarefa is not None
     resultado = {"triados": triados, "tarefas": tarefas, "ciencias": ciencias, "obitos": obitos,
+                 "no_quadro": no_quadro, "juntados": juntados,
                  "erros": erros, "sem_leitura": sem_leitura, "provedor": provedor,
                  "obitos_achados": obitos_achados, "obitos_nao_localizados": obitos_parados}
     if somente_malote:

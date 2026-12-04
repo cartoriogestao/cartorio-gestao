@@ -243,6 +243,19 @@ def test_triagem_que_manda_prazo_para_ciencia(con):
     assert [a["chave"] for a in achados] == ["TRIAGEM:1"]
 
 
+def test_ciencia_ja_dada_nao_fica_acusando_o_prazo(con):
+    quem = con.execute("SELECT min(id) FROM users").fetchone()[0] or 1
+    eid = con.execute(
+        """INSERT INTO expedientes (internal_protocol, source, sender, subject, category,
+               received_at, stage, created_by, created_at, updated_at)
+           VALUES ('EXP-1', 'Malote Digital', 'x', 'y', 'Ofícios', '2026-10-09', 'ARQUIVADO', ?,
+                   '2026-10-09', '2026-10-09')""", (quem,)).lastrowid
+    con.execute("""INSERT INTO ge_triagens (expediente_id, hash_dossie, lido_em, resultado_json)
+                   VALUES (?, 'h', '2026-10-09T08:00:00', ?)""",
+                (eid, json.dumps({"tipo": "CIENCIA", "resumo": "prazo de 5 dias"})))
+    assert CP.regra_triagem_duvidosa(_ctx(con)) == []
+
+
 def test_servidor_com_versao_diferente(con):
     achados = CP.regra_servidor(_ctx(con, saude=lambda: {"ok": True, "version": "3.6.287"}))
     assert [a["chave"] for a in achados] == ["SERVIDOR:versao"]

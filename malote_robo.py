@@ -710,10 +710,16 @@ def ciencia_diaria(ctx, *, cliente: ClienteMalote | None = None, cadastrar=None,
     if copia:
         acoes.append({"acao": "cópia do banco antes de cadastrar", "arquivo": copia})
     relato = (f"{len(abertos)} documento(s) aberto(s) no malote (ciência dada) e baixado(s); "
-              f"{resumo.get('cadastrados', 0)} expediente(s) em Processos → Entradas; "
+              f"{resumo.get('cadastrados', 0)} expediente(s) cadastrado(s); "
               f"{len(resumo.get('fraudes') or [])} aviso(s) de fraude levado(s) à lista.")
     if triagem:
         relato += f" Triagem: {triagem.get('triados', 0)} expediente(s), {triagem.get('tarefas', 0)} tarefa(s) de cumprimento."
+        if triagem.get("no_quadro"):
+            relato += (f" {triagem['no_quadro']} só ciência, sem tarefa: em Processos, no quadro "
+                       "«Chegou pelo malote e espera decisão».")
+        if triagem.get("juntados"):
+            relato += (f" {triagem['juntados']} documento(s) do mesmo assunto juntado(s) a tarefa "
+                       "já aberta.")
         if triagem.get("obitos"):
             relato += (f" {triagem['obitos']} comunicação(ões) de óbito de outra serventia: "
                        f"{triagem.get('obitos_achados', 0)} com assento achado no acervo, "

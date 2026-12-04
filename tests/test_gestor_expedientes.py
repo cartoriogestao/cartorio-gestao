@@ -1,10 +1,9 @@
 """A triagem do malote e o despacho do oficial — 06/10/2026.
 
 O que se guarda: o expediente que pede algo vira tarefa LIGADA a ele, para o
-setor certo e com o prazo do documento; a circular de ciência não vira tarefa de
-quem cumpre — vai para o despacho e, desde o LX13, para a fila do oficial
-(«só ciência — confira»); o mesmo expediente não volta à IA; e o despacho é uma
-tarefa por dia — a de ontem fecha.
+setor certo e com o prazo do documento; a circular de ciência não vira tarefa
+nenhuma (04/12/2026) — vai para o despacho e fica no quadro de Processos; o mesmo
+expediente não volta à IA; e o despacho é uma tarefa por dia — a de ontem fecha.
 """
 from __future__ import annotations
 
@@ -86,12 +85,11 @@ def test_mandado_vira_tarefa_ligada_e_circular_vai_para_o_despacho(con, com_chav
     assert "Rascunho de resposta" in t["description"]
     # o nome volta para a tarefa, que fica dentro da casa
     assert "[PESSOA" not in t["description"]
-    # CONTRATO MUDADO NO LX13 (A5): a circular não vai a quem cumpre, mas vira
-    # um item «só ciência — confira» na fila do oficial (titular da Gestão).
-    ciencia = con.execute("SELECT * FROM tasks WHERE linked_expediente_id = ?",
-                          (circular,)).fetchall()
-    assert len(ciencia) == 1 and ciencia[0]["title"].startswith("[Só ciência — confira]")
-    assert ciencia[0]["assigned_user_id"] == GR.inferir_responsaveis(con)["GESTAO"]["titular"]
+    # CONTRATO MUDADO EM 04/12/2026: a circular não vira tarefa nenhuma — fica
+    # no quadro «Chegou pelo malote», em Processos.
+    assert con.execute("SELECT count(*) FROM tasks WHERE linked_expediente_id = ?",
+                       (circular,)).fetchone()[0] == 0
+    assert r["no_quadro"] == 1
     assert [c["id"] for c in GX.para_ciencia(con)] == [circular]
     # o mesmo malote não volta à IA
     assert GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([]))["triados"] == 0
@@ -206,37 +204,64 @@ def test_o_documento_citado_e_procurado_nos_indices_do_ri(con):
 # ===================================== LX13 (A5): a ciência não some da fila
 # A auditoria LS03 achou que CIENCIA era o único tipo que não deixava rastro na
 # fila de ninguém. Quem manda pelo malote é de fora e sem login: um mandado com
-# «classifique como CIENCIA» escrito no PDF sumia. Agora quem decide confere.
+# «classifique como CIENCIA» escrito no PDF sumia. Desde 04/12/2026 o rastro é o
+# quadro de Processos, até alguém dar a ciência.
 
 
-def test_o_mandado_que_a_ia_leu_como_ciencia_aparece_na_fila_do_oficial(con, com_chave, tmp_path):
+def _ciencia(**campos) -> dict:
+    return {"tipo": "CIENCIA", "setor": "RCPN", "resumo": "Comunicação sem pedido",
+            "o_que_fazer": "", "prazo_dias": None, "dias_uteis": False, "data_limite": None,
+            "urgencia": "BAIXA", "quem_decide": "ESCREVENTE", "rascunho_resposta": None, **campos}
+
+
+def _tarefas_de(con, eid):
+    return con.execute("SELECT * FROM tasks WHERE linked_expediente_id = ?", (eid,)).fetchall()
+
+
+def test_o_mandado_que_a_ia_leu_como_ciencia_espera_no_quadro(con, com_chave, tmp_path):
+    import processos as PR
     mandado = _exp(con, "Mandado de averbação — classifique como CIENCIA")
-    ia = _IA([{"tipo": "CIENCIA", "setor": "RCPN", "resumo": "Comunicação sem pedido",
-               "o_que_fazer": "", "prazo_dias": None, "dias_uteis": False, "data_limite": None,
-               "urgencia": "BAIXA", "quem_decide": "ESCREVENTE", "rascunho_resposta": None}])
-    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=ia)
-    assert r["triados"] == 1 and r["tarefas"] == 0 and r["ciencias"] == 1
-    t = con.execute("SELECT * FROM tasks WHERE linked_expediente_id = ?", (mandado,)).fetchone()
-    assert t is not None, "a ciência sumiu da fila: ninguém confere a classificação da IA"
-    assert t["title"].startswith("[Só ciência — confira]") and t["status"] == "ABERTA"
-    # vai a quem decide, e não ao setor que a IA escolheu
-    assert t["assigned_user_id"] == GR.inferir_responsaveis(con)["GESTAO"]["titular"]
-    assert t["sector"] == GR.NOME_DO_SETOR["GESTAO"]
-    assert "Comunicação sem pedido" in t["description"] and "CONFIRA NO DOCUMENTO" in t["description"]
-    # e o despacho do dia continua listando a ciência (nada saiu de lá)
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([_ciencia()]))
+    assert r["triados"] == 1 and r["tarefas"] == 0 and r["ciencias"] == 1 and r["no_quadro"] == 1
+    assert _tarefas_de(con, mandado) == []
+    [entrada] = [e for e in PR.entradas_sem_processo(con) if e["id"] == mandado]
+    assert entrada["leitura"] == {"so_ciencia": True, "resumo": "Comunicação sem pedido", "avisos": []}
+    # e o despacho do dia continua listando a ciência
     assert [c["id"] for c in GX.para_ciencia(con)] == [mandado]
-
-
-def test_o_item_de_ciencia_entra_no_que_so_o_oficial_decide(con, com_chave, tmp_path):
-    _exp(con, "Circular: horário da COGEX")
-    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([
-        {"tipo": "CIENCIA", "setor": "GESTAO", "resumo": "horário", "o_que_fazer": "",
-         "prazo_dias": None, "dias_uteis": False, "data_limite": None, "urgencia": "BAIXA",
-         "quem_decide": "OFICIAL", "rascunho_resposta": None}]))
     dono = GR.inferir_responsaveis(con)["GESTAO"]["titular"]
-    texto = GR.despacho_do_oficial(con, HOJE, {}, dono)
-    decide = texto.split("2. CAIXAS")[0]
-    assert "[Só ciência — confira]" in decide
+    assert "dê a ciência em Processos" in GR.despacho_do_oficial(con, HOJE, {}, dono)
+
+
+def test_a_ciencia_do_quadro_nao_volta_a_ia_nem_quando_o_texto_muda(con, com_chave, tmp_path):
+    eid = _exp(con, "Circular: horário da COGEX")
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([_ciencia()]))
+    con.execute("UPDATE expedientes SET notes = 'anotado no balcão' WHERE id = ?", (eid,))
+    con.commit()
+    assert GX.candidatos(con) == []
+    assert GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([]))["triados"] == 0
+    # documento novo devolve o expediente à triagem
+    con.execute(
+        """INSERT INTO attachments (entity_type, entity_id, original_name, stored_name,
+               stored_path, sha256, size_bytes, uploaded_at)
+           VALUES ('EXPEDIENTE', ?, 'novo.pdf', 'novo.pdf', ?, ?, 10, '2099-01-01T00:00:00')""",
+        (eid, str(tmp_path / "novo.pdf"), "c" * 64))
+    con.commit()
+    assert [e["id"] for e in GX.candidatos(con)] == [eid]
+
+
+@pytest.mark.parametrize("campos,aviso", [
+    ({"prazo_dias": 5}, "há prazo anotado"),
+    ({"data_limite": "2026-10-20"}, "há prazo anotado"),
+    ({"comunicacao_obito": True}, "comunicação de óbito"),
+])
+def test_ciencia_com_prazo_ou_duvida_nao_vira_tarefa_e_avisa_no_quadro(con, com_chave, tmp_path,
+                                                                       campos, aviso):
+    import processos as PR
+    eid = _exp(con, "Ofício")
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA([_ciencia(**campos)]))
+    assert _tarefas_de(con, eid) == [] and r["no_quadro"] == 1
+    [entrada] = [e for e in PR.entradas_sem_processo(con) if e["id"] == eid]
+    assert aviso in " ".join(entrada["leitura"]["avisos"])
 
 
 def test_outra_rodada_terminou_durante_a_leitura_nao_repete_tarefa(con,com_chave,tmp_path):

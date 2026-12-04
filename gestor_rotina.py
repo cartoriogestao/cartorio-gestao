@@ -866,9 +866,12 @@ def despacho_do_oficial(con, hoje: date, resumo: dict,
             linhas.append(f"   … e mais {len(do_caixa) - 20}: Administrativo → Caixas para o visto")
         linhas.append("")
     ciencia = GX.para_ciencia(con)
-    linhas.append(f"3. MALOTE PARA CIÊNCIA ({len(ciencia)}) — o agente leu; nada pedem à casa")
-    for c in ciencia[:20]:
+    linhas.append(f"3. MALOTE PARA CIÊNCIA ({len(ciencia)}) — o agente leu; nada pedem à casa"
+                  + ("; dê a ciência em Processos" if ciencia else ""))
+    for c in ciencia[-20:]:                      # as que chegaram por último
         linhas.append(f"   {c['protocolo'] or '#' + str(c['id'])}: {c['resumo'] or c['assunto']}")
+    if len(ciencia) > 20:
+        linhas.append(f"   … e mais {len(ciencia) - 20}, mais antigas: ver em Processos")
     obitos = GX.para_verificar_obito(con)
     if obitos:
         linhas.append(f"   VERIFICAR NO ACERVO RCPN ({len(obitos)}) — comunicação de óbito de "

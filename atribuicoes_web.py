@@ -6566,6 +6566,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # (RC011): a ficha mostra antes de o escrevente tentar emitir.
             requerimentos_it = RCRIT.do_assento(con, assento_id)
             reservas_it = RCRIT.reservas_do_assento(con, assento_id)
+            # O estado civil dos pais escrito no termo de nascimento: elemento
+            # restrito (RC012, opção B; decisão do titular de 03/12/2026).
+            restritos_it = RCRIT.elementos_restritos(con, assento_id)
             requerimento_exigido_it = RCRIT.exige_requerimento(
                 assento["especie"])
         # Os tres blocos que a inspecao cobra, cada um no seu lugar.
@@ -6617,6 +6620,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                folha_da_1a_via=folha_da_1a_via,
                                requerimentos_it=requerimentos_it,
                                reservas_it=reservas_it,
+                               restritos_it=restritos_it,
                                fundamento_requerimento_it=RCRIT.FUNDAMENTO_CURTO,
                                requerimento_exigido_it=requerimento_exigido_it,
                                fundamento_obito_it=RCRIT.FUNDAMENTO_OBITO,
@@ -10097,17 +10101,24 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # A REQUISIÇÃO JUDICIAL SUBSTITUI O REQUERIMENTO (decisão do titular de 02/12/2026): o ofício do juízo
         # se registra no mesmo painel e, escolhido aqui, vale também como a ordem do juiz na matéria reservada
         # («autorizações ou requisições judiciais», Lei 8.560/1992, art. 6º, § 2º). Ver `RCRIT.ordem_judicial`.
+        #
+        # O ESTADO CIVIL DOS PAIS NO TERMO DE NASCIMENTO (RC012, opção B; decisão do titular de 03/12/2026): o
+        # termo não se averba, e o inteiro teor é elemento restrito (Lei 8.560/1992, art. 6º; CNN, art. 116,
+        # § 2º) — só com requerimento ou requisição judicial, e com aviso ao balcão. Ver `RCRIT.elementos_restritos`.
         autorizacao = (_campo("autorizacao_judicial") or "").strip()
         requerimento = None
+        restritos: list[dict] = []
         if modo != RCIT.RESUMO:
             por_que = ""
             erro_do_requerimento = ""
             with db.connect() as con:
                 reservas = RCRIT.reservas_do_assento(con, assento_id)
+                restritos = RCRIT.elementos_restritos(con, assento_id)
                 try:
                     requerimento = RCRIT.escolher_para_emitir(
                         con, assento_id, _campo("requerimento_id"),
-                        especie=_especie_do_assento(assento_id))
+                        especie=_especie_do_assento(assento_id),
+                        restritos=restritos)
                 except RCRIT.RequerimentoError as erro:
                     erro_do_requerimento = str(erro)
             recusa = RCRIT.recusa_por_reserva(
@@ -10121,7 +10132,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             if recusa:
                 audit("RCPN_INTEIRO_TEOR_RECUSADO", "rc_assentos", assento_id,
                       {"por_que": por_que,
-                       "reservas": [r["chave"] for r in reservas]})
+                       "reservas": [r["chave"] for r in reservas],
+                       "elementos_restritos": [e["chave"] for e in restritos]})
                 flash(recusa, "danger")
                 return redirect(volta)
         img_path = None
@@ -10383,11 +10395,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                   if requerimento else {}),
                **({"autorizacao_judicial": autorizacao}
                   if autorizacao and modo != RCIT.RESUMO else {}),
+               **({"elementos_restritos": [e["chave"] for e in restritos]}
+                  if restritos else {}),
                **({"pedido_da_pessoa": True}
                   if modo != RCIT.RESUMO and _campo("pedido_da_pessoa") == "1"
                   else {})})
         flash(f"Certidão n. {r['numero']}/{r['ano']} emitida.{aviso}",
               "success")
+        for e in restritos:
+            flash(f"Atenção: {e['aviso']} — o inteiro teor saiu com "
+                  f"{RCRIT.descrever(requerimento) or 'o requerimento'}. "
+                  "Entregue só a quem requereu.", "warning")
         return redirect(url_for("rcpn_certidao",
                                 certidao_id=r["certidao_id"]))
 

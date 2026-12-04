@@ -60,6 +60,8 @@ def _item(texto: str, feito: bool, ir: str = "") -> dict:
 def _fase_da_trava(texto: str) -> str:
     """Para onde levar quem lê a trava do servidor. A frase é dele: só a endereço."""
     baixo = texto.lower()
+    if baixo.startswith("doi incompleta") and "quadro «partes»" not in baixo:
+        return "doi"
     if "quadro «partes»" in baixo or "cadastro" in baixo or "parte" in baixo:
         return "partes"
     if "teor" in baixo or "texto" in baixo:
@@ -127,8 +129,16 @@ def _para_entregar(a: dict, arquivamento: Mapping | None, comunicacao: Mapping |
     return itens
 
 
-def _doi_completa(a: dict) -> bool:
-    """O mínimo que `notas_doi.declaracao_da_escritura` exige do que se digita nesta fase."""
+def _doi_completa(a: dict, doi_faltas: Sequence | None) -> bool:
+    """A DOI da escritura sai? Quem diz é `notas_doi.faltas_da_doi`, o detector da tela da DOI.
+
+    ATÉ 04/12/2026 ESTA FUNÇÃO OLHAVA TRÊS CAMPOS — operação, matrícula e valor —, e a
+    escritura 786 foi ao livro com a régua dizendo «feita» e a tela da DOI dizendo
+    «parada»: faltavam a operação de cada imóvel e o lado de duas partes. Quem chama passa
+    a lista do detector; sem ela (chamada sem banco) vale o mínimo antigo, que é só um piso.
+    """
+    if doi_faltas is not None:
+        return not doi_faltas
     return bool(str(a.get("doi_transacao") or "").strip()
                 and str(a.get("doi_matricula") or "").strip()
                 and a.get("valor_transacao"))
@@ -139,10 +149,11 @@ def fases_do_ato(ato: Mapping[str, Any], *, partes: Sequence = (), anexos: Seque
                  travas: Sequence[str] = (), arquivamento: Mapping | None = None,
                  comunicacao: Mapping | None = None, comunicacao_devida: bool = False,
                  depositos: Sequence = (), modelo_com_imovel: bool | None = None,
-                 foco: str = "") -> dict:
+                 doi_faltas: Sequence | None = None, foco: str = "") -> dict:
     """A régua da ficha: as fases, o apoio, onde abrir e o que falta. Só calcula.
 
     `modelo_com_imovel` é o que o modelo do ato declara, ou None sem modelo.
+    `doi_faltas` é a lista de `notas_doi.faltas_da_doi` da escritura com imóvel.
     """
     a = dict(ato)
     tipo = (a.get("tipo") or "").upper()
@@ -153,7 +164,8 @@ def fases_do_ato(ato: Mapping[str, Any], *, partes: Sequence = (), anexos: Seque
     marcada = bool(a.get("com_imovel"))
     doi_na_regua = escritura and (marcada or modelo_com_imovel is not False)
     doi_pendente = doi_na_regua and (
-        (marcada and not _doi_completa(a)) or (em_lavratura and not marcada and bool(modelo_com_imovel)))
+        (marcada and not _doi_completa(a, doi_faltas))
+        or (em_lavratura and not marcada and bool(modelo_com_imovel)))
     partes_prontas = bool(partes) and not falta_qualificar
     teor_pronto = tem_teor and not pendencias
 
@@ -182,13 +194,22 @@ def fases_do_ato(ato: Mapping[str, Any], *, partes: Sequence = (), anexos: Seque
     if doi_na_regua:
         travada = (em_lavratura and not tem_teor and not marcada
                    and a.get("doi_transacao") is None)
+        faltas_ditas = list(doi_faltas or []) if marcada else []
         fases.append({"chave": "doi", "rotulo": "DOI",
-                      "pendencias": 1 if doi_pendente and not travada else 0,
+                      "pendencias": (max(1, len(faltas_ditas))
+                                     if doi_pendente and not travada else 0),
                       "estado": (TRAVADA if travada
                                  else FEITA if (marcada and not doi_pendente) or not em_lavratura
                                  and not doi_pendente else LIBERADA),
-                      "aviso": "Enquanto faltar, a conferência da DOI continua cobrando."
-                      if doi_pendente else ""})
+                      "aviso": (((f"A DOI ainda não sai: {faltas_ditas[0]['motivo']}"
+                                  + (f" (e mais {len(faltas_ditas) - 1})"
+                                     if len(faltas_ditas) > 1 else "") + ". ")
+                                 if faltas_ditas else "")
+                                + ("Enquanto faltar, a escritura não lavra."
+                                   if em_lavratura and faltas_ditas
+                                   else "Enquanto faltar, a conferência da DOI continua "
+                                        "cobrando.")
+                                if doi_pendente else "")})
     pendentes_de_lancar = sum(1 for i in para_lancar if not i["feito"])
     fases.append({"chave": "lancar", "rotulo": "Lançar",
                   "pendencias": pendentes_de_lancar if tem_teor else 0,

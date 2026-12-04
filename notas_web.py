@@ -5663,7 +5663,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 comunicacao=comunicacao_da_tela["comunicacao"],
                 comunicacao_devida=comunicacao_da_tela["comunicacao_devida"],
                 depositos=depositos, foco=foco,
-                modelo_com_imovel=bool(modelo["com_imovel"]) if modelo else None)
+                modelo_com_imovel=bool(modelo["com_imovel"]) if modelo else None,
+                doi_faltas=_faltas_do_ato())
+
+        def _faltas_do_ato() -> list[dict] | None:
+            """A DOI pelo detector da tela da DOI (`notas_doi.faltas_da_doi`), na régua."""
+            with db.connect() as _c:
+                return _faltas_da_doi(_c, dict(a))
 
         # OS IMÓVEIS DA ESCRITURA, UM POR MATRÍCULA (16/11/2026). Lista vazia
         # é a escritura do quadro antigo, que continua valendo.
@@ -6252,7 +6258,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     "SELECT * FROM nt_ato_partes WHERE ato_id=%s ORDER BY ordem, id",
                     (a["id"],))]
                 travas += _travas_da_procuracao(a, partes)
+            for falta in _faltas_da_doi(con, a) or []:
+                travas.append(f"DOI incompleta: {falta['motivo']} — "
+                              + _ONDE_CORRIGIR_A_DOI.get(falta["campo"],
+                                                         _ONDE_CORRIGIR_A_DOI["*"]))
         return travas
+
+    # A ESCRITURA COM IMÓVEL SÓ LAVRA COM A DOI COMPLETA — 04/12/2026. A escritura 786
+    # (inventário, partilha e cessão onerosa) foi ao livro sem a operação e com duas partes
+    # sem lado, e a régua da ficha dizia «feita». O detector é o da tela da DOI
+    # (`notas_doi.faltas_da_doi`): o que trava aqui é o que a tela mostraria parado.
+    _ONDE_CORRIGIR_A_DOI = {
+        "partes": "inclua ou qualifique as partes no quadro «Partes», ou escolha o "
+                  "«Papel DOI» de cada uma ali",
+        "alienantes": "qualifique quem aliena no quadro «Partes» (vendedor, cedente, "
+                      "doador, falecido) ou escolha o «Papel DOI» da parte",
+        "adquirentes": "qualifique quem adquire no quadro «Partes» (comprador, "
+                       "cessionário, donatário, herdeiro) ou escolha o «Papel DOI» da parte",
+        "*": "corrija no quadro «O imóvel — para a DOI» da ficha",
+    }
+
+    def _faltas_da_doi(con, a: dict) -> list[dict] | None:
+        """O que falta na DOI desta escritura com imóvel; None se ela não declara DOI."""
+        if (a.get("tipo") or "") != "ESCRITURA" or not a.get("com_imovel"):
+            return None
+        return NDOI.faltas_da_doi(con, a, db.get_setting("ri_cns", ""),
+                                  CTP.codigo_ibge_da_casa(db.get_setting))
 
     # A PROCURAÇÃO SÓ LAVRA COM TODOS OS CAMPOS DO ATO PREENCHIDOS — ordem do
     # oficial em 13/10/2026: «coloque revisor de procuracao pelo sonnet,

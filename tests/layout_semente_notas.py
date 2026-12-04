@@ -333,7 +333,7 @@ def _construir(casa, c, chave: str) -> int:
             _confirmar_as_folhas(casa, c, ato_id)
         if d["tipo"] == "ESCRITURA":
             _valor(casa, c, ato_id, 15000000 if chave == "esc_com_doi" else 0)
-        if chave in ("esc_com_doi", "esc_lavrada_doi_pendente", "esc_lavrada"):
+        if chave == "esc_com_doi":
             _doi(casa, c, ato_id)
     if chave in ("subst_com_origem", "subst_com_oficio"):
         _informar_a_origem(casa, c, ato_id)
@@ -349,6 +349,11 @@ def _construir(casa, c, chave: str) -> int:
         _selar(casa, c, ato_id, d["selo"])
     if ate >= DEGRAUS.index("lavrada") and d["arquivamento"]:
         _selar_o_arquivamento(casa, c, ato_id)
+    if chave in ("esc_lavrada_doi_pendente", "esc_lavrada"):
+        # A DOI DESTAS DUAS ENTRA DEPOIS DO LIVRO (04/12/2026): com o imóvel marcado, a escritura
+        # só lavra com a DOI completa, e o valor, que a DOI exige, não entra antes do lançamento
+        # na casa de ensaio, que não tem tabela de custas (ver logo abaixo).
+        _doi(casa, c, ato_id)
     if chave == "esc_lavrada":
         # o valor entra depois do livro, como na tela das escrituras pendentes: o lançamento
         # com valor pede a tabela de custas, que a casa de ensaio não tem

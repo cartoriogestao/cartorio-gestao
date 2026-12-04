@@ -347,7 +347,8 @@ def ler_resposta(texto: str, o_que: str) -> str:
 
 
 def _bater(ambiente: str, operacao: str, valores: dict, *,
-           prazo: int = PRAZO_PADRAO, pasta=None) -> str:
+           prazo: int = PRAZO_PADRAO, tentativas: int = TENTATIVAS_DE_REDE,
+           pasta=None) -> str:
     """Uma chamada SOAP. Devolve o texto cru da resposta.
 
     **O TRANSPORTE É O COMUM DAS CENTRAIS** desde 05/10/2026, marco (b):
@@ -384,7 +385,7 @@ def _bater(ambiente: str, operacao: str, valores: dict, *,
         # vezes lá dentro.
         resposta = HTTP.requisitar(
             "POST", endereco, corpo=corpo, cabecalhos=cabecas, prazo=prazo,
-            tentativas=TENTATIVAS_DE_REDE, retentar_escrita=not escreve)
+            tentativas=tentativas, retentar_escrita=not escreve)
     except HTTP.CentralHttpError as erro:
         LOG.anotar_resposta(CENTRAL_NO_LOG, operacao, erro, ambiente=qual)
         ultimo = erro.causa or erro
@@ -412,7 +413,8 @@ def _bater(ambiente: str, operacao: str, valores: dict, *,
 
 
 def chamar(operacao: str, ambiente: Any = CRED.PRODUCAO, *,
-           o_que: str = "", pasta=None, **valores) -> str:
+           o_que: str = "", pasta=None, prazo: int = PRAZO_PADRAO,
+           tentativas: int = TENTATIVAS_DE_REDE, **valores) -> str:
     """A porta genérica: qualquer das 21, com os nomes conferidos.
 
     **ELA EXISTE POR CAUSA DO QUE NÃO SE MEDIU.** Dez das 21 operações
@@ -427,7 +429,7 @@ def chamar(operacao: str, ambiente: Any = CRED.PRODUCAO, *,
             f"«{operacao}» não é operação da CRA. As que existem são "
             f"{', '.join(sorted(OPERACOES))}.")
     onde = str(ambiente or "").strip().upper() or CRED.PRODUCAO
-    texto = _bater(onde, qual, valores, pasta=pasta)
+    texto = _bater(onde, qual, valores, prazo=prazo, tentativas=tentativas, pasta=pasta)
     return ler_resposta(texto, o_que or f"chamar {qual}")
 
 
@@ -437,11 +439,17 @@ def chamar(operacao: str, ambiente: Any = CRED.PRODUCAO, *,
 # `protesto_remessa` e `protesto_desistencia`, que já leem os cinco layouts.
 
 
-def apresentantes(ambiente: Any = CRED.PRODUCAO, *, pasta=None) -> str:
+def apresentantes(ambiente: Any = CRED.PRODUCAO, *, pasta=None,
+                  prazo: int = PRAZO_PADRAO, tentativas: int = TENTATIVAS_DE_REDE) -> str:
     """A lista de apresentantes. **É a única operação SEM PARÂMETRO NENHUM**,
-    e por isso é ela que serve de teste de conexão."""
+    e por isso é ela que serve de teste de conexão.
+
+    O `prazo` é o do socket (cada leitura), e não o da chamada inteira: a lista
+    tem uns 3 MB, e uma CRA lenta que a manda aos pedaços passa dele sem estourar
+    (G018, 03/12/2026). Quem precisa de teto total põe o seu por fora."""
     return chamar("BuscarApresentante", ambiente,
-                  o_que="buscar os apresentantes", pasta=pasta)
+                  o_que="buscar os apresentantes", pasta=pasta,
+                  prazo=prazo, tentativas=tentativas)
 
 
 def _remessa_ou_aviso(texto: str) -> str:
@@ -679,7 +687,8 @@ def _nome(valor: Any) -> str:
     return nome
 
 
-def diagnostico(ambiente: Any = CRED.PRODUCAO, *, pasta=None) -> dict:
+def diagnostico(ambiente: Any = CRED.PRODUCAO, *, pasta=None,
+                prazo: int = PRAZO_PADRAO, tentativas: int = TENTATIVAS_DE_REDE) -> dict:
     """Tenta falar com a CRA e diz o que aconteceu. **Não baixa nem envia.**
 
     **USA `BuscarApresentante`, que é a única operação sem parâmetro nenhum** —
@@ -697,7 +706,7 @@ def diagnostico(ambiente: Any = CRED.PRODUCAO, *, pasta=None) -> dict:
                        "Configurações → Centrais." if qual == CRED.PRODUCAO
                        else "."))}
     try:
-        resposta = apresentantes(qual, pasta=pasta)
+        resposta = apresentantes(qual, pasta=pasta, prazo=prazo, tentativas=tentativas)
     except CraError as erro:
         return {"ok": False, "ambiente": qual, "motivo": str(erro)}
     recusa = recusa_no_return(resposta)

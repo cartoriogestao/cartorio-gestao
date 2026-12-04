@@ -433,6 +433,29 @@ def test_o_diagnostico_usa_a_operacao_QUE_NAO_MARCA_NADA(tmp_path):
     assert "não foi informada" in d["motivo"]
 
 
+def test_o_diagnostico_leva_o_prazo_e_as_tentativas_de_quem_chama(monkeypatch, tmp_path):
+    """G018 (03/12/2026): o teste de ligação da rotina das 11:30 e 14:10 esperava
+    180 s por leitura e tentava três vezes, dentro de uma rodada de 120 s."""
+    import http.client as hc
+    import centrais_http as HTTP
+    tentativas, Conexao = _finge_a_rede(monkeypatch, tmp_path, estoura=True)
+    prazos = []
+
+    class Medida(Conexao):
+        def __init__(self, *a, **kw):
+            prazos.append(kw.get("timeout"))
+            super().__init__(*a, **kw)
+
+    monkeypatch.setattr(hc, "HTTPSConnection", Medida)
+    monkeypatch.setattr(HTTP, "_dormir", lambda s: None)
+    d = API.diagnostico(CRED.PRODUCAO, pasta=tmp_path, prazo=7, tentativas=0)
+    assert d["ok"] is False and tentativas["BuscarApresentante"] == 1 and prazos == [7]
+    prazos.clear()
+    API.diagnostico(CRED.PRODUCAO, pasta=tmp_path)
+    assert tentativas["BuscarApresentante"] == 1 + 1 + API.TENTATIVAS_DE_REDE
+    assert prazos == [API.PRAZO_PADRAO] * (1 + API.TENTATIVAS_DE_REDE)
+
+
 def test_a_producao_e_o_padrao():
     """**CONTRATO MUDADO EM 14/10/2026** — ordem do oficial: «tire a opção de
     funcionar na homologação, agora é tudo produção». Este teste se chamava

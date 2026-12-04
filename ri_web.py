@@ -13343,6 +13343,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                             headers={"Content-Disposition":
                                      f'attachment; filename="{arquivo}"'})
 
+        if request.method == "POST" and acao == "obrigacao_desde":
+            # DE QUANDO A DOI É DESTA TITULARIDADE — 04/12/2026. O ato anterior
+            # é da titularidade anterior e não se cobra aqui. É decisão do
+            # titular, e por isso só o administrador muda; vazio = sem corte.
+            u = db.get_user(int(uid)) if uid else None
+            if not u or PAP.papel_efetivo(u) != "ADMIN":
+                flash("Só o administrador muda o início da obrigação da DOI.", "danger")
+                return redirect(url_for("ri_doi", competencia=competencia))
+            bruto = (request.form.get("obrigacao_desde") or "").strip()
+            valor = DCTL.valida_competencia(bruto)
+            if bruto and not valor:
+                flash("O início da obrigação vai como AAAA-MM (mês e ano).", "danger")
+                return redirect(url_for("ri_doi", competencia=competencia))
+            antes = db.get_setting("doi_obrigacao_desde", "") or ""
+            db.set_settings({"doi_obrigacao_desde": valor or ""})
+            audit("RI_DOI_OBRIGACAO_DESDE", "RI_DOI", None,
+                  {"antes": antes, "depois": valor or ""})
+            flash(f"A DOI desta titularidade conta a partir de {valor}: as "
+                  f"declarações de antes não entram nas pendentes." if valor else
+                  "Sem início da obrigação: todas as declarações anotadas contam.",
+                  "success")
+            return redirect(url_for("ri_doi", competencia=competencia))
+
         if request.method == "POST" and acao == "declaracao":
             # ANOTAR UMA DECLARAÇÃO — 04/12/2026. O que aconteceu com ela no
             # DOI-Web: importada (rascunho), gravada, entregue; o número de
@@ -13471,21 +13494,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return remessa if c == competencia else q1(
                 "SELECT * FROM ri_doi_remessas WHERE competencia=%s", (c,))
 
+        obrigacao_desde = DCTL.valida_competencia(db.get_setting("doi_obrigacao_desde", ""))
         declaracoes_do_mes = DCTL.declaracoes(
-            competencia, linhas, anotadas.get(competencia, []), remessa, hoje)
+            competencia, linhas, anotadas.get(competencia, []), remessa, hoje,
+            desde=obrigacao_desde)
         por_mes = {}
         for c in [x["competencia"] for x in em_aberto]:
+            if obrigacao_desde and c < obrigacao_desde:
+                continue
             linhas_c = linhas if c == competencia else montar(c)["linhas"]
             por_mes[c] = DCTL.declaracoes(c, linhas_c, anotadas.get(c, []),
-                                          remessa_de(c), hoje)
+                                          remessa_de(c), hoje, desde=obrigacao_desde)
         for c, lista in anotadas.items():
-            if c not in por_mes:
-                por_mes[c] = DCTL.declaracoes(c, [], lista, remessa_de(c), hoje)
+            if c not in por_mes and not (obrigacao_desde and c < obrigacao_desde):
+                por_mes[c] = DCTL.declaracoes(c, [], lista, remessa_de(c), hoje,
+                                              desde=obrigacao_desde)
         pendentes_doi = DCTL.pendentes(por_mes)
+        _u = db.get_user(int(uid)) if uid else None
+        e_admin = bool(_u and PAP.papel_efetivo(_u) == "ADMIN")
 
         return render_template(
             "ri_doi.html", competencia=competencia, linhas=linhas, meses=meses,
             declaracoes_do_mes=declaracoes_do_mes, pendentes_doi=pendentes_doi,
+            obrigacao_desde=obrigacao_desde, e_admin=e_admin,
             SITUACAO_DOI=DCTL.SITUACAO, ANOTAVEIS_DOI=DCTL.ANOTAVEIS,
             ORIGEM_DOI=DCTL.ORIGENS,
             remessa=remessa, remessas=remessas, entregue=entregue, cns=cns,

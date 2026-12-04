@@ -407,6 +407,22 @@
 {% endmacro %}
 
 {% set as_pendentes %}
+{# DE QUANDO A DOI É DESTA TITULARIDADE (04/12/2026): o ato de mês anterior é da titularidade anterior,
+   continua à vista no mês dele, mas não entra nas pendentes. Configuração da casa; só o administrador muda. #}
+<div class="small muted" style="margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap" id="obrigacao">
+  {% if obrigacao_desde %}A DOI desta titularidade conta a partir de
+    <strong>{{ obrigacao_desde[5:7] }}/{{ obrigacao_desde[:4] }}</strong>: o que é de antes não entra nas pendentes.
+  {% else %}Sem início da obrigação configurado: toda declaração anotada conta nas pendentes.{% endif %}
+  {% if e_admin %}
+  <form method="post" style="display:inline-flex;gap:6px;align-items:center;margin:0;padding:0">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="acao" value="obrigacao_desde">
+    <input type="hidden" name="competencia" value="{{ competencia }}">
+    <input type="month" name="obrigacao_desde" value="{{ obrigacao_desde or '' }}" style="width:auto">
+    <button>Mudar o início</button>
+  </form>
+  {% endif %}
+</div>
 {% if pendentes_doi %}
 {% set vencidas = pendentes_doi|selectattr('vencida')|list %}
 {% set titulo_pendentes %}

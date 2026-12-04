@@ -182,14 +182,28 @@ def o_que_falta(d: dict) -> tuple[str, str]:
 
 
 def em_aberto(d: dict) -> bool:
-    """Deve alguma coisa: não foi entregue, ou foi e o recibo não está anotado."""
+    """Deve alguma coisa: não foi entregue, ou foi e o recibo não está anotado.
+
+    A declaração de mês anterior ao início da obrigação desta titularidade não
+    deve nada a ela (ver `declaracoes`, parâmetro `desde`)."""
+    if d.get("fora_do_periodo"):
+        return False
     return d.get("situacao") != ENTREGUE or not d.get("recibo")
+
+
+def valida_competencia(texto: Any) -> str | None:
+    """AAAA-MM, ou None se não for."""
+    s = str(texto or "").strip()
+    if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", s):
+        return s
+    return None
 
 
 # --------------------------------------------- as declarações do mês
 
 def declaracoes(competencia: str, linhas: list[dict], anotadas: list[dict],
-                remessa: dict | None, hoje: str) -> list[dict]:
+                remessa: dict | None, hoje: str,
+                desde: str | None = None) -> list[dict]:
     """Uma linha por declaração do mês, com a situação, o que falta e com quem.
 
     `linhas` vêm da tela (um ato ou um imóvel de escritura cada, com `chave`,
@@ -203,6 +217,11 @@ def declaracoes(competencia: str, linhas: list[dict], anotadas: list[dict],
 
     O ato tirado da DOI («incluir este ato na carga» desmarcado) não aparece,
     a não ser que tenha sido anotado: aí aparece, porque houve declaração.
+
+    `desde` (AAAA-MM) É O INÍCIO DA OBRIGAÇÃO DESTA TITULARIDADE — 04/12/2026.
+    O ato de mês anterior é da titularidade anterior: continua à vista, com a
+    situação que tiver, mas não se cobra de ninguém e não entra nas pendentes.
+    A data é configuração da casa (`doi_obrigacao_desde`), e não do código.
     """
     prazo = prazo_de_entrega(f"{competencia}-01")
     por_chave = {a["chave"]: dict(a) for a in anotadas}
@@ -264,7 +283,15 @@ def declaracoes(competencia: str, linhas: list[dict], anotadas: list[dict],
                           observacao=a.get("observacao"), anotada=True,
                           id=a.get("id")))
 
+    fora = bool(desde and competencia < desde)
     for d in saida:
+        d["fora_do_periodo"] = fora
+        if fora:
+            d["falta"] = (f"nada: ato anterior a {desde[5:7]}/{desde[:4]}, "
+                          "início da obrigação desta titularidade")
+            d["com_quem"] = "titularidade anterior"
+            d["situacao_texto"] = SITUACAO.get(d["situacao"], d["situacao"] or "")
+            continue
         d["falta"], d["com_quem"] = o_que_falta(d)
         d["situacao_texto"] = SITUACAO.get(d["situacao"], d["situacao"] or "")
     ordem = {s: i for i, s in enumerate(ORDEM)}

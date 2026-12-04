@@ -415,3 +415,67 @@ def test_gerar_de_novo_nao_rebaixa_o_que_ja_esta_no_doiweb(casa):
 def test_a_tela_da_escritura_aceita_nao_consta():
     fonte = (RAIZ / "templates" / "notas_ato.html").read_text(encoding="utf-8")
     assert 'name="participacao_nao_consta_{{ d.p.id }}"' in fonte
+
+
+# ------------------------------- o início da obrigação desta titularidade
+
+def test_o_mes_anterior_ao_inicio_da_obrigacao_nao_se_cobra():
+    """O ato de antes do início da obrigação é da titularidade anterior:
+    continua à vista no mês dele, com a situação que tiver, mas não é
+    pendência de ninguém aqui."""
+    anotadas = [{"id": 1, "chave": "RI:1", "situacao": "GRAVADA", "controle": "7"}]
+    [d] = DCTL.declaracoes("2026-01", [_linha("RI:1")], anotadas, None, "2026-12-04",
+                           desde="2026-03")
+    assert d["fora_do_periodo"] and d["situacao"] == "GRAVADA"
+    assert d["com_quem"] == "titularidade anterior" and "03/2026" in d["falta"]
+    assert not DCTL.em_aberto(d)
+    assert DCTL.pendentes({"2026-01": [d]}) == []
+    # do início em diante, cobra como sempre
+    [d] = DCTL.declaracoes("2026-03", [_linha("RI:1")], anotadas, None, "2026-12-04",
+                           desde="2026-03")
+    assert not d["fora_do_periodo"] and DCTL.em_aberto(d)
+
+
+def test_o_inicio_da_obrigacao_e_mes_e_ano():
+    assert DCTL.valida_competencia("2026-03") == "2026-03"
+    for ruim in ("", "2026-13", "03/2026", "2026-3", None):
+        assert DCTL.valida_competencia(ruim) is None
+
+
+def test_o_inicio_da_obrigacao_tira_o_mes_antigo_das_pendentes(casa):
+    aid = _compra_e_venda(casa)
+    _post(casa, acao="declaracao", chave=f"RI:{aid}", situacao="GRAVADA", controle="77726")
+    assert 'id="pendentes"' in _tela(casa, "2026-11")
+
+    html = _post(casa, "2026-11", acao="obrigacao_desde",
+                 obrigacao_desde="2026-03").get_data(as_text=True)
+    assert "conta a partir de 2026-03" in html
+    tela = _tela(casa, "2026-11")
+    assert 'id="pendentes"' not in tela, "o mês de antes do início continuou cobrado"
+    assert "03/2026" in tela
+    # no mês dele a declaração continua à vista, e diz de quem é
+    mes = _tela(casa, "2026-01")
+    trecho = mes[mes.index('id="declaracoes"'):]
+    assert "R-03/9001" in trecho and "titularidade anterior" in trecho
+
+    # formato errado não grava; vazio tira o corte
+    html = _post(casa, "2026-11", acao="obrigacao_desde",
+                 obrigacao_desde="03/2026").get_data(as_text=True)
+    assert "AAAA-MM" in html
+    _post(casa, "2026-11", acao="obrigacao_desde", obrigacao_desde="")
+    assert 'id="pendentes"' in _tela(casa, "2026-11")
+
+
+def test_so_o_administrador_muda_o_inicio_da_obrigacao(casa):
+    db, c = casa["db"], casa["cliente"]
+    db.create_user("gerente", "GERENTE EXEMPLO", SENHA, "MANAGER")
+    c.post("/logout", data={"csrf_token": _token(_tela(casa))})
+    c.post("/login", data={"username": "gerente", "password": SENHA,
+                           "csrf_token": _token(c.get("/login").get_data(as_text=True))},
+           follow_redirects=True)
+    html = _tela(casa, "2026-11")
+    assert 'name="obrigacao_desde"' not in html
+    html = _post(casa, "2026-11", acao="obrigacao_desde",
+                 obrigacao_desde="2026-03").get_data(as_text=True)
+    assert "Só o administrador" in html
+    assert not (db.get_setting("doi_obrigacao_desde", "") or "")

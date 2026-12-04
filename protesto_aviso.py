@@ -987,6 +987,14 @@ def _apontados(con: sqlite3.Connection) -> list[dict]:
                 WHERE t.situacao = 'APONTADO'
                 ORDER BY apontado_em NULLS FIRST, t.id"""):
         linha = dict(t)
+        saida.append(linha)
+    # O DEVEDOR SEGUINTE DO MESMO TÍTULO (T049) continua na fila — cada devedor
+    # recebe o seu aviso —, mas MARCADO: o protocolo é um só, e o 17.2 também.
+    import protesto_grupo as PG
+    acessorios = PG.acessorios_entre(con, [x["titulo_id"] for x in saida])
+    linhas, saida = saida, []
+    for linha in linhas:
+        linha["acessorio_de"] = acessorios.get(int(linha["titulo_id"]))
         # `pt_atos.data_ato` e TEXTO, aqui e na producao: `AAAA-MM-DD` da
         # carga do E-Oficio, `AAAA-MM-DDTHH:MM:SS` do balcao — e o corte dos
         # antigos compara texto. O `str()` mantem a conta certa se a coluna um

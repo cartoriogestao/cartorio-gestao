@@ -410,7 +410,41 @@ def _ligar_devedores(linhas: list[dict]) -> int:
             continue
         linha["principal"] = principal["sequencial"]
         linha["dados"]["motivo_protesto"] = principal["dados"].get("motivo_protesto")
+        # A MESMA PESSOA NA LINHA SEGUINTE (T049, 04/12/2026): medido no acervo,
+        # 2 pares do E-Ofício têm o mesmo documento nas duas linhas. A linha
+        # liga do mesmo jeito (é o mesmo título, com o mesmo protocolo), e a
+        # importação AVISA: a pessoa aparece uma vez no termo e no instrumento
+        # (`protesto_grupo.devedores`), mas recebe dois avisos.
+        repetida = _documento_repetido(linhas, linha)
+        if repetida:
+            linha["aviso_devedor"] = (
+                f"Esta linha é o devedor {controle} do título da linha "
+                f"{principal['sequencial']}, mas repete o documento do devedor da "
+                f"linha {repetida['sequencial']}: a mesma pessoa duas vezes no "
+                f"mesmo título. Ela entra com o mesmo protocolo e aparece uma vez "
+                f"no protesto; confira o arquivo com o apresentante.")
+            separadas += 1
     return separadas
+
+
+def _digitos(texto) -> str:
+    return "".join(c for c in str(texto or "") if c.isdigit())
+
+
+def _documento_repetido(linhas: list[dict], linha: dict) -> dict | None:
+    """A linha do mesmo título que já trouxe o documento deste devedor."""
+    doc = _digitos(linha.get("devedor_documento"))
+    if not doc:
+        return None
+    principal = linha["principal"]
+    for outra in linhas:
+        if outra is linha:
+            break
+        do_titulo = (outra["sequencial"] == principal
+                     or outra.get("principal") == principal)
+        if do_titulo and _digitos(outra.get("devedor_documento")) == doc:
+            return outra
+    return None
 
 
 def _conferir_lote(con: sqlite3.Connection, conteudo: str | bytes) -> dict:
@@ -472,11 +506,16 @@ def _conferir_lote(con: sqlite3.Connection, conteudo: str | bytes) -> dict:
         if iguais:
             avisados += 1
     avisados += _ligar_devedores(linhas)
+    # O DEVEDOR REPETIDO É ACHADO DO LOTE (T049): fica gravado com a remessa
+    # (`pt_remessas.achados_json`), e não só na tela de conferir.
+    achados = list(arquivo.achados) + [
+        f"Linha {x['sequencial']}: {x['aviso_devedor']}" for x in linhas
+        if x["principal"] and x["aviso_devedor"]]
 
     return {
         **cab,
         "hash_arquivo": assinatura,
-        "achados": list(arquivo.achados),
+        "achados": achados,
         "titulos": linhas,
         "quantidade": len(linhas),
         "aceitos": aceitos,

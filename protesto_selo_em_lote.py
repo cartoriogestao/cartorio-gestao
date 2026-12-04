@@ -35,6 +35,7 @@ from typing import Any
 
 import ato_selado as AS
 import protesto as PT
+import protesto_grupo as PG
 import protesto_posteriori as POST
 import selo_robo as SR
 from bd_nativo import banco
@@ -115,7 +116,8 @@ def _ler_sem_selo(bd, titulo_id: int | None) -> list[dict]:
              WHERE a.tipo = %s
                AND COALESCE(a.cancelado, 0) = 0
                AND t.situacao = 'PROTESTADO'
-               AND (a.selo IS NULL OR btrim(a.selo) = ''){filtro}
+               AND (a.selo IS NULL OR btrim(a.selo) = '')
+               {PG.sem_copia(bd)}{filtro}
              ORDER BY a.id""",
         [TIPO, *params])
 

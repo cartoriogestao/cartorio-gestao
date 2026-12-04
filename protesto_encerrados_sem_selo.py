@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import protesto_grupo as PG
 from bd_nativo import banco
 
 TIPOS = ("DESISTENCIA", "RETIRADA", "CANCELAMENTO")
@@ -60,6 +61,7 @@ def listar(con) -> dict:
                AND a.tipo IN ({tipos})
                AND t.situacao IN ({situacoes})
                AND (a.selo IS NULL OR btrim(a.selo) = ''){razao}
+               {PG.sem_copia(bd)}
              ORDER BY a.data_ato DESC, a.id DESC""",
         [*TIPOS, *SITUACOES])
     devidos: dict[int, str] = {}

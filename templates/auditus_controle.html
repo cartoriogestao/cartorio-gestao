@@ -1,0 +1,83 @@
+{% extends 'base.html' %}
+{% block title %}Auditus (COGEX){% endblock %}
+{% block heading %}<h1>Auditus (COGEX) — o que foi lançado e o que falta</h1>{% endblock %}
+{% block content %}
+{# A028, 04/12/2026 — «sistema precisa ter controle do que foi enviado e o que
+   está pendente no sentinela». A tela não entra no Auditus: registra o que se
+   lançou lá, com o mesmo PDF, ou lê a lista copiada de lá. #}
+<div class="notice">
+  O Auditus abre pelo <strong>Sentinela</strong> (sistemas.tjma.jus.br), com o login do oficial.
+  Depois de lançar lá, registre aqui a competência e guarde o <strong>mesmo PDF</strong>. Para pôr a tela
+  em dia, abra a lista do cadastro no Auditus, copie a tabela inteira e cole em «Conferir com a lista do Auditus».
+  <br><span class="muted small">Cobrança desde {{ desde }} (configuração <code>auditus_controle_desde</code>).
+  Os prazos destes cadastros não estão no Código de Normas: a tela diz «a lançar», e não «vencido», até o prazo ser confirmado.</span>
+</div>
+
+<h2>Resumo</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Cadastro no Auditus</th><th>Periodicidade</th><th>Último lançado</th><th>A lançar</th><th>Com problema</th></tr></thead>
+  <tbody>{% for it in itens %}<tr>
+    <td><a href="#{{ it.codigo|lower }}">{{ it.titulo }}</a></td>
+    <td>{{ it.periodicidade|lower }}</td>
+    <td>{% if it.lancados %}{{ it.lancados[0].rotulo }}{% if it.lancados[0].status_auditus %} <span class="muted small">({{ it.lancados[0].status_auditus }})</span>{% endif %}{% else %}<span class="muted">nenhum registrado</span>{% endif %}</td>
+    <td>{% if it.faltam %}<span class="badge alta">{{ it.faltam|length }}</span> {{ it.faltam|map(attribute='rotulo')|join(', ') }}{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td>{% if it.problemas %}<span class="badge alta">{{ it.problemas|length }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+  </tr>{% endfor %}</tbody>
+</table></div>
+
+{% for it in itens %}
+<section id="{{ it.codigo|lower }}">
+  <h2>{{ it.titulo }}</h2>
+  <p class="small"><strong>No Auditus:</strong> {{ it.menu }}. <strong>O que vai:</strong> {{ it.o_que_vai }}
+    <br><strong>De onde sai:</strong> {{ it.de_onde_sai }} <strong>Base:</strong> {{ it.fundamento }}
+    {% if not it.prazo_confirmado %}<br><span class="muted">Prazo não confirmado{% if it.dia_da_pratica %}; a casa costumava lançar até o dia {{ it.dia_da_pratica }} do período seguinte{% endif %}.</span>{% endif %}</p>
+
+  {% if it.faltam %}<p><strong>A lançar:</strong> {% for f in it.faltam %}<span class="badge alta">{{ f.rotulo }}</span> {% endfor %}</p>{% endif %}
+  {% if it.problemas %}<p><strong>Indeferido ou irregular no Auditus:</strong> {% for p in it.problemas %}<span class="badge alta">{{ p.competencia }} — {{ p.status_auditus }}</span> {% endfor %}</p>{% endif %}
+
+  {% if it.lancados %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Competência</th><th>Situação</th><th>Status no Auditus</th><th>Cadastrado no Auditus</th><th>PDF</th><th>Observação</th><th>Origem</th></tr></thead>
+    <tbody>{% for r in it.lancados %}<tr>
+      <td>{{ r.rotulo }}</td><td>{{ r.situacao|lower }}</td>
+      <td>{{ r.status_auditus or '—' }}</td><td>{{ r.cadastrado_no_auditus_em or '—' }}</td>
+      <td>{% if r.arquivo_caminho %}<a href="{{ url_for('auditus_arquivo', envio_id=r.id) }}">{{ r.arquivo_nome }}</a><br><span class="muted small">{{ r.arquivo_sha256[:12] }}…</span>{% else %}—{% endif %}</td>
+      <td>{{ r.observacao or '' }}</td>
+      <td class="muted small">{{ 'lista do Auditus' if r.origem == 'CONFERENCIA' else 'tela' }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">Nada registrado ainda.</p>{% endif %}
+
+  {% if pode_gravar %}
+  <details>
+    <summary>Registrar um lançamento</summary>
+    <form method="post" action="{{ url_for('auditus_lancamento') }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="obrigacao" value="{{ it.codigo }}">
+      <label>Competência
+        <input name="competencia" required placeholder="{{ {'MENSAL':'2026-10','TRIMESTRAL':'2026-T3','ANUAL':'2026'}[it.periodicidade] }}"
+               value="{{ it.faltam[0].competencia if it.faltam else '' }}"></label>
+      <label>Situação
+        <select name="situacao">{% for s in situacoes %}<option value="{{ s }}">{{ s|lower }}</option>{% endfor %}</select></label>
+      <label>Status que o Auditus mostra
+        <select name="status_auditus"><option value="">—</option>{% for s in status_do_auditus %}<option>{{ s }}</option>{% endfor %}</select></label>
+      <label>Cadastrado no Auditus em <input name="cadastrado_em" placeholder="2026-12-04T13:25"></label>
+      <label>O PDF lançado <input type="file" name="arquivo" accept="application/pdf"></label>
+      <label>Observação <textarea name="observacao" rows="2" placeholder="obrigatória quando a situação é «dispensado»"></textarea></label>
+      <button type="submit">Registrar</button>
+    </form>
+  </details>
+  <details>
+    <summary>Conferir com a lista do Auditus</summary>
+    <form method="post" action="{{ url_for('auditus_conferencia') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="obrigacao" value="{{ it.codigo }}">
+      <p class="muted small">Cole a tabela da lista deste cadastro no Auditus. Ficam a competência, a data do cadastro e o status; o nome de quem cadastrou não é guardado.</p>
+      <textarea name="texto" rows="5" required></textarea>
+      <button type="submit">Ler e gravar</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

@@ -66,4 +66,10 @@ banco_amostras="$(cut -d' ' -f2 /tmp/amostras 2>/dev/null | sort -n | tail -1)"
 cat "$SAIDA/medidas.txt"
 echo "codigo=$rc segundos=$(( $(date +%s) - inicio )) $(tail -1 "$SAIDA/suite.log")" >"$SAIDA/situacao.txt"
 cat "$SAIDA/situacao.txt"
+# Todas as falhas no log da rodada (04/12/2026): o comentário mostra só as 10
+# primeiras causas e a limpeza apaga a saída; sem isto as outras se perdiam.
+if [ "$rc" -ne 0 ]; then
+  echo "testes que caíram (resumo do pytest):"
+  grep -E '^(FAILED|ERROR) ' "$SAIDA/suite.log" | cut -c1-400 | head -300
+fi
 exit $rc

@@ -994,7 +994,7 @@
        valor e registro sem. Em branco, o selo sai pelo caminho «sem valor
        declarado». #}
     <label data-passo="selo">Valor declarado (base de cálculo)
-      <input name="base_calculo" placeholder="0,00" class="cg-base" oninput="cgEcoBase(this)">
+      <input name="base_calculo" placeholder="0,00" oninput="cgEcoBase(this)">
       <small class="cg-eco-base"></small>
       <small>Obrigatório no item <strong>16.3</strong> (registro com valor declarado) — use o valor do título (ex.: «valor do imóvel e benfeitorias»). Em branco só serve a atos sem valor; isento/gratuito <strong>não</strong> dispensa este campo.</small></label>
     <label class="span2" data-passo="selo">Emolumentos
@@ -2502,7 +2502,7 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
             <input name="codigo_tj" value="{{ (_prev.codigo if _prev else '') or a.codigo_tj or (_it.codigo_ato if _it else '') }}"
                    list="itens_do_ato_do_ri_selar" autocomplete="off"></label>
           <label class="span2">Base de cálculo certa (R$)
-            <input name="base_calculo" class="cg-base" oninput="cgEcoBase(this)"
+            <input name="base_calculo" oninput="cgEcoBase(this)"
                    value="{% if _prev %}{{ _prev.base|centavos_reais }}{% elif _it and _it.base_calculo %}{{ _it.base_calculo }}{% elif a.base_calculo_centavos %}{{ a.base_calculo_centavos|centavos_reais }}{% endif %}">
             <small class="cg-eco-base muted"></small></label>
           {% if _prev and _prev.total is not none %}
@@ -2596,7 +2596,7 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
           <label>Valor declarado (R$)
             {# NO FORMATO BRASILEIRO (03/12/2026): saía «55329887,00», sem milhar,
                e a base ×100 do selo 27717 passava despercebida. #}
-            <input name="base_calculo" placeholder="0,00" class="cg-base" oninput="cgEcoBase(this)"
+            <input name="base_calculo" placeholder="0,00" oninput="cgEcoBase(this)"
                    value="{{ a.base_calculo_centavos|centavos_reais if a.base_calculo_centavos else '' }}">
             <small class="muted">é ele que escolhe o caminho do selo</small>
             <small class="cg-eco-base muted"></small></label>

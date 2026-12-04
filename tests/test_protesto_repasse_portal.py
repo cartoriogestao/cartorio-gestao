@@ -262,11 +262,13 @@ class PortalFalso:
                  lista: str | None = None, mensagem: bool = False,
                  ignora_periodo: bool = False, fila: list[dict] | None = None,
                  tela_gerar: str = TELA_GERAR, resposta_ok: str | None = None,
-                 valor_gerado: str | None = None):
+                 valor_gerado: str | None = None, retorno_gerado: str | None = None,
+                 consome: bool = True):
         self.real, self.lista, self.mensagem = real, lista, mensagem
         self.fila = list(fila or [])
         self.tela_gerar, self.resposta_ok = tela_gerar, resposta_ok
-        self.valor_gerado = valor_gerado
+        self.valor_gerado, self.retorno_gerado = valor_gerado, retorno_gerado
+        self.consome = consome
         self.ignora_periodo = ignora_periodo
         self.periodo = HOJE_NO_PORTAL
         self.captcha, self.gera, self.pdf = captcha, gera, pdf
@@ -311,11 +313,13 @@ class PortalFalso:
             linha = next((x for x in self.fila
                           if CRA._dia_da_lista(x["dataMovimento"]) == dia), None)
             if self.gera and linha is not None:
-                self.fila.remove(linha)
+                if self.consome:
+                    self.fila.remove(linha)
                 valor = self.valor_gerado or linha["valor"]
                 self.boletos.append({"nosso": NOSSO, "repasse": valor, "valor": valor,
                                      "situacao": "AGUARDANDO PAGAMENTO",
-                                     "retorno": achado.group(1).decode()})
+                                     "retorno": (self.retorno_gerado
+                                                 or achado.group(1).decode())})
             return self.html(self.resposta_ok if self.resposta_ok is not None
                              else self.boletos_da_pagina(), url)
         if metodo == "GET" and "acao=Q0FEQVNUUk8" in consulta:
@@ -897,6 +901,76 @@ def test_gerou_boleto_que_nao_bate_com_o_pedido_e_erro(robo, tmp_path):
     assert r["estado"][PRP.CHAVE_DO_ESTADO] == {}
     assert portal.posts_de_geracao() == 1
     assert [g for g in _guias(robo) if g["situacao"] == "REGISTRADA"] == []
+
+
+def test_boleto_de_outro_retorno_com_o_pendente_na_lista_a_marca_fica(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila(),
+                         retorno_gerado="27/10/2026", consome=False)
+    r1 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert r1["situacao"] == "ERRO" and "não batem com o pedido" in r1["relato"]
+    assert len(r1["estado"][PRP.CHAVE_DO_ESTADO]) == 1
+    r2 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, estado=r1["estado"]))
+    assert portal.posts_de_geracao() == 1
+    assert "GERACAO_INCERTA" in [a["tipo"] for a in r2["achados"]]
+
+
+def test_mesma_data_em_duas_contas_o_robo_nao_gera(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, fila=[_linha_da_lista(),
+                                          _linha_da_lista(contaCraNome="Outra conta")])
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["tipo"] for a in r["achados"]] == ["RETORNO_EM_MAIS_DE_UM_PENDENTE"] * 2
+    assert not portal.abriu_a_tela_de_geracao() and portal.posts_de_geracao() == 0
+
+
+def test_marca_de_outra_conta_na_mesma_data_trava_a_data(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, fila=_fila())
+    estado = {PRP.CHAVE_DO_ESTADO: {"outra conta|2026-10-26": {
+        "desde": "2026-10-28T14:30:00", "conta": "Outra conta",
+        "movimento": "2026-10-26", "nossos_antes": [], "titulos": []}}}
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, estado=estado))
+    assert [a["tipo"] for a in r["achados"]] == ["GERACAO_INCERTA"]
+    assert portal.posts_de_geracao() == 0
+
+
+def test_pagamento_de_marca_incerta_nao_sustenta_outro_boleto(robo, tmp_path):
+    p = _pago_da_cra(robo)
+    portal = PortalFalso(real=True, fila=_fila())
+    estado = {PRP.CHAVE_DO_ESTADO: {f"{CRA.normalizar(CONTA)}|2026-10-24": {
+        "desde": "2026-10-28T14:30:00", "conta": CONTA, "movimento": "2026-10-24",
+        "nossos_antes": [], "titulos": [p["ato_id"]]}}}
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, estado=estado))
+    assert [a["tipo"] for a in r["achados"]] == ["VALOR_NAO_CONFERE"]
+    assert portal.posts_de_geracao() == 0
+
+
+def test_geracao_sem_confirmacao_para_a_rodada(robo, tmp_path):
+    _pago_da_cra(robo)
+    fila = [_linha_da_lista(), _linha_da_lista(dataMovimento="2026-10-27")]
+    portal = PortalFalso(real=True, gera=False, fila=fila)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 1
+    assert "nem gera outro nesta rodada" in r["relato"]
+
+
+def test_boleto_em_aberto_sem_guia_segura_a_geracao(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    portal.boletos = [{"nosso": "000000000777", "repasse": "5,00", "valor": "5,00",
+                       "situacao": "AGUARDANDO PAGAMENTO", "retorno": "20/10/2026"}]
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert "BOLETO_SEM_GUIA_ANTES" in [a["tipo"] for a in r["achados"]]
+    assert portal.posts_de_geracao() == 0
+
+
+def test_pendente_da_tabela_e_nao_da_lista_o_robo_nao_gera(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(pdf=pdf_do_boleto())
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["tipo"] for a in r["achados"]] == ["EMITA_A_MAO"]
+    assert portal.posts_de_geracao() == 0
 
 
 def test_dois_pendentes_cada_um_pela_sua_data(robo, tmp_path):

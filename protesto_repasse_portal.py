@@ -241,15 +241,20 @@ def titulos_do_boleto(candidatos: list[dict], *, retorno_em: str,
         f"pagamentos antes de registrar.")
 
 
-def conferir_pendente(con, pendente: dict, *, hoje: str) -> list[dict]:
+def conferir_pendente(con, pendente: dict, *, hoje: str,
+                      reservados: frozenset[int] | set[int] = frozenset()) -> list[dict]:
     """A conferência ANTES de gerar: os pagamentos da casa que o pendente
     repassa. Só LÊ. Não bate: `BoletoNaoConfere`, e o robô não gera.
 
     Ordem do titular (30/11/2026): gera o boleto de cada conta pendente cujo
     valor confere; as outras viram aviso. A régua é a mesma do registro
     (`titulos_do_boleto`): o retorno do pendente e o repasse que ele mostra.
+    Os pagamentos `reservados` (de outra geração desta rodada ou de uma marca
+    incerta) não entram: o mesmo pagamento não sustenta dois boletos.
     """
-    return titulos_do_boleto(candidatos_da_cra(con, hoje=hoje),
+    candidatos = [c for c in candidatos_da_cra(con, hoje=hoje)
+                  if int(c["ato_id"]) not in reservados]
+    return titulos_do_boleto(candidatos,
                              retorno_em=pendente.get("movimento_em") or "",
                              repasse_centavos=int(pendente.get("repasse_centavos") or 0))
 
@@ -604,19 +609,45 @@ def emitir_boletos_da_cra(contexto) -> dict:
         return [b for b in boletos_da_conta(conta)
                 if movimento and b.get("retorno_em") == movimento]
 
-    # 1. A MARCA DA GERAÇÃO INCERTA SE RESOLVE QUANDO O BOLETO APARECE. A marca
-    # nova é por conta e retorno; a antiga (antes de 04/12/2026), só por conta.
+    def datas_pendentes() -> set[str]:
+        return {p.get("movimento_em") for p in quadro[CRA.PENDENTES] if p.get("movimento_em")}
+
+    # 1. A MARCA DA GERAÇÃO INCERTA SE RESOLVE QUANDO O BOLETO APARECE: um boleto
+    # novo daquele retorno, ou um boleto novo da conta com o retorno já fora da
+    # lista dos pendentes (o portal o consumiu). A marca antiga (antes de
+    # 04/12/2026) é só por conta.
     for chave, marca in list(incertas.items()):
         conta = marca.get("conta") or chave
         antes = {_sem_o_p(n) for n in marca.get("nossos_antes") or []}
-        vistos = (do_retorno(conta, marca.get("movimento")) if "|" in chave
-                  else boletos_da_conta(conta))
-        if any(_sem_o_p(b["nosso_numero"]) not in antes for b in vistos):
+        novos = [b for b in boletos_da_conta(conta)
+                 if _sem_o_p(b["nosso_numero"]) not in antes]
+        dia = marca.get("movimento")
+        if "|" in chave:
+            resolvida = any(b.get("retorno_em") == dia for b in novos) or (
+                bool(novos) and dia not in datas_pendentes())
+        else:
+            resolvida = bool(novos)
+        if resolvida:
             incertas.pop(chave)
             _log(contexto.db, "GERACAO_CONFIRMADA", f"{chave}: o boleto apareceu")
 
-    # 2. GERAR — pela data do retorno, só se o valor bate com o que a casa
-    # recebeu, uma vez por retorno, com a marca gravada antes do «OK».
+    # 2. GERAR — a tela gera pela DATA do retorno, e só ela. Por isso a trava é
+    # por data: retorno com marca, retorno em mais de uma conta ou geração que
+    # não se confirmou param a geração daquela data (e, a última, a rodada).
+    # Só gera se o valor bate com o que a casa recebeu, uma vez, com a marca
+    # gravada antes do «OK».
+    datas_travadas = {m.get("movimento") for m in incertas.values() if m.get("movimento")}
+    contas_travadas = {CRA.normalizar(k) for k in incertas if "|" not in k}
+    reservados = {int(a) for m in incertas.values() for a in (m.get("titulos") or [])}
+    por_data: dict[str, int] = {}
+    for p in quadro[CRA.PENDENTES]:
+        if p.get("movimento_em"):
+            por_data[p["movimento_em"]] = por_data.get(p["movimento_em"], 0) + 1
+    with contexto.db.connect() as con:
+        ja_guias = guias_por_nosso_numero(con)
+    sem_guia = [b["nosso_numero"] for b in quadro[CRA.BOLETOS]
+                if b["nosso_numero"] and CRA.em_aberto(b)
+                and not guia_do_boleto(ja_guias, b["nosso_numero"])]
     gerou_nesta_rodada = False
     for pendente in list(quadro[CRA.PENDENTES]):
         conta = pendente.get("conta") or ""
@@ -624,14 +655,19 @@ def emitir_boletos_da_cra(contexto) -> dict:
         repasse = int(pendente.get("repasse_centavos") or 0)
         chave = _chave_da_geracao(conta, movimento)
         rotulo = f"conta {conta}, retorno de {_dia_br(movimento)}, R$ {reais(repasse)}"
-        marca = incertas.get(chave) or incertas.get(conta)
-        if marca:
+        marca = next((m for m in incertas.values()
+                      if movimento and m.get("movimento") == movimento), None) or \
+            incertas.get(conta)
+        if marca or (movimento and movimento in datas_travadas) or \
+                CRA.normalizar(conta) in contas_travadas:
+            desde = (marca or {}).get("desde") or "—"
             avisos.append(
-                f"A geração do boleto ({rotulo}) em {marca['desde'][:16]} não se "
-                f"confirmou: o robô não gera de novo sozinho. Confira no portal e, se não "
-                f"saiu, gere à mão — o robô registra o boleto na rodada seguinte.")
+                f"A geração do boleto do retorno de {_dia_br(movimento)} ({rotulo}) em "
+                f"{desde[:16]} não se confirmou: o robô não gera de novo sozinho. Confira "
+                f"no portal e, se não saiu, gere à mão — o robô registra o boleto na "
+                f"rodada seguinte.")
             achados.append({"tipo": "GERACAO_INCERTA", "conta": conta,
-                            "movimento": movimento, "desde": marca["desde"]})
+                            "movimento": movimento, "desde": desde})
             continue
         if gerou_nesta_rodada and chave not in {
                 _chave_da_geracao(p.get("conta") or "", p.get("movimento_em"))
@@ -642,7 +678,8 @@ def emitir_boletos_da_cra(contexto) -> dict:
         if movimento:
             try:
                 with contexto.db.connect() as con:
-                    atos = conferir_pendente(con, pendente, hoje=hoje)
+                    atos = conferir_pendente(con, pendente, hoje=hoje,
+                                             reservados=reservados)
             except BoletoNaoConfere as erro:
                 motivo = str(erro)
         else:
@@ -654,26 +691,36 @@ def emitir_boletos_da_cra(contexto) -> dict:
                             **({"motivo": motivo[:300]} if motivo
                                else {"titulos": len(atos)})})
             continue
-        if pendente.get("aguarda_remessa"):
-            avisos.append(f"Há boleto pendente ({rotulo}) e o portal diz «aguardando "
-                          f"remessa»: o robô não gera. Confira no portal.")
-            achados.append({"tipo": "AGUARDA_REMESSA", "conta": conta,
-                            "movimento": movimento, "repasse": reais(repasse)})
-            continue
-        if motivo:
-            avisos.append(f"Não gerei o boleto ({rotulo}): o valor não confere com o que "
-                          f"a casa recebeu. {motivo}")
-            achados.append({"tipo": "VALOR_NAO_CONFERE", "conta": conta,
-                            "movimento": movimento, "repasse": reais(repasse),
-                            "motivo": motivo[:300]})
-            _log(contexto.db, "GERACAO_RECUSADA", f"{rotulo}: {motivo}", nivel="AVISO")
-            continue
-        if do_retorno(conta, movimento):
-            avisos.append(f"Já há boleto do retorno de {_dia_br(movimento)} na conta "
-                          f"{conta}, e o portal ainda o dá como pendente: o robô não gera "
-                          f"outro. Confira no portal.")
-            achados.append({"tipo": "JA_HA_BOLETO_DO_RETORNO", "conta": conta,
-                            "movimento": movimento})
+        recusa = None
+        if pendente.get("origem") != CRA.DA_LISTA:
+            recusa = ("EMITA_A_MAO", "veio da tabela da página, e não da lista que o "
+                      "portal carrega: o robô só gera o que conhece. Gere à mão.")
+        elif pendente.get("aguarda_remessa"):
+            recusa = ("AGUARDA_REMESSA", "o portal diz «aguardando remessa»: o robô não "
+                      "gera. Confira no portal.")
+        elif por_data.get(movimento or "", 0) > 1:
+            recusa = ("RETORNO_EM_MAIS_DE_UM_PENDENTE",
+                      "há mais de um pendente com esta data de retorno, e a tela gera "
+                      "pela data: o robô não sabe se sairia um boleto ou todos. Gere à "
+                      "mão.")
+        elif motivo:
+            recusa = ("VALOR_NAO_CONFERE",
+                      f"o valor não confere com o que a casa recebeu. {motivo}")
+        elif do_retorno(conta, movimento):
+            recusa = ("JA_HA_BOLETO_DO_RETORNO",
+                      "já há boleto deste retorno na lista, e o portal ainda o dá como "
+                      "pendente: o robô não gera outro. Confira no portal.")
+        elif sem_guia:
+            recusa = ("BOLETO_SEM_GUIA_ANTES",
+                      f"há boleto em aberto ainda sem guia ({', '.join(sem_guia)}): o "
+                      f"robô o registra primeiro e só gera na rodada seguinte.")
+        if recusa:
+            # A data de um pendente recusado não precisa de trava própria: outro
+            # pendente com a mesma data já é recusa (`por_data`).
+            avisos.append(f"Não gerei o boleto ({rotulo}): {recusa[1]}")
+            achados.append({"tipo": recusa[0], "conta": conta, "movimento": movimento,
+                            "repasse": reais(repasse), "motivo": recusa[1][:300]})
+            _log(contexto.db, "GERACAO_RECUSADA", f"{rotulo}: {recusa[1]}", nivel="AVISO")
             continue
         try:
             tela = CRA.abrir_tela_de_geracao(nav, pagina)
@@ -685,11 +732,14 @@ def emitir_boletos_da_cra(contexto) -> dict:
             _log(contexto.db, "TELA_DE_GERACAO_RECUSADA", str(erro), nivel="ERRO")
             break
         antes = da_conta(conta)
+        ids = [int(a["ato_id"]) for a in atos]
         incertas[chave] = {"desde": agora, "conta": conta, "movimento": movimento,
                            "repasse_centavos": repasse, "nossos_antes": sorted(antes),
-                           "titulos": [int(a["ato_id"]) for a in atos]}
+                           "titulos": ids}
         estado[CHAVE_DO_ESTADO] = incertas
         _gravar_estado(contexto.db, estado)
+        reservados |= set(ids)
+        datas_travadas.add(movimento)
         try:
             resposta = CRA.enviar_geracao(nav, tela, retorno=date.fromisoformat(movimento))
             _log(contexto.db, "GERAR_BOLETO", f"{rotulo}: «OK» enviado")
@@ -711,21 +761,29 @@ def emitir_boletos_da_cra(contexto) -> dict:
                           "movimento": movimento, "nosso_numero": novos[0]["nosso_numero"]})
             _log(contexto.db, "GERACAO_CONFIRMADA", f"{rotulo}: boleto novo na lista")
         elif novos:
-            incertas.pop(chave)
+            # O boleto saiu, mas não é o pedido. A marca só sai se o retorno deixou
+            # a lista dos pendentes; senão ela fica e trava a data — quem confere é
+            # gente. E a rodada para aqui.
+            if movimento not in datas_pendentes():
+                incertas.pop(chave)
             erros.append(
                 f"Gerei o boleto ({rotulo}) e a lista trouxe {len(novos)} boleto(s) novo(s) "
                 f"que não batem com o pedido: "
                 f"{', '.join(b['nosso_numero'] for b in novos)}. Confira no portal antes "
-                f"de pagar.")
+                f"de pagar; o robô não gera mais nada nesta rodada.")
             _log(contexto.db, "GERACAO_DIVERGENTE",
                  f"{rotulo}: {', '.join(b['nosso_numero'] for b in novos)}", nivel="ERRO")
+            estado[CHAVE_DO_ESTADO] = incertas
+            _gravar_estado(contexto.db, estado)
+            break
         else:
             nota = (" O portal devolveu a tela «Gerar boleto»: recusou a data ou pede mais "
                     "um passo." if voltou else "")
             avisos.append(f"Cliquei em «OK» para gerar o boleto ({rotulo}) e ele não "
-                          f"apareceu na lista: o robô não gera de novo sozinho. Confira no "
-                          f"portal.{nota}")
+                          f"apareceu na lista: o robô não gera de novo sozinho nem gera "
+                          f"outro nesta rodada. Confira no portal.{nota}")
             _log(contexto.db, "GERACAO_NAO_CONFIRMADA", rotulo + nota, nivel="AVISO")
+            break
         estado[CHAVE_DO_ESTADO] = incertas
         _gravar_estado(contexto.db, estado)
 

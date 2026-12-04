@@ -799,13 +799,14 @@ def abrir_tela_de_geracao(nav: Navegador, pagina: Pagina) -> TelaDeGeracao:
               if (el.get("type") or ("submit" if el.tag == "button" else "")).lower()
               in ("submit", "image")]
     if nomes != CAMPOS_DA_GERACAO or caixas or \
-            [el.get("name") for el in envios] != ["confirmar"]:
+            [el.get("name") for el in envios] != ["confirmar"] or \
+            (form.get("method") or "").upper() != "POST":
         raise PaginaDesconhecida(
             "A tela «Gerar boleto» mudou (campos: "
             f"{', '.join(sorted(n for n in nomes if n))}): o robô não preenche tela "
             "que não conhece. Gere à mão.")
     return TelaDeGeracao(url=form.get("action") or tela.url,
-                         metodo=(form.get("method") or "POST").upper(),
+                         metodo="POST",
                          campos=_valores_do_formulario(form))
 
 
@@ -815,9 +816,6 @@ def enviar_geracao(nav: Navegador, tela: TelaDeGeracao, *, retorno: date) -> Pag
     Quem chama grava a marca da geração ANTES e confere DEPOIS, relendo a
     lista: o que esta resposta diz não basta para dizer que o boleto saiu.
     """
-    if tela.metodo != "POST":
-        raise PaginaDesconhecida("A tela «Gerar boleto» não envia por POST: o robô "
-                                 "não a usa.")
     campos = [(n, retorno.strftime("%d/%m/%Y") if n == CAMPO_DO_RETORNO else v)
               for n, v in tela.campos]
     resposta = nav.enviar(tela.url, campos + [("confirmar", "")])

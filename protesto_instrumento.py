@@ -271,11 +271,12 @@ def dados(con, titulo_id: int) -> dict:
         # de `protesto_termo.dados_do_titulo`.
         digital = bool(detalhe.get("digital")) and modo != "EDITAL"
 
-    devedores = bd.ler(
-        """SELECT nome, documento_tipo, documento_numero, endereco, bairro,
-                  cep, cidade, uf
-             FROM pt_devedores WHERE titulo_id = %s ORDER BY id""",
-        (int(titulo_id),))
+    # O INSTRUMENTO NOMEIA TODOS OS DEVEDORES DO TÍTULO (T049, 04/12/2026; Lei
+    # 9.492/1997, art. 21, § 4º, e art. 22, VII): no título com mais de um
+    # devedor, os do principal e os dos seguintes. É a mesma lista do termo.
+    import protesto_grupo as PG
+    devedores = PG.devedores(bd, int(titulo_id), """nome, documento_tipo,
+        documento_numero, endereco, bairro, cep, cidade, uf""")
 
     # O § ÚNICO SE PERGUNTA AO BANCO. `protesto_imagens` guarda a imagem do
     # título na `attachments` da casa; contar aqui evita importar o módulo só
@@ -635,6 +636,12 @@ def emitir(con, titulo_id: int, *, serventia: str,
     `assinatura_digital`.
     """
     bd = banco(con)
+    # UM INSTRUMENTO POR TÍTULO (T049): o do título com mais de um devedor sai
+    # no principal, com todos os devedores.
+    import protesto_grupo as PG
+    acessorio = PG.acessorio(bd, titulo_id)
+    if acessorio:
+        raise InstrumentoError(PG.frase_do_acessorio(acessorio, "o instrumento"))
     d = dados(bd, titulo_id)
     t, prot = d["titulo"], d["protesto"]
     if prot is None:
@@ -848,7 +855,10 @@ def a_entregar(con, limite: int = 200, *, quais: str = "todos",
     acervo do E-Ofício pode ficar de fora sem sumir da contagem.
     """
     from protesto_cenprot_xml import nomes_do_cadastro_no_lugar_de_numero
+    import protesto_grupo as PG
     recorte, params = _recorte_da_fila(quais, desde)
+    # O INSTRUMENTO É UM POR TÍTULO (T049): a cópia no devedor seguinte sai.
+    recorte += PG.sem_copia(banco(con))
     return nomes_do_cadastro_no_lugar_de_numero(con, banco(con).ler(
         f"""SELECT a.titulo_id, a.data_ato, a.origem, t.protocolo,
                   t.numero_titulo, t.apresentante_nome, t.apresentante_codigo
@@ -869,8 +879,11 @@ def quadro_da_fila(con, *, hoje: str) -> dict:
     """
     bd = banco(con)
 
+    import protesto_grupo as PG
+
     def _conta(quais: str, desde: str | None = None) -> int:
         recorte, params = _recorte_da_fila(quais, desde)
+        recorte += PG.sem_copia(bd)
         linha = bd.um(
             f"""SELECT COUNT(*) AS c FROM pt_atos a
                  WHERE a.tipo = 'PROTESTO' AND a.cancelado = 0
@@ -891,10 +904,11 @@ def quadro_da_fila(con, *, hoje: str) -> dict:
 
 def contagens(con) -> dict:
     """Quantos protestos há, quantos com instrumento e quantos sem. Só LÊ."""
+    import protesto_grupo as PG
     bd = banco(con)
     lavrados = bd.um(
-        """SELECT COUNT(*) AS c FROM pt_atos
-            WHERE tipo = 'PROTESTO' AND cancelado = 0""")
+        f"""SELECT COUNT(*) AS c FROM pt_atos a
+            WHERE a.tipo = 'PROTESTO' AND a.cancelado = 0{PG.sem_copia(bd)}""")
     com = bd.um(
         """SELECT COUNT(DISTINCT titulo_id) AS c FROM pt_instrumentos""")
     n_lavrados = int(lavrados["c"] if lavrados else 0)
@@ -998,7 +1012,10 @@ def falta_do_titulo(con, titulo_id: int) -> str | None:
     A mesma régua de `assinado_do_titulo` — o `.p7s` guardado e existente no
     disco -, sem ler os bytes do arquivo."""
     from pathlib import Path
+    import protesto_grupo as PG
     bd = banco(con)
+    # O DEVEDOR SEGUINTE FICA COM O INSTRUMENTO DO PRINCIPAL (T049).
+    titulo_id = PG.principal(bd, titulo_id)
     if not bd.valor("SELECT COUNT(*) FROM pt_instrumentos WHERE titulo_id=%s",
                     (int(titulo_id),)):
         return FALTA_EMITIR
@@ -1016,11 +1033,13 @@ def falta_do_titulo(con, titulo_id: int) -> str | None:
 def _sql_do_protesto_que_espera_o_xml(bd) -> str:
     """O protesto lavrado NESTE sistema que ainda não foi a XML nenhum — a
     régua de `protesto_cenprot_xml.pendentes`. O do E-Ofício ele já mandou."""
+    import protesto_grupo as PG
     sql = ("a.tipo = 'PROTESTO' AND a.cancelado = 0 "
            "AND COALESCE(a.origem, '') <> 'EOFICIO'")
     if bd.tem_coluna("pt_atos", "cenprot_xml_id"):
         sql += " AND a.cenprot_xml_id IS NULL"
-    return sql
+    # A CÓPIA DO PROTESTO NO DEVEDOR SEGUINTE (T049) não pede instrumento.
+    return sql + PG.sem_copia(bd)
 
 
 def falta_para_o_xml(con, titulo_id: int) -> str | None:

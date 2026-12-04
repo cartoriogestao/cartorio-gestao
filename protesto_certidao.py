@@ -325,6 +325,11 @@ def buscar(con: Any, *, nome: str | None = None,
     tem_livros = bd.tem_tabela("nu_livros")
     livro_sql = ("(SELECT v.numero FROM nu_livros v WHERE v.id = a.livro_id)"
                  if tem_livros else "NULL")
+    # O DEVEDOR SEGUINTE DO MESMO TÍTULO (T049) tem a cópia do protesto, sem
+    # selo próprio: o selo é o do ato do principal, no mesmo registro.
+    selo_sql = ("COALESCE(NULLIF(btrim(a.selo), ''), (SELECT p.selo FROM pt_atos p"
+                " WHERE p.id = a.ato_principal_id))"
+                if bd.tem_coluna("pt_atos", "ato_principal_id") else "a.selo")
     linhas = bd.ler(
         f"""SELECT t.id AS titulo_id, t.numero_titulo, t.especie, t.situacao,
                    t.valor_centavos, t.saldo_centavos, t.data_emissao,
@@ -333,7 +338,8 @@ def buscar(con: Any, *, nome: str | None = None,
                    t.tipo_protesto, t.tipo_endosso,
                    d.nome devedor_nome, d.documento_tipo, d.documento_numero,
                    a.id ato_id, a.data_ato, a.folha, a.numero_ordem,
-                   a.detalhe_json, a.selo, a.rotulo,
+                   a.detalhe_json, a.rotulo,
+                   {selo_sql} AS selo,
                    {livro_sql} livro_numero,
                    (SELECT ap.data_ato FROM pt_atos ap
                      WHERE ap.titulo_id = t.id AND ap.tipo = 'APONTAMENTO'

@@ -6,7 +6,9 @@ selo é rede, e o botão do protesto só lista protesto. Este módulo lista e
 deixa devido. Quem fala com o aparelho é a rota, no clique humano.
 
 Entra intimação não cancelada, origem MANUAL, sem selo, sem razão, sem
-cobertura viva, regime diferido e com o 17.2 na tabela. O acervo fica de
+cobertura viva, regime diferido e com o 17.2 na tabela. No título com mais de
+um devedor, só a primeira intimação do grupo leva o 17.2 (T049): a dos outros
+devedores aponta para ela (`pt_atos.ato_principal_id`) e não entra. O acervo fica de
 fora. O título pode já estar protestado: o selo é da intimação, não do
 protesto. Dez por clique. O robô não sela.
 """
@@ -16,6 +18,7 @@ from typing import Any
 
 import ato_selado as AS
 import protesto as PT
+import protesto_grupo as PG
 import protesto_posteriori as POST
 import selo_robo as SR
 from bd_nativo import banco
@@ -80,7 +83,8 @@ def _ler_sem_selo(bd, titulo_id: int | None) -> list[dict]:
               JOIN pt_titulos t ON t.id = a.titulo_id
              WHERE a.tipo = %s
                AND COALESCE(a.cancelado, 0) = 0
-               AND (a.selo IS NULL OR btrim(a.selo) = ''){filtro}
+               AND (a.selo IS NULL OR btrim(a.selo) = '')
+               {PG.sem_copia(bd)}{filtro}
              ORDER BY a.data_ato, a.id""",
         [TIPO, *params])
 

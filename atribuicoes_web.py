@@ -3927,9 +3927,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # antes do desfecho sela e fica DEVENDO; o desfecho cobra o
                 # que se marcou e o que ficou devido, pela tabela que o CN-MA
                 # art. 925, § 11 manda. Título antecipado: como sempre.
+                # A INTIMAÇÃO DO DEVEDOR SEGUINTE (T049, 04/12/2026): o 17.2 é
+                # por título e já está no primeiro ato de intimação do grupo.
+                # Esta não cobra, não difere e não sela.
+                sem_selo_proprio = bool(r.get("sem_selo_proprio"))
                 cobranca = (POST.cobranca_do_ato(con, titulo_id, ato,
                                                  hoje=hoje())
-                            if ato in POST.MOMENTO_DO_ATO else None)
+                            if ato in POST.MOMENTO_DO_ATO
+                            and not sem_selo_proprio else None)
                 # O ITEM DA TABELA NO TÍTULO DA CENTRAL — relato de 03/11/2026:
                 # «entrada de protocolo que vem pela CRA e CENPROT não tem
                 # protocolo, e os emolumentos são diferidos». A trava do selo
@@ -3958,12 +3963,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # depois de lavrar: o ato era desfeito, e o 9614 ficou PAGO sem
                 # pagamento. Depois das regras do domínio (que dizem se o ato
                 # cabe) e antes de cobrar: a recusa desfaz a transação inteira.
-                afirmacao_aceita = PSELO.conferir_antes_de_lavrar(
-                    ato, lambda: _itens_do_selo_do_protesto(con, "pt_atos", ato),
-                    con=con, titulo=depois, data_da_tabela=data_da_tabela,
-                    selo_automatico=SR.pode_selar_automatico(),
-                    **_o_que_o_selo_vai_conferir(con, cobranca=cobranca,
-                                                 titulo_id=titulo_id))
+                afirmacao_aceita = None if sem_selo_proprio else \
+                    PSELO.conferir_antes_de_lavrar(
+                        ato, lambda: _itens_do_selo_do_protesto(con, "pt_atos", ato),
+                        con=con, titulo=depois, data_da_tabela=data_da_tabela,
+                        selo_automatico=SR.pode_selar_automatico(),
+                        **_o_que_o_selo_vai_conferir(con, cobranca=cobranca,
+                                                     titulo_id=titulo_id))
                 # CADA ERRO SE AFIRMA POR SI (decisão do oficial, integração
                 # de 29/10/2026). Até aqui a caixa comum vencia ao mesmo tempo
                 # a CENPROT, a prova, os irmãos e o selo, e cada trava gravava
@@ -3987,10 +3993,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # automatico. Perguntar por `aviso` faria a cobranca —
                 # que tambem escreve nele — cancelar o selo automatico
                 # justamente quando ela e o que o dispara.
+                # O SELO DIGITADO NA INTIMAÇÃO DO DEVEDOR SEGUINTE (T049) seria
+                # um 2º 17.2: o selo do grupo é o do ato que leva o item.
+                if sem_selo_proprio and _campo("selo"):
+                    raise PT.ProtestoError(
+                        f"Esta intimação é do devedor seguinte de um título com "
+                        f"mais de um devedor: o 17.2 e o selo são do título, e "
+                        f"estão no ato {r.get('item_no_ato')}. Não digite selo "
+                        f"aqui. Nada foi lançado.")
                 selo_a_mao = _selar_se_pedido(con, "pt_atos", r["ato_id"],
                                               "PROTESTO")
                 aviso = selo_a_mao
-                if cobranca and cobranca["diferir"]:
+                if sem_selo_proprio:
+                    aviso += (f" Intimação do devedor seguinte: o 17.2 é por "
+                              f"título e está no ato {r.get('item_no_ato')}; "
+                              f"esta não cobra nem sela.")
+                elif cobranca and cobranca["diferir"]:
                     aviso += _diferir_se_pedido(con, titulo_id, r["ato_id"], ato)
                 else:
                     # A DESISTÊNCIA «A RECEBER PELA CRA» (T041) lança a custa do
@@ -4105,7 +4123,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # A LISTA MORA EM `protesto_selo_previo` desde 29/10/2026: é a mesma que
         # decide se o ato é conferido ANTES de lavrar.
         atos_sem_selo_proprio = PSELO.ATOS_SEM_SELO_PROPRIO
-        if not selo_a_mao and ato not in atos_sem_selo_proprio:
+        if (not selo_a_mao and ato not in atos_sem_selo_proprio
+                and not r.get("sem_selo_proprio")):
             recado_do_selo = _selar_o_protesto("pt_atos", r["ato_id"], ato)
             aviso += recado_do_selo
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
@@ -4130,6 +4149,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     con, r["ato_id"],
                     motivo=f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
                     agora=agora(), usuario=usuario_nome())
+                # AS CÓPIAS NO DEVEDOR SEGUINTE VÃO JUNTO (T049): o ato do
+                # título não existiu, e o acessório volta à situação de antes.
+                import protesto_grupo as PG
+                PG.desfazer_copias(
+                    con, r["ato_id"],
+                    motivo=f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}")
                 # O TÍTULO VOLTA À SITUAÇÃO DE ANTES (LT04, 20/10/2026). Até
                 # aqui só o ato se anulava, e o título ficava PROTESTADO, PAGO
                 # ou CANCELADO por um ato que não existiu: o «tente de novo» do
@@ -4615,6 +4640,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # lado — número, vencimento, valor, situação e último ato. É deles
             # que a trava do pagamento, da desistência e do cancelamento fala.
             irmaos = IRM.quadro_da_ficha(con, titulo_id)
+            # O TÍTULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026): a ficha do
+            # devedor seguinte leva ao principal, onde se lançam o protesto, o
+            # pagamento (PIX e boleto inclusive) e a desistência.
+            import protesto_grupo as PG
+            grupo_do_titulo = PG.grupo(con, titulo_id)
             # O FALIMENTAR POR EDITAL (03/11/2026, «k»): a ficha pede a afirmação antes do clique.
             falimentar_por_edital = PT.falimentar_por_edital(con, titulo_id)
             # O MESMO TÍTULO JÁ EM PÉ (03/11/2026, «g1»): a ficha o mostra antes de apontar.
@@ -4860,6 +4890,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                triduo_situacao=(triduo or {}).get(
                                    "triduo_situacao"),
                                irmaos=irmaos, cedente_origem=cedente_origem,
+                               grupo_do_titulo=grupo_do_titulo,
                                falimentar_por_edital=falimentar_por_edital,
                                dobrados=dobrados,
                                prova=prova, pedidos_cra=pedidos_cra,

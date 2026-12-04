@@ -138,7 +138,11 @@
         <td>{{ t.apontado_em or '—' }}</td>
         <td><a href="{{ url_for('protesto_titulo', titulo_id=t.titulo_id) }}">{{ t.protocolo or t.titulo_id }}</a>
             <div><small>título {{ t.numero_titulo or '—' }}</small></div></td>
-        <td>{{ t.devedor_nome or '—' }}</td>
+        <td>{{ t.devedor_nome or '—' }}
+            {% if t.acessorio_de %}
+              <div><small>devedor seguinte do mesmo título: o aviso é dele, o
+              protocolo e o 17.2 são do título</small></div>
+            {% endif %}</td>
         <td>
           <form method="post" style="display:inline"
                 action="{{ url_for('protesto_aviso_emitir', titulo_id=t.titulo_id) }}">

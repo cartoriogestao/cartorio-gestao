@@ -196,7 +196,6 @@ def test_o_painel_mostra_o_que_falta_e_o_indeferido(con):
     assert [f["competencia"] for f in item["faltam"]] == ["2026-11"]
     assert [p["competencia"] for p in item["problemas"]] == ["2025-12"]
     assert item["lancados"][0]["competencia"] == "2026-10"
-    assert AU.total_pendente(con, date(2026, 12, 4), "2026-09") >= 2
 
 
 # ------------------------------------------------------------ a tela
@@ -243,3 +242,89 @@ def test_o_auditor_ve_mas_nao_grava(cg_casa):
     assert r.status_code in (302, 403)
     with db.connect() as con:
         assert banco(con).valor("SELECT count(*) FROM au_envios") == 0
+
+
+# ------------------------------------------------------------ a cobrança só na falha
+#
+# Ordem do titular, 04/12/2026: «garanta que ele so gere tarefa se a automaçao
+# falhar, nao quero tarefa para o que nao precisa ser feito».
+
+def test_data_de_referencia_da_pratica():
+    P = AU.POR_CODIGO
+    # O mês M se lança no M+2: o FIC e a DOI de M fecham no fim de M+1.
+    assert AU.data_de_referencia(P["FUNDO_SREI"], "2026-11") == date(2027, 1, 10)
+    assert AU.data_de_referencia(P["MONITORAMENTO_DOI"], "2026-10") == date(2026, 12, 10)
+    # O trimestre, no mês seguinte a ele; o COAF do ano, em janeiro.
+    assert AU.data_de_referencia(P["CERTIDOES_FISCAIS"], "2026-T3") == date(2026, 10, 10)
+    assert AU.data_de_referencia(P["CERTIDOES_FISCAIS"], "2026-T4") == date(2027, 1, 10)
+    assert AU.data_de_referencia(P["COAF"], "2026") == date(2027, 1, 10)
+    # Sem prática medida, sem data — e sem tarefa.
+    assert AU.data_de_referencia(P["LGPD"], "2026") is None
+    assert AU.data_de_referencia(P["INVESTIMENTO_TI"], "2026") is None
+
+
+@so_no_postgres
+def test_longe_da_data_nada_e_cobrado(con):
+    # 04/12: outubro vence em 10/12 (faltam 6 dias, mais que o aviso), e
+    # setembro para trás é de antes do corte — o passado não vira tarefa.
+    assert AU.cobrar(con, date(2026, 12, 4)) == []
+
+
+@so_no_postgres
+def test_so_o_que_a_rotina_nao_lancou_e_cobrado(con):
+    for codigo in ("MONITORAMENTO_DOI", "FUNDO_SREI", "FUNDO_RCPN"):
+        AU.registrar(con, codigo, "2026-10", agora=AGORA)
+    AU.registrar(con, "FUNDO_RTDPJ", "2026-10", agora=AGORA, situacao=AU.DISPENSADO,
+                 observacao="mês sem ato (fictício)")
+    assert AU.cobrar(con, date(2026, 12, 8)) == []
+    assert AU.cobrar(con, date(2026, 12, 20)) == []
+
+
+@so_no_postgres
+def test_a_falta_vira_prazo_e_depois_vencido(con):
+    AU.registrar(con, "MONITORAMENTO_DOI", "2026-10", agora=AGORA)
+    AU.registrar(con, "FUNDO_SREI", "2026-10", agora=AGORA)
+    AU.registrar(con, "FUNDO_RTDPJ", "2026-10", agora=AGORA)
+    perto = AU.cobrar(con, date(2026, 12, 7))
+    assert [(p["codigo"], p["competencia"], p["gravidade"]) for p in perto] == [
+        ("FUNDO_RCPN", "2026-10", "PRAZO")]
+    depois = AU.cobrar(con, date(2026, 12, 11))
+    assert [(p["codigo"], p["gravidade"]) for p in depois] == [("FUNDO_RCPN", "VENCIDO")]
+    # Registrado o lançamento, a cobrança some (e a tarefa fecha sozinha).
+    AU.registrar(con, "FUNDO_RCPN", "2026-10", agora=AGORA)
+    assert AU.cobrar(con, date(2026, 12, 11)) == []
+
+
+@so_no_postgres
+def test_lgpd_e_investimento_em_ti_nunca_viram_tarefa(con):
+    cobradas = AU.cobrar(con, date(2027, 6, 30))
+    assert cobradas, "o resto, sem registro nenhum, aparece"
+    assert not {p["codigo"] for p in cobradas} & {"LGPD", "INVESTIMENTO_TI"}
+    assert min(p["data_de_referencia"] for p in cobradas).isoformat() >= AU.COBRANCA_DESDE
+
+
+@so_no_postgres
+def test_a_regra_do_gestor_devolve_o_achado_para_a_gestao(con):
+    import gestor_conferencia as GC
+    # A tabela da configuração é do sistema; aqui, só o que a regra lê.
+    banco(con).escrever("CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text)")
+    AU.registrar(con, "MONITORAMENTO_DOI", "2026-10", agora=AGORA)
+    AU.registrar(con, "FUNDO_SREI", "2026-10", agora=AGORA)
+    AU.registrar(con, "FUNDO_RCPN", "2026-10", agora=AGORA)
+    achados = GC.regra_auditus(con, date(2026, 12, 11))
+    assert [(a["chave"], a["regra"], a["gravidade"], a["setor"], a["prazo"])
+            for a in achados] == [
+        ("AUDITUS:FUNDO_RTDPJ:2026-10", "AUDITUS", "VENCIDO", "GESTAO", "2026-12-10")]
+    assert GC.regra_auditus(con, date(2026, 12, 4)) == []
+
+
+def test_a_regra_esta_ligada_e_gera_tarefa():
+    import gestor_conferencia as GC
+    import gestor_destino as GDS
+    import gestor_didatica as GD
+    import gestor_rotina as GR
+    assert ("AUDITUS", GC.regra_auditus) in GC.REGRAS
+    assert "AUDITUS" in GR.ROTULOS and "AUDITUS" in GDS.DESTINO
+    assert "AUDITUS" in GD.GUIA and GD.onde_da_regra("AUDITUS")[1] == "/administrativo/auditus"
+    # É a falha da rotina: vira tarefa (não está entre as que só vão ao relatório).
+    assert "AUDITUS" not in GR.REGRAS_SEM_TAREFA

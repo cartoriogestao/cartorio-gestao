@@ -240,6 +240,12 @@ def init_cobranca_schema(con) -> None:
     for coluna in ("baixa_informada_em", "baixa_informada_por"):
         if bd.tem_tabela("cb_cobrancas") and not bd.tem_coluna("cb_cobrancas", coluna):
             bd.escrever(f"ALTER TABLE cb_cobrancas ADD COLUMN {coluna} TEXT")
+    # O CORTE DAS TAREFAS DE CONFERIR: a instalação desta versão. Grava uma
+    # vez e não muda mais (`_antes_das_tarefas`).
+    if bd.tem_tabela("settings"):
+        bd.escrever("INSERT INTO settings (key, value) VALUES (%s, %s) "
+                    "ON CONFLICT (key) DO NOTHING",
+                    (CORTE_DAS_TAREFAS, _carimbo(datetime.now())))
     if bd.tem_tabela("cb_cobrancas"):
         definicao = bd.um(
             """SELECT pg_get_constraintdef(oid) AS definicao
@@ -1085,6 +1091,62 @@ MOTIVOS_DE_CONFERIR = {
 }
 
 
+#: Desde quando a cobrança presa vira tarefa (gravado por `init_cobranca_schema`
+#: na instalação da versão). Fora de `PADRAO`: a tela de configuração não o mexe.
+CORTE_DAS_TAREFAS = "cobranca_tarefas_desde"
+
+
+def _corte_das_tarefas(bd) -> str:
+    if not bd.tem_tabela("settings"):
+        return ""
+    return str(bd.valor("SELECT value FROM settings WHERE key = %s",
+                        (CORTE_DAS_TAREFAS,)) or "")
+
+
+def _antes_das_tarefas(bd, c: Mapping[str, Any], corte: str | None = None) -> bool:
+    """A cobrança presa é de ANTES da versão das tarefas? Só LÊ.
+
+    «NÃO QUERO 27 TAREFAS» — o titular, 04/12/2026. As 27 cobranças pagas e
+    presas fora do caixa na instalação (todas de protocolo já pago) não viram
+    tarefa: ficam na consulta da tela «Pix, boleto e cartão»
+    (`antigas_a_conferir`). É antiga a paga antes do dia do corte, ou a que já
+    tinha o aviso gravado antes dele."""
+    corte = _corte_das_tarefas(bd) if corte is None else corte
+    if not corte:
+        return False
+    pago = str(c.get("data_pagamento") or "")[:10]
+    if pago and pago < corte[:10]:
+        return True
+    return bool(bd.um("""SELECT 1 FROM cb_eventos WHERE cobranca_id = %s
+                           AND operacao = 'LANCAR_NO_CAIXA' AND quando < %s LIMIT 1""",
+                      (int(c["id"]), corte)))
+
+
+def antigas_a_conferir(con) -> list[dict]:
+    """As cobranças pagas e presas fora do caixa desde antes da versão. Só LÊ.
+
+    Não viram tarefa nem aviso (o titular, 04/12/2026): a lista fica para o
+    caixa consultar quando quiser, com o último motivo gravado."""
+    bd = banco(con)
+    if not bd.tem_tabela("cb_cobrancas"):
+        return []
+    corte = _corte_das_tarefas(bd)
+    if not corte:
+        return []
+    saida = []
+    for c in bd.ler("""SELECT c.*, p.numero AS protocolo_numero,
+                              (SELECT e.mensagem FROM cb_eventos e
+                                WHERE e.cobranca_id = c.id AND e.operacao = 'LANCAR_NO_CAIXA'
+                                ORDER BY e.id DESC LIMIT 1) AS motivo
+                         FROM cb_cobrancas c
+                         LEFT JOIN cx_protocolos p ON p.id = c.protocolo_id
+                        WHERE c.situacao = %s AND c.deposito_id IS NULL
+                        ORDER BY c.data_pagamento, c.id""", (RECEBIDA,)):
+        if _antes_das_tarefas(bd, c, corte):
+            saida.append(c)
+    return saida
+
+
 def _referencia_da_tarefa(cobranca_id: int, motivo: str = "") -> str:
     return f"{ORIGEM_DA_TAREFA}:{int(cobranca_id)}:{motivo}"
 
@@ -1160,13 +1222,15 @@ def _pendente(bd, c: Mapping[str, Any], motivo: str, frase: str, *, por: str,
     """A cobrança paga que não entrou no caixa: um evento por motivo e uma tarefa. ESCREVE.
 
     O evento se grava quando o último «LANCAR_NO_CAIXA» desta cobrança diz
-    outra coisa; a tarefa, uma vez por motivo — inclusive para a cobrança que
-    já tem o evento repetido de antes desta versão."""
+    outra coisa; a tarefa, uma vez por motivo, só para a cobrança de depois da
+    versão (`_antes_das_tarefas`)."""
     ultimo = bd.um("""SELECT mensagem FROM cb_eventos
                        WHERE cobranca_id = %s AND operacao = 'LANCAR_NO_CAIXA'
                        ORDER BY id DESC LIMIT 1""", (int(c["id"]),))
     if not ultimo or ultimo["mensagem"] != _texto(frase, 1000):
         _evento(bd, int(c["id"]), "LANCAR_NO_CAIXA", "PENDENTE", frase, por, _carimbo(agora))
+    if _antes_das_tarefas(bd, c):
+        return  # de antes da versão: fica na consulta, sem tarefa
     tarefa = _tarefa_de_conferir(bd, c, motivo, frase, agora=agora,
                                  lancamentos=list(lancamentos or ()))
     if tarefa:

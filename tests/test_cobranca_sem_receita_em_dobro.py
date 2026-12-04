@@ -26,6 +26,18 @@ PAGADOR = {"nome": "Cliente Ficticio", "documento": "00000000191", "logradouro":
 ATENDENTE = "Atendente Ficticia"
 
 
+@pytest.fixture(autouse=True)
+def _versao_instalada_antes(cg_casa_logada):
+    """O corte das tarefas (a instalação da versão) antes dos dias fictícios."""
+    _corte(cg_casa_logada["db"], "2026-11-01T00:00:00")
+
+
+def _corte(db, quando):
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE settings SET value = %s WHERE key = %s",
+                            (quando, CB.CORTE_DAS_TAREFAS))
+
+
 def _protocolo(bd, numero="2026.11.90001", itens=(5000, 7345)):
     p = bd.escrever("""INSERT INTO cx_protocolos (numero, data_abertura, interessado, criado_em)
                        VALUES (%s, '2026-11-10', 'Cliente Ficticio', %s) RETURNING id""",
@@ -479,9 +491,11 @@ def test_aviso_de_conferir_sai_uma_vez_e_vira_uma_tarefa_para_quem_lancou(cg_cas
     assert "vincula" in tarefas[0]["description"] and "2026.11.90001" in tarefas[0]["description"]
 
 
-def test_cobranca_com_o_aviso_repetido_de_antes_ganha_a_tarefa_sem_novo_evento(cg_casa_logada,
-                                                                              monkeypatch):
-    db = cg_casa_logada["db"]
+def test_cobranca_presa_de_antes_da_versao_nao_vira_tarefa_e_fica_na_consulta(cg_casa_logada,
+                                                                             monkeypatch):
+    """«Não quero 27 tarefas» (o titular, 04/12/2026): a cobrança que já tinha
+    o aviso repetido antes da versão fica só na consulta da tela."""
+    db, cliente = cg_casa_logada["db"], cg_casa_logada["c"]
     i, _ = _baixa_antiga(db, monkeypatch)
     frase = ("Há recebimento manual no mesmo protocolo, data e forma. Confira o vínculo "
              "antes de lançar para não duplicar o dinheiro.")
@@ -490,15 +504,44 @@ def test_cobranca_com_o_aviso_repetido_de_antes_ganha_a_tarefa_sem_novo_evento(c
             banco(con).escrever("""INSERT INTO cb_eventos (cobranca_id, quando, operacao,
                                        resultado, mensagem, usuario)
                                    VALUES (%s, %s, 'LANCAR_NO_CAIXA', 'PENDENTE', %s, 'automacao')""",
-                                (i, AGORA.isoformat(), frase))
-        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA)
+                                (i, AGORA.replace(tzinfo=None).isoformat(), frase))
+    _corte(db, (AGORA + timedelta(hours=1)).replace(tzinfo=None).isoformat(timespec="seconds"))
+    with db.transaction() as con:
+        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA + timedelta(hours=2))
     with db.connect() as con:
         bd = banco(con)
         assert bd.valor("""SELECT count(*) FROM cb_eventos WHERE cobranca_id = %s
                              AND operacao = 'LANCAR_NO_CAIXA'""", (i,)) == 3
-        assert bd.valor("SELECT count(*) FROM tasks WHERE source_type = 'COBRANCA'") == 1
-        # Sem dono identificado pelo caixa, a tarefa vai ao oficial/gerente.
-        assert bd.valor("SELECT assigned_user_id FROM tasks WHERE source_type = 'COBRANCA'")
+        assert bd.valor("SELECT count(*) FROM tasks WHERE source_type = 'COBRANCA'") == 0
+        assert [c["id"] for c in CB.antigas_a_conferir(con)] == [i]
+    html = cliente.get("/caixa/cobranca").get_data(as_text=True)
+    assert "antes desta versão" in html and "Confira o vínculo" in html
+
+
+def test_paga_antes_do_dia_da_versao_nao_vira_tarefa_e_a_de_depois_vira(cg_casa_logada,
+                                                                       monkeypatch):
+    db = cg_casa_logada["db"]
+    antiga, _ = _baixa_antiga(db, monkeypatch)  # paga em 12/11, sem aviso gravado
+    _corte(db, "2026-11-13T08:00:00")
+    with db.transaction() as con:
+        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA + timedelta(days=1))
+        assert banco(con).valor("SELECT count(*) FROM tasks WHERE source_type = 'COBRANCA'") == 0
+        _pagar(con, antiga, data="2026-11-13")  # a mesma, se fosse paga depois do corte
+        banco(con).escrever("DELETE FROM cb_eventos WHERE cobranca_id = %s", (antiga,))
+        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA + timedelta(days=1))
+        assert banco(con).valor("SELECT count(*) FROM tasks WHERE source_type = 'COBRANCA'") == 1
+
+
+def test_a_instalacao_grava_o_corte_uma_vez(cg_casa_logada):
+    db = cg_casa_logada["db"]
+    with db.transaction() as con:
+        CB.init_cobranca_schema(con)
+        assert banco(con).valor("SELECT value FROM settings WHERE key = %s",
+                                (CB.CORTE_DAS_TAREFAS,)) == "2026-11-01T00:00:00"
+        banco(con).escrever("DELETE FROM settings WHERE key = %s", (CB.CORTE_DAS_TAREFAS,))
+        CB.init_cobranca_schema(con)
+        assert banco(con).valor("SELECT value FROM settings WHERE key = %s",
+                                (CB.CORTE_DAS_TAREFAS,)) > "2026-11-01"
 
 
 def test_tarefa_concluida_nao_renasce_e_vinculo_fecha_a_aberta(cg_casa_logada, monkeypatch):

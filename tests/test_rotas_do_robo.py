@@ -122,9 +122,11 @@ def test_a_lista_nao_volta_a_ser_o_modulo_inteiro():
     o robô. A medida é o que ele FAZ; crescer muito é sinal de que voltou a
     ser o módulo inteiro, e quem crescer revê este número com o motivo.
     (60 -> 62 em 12/11/2026: `rascunho_salvar` e `rascunhos`, o salvar rascunho do
-    assento que o robô precisa — ver `DO_RASCUNHO_DO_ASSENTO`.)"""
+    assento que o robô precisa — ver `DO_RASCUNHO_DO_ASSENTO`.
+    62 -> 67 em 04/12/2026: as cinco de rascunho/minuta do RI —
+    ver `DO_RASCUNHO_E_MINUTA_DO_RI`.)"""
     import rotas_do_robo as RR
-    assert len(RR.ROTAS_PERMITIDAS_AO_ROBO) <= 62, len(RR.ROTAS_PERMITIDAS_AO_ROBO)
+    assert len(RR.ROTAS_PERMITIDAS_AO_ROBO) <= 67, len(RR.ROTAS_PERMITIDAS_AO_ROBO)
 
 
 # ------------------------------------------------- contra o app de verdade
@@ -385,3 +387,63 @@ def test_o_robo_nao_apaga_nem_abre_processo_pelo_rascunho(cg_casa):
                  "/rascunhos/salvar-e-abrir-processo"):
         r = c.post(rota, data={"csrf_token": token})
         assert r.status_code == 403, rota
+
+
+# ------------------------------- rascunho e minuta do RI (04/12/2026)
+#
+# Ordem do oficial: o robô da Leidiane (login CG «agente») lê a ficha do RI e
+# não conseguia incluir nem editar. Liberar guardar rascunho/minuta, sem selo
+# e sem descartar. `ri_matriculas` e `ri_nova_matricula` ficam de fora (não são
+# rascunho: criam matrícula de verdade).
+
+
+@pytest.mark.parametrize("nome", [
+    "ri_rascunho_guardar", "ri_rascunho_ver", "ri_rascunhos",
+    "ri_minuta_criar", "ri_minuta_guardar",
+])
+def test_rascunho_e_minuta_do_ri_sao_do_robo(nome):
+    import selo_robo as SR
+    assert SR.rota_permitida_ao_robo(nome) is True
+
+
+@pytest.mark.parametrize("nome", [
+    "ri_selar_ato", "ri_selar_abertura", "ri_cancelar_ato",
+    "ri_descartar_minuta", "ri_matriculas", "ri_nova_matricula",
+])
+def test_selo_descartar_e_abrir_matricula_continuam_de_gente(nome):
+    """A lista negra sem exceção nova: selar, cancelar, descartar e abrir
+    matrícula seguem fora — a liberação do rascunho não abre essas portas."""
+    import selo_robo as SR
+    assert SR.rota_permitida_ao_robo(nome) is False
+
+
+def test_o_robo_abre_a_lista_e_a_previa_do_rascunho_do_ri(cg_casa):
+    """GET das rotas de leitura: a lista abre; a prévia de matrícula inexistente
+    responde 404 da própria tela, e não o 403 de antes."""
+    c = _robo_logado(cg_casa)
+    assert c.get("/registro-imoveis/rascunhos").status_code == 200
+    assert c.get("/registro-imoveis/999999/como-ficara").status_code == 404
+
+
+def test_o_robo_guarda_rascunho_e_minuta_sem_cair_no_403(cg_casa):
+    """POST nas rotas de guardar: a régua deixa passar. Matrícula/minuta que
+    não existem respondem 404 da própria tela — não o 403 de «área de gente»."""
+    c = _robo_logado(cg_casa)
+    html = c.get("/").get_data(as_text=True)
+    token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
+    for rota in ("/registro-imoveis/999999/rascunho",
+                 "/registro-imoveis/999999/minuta",
+                 "/registro-imoveis/minuta/999999/guardar"):
+        r = c.post(rota, data={"csrf_token": token, "tipo": "AV", "teor": "texto"})
+        assert r.status_code == 404, (rota, r.status_code)
+
+
+def test_o_robo_nao_joga_fora_o_rascunho_do_ri(cg_casa):
+    """A ação «Jogar fora» (`acao=apagar_rascunho`) na mesma rota de guardar
+    recusa o robô por dentro — o registro nem precisa existir."""
+    c = _robo_logado(cg_casa)
+    html = c.get("/").get_data(as_text=True)
+    token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
+    r = c.post("/registro-imoveis/1/rascunho",
+               data={"csrf_token": token, "acao": "apagar_rascunho"})
+    assert r.status_code == 403

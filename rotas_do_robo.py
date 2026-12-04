@@ -198,10 +198,26 @@ DO_RASCUNHO_DO_ASSENTO: tuple[str, ...] = (
     "rascunhos",         # GET /rascunhos - a lista, para onde o salvar redireciona
 )
 
+# RASCUNHO E MINUTA DO RI (04/12/2026, ordem do oficial: o robô da Leidiane
+# lê a ficha e não conseguia incluir nem editar). As cinco rotas abaixo só
+# preparam texto: nenhuma chama o selador nem `pode_selar_automatico`. FICAM
+# DE FORA `ri_descartar_minuta` (descartar é decisão de gente), a lista/
+# abertura de matrícula (`ri_matriculas`, `ri_nova_matricula`) e a ação
+# «Jogar fora» dentro de `ri_rascunho_guardar` (`acao=apagar_rascunho`), que
+# a própria rota recusa ao robô por dentro.
+DO_RASCUNHO_E_MINUTA_DO_RI: tuple[str, ...] = (
+    "ri_rascunho_guardar",  # POST …/rascunho — guardar (sem lavrar); apagar recusa o robô
+    "ri_rascunho_ver",      # GET …/como-ficara — só lê; para onde o guardar redireciona
+    "ri_rascunhos",         # GET /registro-imoveis/rascunhos — lista, só lê
+    "ri_minuta_criar",      # POST …/minuta — minuta A_REVISAR («Nenhum ato foi lavrado»)
+    "ri_minuta_guardar",    # POST …/minuta/<id>/guardar — guardar a revisão sem lavrar
+)
+
 #: A LISTA FECHADA. `selo_robo.rota_permitida_ao_robo` a consulta; vedada
 #: (`selo_robo.ROTAS_VEDADAS_AO_ROBO`) vence permitida.
 ROTAS_PERMITIDAS_AO_ROBO: frozenset[str] = frozenset(
     DA_SESSAO + DOS_AVISOS + DO_SELO_AUTOMATICO_ATRIBUICOES
     + DO_SELO_AUTOMATICO_NOTAS + DO_SELO_AUTOMATICO_NOTIFICACAO
     + DO_SELO_AUTOMATICO_RI + DAS_FICHAS + DA_FILA_DE_CORRECOES + DO_ACERVO_TRANSCRITO
-    + DO_CADASTRO_E_DAS_TAREFAS + DO_RASCUNHO_DO_ASSENTO)
+    + DO_CADASTRO_E_DAS_TAREFAS + DO_RASCUNHO_DO_ASSENTO
+    + DO_RASCUNHO_E_MINUTA_DO_RI)

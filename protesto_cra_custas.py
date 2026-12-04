@@ -19,9 +19,13 @@ público `p21sistemas/manual-cra-21`, `EXEMPLO_CUSTAS_TITULO.zip`):
   `vigencia` (DD/MM/AAAA; vazia é «indefinida») e `total`;
 - o exemplo oficial manda o tipo 1 com `vigencia` e `total` VAZIOS ao lado do
   tipo 2: é assim que a custa de retirada sai quando o título é protestado;
-- a resposta é `<mensagem><codigo>…</codigo><descricao>…</descricao>`: 2291
-  «custas do título atualizadas com sucesso», 2196 «título não encontrado»,
-  2292 «campos inválidos ou não informados».
+- a resposta é `<mensagem><codigo>…</codigo><descricao>…</descricao>`, uma
+  por título (com `<protocolo>`) ou uma para o arquivo. O manual dá 2291
+  «custas do título atualizadas com sucesso», 2196 «título não encontrado» e
+  2292 «campos inválidos ou não informados». Na resposta real de 03/12/2026
+  (a primeira rodada em produção) a CRA respondeu 2318 «Custas atualizadas.»
+  por título, com os valores certos: o 2318 vale como o 2291
+  (`CODIGOS_ATUALIZADO`).
 
 DE ONDE SAI CADA NÚMERO — nada aqui inventa tabela:
 
@@ -37,7 +41,7 @@ DE ONDE SAI CADA NÚMERO — nada aqui inventa tabela:
   quando a casa o sabe; sem ele vai vazia, que o manual lê como indefinida.
 
 SÓ VAI O QUE MUDOU. `pt_cra_custas_informadas` guarda, por título e tipo, o
-último valor que a CRA aceitou (2291); a rodada seguinte manda só o título
+último valor que a CRA aceitou (2291 ou 2318); a rodada seguinte manda só o título
 novo, o valor que mudou (tabela nova) e a retirada a apagar do título que foi
 protestado. Mandar de novo não faz mal — a operação ATUALIZA —, e por isso
 ela não está em `cra21_api.OPERACOES_QUE_ESCREVEM`: a falha de rede se repete.
@@ -94,8 +98,15 @@ ORIGEM = "CRA"
 CODIGO_ATUALIZADO = "2291"
 CODIGO_NAO_ENCONTRADO = "2196"
 CODIGO_CAMPOS_INVALIDOS = "2292"
+#: O que a CRA respondeu de fato na primeira rodada real (03/12/2026), título
+#: a título, com os valores certos: «Custas atualizadas.». Não está no manual
+#: de custas; `protesto_cra_envio._COMPLEMENTO_OK` já o tem como aceite.
+CODIGO_ATUALIZADAS = "2318"
+#: Os códigos que dão o título por informado.
+CODIGOS_ATUALIZADO = frozenset({CODIGO_ATUALIZADO, CODIGO_ATUALIZADAS})
 CODIGOS_DO_MANUAL: dict[str, str] = {
     CODIGO_ATUALIZADO: "Custas do título atualizadas com sucesso.",
+    CODIGO_ATUALIZADAS: "Custas atualizadas.",
     CODIGO_NAO_ENCONTRADO: "Título não encontrado.",
     CODIGO_CAMPOS_INVALIDOS: "Campos inválidos ou não informados.",
 }
@@ -536,9 +547,10 @@ def _campo(trecho: str, nome: str) -> str:
 def interpretar_resposta(texto: str) -> dict:
     """Lê o `<mensagem>` da CRA. Só calcula.
 
-    Todas 2291 → aceito. A mensagem com o protocolo diz de qual título é, e
-    então se aceita o que voltou 2291 e se recusa o resto; sem protocolo e com
-    algum código fora de 2291, nada se dá por informado (reenviar não faz mal:
+    Todas 2291 ou 2318 (`CODIGOS_ATUALIZADO`) → aceito. A mensagem com o
+    protocolo diz de qual título é, e então se aceita o que voltou 2291/2318 e
+    se recusa o resto; sem protocolo e com algum código fora desses, nada se
+    dá por informado (reenviar não faz mal:
     a operação atualiza). Resposta sem `<mensagem>` nenhum, ou recusa geral
     (`<erro>`, `<relatorio>`), vira `CraRecusou`.
     """
@@ -558,8 +570,8 @@ def interpretar_resposta(texto: str) -> dict:
                                  bruto=bruto, codigo=codigo, motivo=recusa)
         raise CRA.CraRecusou(
             f"A CRA respondeu ao {o_que} fora do esperado: {bruto[:240]}", bruto=bruto)
-    aceitos = [m for m in mensagens if m["codigo"] == CODIGO_ATUALIZADO]
-    recusados = [m for m in mensagens if m["codigo"] != CODIGO_ATUALIZADO]
+    aceitos = [m for m in mensagens if m["codigo"] in CODIGOS_ATUALIZADO]
+    recusados = [m for m in mensagens if m["codigo"] not in CODIGOS_ATUALIZADO]
 
     def frase(m: dict) -> str:
         qual = f"protocolo {m['protocolo']}: " if m["protocolo"] else ""
@@ -572,7 +584,8 @@ def interpretar_resposta(texto: str) -> dict:
         raise CRA.CraRecusou(f"A CRA recusou ao {o_que}: {motivo}", bruto=bruto,
                              codigo=recusados[0]["codigo"], motivo=motivo)
     return {"ok": not recusados,
-            "codigo": CODIGO_ATUALIZADO,
+            # O código que a CRA deu ao que aceitou (2291 ou 2318).
+            "codigo": aceitos[0]["codigo"],
             # `None` = vale para o arquivo inteiro; senão, só estes protocolos.
             "protocolos_aceitos": ({m["protocolo"] for m in aceitos}
                                    if por_titulo else None),

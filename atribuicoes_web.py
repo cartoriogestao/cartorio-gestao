@@ -12399,12 +12399,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return redirect(volta)
 
     def _cobranca_vai_com_o_aviso(con) -> bool:
-        """As duas chaves da cobrança do aviso estão ligadas? Só LÊ."""
-        import protesto_boleto as PBOL
-        import protesto_integracoes as PINTEG
-        return (PBOL.ligada_no_aviso(con)
-                and PINTEG.configuracao(con, PINTEG.BOLETO)["modo"]
-                != PINTEG.DESLIGADO)
+        """As duas chaves da cobrança do aviso estão ligadas? Só LÊ. A régua
+        mora no lote, que a automação dos avisos também lê."""
+        return PELOTE.cobranca_vai_com_o_aviso(con)
 
     def _cobranca_do_aviso(r: dict) -> None:
         """A COBRANÇA QUE VAI COM O AVISO (PR007, 24/11/2026). ESCREVE NO PROVEDOR.

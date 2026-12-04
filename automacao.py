@@ -378,7 +378,12 @@ def _trocar_agenda_de_fabrica(bd, semente: dict, agora_txt: str) -> bool:
 #: O E-MAIL ENTRA DESMARCADO desde 28/10/2026 — «não precisa me avisar cada
 #: detalhe», o oficial: o e-mail é o resumo do dia (`_resumo_do_dia`), e o
 #: e-mail na hora é escolha por processo, na tela dele.
-CANAIS_PADRAO = {SCH.PAINEL: True, SCH.TAREFA: True, SCH.EMAIL: False, SCH.WHATSAPP: True}
+#: A TAREFA ENTRA DESMARCADA desde 04/12/2026 (S012) — «avisos e possíveis
+#: falhas futuras [...] não deveriam estar lá», o titular, sobre a lista de
+#: tarefas: o processo novo avisa no painel (e no resumo do dia), e tarefa é
+#: escolha por processo, na tela dele — e, mesmo marcada, só para o alerta
+#: que pede gente (`automacao_avisos.pede_tarefa`).
+CANAIS_PADRAO = {SCH.PAINEL: True, SCH.TAREFA: False, SCH.EMAIL: False, SCH.WHATSAPP: True}
 
 #: O que a tela de edição pode mudar. `pode_agir` e `ativo` NÃO estão aqui:
 #: cada um tem a sua função, e `pode_agir` é do ADMIN, com auditoria.
@@ -520,10 +525,22 @@ def salvar(con, processo_id: int, campos: dict, *, usuario: str,
 
 def definir_ativo(con, processo_id: int, ativo: bool, *, usuario: str,
                   agora: datetime | None = None) -> dict:
-    """Liga ou desliga. Ligar carimba `ativado_em`: os horários de antes não rodam."""
-    if not obter(con, processo_id):
+    """Liga ou desliga. Ligar carimba `ativado_em`: os horários de antes não rodam.
+
+    Desligar encerra o alerta que estava aberto (S012, ordem do titular de
+    04/12/2026): desligado não roda e nunca normaliza, e a tarefa e o aviso do
+    painel ficavam abertos para sempre. As tarefas se cancelam com a nota
+    «processo desligado na tela — o alerta deixou de valer»
+    (`automacao_avisos.encerrar_por_desligamento`).
+    """
+    antes = obter(con, processo_id)
+    if not antes:
         raise AutomacaoError("Esse processo não existe.")
-    momento = _iso(agora or datetime.now())
+    quando = agora or datetime.now()
+    momento = _iso(quando)
+    if not ativo:
+        import automacao_avisos as AV
+        AV.encerrar_por_desligamento(con, antes, agora=quando)
     banco(con).escrever(
         """UPDATE au_processos SET ativo=%s, ativado_em=CASE WHEN %s=1 THEN %s ELSE ativado_em END,
                alterado_por=%s, alterado_em=%s WHERE id=%s""",

@@ -380,9 +380,18 @@ def test_a_trava_global_e_de_um_tique_so(casa):
         AU.soltar_trava(con, "c", SEG + timedelta(minutes=11))
 
 
+def _com_tarefa(db, codigo):
+    """Marca o canal tarefa no processo. Desde 04/12/2026 (S012) o processo novo nasce sem ele."""
+    p = _processo(db, codigo)
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_processos SET canais=%s WHERE id=%s",
+                            (json.dumps({**p["canais"], SCH.TAREFA: True}), p["id"]))
+
+
 def test_a_rodada_que_morreu_vira_interrompida_e_abre_tarefa(casa):
     db = casa["db"]
     _ligar(db, "CASA_DISCO", SEG - timedelta(hours=3))
+    _com_tarefa(db, "CASA_DISCO")
     lancados = []
     _tique(db, agora=SEG.replace(minute=1), lancar=lambda i: lancados.append(i) or 99999)
     r = _tique(db, agora=SEG.replace(minute=5), lancar=lambda i: 1, vivo=lambda pid: False)
@@ -472,6 +481,8 @@ def test_o_aviso_sai_na_transicao_e_lembra_a_cada_n_horas(casa, monkeypatch):
         SCH.gravar_config(con, SCH.CHAVE_EMAIL_DESTINO, "oficial@exemplo.invalid")
         SCH.gravar_config(con, SCH.CHAVE_LEMBRAR, "4")
     _com_email(db, "CASA_BACKUP")
+    _com_tarefa(db, "CASA_BACKUP")                            # S012: tarefa só com o canal marcado
+    _ligar(db, "CASA_BACKUP", SEG - timedelta(hours=3))       # e com o processo ligado
     _finalizar(db, "CASA_BACKUP", SCH.ERRO, SEG, "o backup falhou")
     primeiro = _avisos(db, "CASA_BACKUP")
     assert {a["canal"] for a in primeiro} == {SCH.PAINEL, SCH.TAREFA, SCH.EMAIL, SCH.WHATSAPP}
@@ -510,7 +521,8 @@ def test_o_email_sem_configuracao_fica_pendente_e_nao_se_da_por_enviado(casa):
 def test_o_processo_novo_nao_manda_um_email_por_aviso(casa, monkeypatch):
     # 28/10/2026: «não gostei de receber tantos e-mails dos robôs; não precisa me
     # avisar cada detalhe» — 21 e-mails em 13 horas na produção. O processo novo
-    # nasce sem o canal e-mail; o painel e a tarefa continuam avisando na hora.
+    # nasce sem o canal e-mail; o painel continua avisando na hora. E, desde
+    # 04/12/2026 (S012), sem o canal tarefa: aviso fica no painel.
     db = casa["db"]
     enviados = []
     monkeypatch.setitem(AV.ENVIO, "email", lambda cfg, senha, **k: enviados.append(k["assunto"]))
@@ -521,7 +533,7 @@ def test_o_processo_novo_nao_manda_um_email_por_aviso(casa, monkeypatch):
     assert _processo(db, "CASA_BACKUP")["canais"][SCH.EMAIL] is False
     _finalizar(db, "CASA_BACKUP", SCH.ERRO, SEG, "o backup falhou")
     canais = {a["canal"] for a in _avisos(db, "CASA_BACKUP")}
-    assert {SCH.PAINEL, SCH.TAREFA} <= canais and SCH.EMAIL not in canais
+    assert SCH.PAINEL in canais and not {SCH.EMAIL, SCH.TAREFA} & canais
     assert enviados == []
 
 

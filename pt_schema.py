@@ -702,7 +702,10 @@ CREATE TABLE IF NOT EXISTS pt_emolumentos_diferidos (
     quantidade INTEGER NOT NULL DEFAULT 1,
     descricao TEXT,
     data_do_ato TEXT NOT NULL,
-    situacao TEXT NOT NULL DEFAULT 'PENDENTE',  -- PENDENTE | COBRADO
+    -- PENDENTE | COBRADO | CANCELADO. CANCELADO (T049, 04/12/2026) e o devido
+    -- anulado por correcao do titular (o 17.1/17.2 a mais do titulo com dois
+    -- devedores): NAO SE COBRA. Quem cobra le so PENDENTE.
+    situacao TEXT NOT NULL DEFAULT 'PENDENTE',
     cobrado_no_ato_id bigint REFERENCES pt_atos(id),
     lancamento_id bigint,
     data_da_tabela TEXT,
@@ -1044,6 +1047,11 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     # o protocolo.
     ("pt_titulos", "controle_devedor", "TEXT"),
     ("pt_titulos", "titulo_principal_id", "INTEGER"),
+    # O ATO DO GRUPO QUE RESPONDE POR ESTE (T049, 04/12/2026): na copia do ato
+    # do titulo principal no devedor seguinte, e na intimacao do devedor seguinte
+    # que nao leva o 17.2. Lugar, selo, item e devido sao os daquele ato
+    # (`protesto_grupo`). Vazio no ato que responde por si, como sempre.
+    ("pt_atos", "ato_principal_id", "INTEGER"),
     ("pt_certidoes", "declaracao_selo_tjma_em", "TEXT"),
     ("pt_certidoes", "declaracao_selo_tjma_por", "TEXT"),
     ("pt_devedores", "nome_norm", "TEXT"),
@@ -1219,6 +1227,12 @@ INDICES_DEPOIS_DA_MIGRACAO: tuple[str, ...] = (
      "ON pt_atos(desistencia_id)"),
     ("CREATE UNIQUE INDEX IF NOT EXISTS ux_pt_remessas_xml_chave "
      "ON pt_remessas(origem_xml_chave)"),
+    # O TITULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026): o grupo se le pela
+    # ligacao (`protesto_grupo.SQL_E_ACESSORIO`) e a copia pelo ato principal.
+    ("CREATE INDEX IF NOT EXISTS ix_pt_titulos_principal "
+     "ON pt_titulos(titulo_principal_id)"),
+    ("CREATE INDEX IF NOT EXISTS ix_pt_atos_principal "
+     "ON pt_atos(ato_principal_id)"),
 )
 
 

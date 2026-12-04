@@ -371,7 +371,16 @@ def diferir(con, *, titulo_id: int, ato_id: int, tipo_ato: str,
 
     O mesmo item no mesmo ato não se registra duas vezes (UNIQUE(ato_id,
     servico)): ele seria cobrado duas vezes no desfecho.
+
+    O DEVIDO É DO TÍTULO, E NÃO DO DEVEDOR (T049, 04/12/2026): no título com
+    mais de um devedor, o devido fica no PRINCIPAL do grupo, mesmo quando o ato
+    que o deve é do devedor seguinte (a primeira intimação do grupo pode ser a
+    dele). É o principal que dá o desfecho e cobra (`cobrar_pendentes`). O
+    devido que a correção do titular anulou fica CANCELADO, e não se cobra: as
+    leituras daqui só pegam PENDENTE.
     """
+    import protesto_grupo as PG
+    titulo_id = PG.principal(con, titulo_id)
     bd = banco(con)
     total = 0
     registrados = 0

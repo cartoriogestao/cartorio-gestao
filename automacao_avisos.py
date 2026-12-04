@@ -59,7 +59,10 @@ AVISO FICA NO PAINEL; TAREFA SÓ QUANDO PEDE GENTE — S012, 04/12/2026
     «[Automação] …» abertas, quase todas relatos do robô que já estavam no
     painel e no resumo do dia. Desde então:
       - o processo NOVO nasce sem o canal tarefa (`CANAIS_PADRAO`); quem quiser
-        tarefa de um processo marca o canal na tela dele;
+        tarefa de um processo marca o canal na tela dele. Os processos que já
+        existiam não são convertidos pelo código: na produção, o canal tarefa
+        dos que tinham tarefa-aviso aberta foi desmarcado pela configuração,
+        com auditoria, na própria S012;
       - mesmo com o canal marcado, só abre tarefa a classe que pede um ato de
         alguém (`CLASSES_QUE_ABREM_TAREFA`): PAROU (o robô não fez o serviço, e
         alguém precisa fazê-lo ou consertá-lo) e PEDE GENTE (há trabalho do dia

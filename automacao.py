@@ -332,45 +332,7 @@ def semear(con, agora: datetime | None = None) -> int:
                 """UPDATE au_processos SET robo_oficial=%s
                     WHERE codigo=%s AND (robo_oficial IS NULL OR TRIM(robo_oficial)='')""",
                 (robo, s["codigo"]))
-    _tarefa_so_por_escolha(bd, agora_txt)
     return novos
-
-
-def _tarefa_so_por_escolha(bd, agora_txt: str) -> list[str]:
-    """Desmarca o canal tarefa que ninguém escolheu. ESCREVE, uma vez só.
-
-    S012, ordem do titular de 04/12/2026: tarefa só para o que pede ato ou
-    decisão humana; aviso fica no painel. Mudar `CANAIS_PADRAO` só alcança o
-    processo NOVO — os que já existiam nasceram com a tarefa marcada pelo
-    padrão, e continuariam enchendo a lista. Aqui, na primeira semeadura depois
-    da S012, o processo que ainda tem EXATAMENTE os canais de antes
-    (`CANAIS_DE_ANTES_DA_S012`) perde a tarefa. Fica como está o processo em
-    que alguém escolheu quem recebe — o responsável marcado na tela
-    (`responsavel_user_id`) ou apontado nos parâmetros (`responsavel_chave`,
-    `responsavel_setor`, como o do acompanhamento do ONR): ali a tarefa foi
-    desenhada para entregar trabalho a alguém. A marca em `au_config`
-    (`MARCA_DA_S012`) garante que roda uma vez: o canal que alguém marcar
-    depois fica marcado.
-    """
-    if bd.um("SELECT 1 AS ja FROM au_config WHERE chave=%s", (MARCA_DA_S012,)):
-        return []
-    desmarcados = []
-    for linha in bd.ler("SELECT id, codigo, canais, parametros, responsavel_user_id FROM au_processos"):
-        canais = _json(linha.get("canais"), {})
-        par = _json(linha.get("parametros"), {})
-        par = par if isinstance(par, dict) else {}
-        escolhido = (linha.get("responsavel_user_id")
-                     or str(par.get("responsavel_chave") or "").strip()
-                     or str(par.get("responsavel_setor") or "").strip())
-        if canais != CANAIS_DE_ANTES_DA_S012 or escolhido:
-            continue
-        bd.escrever("UPDATE au_processos SET canais=%s WHERE id=%s",
-                    (_dump({**canais, SCH.TAREFA: False}), linha["id"]))
-        desmarcados.append(str(linha["codigo"]))
-    bd.escrever("INSERT INTO au_config (chave, valor) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                (MARCA_DA_S012, f"{agora_txt} — canal tarefa desmarcado em "
-                                f"{len(desmarcados)} processo(s): {', '.join(desmarcados)}"[:4000]))
-    return desmarcados
 
 
 def _trocar_agenda_de_fabrica(bd, semente: dict, agora_txt: str) -> bool:
@@ -422,16 +384,6 @@ def _trocar_agenda_de_fabrica(bd, semente: dict, agora_txt: str) -> bool:
 #: escolha por processo, na tela dele — e, mesmo marcada, só para o alerta
 #: que pede gente (`automacao_avisos.pede_tarefa`).
 CANAIS_PADRAO = {SCH.PAINEL: True, SCH.TAREFA: False, SCH.EMAIL: False, SCH.WHATSAPP: True}
-
-#: Os canais com que os processos nasciam até 04/12/2026 — a tarefa marcada sem
-#: ninguém a ter escolhido. É por eles que `_tarefa_so_por_escolha` reconhece
-#: o processo que nunca foi ajustado na tela.
-CANAIS_DE_ANTES_DA_S012 = {SCH.PAINEL: True, SCH.TAREFA: True, SCH.EMAIL: False, SCH.WHATSAPP: True}
-
-#: A marca, em `au_config`, de que `_tarefa_so_por_escolha` já rodou. Fora de
-#: `CHAVES_CONFIG` de propósito: não é configuração da tela, e roda uma vez só
-#: — quem marcar o canal tarefa depois disso não o vê desmarcado de novo.
-MARCA_DA_S012 = "s012_tarefa_so_por_escolha_em"
 
 #: O que a tela de edição pode mudar. `pode_agir` e `ativo` NÃO estão aqui:
 #: cada um tem a sua função, e `pode_agir` é do ADMIN, com auditoria.

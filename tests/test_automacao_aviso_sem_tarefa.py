@@ -10,9 +10,7 @@ O QUE ESTES TESTES PROVAM
     - o canal desmarcado depois cancela a tarefa que tinha aberto;
     - o processo desligado não abre tarefa na rodada à mão, e desligar cancela
       a tarefa e apaga o aviso do painel, com a nota que diz por quê;
-    - o responsável que muda leva a MESMA tarefa, e as duplicadas se cancelam;
-    - os processos que já existiam perdem a tarefa que ninguém escolheu, uma
-      vez só, e o que tem responsável escolhido a mantém.
+    - o responsável que muda leva a MESMA tarefa, e as duplicadas se cancelam.
 
 NOMES: `mario` é o ADMIN (o oficial), `beatriz` a MANAGER — sem nome real.
 """
@@ -209,30 +207,3 @@ def test_o_responsavel_que_muda_leva_a_mesma_tarefa_e_as_duplicadas_se_cancelam(
     assert duplicada["status"] == "CANCELADA"
     assert any(f"#{primeira['id']}" in n for n in _notas(db, duplicada["id"]))
     assert _processo(db)["tarefa_id"] == primeira["id"]
-
-
-# ------------------------------------------------------------------ os processos que já existiam
-
-
-def test_os_que_ja_existiam_perdem_a_tarefa_que_ninguem_escolheu_uma_vez_so(casa):
-    db = casa["db"]
-    antigo = dict(AU.CANAIS_DE_ANTES_DA_S012)
-    with db.transaction() as con:
-        bd = banco(con)
-        bd.escrever("DELETE FROM au_config WHERE chave=%s", (AU.MARCA_DA_S012,))
-        bd.escrever("UPDATE au_processos SET canais=%s", (json.dumps(antigo),))
-        # o que alguém escolheu: responsável marcado na tela
-        bd.escrever("UPDATE au_processos SET responsavel_user_id=%s WHERE codigo=%s",
-                    (db.list_users()[0]["id"], "CASA_BACKUP"))
-        AU.semear(con, SEG)
-    assert _processo(db)["canais"][SCH.TAREFA] is False
-    assert _processo(db)["canais"][SCH.PAINEL] is True
-    assert _processo(db, "CASA_BACKUP")["canais"][SCH.TAREFA] is True
-    with db.connect() as con:
-        marca = SCH.ler_config(con, AU.MARCA_DA_S012)
-    assert CODIGO in marca and "CASA_BACKUP" not in marca
-    # quem marcar o canal depois da S012 não o vê desmarcado de novo
-    _canais(db, **{SCH.TAREFA: True})
-    with db.transaction() as con:
-        AU.semear(con, SEG + timedelta(days=1))
-    assert _processo(db)["canais"][SCH.TAREFA] is True

@@ -4105,6 +4105,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     import malote_robo_web
     malote_robo_web.registrar_rotas(app, db, login_required, roles_required, audit)
 
+    # O CONTROLE DO AUDITUS DA COGEX (A028, 04/12/2026) — o que foi lançado e
+    # o que falta em cada cadastro. A tela não entra no Auditus: registra o
+    # que a pessoa lançou lá, com o mesmo PDF, ou lê a lista copiada de lá.
+    import auditus_controle_web
+    auditus_controle_web.registrar_rotas(app, db, login_required, roles_required, audit)
+
     # OS AVISOS DE ANDAMENTO AO CLIENTE (26/10/2026) — o consentimento por
     # canal, o «pronto para retirar» e a fila. A tela não manda nada; quem
     # manda é a rotina AVISOS_ANDAMENTO da automação, fora do servidor.

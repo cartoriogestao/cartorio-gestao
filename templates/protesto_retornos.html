@@ -393,6 +393,16 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <button class="button primary">Enviar à CRA</button>
             </form>
+            {# O RASCUNHO DA AUTOMAÇÃO (PR012, 04/12/2026): gerado pelo robô, só
+               com ato selado, e ainda não enviado. Quem confere pode enviar
+               ou devolver os atos à fila e gerar à mão. #}
+            {% if g.rascunho_da_automacao and g.atos_presos and user.role in ['ADMIN','MANAGER','USER'] %}
+            <div data-rascunho-da-automacao><small>Gerado pela automação, só com atos selados. Confira e envie; se não servir, devolva os atos à fila.</small></div>
+            <form method="post" action="{{ url_for('protesto_retorno_devolver_atos', retorno_id=g.id) }}" style="display:inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="button">Devolver os atos à fila</button>
+            </form>
+            {% endif %}
           {% endif %}
           {% if not g.cra_enviado_em and g.cra_enviado_ambiente != 'EOFICIO' and user.role in ['ADMIN','MANAGER','USER'] %}
           <details data-aceite-portal>

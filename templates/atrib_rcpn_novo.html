@@ -83,7 +83,7 @@
    outras QUE ESTAO VAZIAS, para a tela nao ficar com dez telas de altura. Ver
    `static/gavetas.js`, que explica por que nao e o acordeao de fabrica. #}
 <form method="post" class="grid2" style="padding:0 0 14px" id="form-do-ato"
-      data-gavetas
+      enctype="multipart/form-data" data-gavetas
       action="{{ url_for('rcpn_assento_novo', especie_url=especie_url) }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="especie" value="{{ especie }}">
@@ -521,7 +521,8 @@
               ('Filiação do falecido — mãe. Informe os dados conhecidos para o '
                'termo de óbito (art. 80, 5º).'),
               false, form, false, 'completo',
-              nascimento and not do_acervo, true) %}
+              nascimento and not do_acervo, true,
+              estado_civil_de_conferencia=('F' if nascimento or natimorto else '')) %}
       {% if nascimento %}
       <p style="grid-column:1/-1"><small><strong>Avós maternos</strong> — os pais
         da mãe (art. 54, 8º).</small></p>
@@ -534,7 +535,8 @@
     {% call pessoa('filiacao2', 'Pai — filiação 2' ~ (' e avós paternos' if nascimento else ''),
               ('' if nascimento else
                'Filiação do falecido — pai. Informe os dados conhecidos para o termo.'),
-              false, form, false, 'completo', false, true) %}
+              false, form, false, 'completo', false, true,
+              estado_civil_de_conferencia=('M' if nascimento or natimorto else '')) %}
       {% if nascimento %}
       <p style="grid-column:1/-1"><small><strong>Avós paternos</strong> — os pais
         do pai (art. 54, 8º).</small></p>
@@ -542,20 +544,9 @@
         <input name="prog1f2_nome" value="{{ form.get('prog1f2_nome','') }}"></label>
       <label>Avó paterna
         <input name="prog2f2_nome" value="{{ form.get('prog2f2_nome','') }}"></label>
-      {# SÓ QUANDO OS PAIS SÃO CASADOS — art. 54, 7º («lugar e cartório onde
-         se casaram»). Condicional e opcional (13/10/2026). #}
-      <div class="grid2" style="grid-column:1/-1"
-           data-se-campo="filiacao1_estado_civil,filiacao2_estado_civil"
-           data-se-valor="casad">
-        <p style="grid-column:1/-1"><small><strong>Os pais são casados entre
-          si</strong> — onde se casaram (art. 54, 7º). Opcional.</small></p>
-        <label>Lugar do casamento dos pais
-          <input name="pais_casamento_lugar" placeholder="Município/UF"
-                 value="{{ form.get('pais_casamento_lugar','') }}"></label>
-        <label>Cartório do registro do casamento
-          <input name="pais_casamento_cartorio"
-                 value="{{ form.get('pais_casamento_cartorio','') }}"></label>
-      </div>
+      {# O LUGAR E O CARTÓRIO DO CASAMENTO DOS PAIS SAÍRAM DAQUI em 03/12/2026
+         (RC013): não vão ao termo (Lei 8.560/1992, art. 5º), e passaram a ser
+         parte da prova da presunção, no bloco do fundamento da paternidade. #}
       {% endif %}
     {% endcall %}
   {% endif %}
@@ -598,6 +589,19 @@
         <input name="suposto_pai_residencia" value="{{ form.get('suposto_pai_residencia','') }}"></label>
     </div>
   </section>
+  {% endif %}
+
+  {# EM QUE SE APOIA O NOME DO PAI — RC013, 03/12/2026. O nome do pai na DNV
+     não prova a paternidade (LRP art. 54, § 2º). Quando o pai tem nome e quem
+     declara não é ele, a lavratura recusa sem o fundamento — como recusa o
+     pai ignorado sem o termo de paternidade. Na presunção do CC, art. 1.597,
+     pede-se a certidão de casamento expedida depois do nascimento (CNN art.
+     488, § 3º) e a pergunta da separação de fato (§ 4º). NADA DISTO SAI NO
+     TERMO, NA CERTIDÃO OU NA CRC (Lei 8.560/1992, arts. 5º e 6º): é prova
+     guardada na serventia. #}
+  {% if nascimento and not do_acervo %}
+  {% from '_fundamento_paternidade.html' import fundamento_paternidade %}
+  {{ fundamento_paternidade(form) }}
   {% endif %}
 
   {% if cg_passos and (nascimento or obito or natimorto) %}</div>{% endif %}

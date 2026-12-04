@@ -181,6 +181,36 @@
 </section>
 {% endif %}
 
+{# EM QUE SE APOIA O NOME DO PAI — RC013, 03/12/2026. Só a lavratura nova o
+   grava; o assento antigo não tem o bloco. É prova guardada na serventia:
+   não vai ao termo, à certidão nem à CRC (Lei 8.560/1992, arts. 5º e 6º). #}
+{% if fundamento_paternidade %}
+{% set fp = fundamento_paternidade %}
+<section class="panel" id="fundamento-paternidade" data-fase="documentos">
+  <div class="panel-head"><span>Fundamento da paternidade</span>
+    <small>{{ nao_sai_no_papel }}</small></div>
+  <dl class="grid2" style="padding:14px;margin:0">
+    <div><dt><small>Fundamento</small></dt><dd>{{ fp.rotulo }}</dd></div>
+    {% if fp.descricao %}<div><dt><small>Descrição</small></dt><dd>{{ fp.descricao }}</dd></div>{% endif %}
+    {% if fp.fundamento == 'PRESUNCAO' %}
+    <div><dt><small>Certidão de casamento</small></dt><dd>
+      {%- if fp.certidao_matricula %}matrícula {{ fp.certidao_matricula }}{% endif -%}
+      {%- if fp.casamento_cartorio %}{% if fp.certidao_matricula %}; {% endif %}{{ fp.casamento_cartorio }}{% if fp.casamento_lugar %} ({{ fp.casamento_lugar }}){% endif %}{% endif -%}
+      {%- if fp.certidao_livro %}, livro {{ fp.certidao_livro }}, fl. {{ fp.certidao_folha }}, termo {{ fp.certidao_termo }}{% endif -%}
+    </dd></div>
+    <div><dt><small>Casamento · expedição da certidão</small></dt>
+      <dd>{{ fp.casamento_data_br or '—' }} ·
+        {{ fp.certidao_expedicao_br or '—' }}</dd></div>
+    {% if fp.dissolucao_data %}<div><dt><small>Dissolução averbada</small></dt><dd>{{ fp.dissolucao_data_br }}</dd></div>{% endif %}
+    <div><dt><small>Separação de fato ao tempo da concepção (CNN art. 488, § 4º)</small></dt>
+      <dd>{{ 'não' if fp.separacao_de_fato == 'NAO' else fp.separacao_de_fato }}</dd></div>
+    <div><dt><small>Digitalização</small></dt>
+      <dd>{% if fp.anexo_id %}entre os documentos do registro (anexo nº {{ fp.anexo_id }}){% else %}<strong>falta</strong>{% endif %}</dd></div>
+    {% endif %}
+  </dl>
+</section>
+{% endif %}
+
 {# O AUDITOR CONFERE, E NÃO LANÇA: as três rotas o recusam. #}
 {% if assento.situacao == 'ATIVO' and user.role != 'AUDITOR' %}
 <section class="panel cg-lado-largo" data-fase="assento">

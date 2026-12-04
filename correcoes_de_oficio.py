@@ -2112,6 +2112,7 @@ VINCULOS_DO_ASSENTO: tuple[tuple[str, str, str], ...] = (
     ("rc_crc_lote_assentos", "assento_id", "envio à CRC"),
     ("rc_funai", "assento_id", "comunicação à FUNAI"),
     ("rc_termos_paternidade", "assento_id", "termo de paternidade"),
+    ("rc_fundamento_paternidade", "assento_id", "fundamento da paternidade (RC013)"),
     ("rc_lavraturas_forcadas", "assento_id", "lavratura forçada"),
     ("rr_processos", "assento_id", "processo de retificação"),
     ("rr_processos", "assento_novo_id", "processo de retificação (assento novo)"),

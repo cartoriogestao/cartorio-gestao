@@ -5145,6 +5145,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if request.method == "GET" and guardado:
             do_arquivo = session.pop(IMPP.NA_SESSAO, None)
 
+        # A DIGITALIZAÇÃO DA CERTIDÃO DE CASAMENTO DA PRESUNÇÃO (RC013): o
+        # arquivo chega num POST e o assento só existe no último. Ela fica
+        # guardada já no primeiro, e o número dela segue nos campos da tela
+        # (a conferência os repassa escondidos), para a lavratura a ligar.
+        _anexo_da_tela: dict[str, str] = {}
+
         def tela(habilitacao_origem=None):
             with db.connect() as con:
                 contexto = _para_cobrar(con, "rc_atos", "REGISTRO")
@@ -5152,6 +5158,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 do_arquivo["valores"] if do_arquivo
                 else rascunho["dados"] if rascunho
                 else request.form)
+            valores.update(_anexo_da_tela)
             if (habilitacao_origem and not do_arquivo and not rascunho
                     and request.method == "GET"):
                 pre = HAB.valores_para_lavrar_casamento(habilitacao_origem)
@@ -5288,6 +5295,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # CPF — SEM lavrar. Lavrar so sai dessa tela, com a folha escolhida.
         acao = (_campo("acao") or "").strip().lower()
 
+        import rc_fundamento_paternidade as RFP
+        arquivo_da_presuncao = (request.files.get("presuncao_certidao_arquivo")
+                                if especie == "NASCIMENTO" else None)
+        if arquivo_da_presuncao and arquivo_da_presuncao.filename:
+            from storage import save_upload
+            info = save_upload(arquivo_da_presuncao,
+                               pasta_dos_arquivos() / "RegistroCivil" / "Provas")
+            with db.transaction() as con:
+                anexo_presuncao = RFP.receber_digitalizacao(
+                    con, info, agora=agora(), por_id=usuario_id_do_sistema())
+            _anexo_da_tela["presuncao_certidao_anexo_id"] = str(anexo_presuncao)
+            _anexo_da_tela["presuncao_certidao_arquivo_nome"] = info["original_name"]
+            audit("RCPN_PROVA_PATERNIDADE_RECEBIDA", "attachments",
+                  anexo_presuncao, {"sha256": info["sha256"]})
+
         def _garantir_rascunho_da_revisao(valores: dict) -> int | None:
             """O rascunho em que a revisão grava. Sem acervo e com a IA ligada,
             o assento ganha um se ainda não tinha.
@@ -5340,7 +5362,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             Com a revisão ligada, grava o rascunho que o botão usa. O assento
             em si só nasce no botão Lavrar.
             """
+            valores_form = {**valores_form, **_anexo_da_tela}
             _garantir_rascunho_da_revisao(valores_form)
+            # O FUNDAMENTO DA PATERNIDADE (RC013): a mesma conferência da
+            # lavratura, mostrada antes. A trava não se força: é a do
+            # `lavrar_assento`, como a do termo de paternidade.
+            fundamento_conf = {"exige": False}
+            if especie == "NASCIMENTO":
+                pessoas_conf = _pessoas_do_formulario(especie)
+                fundamento_conf = {
+                    "exige": RFP.exige_fundamento(especie, pessoas_conf, "MANUAL"),
+                    "pedido": RFP.do_formulario(valores_form),
+                    "rotulos": RFP.FUNDAMENTOS, "erro": "", "avisos": []}
+                try:
+                    _f, fundamento_conf["avisos"] = RFP.conferir(
+                        especie, pessoas_conf, "MANUAL",
+                        fundamento_conf["pedido"],
+                        data_fato=valores_form.get("data_fato"),
+                        hoje=date.fromisoformat(hoje()))
+                except RFP.FundamentoError as erro_f:
+                    fundamento_conf["erro"] = str(erro_f)
             with db.connect() as con:
                 folhas = PP.listar(con, situacao="EM BRANCO", limite=None)
                 sug = PP.proxima_folha(con)
@@ -5469,6 +5510,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return render_template(
                 "rcpn_conferencia.html",
                 tardio_regra=tardio_regra,
+                fundamento_paternidade=fundamento_conf,
                 hoje_br=data_br,
                 conferencia_dos_dados=conferencia_dos_dados,
                 para_corrigir=para_corrigir,
@@ -5502,6 +5544,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if acao in ("conferir", "voltar_editar"):
             valores = {k: v for k, v in request.form.items()
                        if k not in ("csrf_token",)}
+            valores.update(_anexo_da_tela)
             if acao == "voltar_editar":
                 with db.connect() as con:
                     contexto = _para_cobrar(con, "rc_atos", "REGISTRO")
@@ -5698,6 +5741,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         "suposto_pai_residencia",
                         # a terceira saída (27/10/2026): por que a mãe não está
                         "motivo_ausencia_mae")}
+                        if especie == "NASCIMENTO" else None),
+                    # EM QUE SE APOIA O NOME DO PAI (RC013, 03/12/2026): a
+                    # lavratura recusa sem ele quando quem declara não é o pai.
+                    fundamento_paternidade=(
+                        {**RFP.do_formulario(request.form), **_anexo_da_tela}
                         if especie == "NASCIMENTO" else None))
                 # O TERMO VAZIO SE ESCREVE PELO MODELO DA CASA (11/10/2026). É
                 # o caminho da importação sem robô: o arquivo traz os CAMPOS, e
@@ -6511,6 +6559,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 con, assento_id)
             import rc_paternidade as RP
             termo_paternidade = RP.do_assento(con, assento_id)
+            # EM QUE SE APOIA O NOME DO PAI (RC013): dado interno da serventia.
+            import rc_fundamento_paternidade as RFP
+            fundamento_paternidade = RFP.do_assento(con, assento_id)
             # O REQUERIMENTO DO INTEIRO TEOR E A MATÉRIA RESERVADA AO JUIZ
             # (RC011): a ficha mostra antes de o escrevente tentar emitir.
             requerimentos_it = RCRIT.do_assento(con, assento_id)
@@ -6542,6 +6593,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                abas_da_ficha=abas_da_ficha,
                                habilitacao_vinculo=habilitacao_vinculo,
                                termo_paternidade=termo_paternidade,
+                               fundamento_paternidade=fundamento_paternidade,
+                               nao_sai_no_papel=RFP.NAO_SAI_NO_PAPEL,
                                SITUACOES=HC.SITUACOES,
                                selagem=selagem,
                                blocos=blocos, dados=dados, receitas=receitas,
@@ -6727,6 +6780,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
         especie = assento["especie"]
         campos_termo = RC.CAMPOS_DO_TERMO_POR_ESPECIE.get(especie, ())
+        # O FUNDAMENTO DA PATERNIDADE (RC013): o gravado na lavratura, para
+        # conferir e completar. O assento antigo não tem, e não precisa ter.
+        import rc_fundamento_paternidade as RFP
+        with db.connect() as con_f:
+            fundamento_gravado = (RFP.do_assento(con_f, assento_id)
+                                  if especie == "NASCIMENTO" else None)
+
+        def _form_da_ficha() -> dict:
+            base = dict(_rcpn_form_da_ficha(assento, pessoas, folha))
+            if especie == "NASCIMENTO":
+                # As colunas antigas do casamento dos pais não voltam à tela:
+                # o dado é prova da presunção, e mora no fundamento.
+                base.pop("pais_casamento_lugar", None)
+                base.pop("pais_casamento_cartorio", None)
+                base.update(RFP.para_o_formulario(fundamento_gravado))
+            return base
 
         def tela(form=None):
             # O QUE AINDA FALTA PARA A CRC E O SIRC (relato #130, 14/10/2026):
@@ -6740,7 +6809,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 assento=assento,
                 faltas_centrais=faltas_centrais,
                 nome_da_central=CENT.NOME_DA_CENTRAL,
-                form=form or _rcpn_form_da_ficha(assento, pessoas, folha),
+                form=form or _form_da_ficha(),
                 cores=RC.CORES_E_RACAS,
                 campos_termo=campos_termo,
                 locais=(IBGE.LOCAL_DO_NASCIMENTO
@@ -6783,6 +6852,37 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             MARCA.normalizar(v)
             and MARCA.normalizar(v) != MARCA.normalizar(assento.get(c))
             for c, v in marcas_novas.items())
+        # O FUNDAMENTO DA PATERNIDADE (RC013): em branco é «não mexer» — o
+        # assento antigo continua sem ele. Mandado, passa pela mesma
+        # conferência da lavratura, e a digitalização nova vira documento dele.
+        fundamento_novo, avisos_fundamento = None, []
+        if especie == "NASCIMENTO":
+            pedido_f = RFP.do_formulario(request.form)
+            arquivo_f = request.files.get("presuncao_certidao_arquivo")
+            if arquivo_f and arquivo_f.filename:
+                from storage import save_upload
+                info_f = save_upload(
+                    arquivo_f, pasta_dos_arquivos() / "RegistroCivil" / "Provas")
+                with db.transaction() as con_f:
+                    pedido_f["presuncao_certidao_anexo_id"] = str(
+                        RFP.receber_digitalizacao(
+                            con_f, info_f, agora=agora(),
+                            por_id=usuario_id_do_sistema()))
+                form_post["presuncao_certidao_anexo_id"] = pedido_f[
+                    "presuncao_certidao_anexo_id"]
+            if (pedido_f.get("paternidade_fundamento")
+                    and RFP.mudou(fundamento_gravado, pedido_f)):
+                try:
+                    fundamento_novo, avisos_fundamento = RFP.conferir(
+                        especie, _pessoas_do_formulario(especie),
+                        assento.get("origem"), pedido_f,
+                        data_fato=_campo("data_fato") or assento.get("data_fato"),
+                        hoje=date.fromisoformat(hoje()))
+                except RFP.FundamentoError as erro_f:
+                    flash(str(erro_f), "danger")
+                    form_post["motivo"] = _campo("motivo")
+                    return tela(form_post)
+        mudou_fundamento = fundamento_novo is not None
         try:
             with db.transaction() as con:
               try:
@@ -6813,7 +6913,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               except RC.RcError as erro:
                 # Só o local ou as marcas mudaram: «Nada foi alterado» é dos
                 # outros campos.
-                if not ((mudou_local or mudou_marcas or ibge_do_obito)
+                if not ((mudou_local or mudou_marcas or ibge_do_obito
+                         or mudou_fundamento)
                         and str(erro).startswith("Nada foi alterado")):
                     raise
                 if not _campo("motivo").strip():
@@ -6835,6 +6936,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 rm = MARCA.responder(con, assento_id, marcas_novas)
                 r["campos"] = [*r["campos"],
                                *(MARCA.marca(c)["rotulo"] for c in rm["mudou"])]
+              if mudou_fundamento:
+                try:
+                    RFP.gravar(con, assento_id, fundamento_novo,
+                               avisos_fundamento, agora=agora(),
+                               usuario=usuario_nome())
+                except RFP.FundamentoError as erro_f:
+                    raise RC.RcError(str(erro_f)) from None
+                r["campos"] = [*r["campos"], "fundamento da paternidade"]
         except RC.RcError as erro:
             flash(str(erro), "danger")
             form_post["motivo"] = _campo("motivo")

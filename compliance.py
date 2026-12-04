@@ -31,8 +31,15 @@ INDEPENDENTE, DE PROPÓSITO
 
 NÃO CONSERTA
     Escreve só as próprias tabelas (`cp_*`), o relatório do dia e, quando há
-    ponto crítico, UMA tarefa ao oficial. Consertar é de quem responde pelo
-    que está errado; o fiscal que conserta apaga a prova do que fiscalizou.
+    ponto crítico, UM aviso de ciência ao oficial (`publicar_aviso`). Consertar
+    é de quem responde pelo que está errado; o fiscal que conserta apaga a
+    prova do que fiscalizou.
+
+O RELATÓRIO É AVISO, NÃO TAREFA — ordem do titular de 04/12/2026 (S012)
+    «Compliance diário fora da lista de tarefas, ficando só como
+    relatório/painel.» Até ali a rodada abria UMA tarefa por dia ao oficial
+    quando havia ponto crítico. Era aviso com cara de tarefa: ninguém
+    «conclui» um relatório, e a lista do oficial enchia de pilha.
 
 REGRA QUE QUEBRA VIRA `NAO_MEDIU`, NUNCA ZERO
     A mesma régua do gestor, e pela mesma razão: zero com cara de medição é o
@@ -785,7 +792,11 @@ _PRAZO_NO_TEXTO = re.compile(
 def regra_triagem_duvidosa(ctx: Contexto) -> list[dict]:
     """O malote que a IA mandou «para ciência» e que fala em prazo ou
     determinação. Ciência é o único destino que não vira tarefa — e por isso o
-    único em que o erro da IA some sem deixar rastro."""
+    único em que o erro da IA some sem deixar rastro.
+
+    Desde a ordem do titular de 04/12/2026 (S012) a ciência chega ao oficial
+    como aviso «Ciente», e não como tarefa: a linha da triagem fica sem
+    `tarefa_id`, e esta segunda medição volta a olhar toda ciência lida."""
     con = ctx.con
     if not _tem_tabela(con, "ge_triagens"):
         return []
@@ -2162,6 +2173,10 @@ SCHEMA = (
     tarefa_id bigint,
     erro TEXT
 )""",
+    # 04/12/2026 (S012): o relatório do dia vai ao oficial como aviso de
+    # ciência (`cm_avisos`), e não mais como tarefa. `tarefa_id` fica para a
+    # história das rodadas antigas.
+    "ALTER TABLE cp_execucoes ADD COLUMN IF NOT EXISTS aviso_id bigint",
     """CREATE TABLE IF NOT EXISTS cp_fotografias (
     chave TEXT PRIMARY KEY,
     valor TEXT,
@@ -2245,63 +2260,127 @@ def _dono(con) -> int | None:
     return int(r["id"]) if r else None
 
 
-def publicar_tarefa(con: sqlite3.Connection, hoje: date, abertos: list[dict]) -> int | None:
-    """UMA tarefa por dia ao oficial, e só quando há ponto crítico. A de ontem
-    fecha: relatório velho aberto é pilha. Sem crítico, não há tarefa — a ordem
-    de 06/10 é não abrir tarefa por controle interno."""
-    agora = datetime.now().isoformat(timespec="seconds")
-    ref = f"{SOURCE_TYPE}:{hoje.isoformat()}"
-    criticos = [a for a in abertos if a["gravidade"] in ("CRITICO", "NAO_MEDIU")]
+#: A nota da tarefa COMPLIANCE que ainda estava aberta quando o relatório virou aviso.
+NOTA_DA_TAREFA_CANCELADA = ("Fechada por ordem do titular (04/12/2026, S012): o relatório do "
+                            "compliance é aviso, não tarefa; segue no painel/relatório")
+#: Onde o relatório completo fica (a pasta do Agendador no servidor).
+ONDE_ESTA_O_RELATORIO = "FERRAMENTAS\\COMPLIANCE\\relatorios"
+
+
+def cancelar_tarefas_antigas(con: sqlite3.Connection, agora: str) -> list[int]:
+    """As tarefas COMPLIANCE ainda abertas saem da lista, CANCELADAS (S012). ESCREVE.
+
+    Canceladas, e não concluídas: ninguém resolveu o que elas listavam — o que
+    segue crítico está no aviso do dia e no relatório. Sem `completed_at`,
+    porque a cancelada não terminou serviço nenhum. Roda em toda rodada, com
+    ou sem crítico: a lista fica limpa na primeira rodada depois da ordem."""
     bd = banco(con)
+    canceladas = []
     for velha in _linhas(con, """SELECT id, status FROM tasks WHERE source_type=%s AND
-                                    status NOT IN ('CONCLUIDA','CANCELADA')
-                                    AND (source_ref <> %s OR %s = 0)
-                                  ORDER BY id""",
-                         (SOURCE_TYPE, ref, len(criticos))):
-        bd.escrever("UPDATE tasks SET status='CONCLUIDA', completed_at=%s, updated_at=%s WHERE id=%s",
-                    (agora, agora, velha["id"]))
+                                    status NOT IN ('CONCLUIDA','CANCELADA') ORDER BY id""",
+                         (SOURCE_TYPE,)):
+        bd.escrever("UPDATE tasks SET status='CANCELADA', updated_at=%s WHERE id=%s",
+                    (agora, velha["id"]))
         bd.escrever("""INSERT INTO task_history (task_id, ts, user_id, action, old_value,
-                           new_value, note) VALUES (%s,%s,NULL,'ALTEROU_STATUS',%s,'CONCLUIDA',%s)""",
-                    (velha["id"], agora, velha["status"],
-                     "Substituída pelo relatório de compliance de hoje." if criticos else
-                     "O compliance não encontra mais ponto crítico."))
-    if not criticos:
-        return None
-    dono = _dono(con)
-    if dono is None:
-        return None
-    linhas = [f"Relatório do agente de compliance — {hoje:%d/%m/%Y}", "",
+                           new_value, note) VALUES (%s,%s,NULL,'ALTEROU_STATUS',%s,'CANCELADA',%s)""",
+                    (velha["id"], agora, velha["status"], NOTA_DA_TAREFA_CANCELADA))
+        canceladas.append(int(velha["id"]))
+    return canceladas
+
+
+def _texto_do_aviso(hoje: date, criticos: list[dict]) -> str:
+    """O conteúdo que ia na tarefa — título, pontos críticos e o que fazer —,
+    cortado no teto do aviso (`comunicacao_avisos.TEXTO_MAXIMO`) sem cortar um
+    ponto ao meio: o que não cabe é contado e fica no relatório."""
+    import comunicacao_avisos as CA
+    cabeca = [f"Relatório do agente de compliance — {hoje:%d/%m/%Y}", "",
               "O compliance fiscaliza os outros agentes e o que a casa informa. "
               "Ele não conserta nada: diz o que achou e como conferir.", ""]
+    pe = ["Este é um aviso, não uma tarefa (ordem do titular de 04/12/2026): marque "
+          "«Ciente» quando tiver lido. O relatório completo, com os pontos de atenção, "
+          f"está em {ONDE_ESTA_O_RELATORIO}."]
+    blocos = []
     for a in criticos:
-        linhas.append(f"[{a['gravidade']}] {a['titulo']}")
+        bloco = [f"[{a['gravidade']}] {a['titulo']}"]
         if a.get("detalhe"):
-            linhas.append(f"    {a['detalhe'][:400]}")
+            bloco.append(f"    {a['detalhe'][:400]}")
         if a.get("o_que_fazer"):
-            linhas.append(f"    O que fazer: {a['o_que_fazer']}")
-        linhas.append("")
-    linhas.append("O relatório completo, com os pontos de atenção, está em "
-                  "FERRAMENTAS\\COMPLIANCE\\relatorios.")
-    texto = "\n".join(linhas)
+            bloco.append(f"    O que fazer: {a['o_que_fazer']}")
+        blocos.append("\n".join(bloco + [""]))
+    teto = CA.TEXTO_MAXIMO - 200          # folga para a linha do «e mais»
+    corpo, usados = "\n".join(cabeca), 0
+    for bloco in blocos:
+        if len(corpo) + len(bloco) + len("\n".join(pe)) + 2 > teto:
+            break
+        corpo += "\n" + bloco
+        usados += 1
+    if usados < len(blocos):
+        corpo += f"\n… e mais {len(blocos) - usados} ponto(s) crítico(s): ver o relatório.\n"
+    return (corpo + "\n" + "\n".join(pe)).strip()
+
+
+def _avisos_do_compliance(con: sqlite3.Connection) -> list[dict]:
+    """Os avisos que as rodadas deste módulo mandaram, com o dia de cada um. Só LÊ."""
+    if not _tem_tabela(con, "cm_avisos"):
+        return []
+    return _linhas(con, """SELECT DISTINCT a.id, a.encerrado_em, left(c.iniciada_em, 10) AS dia
+                             FROM cp_execucoes c JOIN cm_avisos a ON a.id = c.aviso_id
+                            ORDER BY a.id""")
+
+
+def publicar_aviso(con: sqlite3.Connection, hoje: date, abertos: list[dict]) -> dict:
+    """UM aviso de ciência por dia ao oficial, e só quando há ponto crítico. ESCREVE.
+
+    POR QUE O AVISO DE CIÊNCIA DA COMUNICAÇÃO (`comunicacao_avisos`, tipo
+    CIENCIA), E NÃO O AVISO DA GESTÃO (`nu_avisos_gestao`): o da gestão é da
+    casa inteira — aparece para todo escrevente e se dispensa por dia —, e o
+    relatório do compliance é do oficial. O de ciência vai a UMA pessoa, fica
+    na tela dela até ela marcar «Ciente» e deixa a trilha de quem viu e quando
+    (`cm_aviso_eventos`, `audit_logs`). Assina a conta de robô, como o aviso
+    do pedido do WhatsApp (`criar_pelo_robo`).
+
+    UM POR DIA, SUBSTITUINDO O DE ONTEM: o aviso de outro dia ainda aberto se
+    encerra (relatório velho na tela é pilha). O dia que já teve aviso não ganha
+    outro nem o reabre — nem depois do «Ciente»: a tarefa reabria na segunda
+    rodada do mesmo dia, e o aviso não repete isso. O que mudar depois está no
+    relatório da pasta. Sem crítico, nada se cria (como antes), e o aviso de
+    outro dia ainda aberto se encerra.
+
+    SEM CONTA DE ROBÔ ATIVA, sem oficial ou com o oficial inativo, o aviso não
+    sai e o motivo volta em `recusa`: o relatório da pasta e o resultado da
+    central da automação continuam dizendo os críticos. Não volta a ser tarefa
+    — é a ordem."""
+    import comunicacao as CM
+    import comunicacao_avisos as CA
+    agora = datetime.now().isoformat(timespec="seconds")
+    saida: dict = {"aviso": None, "recusa": None,
+                   "tarefas_canceladas": cancelar_tarefas_antigas(con, agora)}
+    criticos = [a for a in abertos if a["gravidade"] in ("CRITICO", "NAO_MEDIU")]
+    do_compliance = _avisos_do_compliance(con)
+    for velho in do_compliance:
+        if velho["encerrado_em"] or (criticos and velho["dia"] == hoje.isoformat()):
+            continue
+        CA.encerrar_pelo_robo(con, int(velho["id"]), agora=agora,
+                              motivo="Substituído pelo relatório de compliance de hoje."
+                              if criticos else "O compliance não encontra mais ponto crítico.")
+    if not criticos:
+        return saida
+    de_hoje = [a for a in do_compliance if a["dia"] == hoje.isoformat()]
+    if de_hoje:
+        saida["aviso"] = int(de_hoje[-1]["id"])
+        return saida
+    dono = _dono(con)
+    if dono is None:
+        saida["recusa"] = "não há oficial (titular da Gestão ou ADMIN ativo) para receber o aviso"
+        return saida
     titulo = f"[Compliance] {len(criticos)} ponto(s) crítico(s) — {hoje:%d/%m/%Y}"
-    atual = bd.um("SELECT id FROM tasks WHERE source_type=%s AND source_ref=%s ORDER BY id LIMIT 1",
-                  (SOURCE_TYPE, ref))
-    if atual:
-        bd.escrever("""UPDATE tasks SET title=%s, description=%s, status='ABERTA',
-                           completed_at=NULL, updated_at=%s WHERE id=%s""",
-                    (titulo, texto, agora, atual["id"]))
-        return int(atual["id"])
-    tarefa_id = bd.escrever(
-        """INSERT INTO tasks (source_type, source_ref, title, description, sector, system_name,
-               priority, status, start_date, due_date, assigned_user_id, evidence_required,
-               created_at, updated_at)
-           VALUES (%s,%s,%s,%s,'Gestão','Agente de compliance','ALTA','ABERTA',%s,%s,%s,0,%s,%s)
-           RETURNING id""",
-        (SOURCE_TYPE, ref, titulo, texto, hoje.isoformat(), hoje.isoformat(), dono, agora, agora))[0]["id"]
-    bd.escrever("""INSERT INTO task_history (task_id, ts, user_id, action, note)
-                   VALUES (%s,%s,NULL,'CRIADA','Relatório do dia, pelo agente de compliance.')""",
-                (tarefa_id, agora))
-    return int(tarefa_id)
+    try:
+        saida["aviso"] = CA.criar_pelo_robo(
+            con, titulo=titulo[:CA.TITULO_MAXIMO], texto=_texto_do_aviso(hoje, criticos),
+            urgencia=CA.NORMAL, para=dono, agora=agora, tipo=CA.CIENCIA)
+    except CM.ComunicacaoErro as erro:
+        saida["recusa"] = str(erro)
+    return saida
 
 
 def relatorio_html(con: sqlite3.Connection, agora: datetime, resumo: dict) -> str:
@@ -2371,7 +2450,10 @@ def rodar(con: sqlite3.Connection, ctx: Contexto, pasta_relatorio: Path | None =
         resumo["achados"] = len(achados)
         resumo["criticos"] = sum(a["gravidade"] == "CRITICO" for a in achados)
         resumo["nao_mediu"] = sum(a["gravidade"] == "NAO_MEDIU" for a in achados)
-        resumo["tarefa"] = publicar_tarefa(con, ctx.hoje, abertos)
+        aviso = publicar_aviso(con, ctx.hoje, abertos)
+        resumo["aviso"] = aviso["aviso"]
+        resumo["aviso_recusado"] = aviso["recusa"]
+        resumo["tarefas_canceladas"] = aviso["tarefas_canceladas"]
         caminho = None
         if pasta_relatorio is not None:
             pasta_relatorio.mkdir(parents=True, exist_ok=True)
@@ -2380,10 +2462,10 @@ def rodar(con: sqlite3.Connection, ctx: Contexto, pasta_relatorio: Path | None =
         resumo["relatorio"] = str(caminho) if caminho else None
         bd.escrever(
             """UPDATE cp_execucoes SET terminada_em=%s, achados=%s, novos=%s, resolvidos=%s,
-                   criticos=%s, nao_mediu=%s, relatorio=%s, tarefa_id=%s WHERE id=%s""",
+                   criticos=%s, nao_mediu=%s, relatorio=%s, aviso_id=%s WHERE id=%s""",
             (datetime.now().isoformat(timespec="seconds"), resumo["achados"], resumo["novos"],
              resumo["resolvidos"], resumo["criticos"], resumo["nao_mediu"],
-             resumo["relatorio"], resumo["tarefa"], exe))
+             resumo["relatorio"], resumo["aviso"], exe))
         con.commit()
         return resumo
     except Exception as erro:

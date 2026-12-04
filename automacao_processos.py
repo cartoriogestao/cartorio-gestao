@@ -1365,8 +1365,12 @@ def rodar_compliance(ctx: Contexto) -> dict:
         resumo = CP.rodar(con, CP.Contexto(con=con, agora=ctx.agora, pasta_dados=ctx.pasta_dados,
                                            versao_instalada=versao),
                           (ctx.pasta_dados / pasta_rel) if pasta_rel else None)
-    achado = {k: resumo.get(k) for k in ("achados", "novos", "resolvidos", "criticos", "nao_mediu", "tarefa")}
-    acoes = [{"acao": "rodou o compliance", "tarefa": resumo.get("tarefa")}]
+    # O RELATÓRIO VAI AO OFICIAL COMO AVISO, NÃO TAREFA (ordem do titular de
+    # 04/12/2026, S012): a ação diz o aviso, e o motivo quando ele não saiu.
+    achado = {k: resumo.get(k) for k in ("achados", "novos", "resolvidos", "criticos", "nao_mediu",
+                                         "aviso", "aviso_recusado")}
+    acoes = [{"acao": "rodou o compliance", "aviso": resumo.get("aviso"),
+              "tarefas_canceladas": resumo.get("tarefas_canceladas") or []}]
     if resumo.get("criticos") or resumo.get("nao_mediu"):
         return resultado(SCH.AVISO, f"Compliance: {resumo.get('criticos')} crítico(s) e "
                          f"{resumo.get('nao_mediu')} regra(s) sem medir.", [achado], acoes)

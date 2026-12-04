@@ -1659,7 +1659,10 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          "protesto_retorno_automacao",
                          # os avisos de intimação dos apontados limpos, emitidos
                          # e não impressos (PR012, fase 2, 04/12/2026)
-                         "protesto_avisos_automacao")
+                         "protesto_avisos_automacao",
+                         # os cancelamentos (CP) e as autorizações (AC) da CRA,
+                         # sem esperar o clique (PR012, fase 2, PR6, 04/12/2026)
+                         "protesto_pedidos_rotina")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

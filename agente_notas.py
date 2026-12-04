@@ -454,12 +454,36 @@ def regra_livros(con, hoje: date) -> list[dict]:
     """
     if not _pronto(con) or not _tem_tabela(con, "nt_livros"):
         return []
-    from notas_livro import inteiro
+    from notas_livro import inteiro, rotulo_folha
+
+    def verso(rotulo, numero: int) -> bool | None:
+        """O rótulo diz o lado da folha `numero`? «37» frente (False), «37v»
+        verso (True); rótulo vazio ou de outra folha não diz (None)."""
+        texto = str(rotulo or "").strip().lower()
+        if not texto or inteiro(texto) != numero:
+            return None
+        return bool(re.search(r"\d\s*-?\s*v", texto))
 
     def faixa(r):
+        """As faces que o ato ocupa, da primeira à última: a frente da folha N
+        é a posição 2N, o verso, 2N+1. FOLHA E VERSO SÃO POSIÇÕES DIFERENTES
+        (S012, 04/12/2026): o ato das folhas 36v a 37 e o da 37v não se
+        sobrepõem. Na dúvida, a conta antiga, a mais cautelosa: começa na
+        frente e termina no verso. A folha final sem «v» só é a frente quando
+        foi o sistema que a escreveu (`lancado_em`, `notas_livro` grava o
+        verso final no rótulo); a do acervo veio como texto e não diz."""
         i = inteiro(r["folha_inicial_num"]) or inteiro(r["folha"])
         f = inteiro(r["folha_final_num"]) or inteiro(r["folha_final"]) or i
-        return (i, f) if i else None
+        if not i:
+            return None
+        ini = verso(r["folha"], i)
+        fim = verso(r["folha_final"], f)
+        if fim is False and not r["lancado_em"]:
+            fim = None
+        return (2 * i + (1 if ini else 0), 2 * f + (0 if fim is False else 1))
+
+    def rotulo(pos: int) -> str:
+        return rotulo_folha(pos // 2, verso=bool(pos % 2))
 
     saida = []
     bd = banco(con)
@@ -473,7 +497,8 @@ def regra_livros(con, hoje: date) -> list[dict]:
         por_livro.setdefault(a["livro_id"], []).append(a)
     for livro_id, lista in por_livro.items():
         outros = bd.ler(
-            """SELECT id, folha, folha_final, folha_inicial_num, folha_final_num
+            """SELECT id, folha, folha_final, folha_inicial_num, folha_final_num,
+                      lancado_em
                  FROM nt_atos WHERE livro_id = %s AND situacao <> 'EM_LAVRATURA'
                  ORDER BY id""",
             (livro_id,))
@@ -493,7 +518,8 @@ def regra_livros(con, hoje: date) -> list[dict]:
                     saida.append(GC._achado(
                         chave, "NOTAS_LIVRO", "CRITICO", SETOR_OPERACIONAL,
                         f"Livro {a['livro']}: os atos {par[0]} e {par[1]} ocupam a "
-                        f"mesma folha ({fa[0]}–{fa[1]} × {fo[0]}–{fo[1]})",
+                        f"mesma folha ({rotulo(fa[0])}–{rotulo(fa[1])} × "
+                        f"{rotulo(fo[0])}–{rotulo(fo[1])})",
                         "Conferir no livro físico qual ato está na folha e corrigir a "
                         "do outro pela tela do livro.", None, FUND_NUMERACAO))
 

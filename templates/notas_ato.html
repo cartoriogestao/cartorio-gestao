@@ -1007,6 +1007,23 @@
     Só se lança no livro o ato em lavratura.
   </div>
   {% else %}
+  {# A DATA DE QUINZENA DA CENSEC JÁ FECHADA — ordem do titular, 04/12/2026 (S012):
+     o rascunho com data errada se vê aqui, antes da lavratura, e a lavratura o
+     recusa até a data ser acertada (`notas_censec.trava_da_data_do_rascunho`). #}
+  {% if data_fechada %}
+  <div class="notice danger" id="data-do-ato" style="margin:14px">
+    <strong>A data deste ato ({{ fmt_date(data_fechada.data) }}) é da {{ data_fechada.quinzena }}ª
+      quinzena de {{ '%02d'|format(data_fechada.mes) }}/{{ data_fechada.ano }}, que já fechou na
+      CENSEC (prazo {{ fmt_date(data_fechada.prazo) }}).</strong>
+    Com essa data a central recusa a carga, e por isso a lavratura não sai. Traga a data para
+    hoje — a data escrita no teor muda junto quando o sistema a reconhece; confira o teor e peça
+    a revisão de novo — ou apague o rascunho se ele não vai ser lavrado.
+    <form method="post" style="margin-top:8px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button name="acao" value="data_para_hoje">Trazer a data para hoje</button>
+    </form>
+  </div>
+  {% endif %}
   {% if arquivamento and arquivamento.obrigatorio %}
   {{ confirmar_arquivamento(a, arquivamento, csrf_token) }}
   {% endif %}

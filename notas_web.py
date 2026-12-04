@@ -4786,6 +4786,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash("Teor guardado. As páginas do livro o sistema conta "
                           "sozinho, no termo, na hora de lançar.", "success")
 
+            elif acao == "data_para_hoje":
+                # A SAÍDA DA TRAVA DA DATA — ordem do titular em 04/12/2026
+                # (S012; ver `notas_censec.trava_da_data_do_rascunho`). A ficha
+                # não tinha onde acertar a data do ato: esta é a MESMA troca
+                # que o selo faz depois do livro (relato #116), feita antes,
+                # para a revisão prévia ler o texto com a data de hoje. Só no
+                # ato em lavratura: o lavrado fica com a data do livro.
+                if (a["situacao"] or "") != "EM_LAVRATURA":
+                    flash("Só o ato em lavratura muda de data: o lançado no "
+                          "livro fica com a data dele.", "danger")
+                    return redirect(url_for("notas_ato", ato_id=ato_id))
+                velha = a["data"]
+                _atualizar_data_teor_antes_do_selo(ato_id)
+                nova = (q1("SELECT data FROM nt_atos WHERE id=%s",
+                           (ato_id,)) or {}).get("data")
+                audit("NT_ATO_DATA_PARA_HOJE", "NT_ATO", ato_id,
+                      {"de": velha, "para": nova})
+                flash("Data do ato trazida para hoje ("
+                      + (date.fromisoformat(str(nova)[:10]).strftime("%d/%m/%Y")
+                         if nova else "?")
+                      + "); a data escrita "
+                      "no teor foi trocada junto quando o sistema a reconheceu. "
+                      "Confira o teor: se ele mudou, a revisão antes da "
+                      "lavratura pede revisão nova.", "success")
+                return redirect(url_for("notas_ato", ato_id=ato_id) + "#lancar")
+
             elif acao == "lancar":
                 # O lançamento no livro. É aqui, e só aqui, que o ato ganha
                 # livro, folha inicial, folha final e termo.
@@ -5692,6 +5718,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                paginas_estimadas=paginas_estimadas,
                                paginas_a_mao=bool(request.args.get("paginas_a_mao")),
                                entrelinha=entrelinha, face_em_branco=face_em_branco,
+                               # O aviso da data de quinzena fechada (S012, 04/12/2026).
+                               data_fechada=NC.quinzena_fechada_do_rascunho(
+                                   dict(a), date.today()),
                                anotacoes=anotacoes, anterior=anterior,
                                pede_anotacao=pede_anotacao,
                                busca_anterior=busca_anterior,
@@ -6245,6 +6274,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         # ainda não tem teor».
         if not re.sub(r"<[^>]+>", "", a.get("teor") or "").strip():
             travas.append("o ato não tem teor — monte-o pelo modelo ou escreva-o antes de lavrar")
+        # A DATA DE QUINZENA DA CENSEC JÁ FECHADA — ordem do titular em
+        # 04/12/2026 (S012): o rascunho com data errada se vê antes da
+        # lavratura, e não vira tarefa depois. Ver
+        # `notas_censec.trava_da_data_do_rascunho`.
+        data_fechada = NC.trava_da_data_do_rascunho(a, date.today())
+        if data_fechada:
+            travas.append(data_fechada)
         with db.connect() as con:
             for imp in NC.impedimentos_para_lavrar(con, a):
                 onde = _ONDE_CORRIGIR.get(imp.campo)

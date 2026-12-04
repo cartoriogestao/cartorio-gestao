@@ -810,11 +810,15 @@ def _data_do_pagamento(texto: Any, hoje: date) -> date:
 
 
 def _depositar_cobranca(con, c: Mapping[str, Any], *, caixa_id: int, por: str,
-                        agora: datetime) -> dict:
-    """A cobrança paga vira depósito prévio. Não quita item. ESCREVE."""
+                        agora: datetime, valor: int | None = None) -> dict:
+    """A cobrança paga vira depósito prévio. Não quita item. ESCREVE.
+
+    `valor` menor que o recebido é o resto da baixa informada parcial: a
+    parte já baixada à mão não entra de novo."""
     import caixa_depositos as DEP
     bd = banco(con)
-    valor = int(c["valor_recebido"] or 0)
+    recebido = int(c["valor_recebido"] or 0)
+    valor = recebido if valor is None else int(valor)
     if valor <= 0:
         raise CobrancaError("O banco não informou o valor recebido. Atualize a cobrança antes.")
     forma = str(c["forma_recebida"] or "").upper()
@@ -826,7 +830,9 @@ def _depositar_cobranca(con, c: Mapping[str, Any], *, caixa_id: int, por: str,
         documento=c["pagador_documento"], agora=_carimbo(agora), forma_pagamento=forma,
         caixa_id=int(caixa_id), protocolo_id=c["protocolo_id"],
         observacao=(f"Cobrança {c['seu_numero']} paga no {BANCOS[c['banco']]} em "
-                    f"{c['data_pagamento'] or '?'} ({forma.lower()})."),
+                    f"{c['data_pagamento'] or '?'} ({forma.lower()})."
+                    + (f" R$ {reais(recebido - valor)} já tinham sido baixados à mão "
+                       f"(baixa informada); entra o resto." if valor != recebido else "")),
         hoje=hoje, data_do_deposito=_data_do_pagamento(c.get("data_pagamento"), hoje),
         da_cobranca=True)
     bd.escrever("UPDATE cb_cobrancas SET situacao = 'LANCADA', deposito_id = %s WHERE id = %s",
@@ -874,9 +880,23 @@ def entrar_no_caixa_geral(con, cobranca_id: int, *, por: str, agora: datetime) -
                   "Recebimento já vinculado a outra cobrança. Confira antes de lançar.",
                   por=por, agora=agora)
         return None
-    if _conciliar_baixa_informada(bd, c, por=por, agora=agora):
+    # A BAIXA INFORMADA À MÃO (ajuste do titular, 03/12/2026) é o mesmo
+    # pagamento: cobre tudo, compensa sem nova entrada; cobre parte, entra só
+    # o resto; passa do recebido, pede conferência. Estornada, já não conta.
+    informados = _baixa_informada(bd, c, por=por, agora=agora)
+    informado = sum(centavos(l["valor"]) for l in informados)
+    if informados and informado == valor:
+        _compensar_baixa_informada(bd, c, informados, por=por, agora=agora)
         return None
-    manuais = recebimentos_manuais(bd, c)
+    if informado > valor:
+        _pendente(bd, c, "BAIXA_DIFERENTE",
+                  f"A baixa informada à mão soma R$ {reais(informado)} e o banco confirmou "
+                  f"R$ {reais(valor)}. Confira os itens baixados: estornada a baixa a mais, "
+                  f"a cobrança entra sozinha na rodada seguinte.", por=por, agora=agora,
+                  lancamentos=[int(l["id"]) for l in informados])
+        return None
+    da_baixa = {int(l["id"]) for l in informados}
+    manuais = [m for m in recebimentos_manuais(bd, c) if int(m["id"]) not in da_baixa]
     if manuais:
         _pendente(bd, c, "VINCULO",
                   "Há recebimento manual no mesmo protocolo, data e forma. Confira o vínculo "
@@ -903,9 +923,14 @@ def entrar_no_caixa_geral(con, cobranca_id: int, *, por: str, agora: datetime) -
     try:
         with bd.ponto_de_retorno("cobranca_entrada_bancaria"):
             caixa = caixa_bancario(bd, agora=agora)
-            feito = _depositar_cobranca(bd, c, caixa_id=int(caixa["id"]), por=por, agora=agora)
-            usos = _aplicar_no_protocolo(bd, c, feito, itens, valor, por=por, agora=agora)
+            resto = valor - informado
+            feito = _depositar_cobranca(bd, c, caixa_id=int(caixa["id"]), por=por, agora=agora,
+                                        valor=resto)
+            usos = _aplicar_no_protocolo(bd, c, feito, itens, resto, por=por, agora=agora)
             _lancar_os_usos(bd, c, usos, caixa_id=int(caixa["id"]), agora=agora)
+            if informados:
+                _compensar_baixa_informada(bd, c, informados, por=por, agora=agora,
+                                           deposito=feito)
             return feito
     except CobrancaError as erro:
         _pendente(bd, c, "ERRO", str(erro), por=por, agora=agora)
@@ -1192,6 +1217,27 @@ FOLGA_DA_TARIFA = 500
 MOTIVO_DO_OUTRO_PAGAMENTO = 10
 
 
+def _formas_da(c: Mapping[str, Any]) -> frozenset:
+    """As formas que ESTA cobrança recebe. A da maquininha da Parcela («pos:»)
+    é Pix ou cartão na máquina, nunca boleto."""
+    formas = FORMAS_DA_COBRANCA.get(c.get("banco"), frozenset())
+    if str(c.get("banco_id") or "").startswith("pos:"):
+        return formas - {"BOLETO"}
+    return formas
+
+
+def ainda_pode_pagar(c: Mapping[str, Any], hoje: date | None = None) -> bool:
+    """A cobrança ainda vai trazer, ou trouxe, o dinheiro.
+
+    BAIXADA DA PARCELA CONTA (verificação do #686, 04/12/2026). O link da
+    Parcela expira e a cobrança vira BAIXADA, mas o boleto gerado nele segue
+    pagável até o vencimento mais os dias de tolerância
+    (`baixada_a_reconsultar`). Foi assim no CG12 e no CG14: baixadas em 10/11,
+    pagas em 12/11 — e as baixas e os depósitos à mão do incidente foram
+    feitos com elas BAIXADA."""
+    return c["situacao"] in VAI_PAGAR or baixada_a_reconsultar(c, hoje or date.today())
+
+
 def _protocolos_do_vinculo(bd, protocolo_id: Any = None, ri_protocolo_id: Any = None) -> list[int]:
     ids = {int(protocolo_id)} if protocolo_id else set()
     if ri_protocolo_id and bd.tem_coluna("cx_protocolos", "ri_protocolo_id"):
@@ -1201,11 +1247,13 @@ def _protocolos_do_vinculo(bd, protocolo_id: Any = None, ri_protocolo_id: Any = 
     return sorted(ids)
 
 
-def cobrancas_que_pagam(con, protocolo_id: Any = None, *, ri_protocolo_id: Any = None) -> list[dict]:
+def cobrancas_que_pagam(con, protocolo_id: Any = None, *, ri_protocolo_id: Any = None,
+                        hoje: date | None = None) -> list[dict]:
     """As cobranças do protocolo cujo dinheiro ainda vem ou ainda não foi usado. Só LÊ.
 
-    A que vai pagar (`VAI_PAGAR`) e a lançada cujo depósito ainda tem saldo —
-    esta já é dinheiro do protocolo, e quem dá baixa à mão o conta de novo."""
+    A que vai pagar (`ainda_pode_pagar`, com a BAIXADA da Parcela ainda
+    pagável) e a lançada cujo depósito ainda tem saldo — esta já é dinheiro do
+    protocolo, e quem dá baixa à mão o conta de novo."""
     bd = banco(con)
     ids = _protocolos_do_vinculo(bd, protocolo_id, ri_protocolo_id)
     if not ids or not bd.tem_tabela("cb_cobrancas"):
@@ -1217,11 +1265,13 @@ def cobrancas_que_pagam(con, protocolo_id: Any = None, *, ri_protocolo_id: Any =
              LEFT JOIN cx_protocolos p ON p.id = c.protocolo_id
              LEFT JOIN cx_depositos d ON d.id = c.deposito_id
             WHERE c.protocolo_id = ANY(%s) AND c.situacao = ANY(%s)
-            ORDER BY c.id""", (ids, [*VAI_PAGAR, LANCADA]))
+            ORDER BY c.id""", (ids, [*VAI_PAGAR, BAIXADA, LANCADA]))
     saida = []
     for c in linhas:
-        if c["situacao"] == LANCADA and (int(c["deposito_encerrado"] or 0)
-                                         or centavos(c["deposito_saldo"]) <= 0):
+        if c["situacao"] == LANCADA:
+            if int(c["deposito_encerrado"] or 0) or centavos(c["deposito_saldo"]) <= 0:
+                continue
+        elif not ainda_pode_pagar(c, hoje):
             continue
         saida.append(c)
     return saida
@@ -1244,8 +1294,8 @@ AGUARDANDO_COMPENSACAO = "informada, aguardando compensação"
 
 
 def baixa_manual_da_cobranca(con, protocolo_id: Any, forma: Any, *,
-                             outro_pagamento: bool = False) -> dict | None:
-    """A cobrança que a baixa à mão do item informa como paga — ou None. Só LÊ.
+                             hoje: date | None = None) -> list[dict]:
+    """As cobranças que a baixa à mão do item informa como pagas. Só LÊ.
 
     AJUSTE DO TITULAR (03/12/2026): «garanta que seja possível informar
     manualmente que um boleto da parcela foi pago para agilizar a lavratura do
@@ -1254,27 +1304,32 @@ def baixa_manual_da_cobranca(con, protocolo_id: Any, forma: Any, *,
     (`ligar_baixa_informada`), e a cobrança, quando a Parcela confirmar, a
     reconhece como o mesmo pagamento, sem nova entrada nem depósito.
 
-    Pix ou cartão que NÃO passou pela cobrança (`outro_pagamento`) não se liga.
-    «Boleto» sempre se liga: boleto só existe pela cobrança. A única recusa é a
-    do boleto que JÁ entrou como depósito com saldo: ali a baixa repetiria
-    dinheiro que está no caixa, e o certo é usar o depósito.
+    SÓ O BOLETO SE LIGA (verificação do #686, 04/12/2026). Boleto só existe
+    pela cobrança; Pix e cartão também chegam por fora dela (a réplica tem 5
+    baixas de crédito e Pix legítimas em protocolo com cobrança aberta), e lá
+    a proteção é a de sempre: quando o banco confirma, o recebimento à mão do
+    mesmo dia e forma pede o vínculo (`recebimentos_manuais`).
+
+    Com DUAS cobranças de boleto que ainda podem pagar, a baixa se liga às
+    duas: a que o banco confirmar a reconhece e solta a outra.
+
+    A única recusa é a do boleto que JÁ entrou como depósito com saldo: ali a
+    baixa repetiria dinheiro que está no caixa, e o certo é usar o depósito.
     """
     forma = str(forma or "").strip().upper()
-    if not protocolo_id or not forma:
-        return None
-    cobrancas = [c for c in cobrancas_que_pagam(con, protocolo_id)
-                 if forma in FORMAS_DA_COBRANCA.get(c["banco"], frozenset())]
-    if not cobrancas or (outro_pagamento and forma != "BOLETO"):
-        return None
-    vivas = [c for c in cobrancas if c["situacao"] in VAI_PAGAR]
-    if not vivas:
+    if not protocolo_id or forma != "BOLETO":
+        return []
+    cobrancas = [c for c in cobrancas_que_pagam(con, protocolo_id, hoje=hoje)
+                 if forma in _formas_da(c)]
+    vivas = [c for c in cobrancas if c["situacao"] != LANCADA]
+    if cobrancas and not vivas:
         d = cobrancas[0]
         raise CobrancaError(
             f"O pagamento da cobrança {d['seu_numero'] or d['id']} já entrou no caixa como o "
             f"depósito prévio {d['deposito_numero']}, com saldo de R$ {d['deposito_saldo']}. "
             f"Use o depósito para quitar os itens: dar baixa como {forma.lower()} contaria o "
             f"mesmo dinheiro duas vezes.")
-    return vivas[0]
+    return vivas
 
 
 def lancamentos_ligados(c: Mapping[str, Any]) -> list[int]:
@@ -1313,72 +1368,136 @@ def ligar_baixa_informada(con, cobranca_id: int, *, lancamento_id: int, item: Ma
             f"compensação.", por, quando)
 
 
-def _conciliar_baixa_informada(bd, c: Mapping[str, Any], *, por: str,
-                               agora: datetime) -> bool:
-    """A Parcela confirmou a cobrança que tinha baixa informada. ESCREVE.
+def _vivos_ligados(bd, ids: list[int]) -> list[dict]:
+    """Os lançamentos de entrada ainda de pé (nem estornados, nem excluídos)."""
+    if not ids:
+        return []
+    return bd.ler("""SELECT id, valor FROM cx_lancamentos WHERE id = ANY(%s)
+                       AND coalesce(excluido, 0) = 0 AND coalesce(estornado, 0) = 0
+                       AND sentido = 'ENTRADA' ORDER BY id""", (list(ids),))
 
-    Soma dos lançamentos ligados (vivos) igual ao recebido: é o mesmo
-    pagamento. A cobrança fica LANCADA sem nova entrada e sem depósito; a
-    tarifa da Parcela continua fora do principal, como em toda cobrança
-    (`valor_recebido` é o principal). Soma diferente: uma tarefa para conferir.
-    Devolve True quando a cobrança tinha baixa informada (tratada aqui)."""
+
+def _baixa_informada(bd, c: Mapping[str, Any], *, por: str, agora: datetime) -> list[dict]:
+    """Os lançamentos vivos da baixa informada desta cobrança. ESCREVE.
+
+    A BAIXA ESTORNADA SE DESFAZ (verificação do #686, 04/12/2026). O aviso
+    vermelho manda estornar a baixa que o banco não confirmou; se o cliente
+    paga o boleto depois, a cobrança tem de seguir o caminho de sempre
+    (depósito e quitação dos itens). Sem lançamento vivo, a ligação sai."""
     ligados = lancamentos_ligados(c)
-    if not ligados or not c.get("baixa_informada_em"):
-        return False
-    vivos = bd.ler("""SELECT id, valor FROM cx_lancamentos WHERE id = ANY(%s)
-                        AND coalesce(excluido, 0) = 0 AND coalesce(estornado, 0) = 0
-                        AND sentido = 'ENTRADA' ORDER BY id""", (ligados,))
+    if not c.get("baixa_informada_em") or not ligados:
+        return []
+    vivos = _vivos_ligados(bd, ligados)
+    if not vivos:
+        bd.escrever("""UPDATE cb_cobrancas SET caixa_lancamentos = '[]',
+                           baixa_informada_em = NULL, baixa_informada_por = NULL
+                        WHERE id = %s""", (int(c["id"]),))
+        _evento(bd, int(c["id"]), "BAIXA_INFORMADA", "DESFEITA",
+                f"A baixa informada por {c.get('baixa_informada_por') or '?'} (lançamentos "
+                f"{ligados}) foi estornada: o pagamento segue o caminho de sempre.",
+                por, _carimbo(agora))
+    return vivos
+
+
+def _compensar_baixa_informada(bd, c: Mapping[str, Any], vivos: list[dict], *, por: str,
+                               agora: datetime, deposito: Mapping[str, Any] | None = None) -> None:
+    """O banco confirmou a cobrança da baixa informada: é o mesmo pagamento. ESCREVE.
+
+    Sem `deposito`, a baixa cobre todo o recebido: a cobrança fica LANCADA sem
+    nova entrada. Com ele, a baixa foi parcial e o resto entrou como depósito.
+    Os itens trocam «aguardando compensação» por «compensada», e a outra
+    cobrança a que a mesma baixa estava ligada a solta."""
+    ids = [int(l["id"]) for l in vivos]
     soma = sum(centavos(l["valor"]) for l in vivos)
-    recebido = int(c["valor_recebido"] or 0)
-    if vivos and soma == recebido:
-        ids = [int(l["id"]) for l in vivos]
+    if deposito is None:
         bd.escrever("UPDATE cb_cobrancas SET situacao = 'LANCADA', caixa_lancamentos = %s "
                     "WHERE id = %s", (json.dumps(ids), int(c["id"])))
-        _evento(bd, int(c["id"]), "COMPENSAR_BAIXA_INFORMADA", "OK",
-                f"A baixa informada em {str(c['baixa_informada_em'])[:16].replace('T', ' ')} "
-                f"por {c.get('baixa_informada_por') or '?'} (lançamentos {ids}, "
-                f"R$ {reais(soma)}) é este pagamento: sem nova entrada. A tarifa da "
-                f"instituição fica fora do principal.", por, _carimbo(agora))
-        _fechar_tarefas_de_conferir(bd, int(c["id"]), agora=agora,
-                                    nota="A baixa informada foi compensada.")
-        return True
-    _pendente(bd, c, "BAIXA_DIFERENTE",
-              f"A baixa informada à mão soma R$ {reais(soma)} e o banco confirmou "
-              f"R$ {reais(recebido)}. Confira os itens baixados antes de lançar.",
-              por=por, agora=agora, lancamentos=ligados)
-    return True
+    else:
+        bd.escrever("UPDATE cb_cobrancas SET caixa_lancamentos = %s WHERE id = %s",
+                    (json.dumps(ids), int(c["id"])))
+    numero = c.get("seu_numero") or c["id"]
+    for item in bd.ler("""SELECT id, quitado_por FROM cx_protocolo_atos
+                           WHERE lancamento_id = ANY(%s) ORDER BY id""", (ids,)):
+        marca = str(item["quitado_por"] or "")
+        if AGUARDANDO_COMPENSACAO in marca:
+            bd.escrever("UPDATE cx_protocolo_atos SET quitado_por = %s WHERE id = %s",
+                        (marca.replace(AGUARDANDO_COMPENSACAO,
+                                       f"compensada em {agora:%d/%m/%Y}")[:200], int(item["id"])))
+    for outra in bd.ler("""SELECT * FROM cb_cobrancas WHERE id <> %s
+                             AND baixa_informada_em IS NOT NULL AND situacao <> %s
+                           ORDER BY id FOR UPDATE""", (int(c["id"]), LANCADA)):
+        dela = lancamentos_ligados(outra)
+        if not set(dela) & set(ids):
+            continue
+        resto = [i for i in dela if i not in ids]
+        bd.escrever("""UPDATE cb_cobrancas SET caixa_lancamentos = %s,
+                           baixa_informada_em = CASE WHEN %s THEN baixa_informada_em END,
+                           baixa_informada_por = CASE WHEN %s THEN baixa_informada_por END
+                        WHERE id = %s""",
+                    (json.dumps(resto), bool(resto), bool(resto), int(outra["id"])))
+        _evento(bd, int(outra["id"]), "BAIXA_INFORMADA", "SOLTA",
+                f"A baixa informada (lançamentos {ids}) era da cobrança {numero}, que o "
+                f"banco confirmou.", por, _carimbo(agora))
+    _evento(bd, int(c["id"]), "COMPENSAR_BAIXA_INFORMADA", "OK",
+            f"A baixa informada em {str(c['baixa_informada_em'])[:16].replace('T', ' ')} "
+            f"por {c.get('baixa_informada_por') or '?'} (lançamentos {ids}, "
+            f"R$ {reais(soma)}) é este pagamento"
+            + (f"; o resto entrou como o depósito {deposito['numero']}." if deposito
+               else ": sem nova entrada.")
+            + " A tarifa da instituição fica fora do principal.", por, _carimbo(agora))
+    _fechar_tarefas_de_conferir(bd, int(c["id"]), agora=agora,
+                                nota="A baixa informada foi compensada.")
+
+
+def _grupos_de_baixa(linhas: list[dict]) -> list[list[dict]]:
+    """Junta as cobranças ligadas à mesma baixa (a baixa de boleto com duas
+    cobranças que ainda podem pagar se liga às duas)."""
+    grupos: list[tuple[set, list]] = []
+    for c in linhas:
+        ids = set(lancamentos_ligados(c))
+        juntos = [g for g in grupos if g[0] & ids]
+        novo = (set(ids), [c])
+        for g in juntos:
+            novo[0].update(g[0])
+            novo[1].extend(g[1])
+            grupos.remove(g)
+        grupos.append(novo)
+    return [sorted(g[1], key=lambda c: int(c["id"])) for g in grupos]
 
 
 def baixas_sem_compensacao(con, hoje: date) -> list[dict]:
     """As baixas informadas à mão que a compensação não confirmou. Só LÊ.
 
-    Cobrança que acabou sem pagamento (baixada, cancelada, falhou) ou que,
-    passados `PRAZO_DE_COMPENSACAO_DIAS_UTEIS` da baixa, segue sem
-    confirmação. Cada uma com o protocolo, o valor, quem informou e quando, os
-    lançamentos e os atos já selados com esse pagamento."""
+    Cobrança que não pode mais pagar (cancelada, falhou, baixada fora do
+    prazo do boleto) ou que, passados `PRAZO_DE_COMPENSACAO_DIAS_UTEIS` da
+    baixa, segue sem confirmação. Uma por baixa, mesmo ligada a duas
+    cobranças. A RECEBIDA fica de fora: o banco confirmou, e a rodada
+    compensa ou pede a conferência. Cada uma com o protocolo, o valor, quem
+    informou e quando, os lançamentos e os atos já selados com esse pagamento."""
     from ri_schema import soma_dias_uteis
     bd = banco(con)
     if not bd.tem_tabela("cb_cobrancas") or not bd.tem_coluna("cb_cobrancas",
                                                                "baixa_informada_em"):
         return []
-    saida = []
-    for c in bd.ler("""SELECT c.*, p.numero AS protocolo_numero FROM cb_cobrancas c
+    linhas = bd.ler("""SELECT c.*, p.numero AS protocolo_numero FROM cb_cobrancas c
                          LEFT JOIN cx_protocolos p ON p.id = c.protocolo_id
-                        WHERE c.baixa_informada_em IS NOT NULL
-                          AND c.situacao = ANY(%s) ORDER BY c.id""",
-                    ([A_EMITIR, EMITINDO, ABERTA, BAIXADA, CANCELADA, FALHOU],)):
+                        WHERE c.baixa_informada_em IS NOT NULL AND c.situacao <> %s
+                        ORDER BY c.id""", (LANCADA,))
+    saida = []
+    for grupo in _grupos_de_baixa(linhas):
+        if any(c["situacao"] == RECEBIDA for c in grupo):
+            continue
         try:
-            informada = date.fromisoformat(str(c["baixa_informada_em"])[:10])
+            informada = min(date.fromisoformat(str(c["baixa_informada_em"])[:10])
+                            for c in grupo)
         except ValueError:
             continue
         limite = soma_dias_uteis(informada, PRAZO_DE_COMPENSACAO_DIAS_UTEIS)
-        acabou = c["situacao"] in (BAIXADA, CANCELADA, FALHOU)
+        acabou = not any(ainda_pode_pagar(c, hoje) for c in grupo)
         if not acabou and hoje <= limite:
             continue
-        ligados = lancamentos_ligados(c)
-        vivos = bd.ler("""SELECT id, valor FROM cx_lancamentos WHERE id = ANY(%s)
-                            AND coalesce(excluido, 0) = 0 AND coalesce(estornado, 0) = 0
-                          ORDER BY id""", (ligados,)) if ligados else []
+        ligados = sorted({i for c in grupo for i in lancamentos_ligados(c)})
+        vivos = _vivos_ligados(bd, ligados)
         if not vivos:
             continue  # a baixa já foi desfeita por estorno: não há o que resolver
         atos = []
@@ -1389,7 +1508,8 @@ def baixas_sem_compensacao(con, hoje: date) -> list[dict]:
                     WHERE (s.lancamento_id = ANY(%s) OR a.lancamento_id = ANY(%s))
                       AND s.tabela IS NOT NULL AND s.ato_id IS NOT NULL
                     ORDER BY s.tabela, s.ato_id""", ([int(v["id"]) for v in vivos],) * 2)]
-        saida.append({"cobranca": c, "acabou": acabou, "limite": limite,
+        saida.append({"cobranca": grupo[0], "cobrancas": grupo, "acabou": acabou,
+                      "limite": limite, "informada": informada,
                       "lancamentos": [int(v["id"]) for v in vivos],
                       "valor_informado": sum(centavos(v["valor"]) for v in vivos),
                       "atos_selados": atos})
@@ -1397,13 +1517,15 @@ def baixas_sem_compensacao(con, hoje: date) -> list[dict]:
 
 
 def deposito_repete_cobranca(con, *, valor_centavos: int, protocolo_id: Any = None,
-                             ri_protocolo_id: Any = None) -> list[dict]:
+                             ri_protocolo_id: Any = None, hoje: date | None = None) -> list[dict]:
     """As cobranças do protocolo com o mesmo valor do depósito novo. Só LÊ.
 
     O mesmo valor é o cobrado, o recebido, ou o cobrado mais a tarifa
-    (`FOLGA_DA_TARIFA`). Cobrança que falhou, foi cancelada ou baixada não
-    conta; a lançada conta mesmo com o depósito já usado — foi assim o
-    DP2026.11.5, cadastro à mão do boleto que a automação já tinha lançado."""
+    (`FOLGA_DA_TARIFA`). Conta a cobrança que ainda pode pagar — inclusive a
+    BAIXADA da Parcela com o boleto valendo (`ainda_pode_pagar`), que foi o
+    caso do CG12 e do CG14 — e a lançada, mesmo com o depósito já usado: foi
+    assim o DP2026.11.5, cadastro à mão do boleto que a automação já tinha
+    lançado. A que falhou, foi cancelada ou expirou de vez não conta."""
     bd = banco(con)
     ids = _protocolos_do_vinculo(bd, protocolo_id, ri_protocolo_id)
     valor = int(valor_centavos or 0)
@@ -1413,9 +1535,10 @@ def deposito_repete_cobranca(con, *, valor_centavos: int, protocolo_id: Any = No
         """SELECT c.*, p.numero AS protocolo_numero FROM cb_cobrancas c
              LEFT JOIN cx_protocolos p ON p.id = c.protocolo_id
             WHERE c.protocolo_id = ANY(%s) AND c.situacao = ANY(%s) ORDER BY c.id""",
-        (ids, [*VAI_PAGAR, LANCADA]))
-        if valor == int(c["valor_recebido"] or 0)
-        or int(c["valor"]) <= valor <= int(c["valor"]) + FOLGA_DA_TARIFA]
+        (ids, [*VAI_PAGAR, BAIXADA, LANCADA]))
+        if (c["situacao"] == LANCADA or ainda_pode_pagar(c, hoje))
+        and (valor == int(c["valor_recebido"] or 0)
+             or int(c["valor"]) <= valor <= int(c["valor"]) + FOLGA_DA_TARIFA)]
 
 
 def conferir_deposito_manual(con, *, valor_centavos: int, protocolo_id: Any = None,

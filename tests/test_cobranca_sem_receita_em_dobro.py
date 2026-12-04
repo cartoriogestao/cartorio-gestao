@@ -8,7 +8,7 @@ gerava o lançamento de receita que o uso à mão gera.
 
 Dados fictícios; a Parcela não é chamada (a resposta do banco é gravada direto).
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -53,6 +53,13 @@ def _pagar(con, i, *, valor=12345, forma="BOLETO", data="2026-11-12"):
     banco(con).escrever("""UPDATE cb_cobrancas SET situacao = 'RECEBIDA', valor_recebido = %s,
                                forma_recebida = %s, data_pagamento = %s WHERE id = %s""",
                         (valor, forma, data, i))
+
+
+def _link_expirado(con, i, *, vence_em=10):
+    """O link da Parcela expirou (BAIXADA), e o boleto gerado nele segue valendo."""
+    banco(con).escrever("UPDATE cb_cobrancas SET situacao = 'BAIXADA', vencimento = %s "
+                        "WHERE id = %s",
+                        ((date.today() + timedelta(days=vence_em)).isoformat(), i))
 
 
 def _gaveta(bd, operador=ATENDENTE, data="2026-11-12"):
@@ -131,34 +138,167 @@ def test_quando_a_parcela_confirma_a_baixa_informada_e_o_mesmo_pagamento(cg_casa
     assert sum(mes["receita"].values()) == pytest.approx(123.45)
 
 
-def test_baixa_informada_que_nao_bate_com_o_pago_vira_uma_tarefa(cg_casa_logada):
+def test_baixa_informada_parcial_entra_so_o_resto(cg_casa_logada):
+    """Um dos dois itens baixado à mão; o boleto pagou os dois. O resto entra
+    como depósito e quita o outro item; a parte baixada não entra de novo."""
     db = cg_casa_logada["db"]
     with db.transaction() as con:
         bd = banco(con)
         pid, itens = _protocolo(bd)
         i = _cobranca(con, pid)
-        _baixar(con, itens[0], _gaveta(bd))  # só um dos dois itens
+        _baixar(con, itens[0], _gaveta(bd))
         _pagar(con, i)
         for rodada in range(3):
             CB.recolher_no_caixa_geral(con, por="automacao",
                                        agora=AGORA + timedelta(minutes=30 * rodada))
     with db.connect() as con:
         bd = banco(con)
+        c = CB.cobranca(con, i)
+        assert c["situacao"] == CB.LANCADA and c["deposito_id"]
+        dep = bd.um("SELECT valor FROM cx_depositos WHERE id = %s", (c["deposito_id"],))
+        assert dep["valor"] == "73,45"
+        assert bd.valor("SELECT count(*) FROM cx_protocolo_atos WHERE protocolo_id = %s "
+                        "AND quitado = 1", (pid,)) == 2
+        assert bd.valor("SELECT count(*) FROM tasks WHERE source_type = 'COBRANCA'") == 0
+        mes = GF.apurar_mes(con, 2026, 11)
+    assert sum(mes["receita"].values()) == pytest.approx(123.45)
+
+
+def test_baixa_informada_a_mais_que_o_pago_vira_tarefa_e_o_estorno_destrava(cg_casa_logada):
+    db = cg_casa_logada["db"]
+    i, pid, _, feitos = _informada(db)
+    with db.transaction() as con:
+        _pagar(con, i, valor=5000)  # o banco confirmou menos do que se baixou
+        for rodada in range(3):
+            CB.recolher_no_caixa_geral(con, por="automacao",
+                                       agora=AGORA + timedelta(minutes=30 * rodada))
+    with db.connect() as con:
+        bd = banco(con)
         assert CB.cobranca(con, i)["situacao"] == CB.RECEBIDA
-        assert bd.valor("SELECT count(*) FROM cx_depositos WHERE protocolo_id = %s", (pid,)) == 0
         tarefas = bd.ler("SELECT title FROM tasks WHERE source_type = 'COBRANCA'")
     assert len(tarefas) == 1 and "não bate" in tarefas[0]["title"]
+    # Estornada a baixa do item que o boleto não pagou, a soma bate e compensa.
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE cx_lancamentos SET estornado = 1 WHERE id = %s",
+                            (feitos[1]["lancamento_id"],))
+        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA + timedelta(hours=2))
+    with db.connect() as con:
+        assert CB.cobranca(con, i)["situacao"] == CB.LANCADA
+        assert banco(con).valor("SELECT status FROM tasks WHERE source_type = 'COBRANCA'") \
+            == "CONCLUIDA"
 
 
-def test_pix_por_fora_nao_se_liga_e_dinheiro_nao_e_da_cobranca(cg_casa_logada):
+def test_baixa_estornada_e_boleto_pago_depois_segue_o_caminho_de_sempre(cg_casa_logada):
+    """O aviso vermelho manda estornar; o cliente paga o boleto dias depois."""
+    db = cg_casa_logada["db"]
+    i, pid, _, feitos = _informada(db)
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE cx_lancamentos SET estornado = 1 WHERE id = ANY(%s)",
+                            ([f["lancamento_id"] for f in feitos],))
+        banco(con).escrever("UPDATE cx_protocolo_atos SET quitado = 0, lancamento_id = NULL "
+                            "WHERE protocolo_id = %s", (pid,))
+        _pagar(con, i, data="2026-11-17")
+        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA + timedelta(days=5))
+    with db.connect() as con:
+        bd = banco(con)
+        c = CB.cobranca(con, i)
+        assert c["situacao"] == CB.LANCADA and c["deposito_id"]
+        assert c["baixa_informada_em"] is None and CB.lancamentos_ligados(c) == []
+        assert bd.valor("SELECT count(*) FROM cx_protocolo_atos WHERE protocolo_id = %s "
+                        "AND quitado = 1", (pid,)) == 2
+        assert "DESFEITA" in [e["resultado"] for e in CB.eventos(con, i)
+                              if e["operacao"] == "BAIXA_INFORMADA"]
+
+
+def test_compensada_a_marca_do_item_deixa_de_dizer_aguardando(cg_casa_logada):
+    db = cg_casa_logada["db"]
+    i, pid, _, _ = _informada(db)
+    with db.transaction() as con:
+        _pagar(con, i)
+        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA)
+    with db.connect() as con:
+        marcas = [r["quitado_por"] for r in banco(con).ler(
+            "SELECT quitado_por FROM cx_protocolo_atos WHERE protocolo_id = %s", (pid,))]
+    assert all("compensada em 12/11/2026" in m and CB.AGUARDANDO_COMPENSACAO not in m
+               for m in marcas)
+
+
+def test_link_expirado_com_boleto_valendo_ainda_se_liga_e_barra_o_deposito(cg_casa_logada):
+    """O CG12 e o CG14: BAIXADA (link expirado) quando a baixa e o depósito à
+    mão foram feitos. E a cobrança da maquininha do mesmo valor (o CG13) não
+    recebe boleto."""
+    db = cg_casa_logada["db"]
+    with db.transaction() as con:
+        bd = banco(con)
+        pid, itens = _protocolo(bd)
+        maquina = _cobranca(con, pid)
+        bd.escrever("UPDATE cb_cobrancas SET banco_id = 'pos:venda-ficticia' WHERE id = %s",
+                    (maquina,))
+        i = CB.cadastrar(con, agora=AGORA, por=ATENDENTE, banco_codigo=CB.PARCELA,
+                         ambiente="sandbox", protocolo_id=pid, valor_centavos=12345,
+                         vencimento="2026-11-20", pagador=PAGADOR, mensagem="Servico ficticio",
+                         repetir_motivo="link novo, o outro foi para a maquininha",
+                         repetir_ciencia=True)
+        CB.gravar_resposta(con, i, {"banco_id": "link-ficticio-2", "situacao": CB.ABERTA},
+                           por="automacao", agora=AGORA)
+        _link_expirado(con, i)
+        feito = _baixar(con, itens[0], _gaveta(bd))
+        assert CB.lancamentos_ligados(CB.cobranca(con, i)) == [feito["lancamento_id"]]
+        assert CB.lancamentos_ligados(CB.cobranca(con, maquina)) == []
+    with db.transaction() as con, pytest.raises(DEP.DepositoRepeteCobranca):
+        DEP.criar(con, valor_centavos=12345 + 110, depositante="Cliente Ficticio",
+                  agora=AGORA.isoformat(), forma_pagamento="BOLETO", protocolo_id=pid,
+                  observacao="PAGO POR BOLETO")
+    # Fora do prazo do boleto, a BAIXADA não paga mais e não barra.
+    with db.transaction() as con:
+        _link_expirado(con, i, vence_em=-1)
+        banco(con).escrever("UPDATE cb_cobrancas SET situacao = 'CANCELADA' WHERE id = %s",
+                            (maquina,))
+        assert DEP.criar(con, valor_centavos=12345 + 110, depositante="Cliente Ficticio",
+                         agora=AGORA.isoformat(), protocolo_id=pid)["id"]
+
+
+def test_duas_cobrancas_de_boleto_a_baixa_se_liga_as_duas_e_a_paga_solta_a_outra(cg_casa_logada):
+    import gestor_conferencia as GC
+    db = cg_casa_logada["db"]
+    with db.transaction() as con:
+        bd = banco(con)
+        pid, itens = _protocolo(bd, itens=(12345,))
+        a = _cobranca(con, pid)
+        b = CB.cadastrar(con, agora=AGORA, por=ATENDENTE, banco_codigo=CB.PARCELA,
+                         ambiente="sandbox", protocolo_id=pid, valor_centavos=12345,
+                         vencimento="2026-11-20", pagador=PAGADOR, mensagem="Servico ficticio",
+                         repetir_motivo="segunda via do boleto", repetir_ciencia=True)
+        CB.gravar_resposta(con, b, {"banco_id": "link-ficticio-b", "situacao": CB.ABERTA},
+                           por="automacao", agora=AGORA)
+        feito = _baixar(con, itens[0], _gaveta(bd))
+        assert CB.lancamentos_ligados(CB.cobranca(con, a)) == [feito["lancamento_id"]]
+        assert CB.lancamentos_ligados(CB.cobranca(con, b)) == [feito["lancamento_id"]]
+    with db.connect() as con:
+        # Sem compensação: um aviso por baixa (escrevente e admin), não dois.
+        achados = GC.regra_baixa_informada_sem_compensacao(con, date(2026, 11, 17))
+    assert len(achados) == 1 and "/" in achados[0]["titulo"]
+    with db.transaction() as con:
+        _pagar(con, b)
+        CB.recolher_no_caixa_geral(con, por="automacao", agora=AGORA)
+    with db.connect() as con:
+        assert CB.cobranca(con, b)["situacao"] == CB.LANCADA
+        outra = CB.cobranca(con, a)
+        assert outra["baixa_informada_em"] is None and CB.lancamentos_ligados(outra) == []
+        assert GC.regra_baixa_informada_sem_compensacao(con, date(2026, 11, 17)) == []
+
+
+def test_so_o_boleto_se_liga_pix_cartao_e_dinheiro_nao(cg_casa_logada):
+    """Pix e cartão chegam também por fora da cobrança (5 baixas legítimas na
+    réplica): não se ligam, e o banco, se confirmar, pede o vínculo."""
     db = cg_casa_logada["db"]
     with db.transaction() as con:
         bd = banco(con)
         pid, itens = _protocolo(bd)
         i = _cobranca(con, pid)
         gaveta = _gaveta(bd)
-        assert _baixar(con, itens[0], gaveta, "PIX", outro_pagamento=True)["cobranca"] is None
-        assert _baixar(con, itens[1], gaveta, "DINHEIRO")["cobranca"] is None
+        assert _baixar(con, itens[0], gaveta, "PIX")["cobranca"] is None
+        assert _baixar(con, itens[1], gaveta, "CREDITO")["cobranca"] is None
         assert CB.lancamentos_ligados(CB.cobranca(con, i)) == []
 
 
@@ -183,7 +323,7 @@ def test_tela_avisa_e_a_baixa_por_boleto_fica_ligada(cg_casa_logada):
         i = _cobranca(con, pid)
         _gaveta(bd, operador="MARIO EXEMPLO DOS SANTOS", data=datetime.now().date().isoformat())
     html = c.get(f"/caixa/protocolos/{pid}").get_data(as_text=True)
-    assert "aguardando a compensação" in html and 'name="outro_pagamento"' in html
+    assert "aguardando a compensação" in html
     token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
     r = c.post(f"/caixa/protocolos/{pid}/itens", follow_redirects=True,
                data={"csrf_token": token, "acao": "quitar", "item_id": str(itens[0]),
@@ -221,15 +361,19 @@ def test_compensacao_que_nao_confirma_vira_aviso_vermelho_para_escrevente_e_admi
             assert "ri_atos 77" in achados[0]["detalhe"]
 
 
-def test_cobranca_baixada_sem_pagamento_avisa_na_hora_e_estorno_cala(cg_casa_logada):
+def test_cobranca_que_nao_paga_mais_avisa_na_hora_e_estorno_cala(cg_casa_logada):
     import gestor_conferencia as GC
     db = cg_casa_logada["db"]
     i, pid, _, feitos = _informada(db)
     with db.transaction() as con:
-        banco(con).escrever("UPDATE cb_cobrancas SET situacao = 'BAIXADA' WHERE id = %s", (i,))
+        _link_expirado(con, i)  # o boleto ainda vale: espera o prazo
+    with db.connect() as con:
+        assert GC.regra_baixa_informada_sem_compensacao(con, datetime(2026, 11, 13).date()) == []
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE cb_cobrancas SET situacao = 'CANCELADA' WHERE id = %s", (i,))
     with db.connect() as con:
         achados = GC.regra_baixa_informada_sem_compensacao(con, datetime(2026, 11, 13).date())
-    assert achados and "sem pagamento" in achados[0]["detalhe"]
+    assert achados and "não pode mais ser paga" in achados[0]["detalhe"]
     with db.transaction() as con:
         banco(con).escrever("UPDATE cx_lancamentos SET estornado = 1 WHERE id = ANY(%s)",
                             ([f["lancamento_id"] for f in feitos],))
@@ -240,13 +384,15 @@ def test_cobranca_baixada_sem_pagamento_avisa_na_hora_e_estorno_cala(cg_casa_log
 # ------------------------------------------------------- 2. depósito à mão
 
 @pytest.mark.parametrize("valor", [12345, 12345 + 110])  # o valor, e o valor com a tarifa
-@pytest.mark.parametrize("situacao", [CB.ABERTA, CB.RECEBIDA])
+@pytest.mark.parametrize("situacao", [CB.ABERTA, CB.RECEBIDA, CB.BAIXADA])
 def test_deposito_manual_com_o_valor_da_cobranca_pede_outro_pagamento(cg_casa_logada, valor,
                                                                       situacao):
     db = cg_casa_logada["db"]
     with db.transaction() as con:
         pid, _ = _protocolo(banco(con))
-        _cobranca(con, pid, situacao=situacao)
+        i = _cobranca(con, pid, situacao=situacao if situacao != CB.BAIXADA else CB.ABERTA)
+        if situacao == CB.BAIXADA:
+            _link_expirado(con, i)
     with db.transaction() as con, pytest.raises(DEP.DepositoRepeteCobranca, match="outro pagamento"):
         DEP.criar(con, valor_centavos=valor, depositante="Cliente Ficticio",
                   agora=AGORA.isoformat(), forma_pagamento="BOLETO", protocolo_id=pid,
@@ -304,7 +450,7 @@ def _pago_com_baixa_manual(db):
 
 def _baixa_antiga(db, monkeypatch):
     # A baixa que entrou antes desta versão, sem ligação com a cobrança.
-    monkeypatch.setattr(CB, "baixa_manual_da_cobranca", lambda *a, **k: None)
+    monkeypatch.setattr(CB, "baixa_manual_da_cobranca", lambda *a, **k: [])
     i, pid = _pago_com_baixa_manual(db)
     monkeypatch.undo()
     with db.transaction() as con:
@@ -417,3 +563,43 @@ def test_uso_automatico_do_deposito_gera_a_receita_como_o_uso_manual(cg_casa_log
     # O dinheiro entrou uma vez (o depósito) e a receita foi reconhecida uma vez (o uso).
     assert sum(mes["receita"].values()) == pytest.approx(123.45)
     assert mes["entrou"].get("Depósito prévio lançado no caixa") == pytest.approx(123.45)
+
+
+def test_fechamento_do_mes_conta_a_cobranca_uma_vez(cg_casa_logada):
+    """O depósito da cobrança e o uso dele são o mesmo dinheiro: o fechamento
+    do mês (selos × caixa) conta o uso, e não o cadastro do depósito."""
+    import gestor_conferencia as GC
+    db = cg_casa_logada["db"]
+    with db.transaction() as con:
+        pid, _ = _protocolo(banco(con))
+        i = _cobranca(con, pid, situacao=CB.RECEBIDA)
+        assert CB.entrar_no_caixa_geral(con, i, por="automacao", agora=AGORA)
+    with db.connect() as con:
+        achados = [a for a in GC.regra_fechamento_do_mes(con, date(2026, 11, 30))
+                   if a["chave"] == "FECHAMENTO:2026-11"]
+    assert len(achados) == 1 and "o caixa registra R$ 123,45" in achados[0]["titulo"]
+
+
+# ------------------------------------- o «usar» em protocolo já quitado
+
+def test_usar_deposito_em_protocolo_ja_quitado_e_recusado(cg_casa_logada):
+    """O caminho da receita em dobro de novembro: o boleto baixado à mão no
+    item e o depósito do mesmo boleto «usado» depois no protocolo."""
+    import re
+    db, c = cg_casa_logada["db"], cg_casa_logada["c"]
+    with db.transaction() as con:
+        bd = banco(con)
+        pid, _ = _protocolo(bd)
+        bd.escrever("UPDATE cx_protocolo_atos SET quitado = 1 WHERE protocolo_id = %s", (pid,))
+        did = DEP.criar(con, valor_centavos=12345, depositante="Cliente Ficticio",
+                        agora=AGORA.isoformat())["id"]
+    html = c.get("/caixa/depositos").get_data(as_text=True)
+    token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
+    r = c.post("/caixa/depositos", follow_redirects=True,
+               data={"csrf_token": token, "acao": "usar", "deposito_id": str(did),
+                     "valor_usar": "123,45", "protocolo": "2026.11.90001"})
+    assert "já está quitado" in r.get_data(as_text=True)
+    with db.connect() as con:
+        bd = banco(con)
+        assert bd.valor("SELECT saldo FROM cx_depositos WHERE id = %s", (did,)) == "123,45"
+        assert bd.valor("SELECT count(*) FROM cx_lancamentos WHERE descricao LIKE 'Uso do%%'") == 0

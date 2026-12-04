@@ -966,8 +966,7 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
                              forma_pagamento: Any = None,
                              usuario_id: Any = None,
                              usuario: str | None = None,
-                             pagamento_anterior: dict | None = None,
-                             outro_pagamento: bool = False) -> dict:
+                             pagamento_anterior: dict | None = None) -> dict:
     """Quita o item do protocolo E lanca no caixa. ESCREVE.
 
     UM LANCAMENTO POR ITEM, e nao um pelo protocolo inteiro: e o item que tem
@@ -1027,8 +1026,7 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
     # compensação», e a cobrança a reconhece quando o banco confirmar.
     import cobranca as CB
     try:
-        da_cobranca = CB.baixa_manual_da_cobranca(bd, item["protocolo_id"], forma_pagamento,
-                                                  outro_pagamento=outro_pagamento)
+        da_cobranca = CB.baixa_manual_da_cobranca(bd, item["protocolo_id"], forma_pagamento)
     except CB.CobrancaError as erro:
         raise CaixaError(str(erro)) from erro
     if not caixa_id:
@@ -1105,15 +1103,15 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
         """UPDATE cx_protocolo_atos SET quitado=1, quitado_em=%s, quitado_por=%s,
                lancamento_id=%s WHERE id=%s""",
         (agora, usuario, lancamento_id, int(item_id)))
-    if da_cobranca:
-        CB.ligar_baixa_informada(bd, int(da_cobranca["id"]), lancamento_id=lancamento_id,
+    for cobranca in da_cobranca:
+        CB.ligar_baixa_informada(bd, int(cobranca["id"]), lancamento_id=lancamento_id,
                                  item=item, por=usuario or "", agora=agora)
     return {"lancamento_id": lancamento_id, "item_id": int(item_id),
             "valor": item["valor_total"], "data_pagamento": anterior.get("data_pagamento") or hoje,
             "registrado_em": hoje,
             # A cobrança a que a baixa ficou ligada, aguardando compensação.
-            "cobranca": (da_cobranca or {}).get("seu_numero") or (
-                da_cobranca["id"] if da_cobranca else None)}
+            "cobranca": ", ".join(str(c.get("seu_numero") or c["id"])
+                                  for c in da_cobranca) or None}
 
 
 def itens_do_protocolo(con, protocolo_id: int) -> list[dict]:

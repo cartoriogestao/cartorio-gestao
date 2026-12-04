@@ -999,6 +999,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         flash(f"O depósito tem saldo de R$ {reais(saldo)}. "
                               f"Não dá para usar R$ {reais(usar)}.", "danger")
                         return redirect(url_for("caixa_depositos"))
+                    # PROTOCOLO JÁ QUITADO NÃO RECEBE «USAR» (verificação do
+                    # #686, 04/12/2026). Sem item a pagar, o valor inteiro
+                    # virava um lançamento de uso solto — receita nova de um
+                    # ato já pago. Foi o caminho da receita em dobro de
+                    # novembro/2026 (G020): o boleto baixado à mão no item e,
+                    # depois, o depósito do mesmo boleto «usado» no protocolo.
+                    if prot and not a_pagar and bd.valor(
+                            "SELECT count(*) FROM cx_protocolo_atos WHERE protocolo_id=%s",
+                            (prot["id"],)):
+                        flash(f"O protocolo {numero} já está quitado: usar o depósito nele "
+                              f"contaria a mesma receita duas vezes. Se o cliente pagou a "
+                              f"mais, devolva o saldo; se o dinheiro é de outro serviço, use-o "
+                              f"no protocolo desse serviço.", "danger")
+                        return redirect(url_for("caixa_depositos"))
                     # «USAR» NO PROTOCOLO QUITA O ITEM (LD06; CN-MA art. 202).
                     # Baixava o saldo e deixava o item a pagar: a trava do selo
                     # pedia o pagamento de novo e o caixa o cobrava em dinheiro.
@@ -2891,15 +2905,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     raise CaixaError(SEM_FORMA_DE_PAGAMENTO)
                 anterior = pagamento_anterior(forma, agora[:10])
                 ciencia = _ciencia_do_por_fora(forma)
-                outro_pagamento = request.form.get("outro_pagamento") == "1"
                 with db.transaction() as con:
                     r = cobrar_item_do_protocolo(
                         con, item_id,
                         caixa_id=int(aberto["id"]) if aberto else 0,
                         agora=agora, hoje=agora[:10], hora=agora[11:16],
                         forma_pagamento=forma,
-                        usuario=usuario_nome(), pagamento_anterior=anterior,
-                        outro_pagamento=outro_pagamento)
+                        usuario=usuario_nome(), pagamento_anterior=anterior)
                     _atualizar_situacao(con, protocolo_id)
             except CaixaError as erro:
                 flash(str(erro), "danger")
@@ -2907,8 +2919,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                         protocolo_id=protocolo_id))
             audit("PROTOCOLO_ITEM_QUITADO", "PROTOCOLO", protocolo_id,
                   {"item": item_id, "lancamento": r["lancamento_id"],
-                   **auditoria_do_pagamento(anterior, agora[:10]),
-                   **({"outro_pagamento_fora_da_cobranca": True} if outro_pagamento else {})})
+                   **auditoria_do_pagamento(anterior, agora[:10])})
             if ciencia:
                 audit("AFIRMACAO_EXPRESSA", "PROTOCOLO", protocolo_id, {
                     "regra": "PAGAMENTO_POR_FORA", "forma": forma,
@@ -2991,8 +3002,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                 caixa_id=int(aberto["id"]),
                                 agora=agora, hoje=agora[:10], hora=agora[11:16],
                                 forma_pagamento=forma, usuario=usuario_nome(),
-                                pagamento_anterior=anterior,
-                                outro_pagamento=request.form.get("outro_pagamento") == "1")
+                                pagamento_anterior=anterior)
                             _atualizar_situacao(con, protocolo_id)
                     except CaixaError as erro:
                         recusados.append((item_id, str(erro)))
@@ -3016,9 +3026,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     # ele entrou sem um clique proprio.
                     audit("PROTOCOLO_ITEM_QUITADO", "PROTOCOLO", protocolo_id,
                           {"item": item_id, "lancamento": r["lancamento_id"],
-                           "em_lote": True, **auditoria_do_pagamento(anterior, agora[:10]),
-                           **({"outro_pagamento_fora_da_cobranca": True}
-                              if request.form.get("outro_pagamento") == "1" else {})})
+                           "em_lote": True, **auditoria_do_pagamento(anterior, agora[:10])})
                     quitados += 1
                     soma_quitada += centavos(r["valor"])
                     ligada = r.get("cobranca") or ligada

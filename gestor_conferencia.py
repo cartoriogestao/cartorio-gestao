@@ -1745,11 +1745,11 @@ def regra_baixa_informada_sem_compensacao(con, hoje: date) -> list[dict]:
     saida = []
     for b in CB.baixas_sem_compensacao(con, hoje):
         c = b["cobranca"]
-        numero = c.get("seu_numero") or c["id"]
-        quando = str(c["baixa_informada_em"])[:10]
-        dia = _dia(quando)
-        motivo = (f"a cobrança ficou «{CB.SITUACOES.get(c['situacao'], c['situacao']).lower()}» "
-                  f"sem pagamento" if b["acabou"]
+        numero = " / ".join(str(x.get("seu_numero") or x["id"]) for x in b["cobrancas"])
+        dia = b["informada"]
+        situacoes = ", ".join(sorted({CB.SITUACOES.get(x["situacao"], x["situacao"]).lower()
+                                      for x in b["cobrancas"]}))
+        motivo = (f"a cobrança não pode mais ser paga ({situacoes})" if b["acabou"]
                   else f"o banco não confirmou o pagamento até {b['limite']:%d/%m}")
         titulo = (f"Boleto {numero} informado como pago em {dia:%d/%m} e não compensado "
                   f"— protocolo {c.get('protocolo_numero') or '?'}, "
@@ -1907,12 +1907,22 @@ def regra_fechamento_do_mes(con, hoje: date) -> list[dict]:
         import rc_materializacao_repasse as RMR
         devolucoes = RMR.ids_de_devolucao(con)
         for lanc in banco(con).ler(
-                """SELECT id, valor, sentido, natureza, protocolo_id FROM cx_lancamentos
+                """SELECT id, valor, sentido, natureza, protocolo_id, descricao FROM cx_lancamentos
                     WHERE data ILIKE %s AND data >= %s
                       AND COALESCE(estornado,0) = 0 AND COALESCE(excluido,0) = 0
                     ORDER BY id""",
                 (comp + "%", IMPLANTACAO)):
             if lanc["natureza"] == RMR.NATUREZA or int(lanc["id"]) in devolucoes:
+                continue
+            # O DEPÓSITO PRÉVIO NÃO É O ATO (G020 § 7; verificação do #686,
+            # 04/12/2026): o que o selo declara é o USO do depósito, que tem o
+            # seu lançamento (o «usar» do caixa e o uso pela cobrança). Somado
+            # o cadastro do depósito também, o mesmo dinheiro contava duas
+            # vezes — em novembro/2026, +R$ 53,6 mil. A devolução do saldo
+            # do depósito sai junto, pela mesma razão.
+            if str(lanc["natureza"] or "").upper() == "DEPOSITO_PREVIO" or (
+                    str(lanc["natureza"] or "").upper() == "DEVOLUCAO"
+                    and str(lanc["descricao"] or "").startswith("Devolução do depósito prévio")):
                 continue
             v, sentido, prot = lanc["valor"], lanc["sentido"], lanc["protocolo_id"]
             caixa += _reais(v) * (1 if (sentido or "ENTRADA") == "ENTRADA" else -1)

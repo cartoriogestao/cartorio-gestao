@@ -233,15 +233,17 @@ def intimacao_com_o_item(con, titulo_id: Any) -> dict | None:
     """O ato de intimação do grupo que leva o 17.2 e o selo, se já há. Só LÊ.
 
     É o primeiro ato de intimação válido do grupo, entre os que não apontam para
-    outro. None quando o título está sozinho ou o grupo ainda não foi intimado.
+    outro VÁLIDO (`sem_copia`): se a intimação que levava o item foi tornada sem
+    efeito, a do devedor seguinte que apontava para ela passa a levá-lo, e a
+    próxima aponta para esta — o 17.2 continua um só. None quando o título está
+    sozinho ou o grupo ainda não foi intimado.
     """
     g = grupo(con, titulo_id)
     if not g:
         return None
     bd = banco(con)
     marcas = ",".join(["%s"] * len(g["membros"]))
-    copia = (" AND a.ato_principal_id IS NULL"
-             if bd.tem_coluna("pt_atos", "ato_principal_id") else "")
+    copia = sem_copia(bd, "a")
     linha = bd.um(
         f"""SELECT a.id, a.titulo_id FROM pt_atos a
              WHERE a.titulo_id IN ({marcas}) AND a.tipo = 'INTIMACAO'
@@ -317,6 +319,19 @@ def espelhar(con, ato_id: int, acessorios: Iterable[Any], *,
     return copias
 
 
+def copias_vivas(con, ato_id: Any) -> list[dict]:
+    """As cópias válidas do ato no devedor seguinte (não a intimação dele, que
+    é ato próprio). Só LÊ. Vazio no ato de título de um devedor."""
+    bd = banco(con)
+    if not bd.tem_coluna("pt_atos", "ato_principal_id"):
+        return []
+    return [dict(r) for r in bd.ler(
+        """SELECT a.id, a.titulo_id, a.tipo FROM pt_atos a
+            WHERE a.ato_principal_id = %s AND COALESCE(a.cancelado, 0) = 0
+              AND a.tipo <> 'INTIMACAO'
+            ORDER BY a.id""", (int(ato_id),))]
+
+
 def desfazer_copias(con, ato_id: int, *, motivo: str) -> int:
     """O ato do principal foi desfeito (o selo não saiu): as cópias vão junto.
     ESCREVE.
@@ -327,11 +342,13 @@ def desfazer_copias(con, ato_id: int, *, motivo: str) -> int:
     bd = banco(con)
     if not bd.tem_coluna("pt_atos", "ato_principal_id"):
         return 0
+    # A INTIMAÇÃO DO DEVEDOR SEGUINTE NÃO É CÓPIA: é o ato dele, e fica.
     feitas = 0
     for c in bd.ler("""SELECT a.id, a.titulo_id, a.tipo, a.detalhe_json
                          FROM pt_atos a
                         WHERE a.ato_principal_id = %s
                           AND COALESCE(a.cancelado, 0) = 0
+                          AND a.tipo <> 'INTIMACAO'
                         ORDER BY a.id""", (int(ato_id),)):
         try:
             antes = (json.loads(c["detalhe_json"] or "{}").get("do_grupo") or {}

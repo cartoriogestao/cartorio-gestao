@@ -3993,6 +3993,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # automatico. Perguntar por `aviso` faria a cobranca —
                 # que tambem escreve nele — cancelar o selo automatico
                 # justamente quando ela e o que o dispara.
+                # O SELO DIGITADO NA INTIMAÇÃO DO DEVEDOR SEGUINTE (T049) seria
+                # um 2º 17.2: o selo do grupo é o do ato que leva o item.
+                if sem_selo_proprio and _campo("selo"):
+                    raise PT.ProtestoError(
+                        f"Esta intimação é do devedor seguinte de um título com "
+                        f"mais de um devedor: o 17.2 e o selo são do título, e "
+                        f"estão no ato {r.get('item_no_ato')}. Não digite selo "
+                        f"aqui. Nada foi lançado.")
                 selo_a_mao = _selar_se_pedido(con, "pt_atos", r["ato_id"],
                                               "PROTESTO")
                 aviso = selo_a_mao
@@ -4632,6 +4640,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # lado — número, vencimento, valor, situação e último ato. É deles
             # que a trava do pagamento, da desistência e do cancelamento fala.
             irmaos = IRM.quadro_da_ficha(con, titulo_id)
+            # O TÍTULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026): a ficha do
+            # devedor seguinte leva ao principal, onde se lançam o protesto, o
+            # pagamento (PIX e boleto inclusive) e a desistência.
+            import protesto_grupo as PG
+            grupo_do_titulo = PG.grupo(con, titulo_id)
             # O FALIMENTAR POR EDITAL (03/11/2026, «k»): a ficha pede a afirmação antes do clique.
             falimentar_por_edital = PT.falimentar_por_edital(con, titulo_id)
             # O MESMO TÍTULO JÁ EM PÉ (03/11/2026, «g1»): a ficha o mostra antes de apontar.
@@ -4877,6 +4890,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                triduo_situacao=(triduo or {}).get(
                                    "triduo_situacao"),
                                irmaos=irmaos, cedente_origem=cedente_origem,
+                               grupo_do_titulo=grupo_do_titulo,
                                falimentar_por_edital=falimentar_por_edital,
                                dobrados=dobrados,
                                prova=prova, pedidos_cra=pedidos_cra,

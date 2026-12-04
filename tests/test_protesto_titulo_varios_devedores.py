@@ -382,3 +382,138 @@ def test_o_titulo_de_um_devedor_segue_como_antes(con):
 def test_a_rota_nao_cobra_nem_sela_a_intimacao_sem_o_item():
     rota = (RAIZ / "atribuicoes_web.py").read_text(encoding="utf-8")
     assert "sem_selo_proprio" in rota and "desfazer_copias" in rota
+
+
+# ------------------------------------------- PIX e boleto: só no principal
+#
+# Revisão independente do #696, achado 1: o PIX registrado na ficha do devedor
+# seguinte travava o título (o pagamento no principal dizia «não é deste
+# título», e o protesto era recusado pelo PIX do seguinte).
+
+AFIRMACAO_DO_PIX = ("Afirmo, sob minha responsabilidade, que o crédito de R$ 100,00 "
+                    "entrou em 03/12/2026 na conta corrente da serventia, conferida "
+                    "no extrato do banco de ensaio")
+
+
+def _registrar_pix(con, tid, tmp_path):
+    import protesto_pix as PIX
+    from prova_de_intimacao import garantir_anexos
+    garantir_anexos(con)
+    return PIX.registrar(con, tid, valor="100,00", data_pix="2026-12-03",
+                         nome="comprovante.pdf",
+                         conteudo=b"%PDF-1.4\n% comprovante de ensaio\n",
+                         pasta_de_arquivos=tmp_path, agora=AGORA,
+                         usuario="CARLA EXEMPLO")
+
+
+def test_o_pix_na_ficha_do_seguinte_e_recusado_e_manda_ao_principal(con, tmp_path):
+    import protesto_pix as PIX
+    receber(con)
+    a, b = titulos(con)
+    with pytest.raises(PIX.PixError, match="ficha do título principal"):
+        _registrar_pix(con, b["id"], tmp_path)
+    assert con.execute("SELECT COUNT(*) n FROM pt_pix").fetchone()["n"] == 0
+
+
+def test_o_pix_no_principal_paga_o_grupo(con, tmp_path):
+    import protesto_pix as PIX
+    receber(con)
+    a, b = titulos(con)
+    _intimar(con, a["id"], b["id"])
+    r = _registrar_pix(con, a["id"], tmp_path)
+    PIX.confirmar_a_mao(con, r["pix_id"], papel="MANAGER", usuario="BEATRIZ EXEMPLO",
+                        usuario_id=None, por_robo=False, afirmo=True,
+                        afirmacao=AFIRMACAO_DO_PIX, credito_data="2026-12-03",
+                        conta="Banco de ensaio, ag. 0001, cc 1", agora=AGORA)
+    feito = PT.lancar_pagamento(con, a["id"], sv=SV, agora=AGORA,
+                                data_extenso=EXTENSO, forma_pagamento="PIX",
+                                pix_id=r["pix_id"])
+    assert feito["acessorios"] == [b["id"]]
+    assert [t["situacao"] for t in titulos(con)] == ["PAGO", "PAGO"]
+    assert _atos(con, b["id"], "PAGAMENTO")[0]["ato_principal_id"] == feito["ato_id"]
+
+
+def test_o_credito_do_banco_casa_com_o_principal_e_nao_com_o_seguinte(con):
+    import protesto_pix as PIX
+    from datetime import date
+    receber(con)
+    a, b = titulos(con)
+    em_aberto = PIX.titulos_em_aberto(con, hoje=date(2026, 12, 4))
+    assert [t["id"] for t in em_aberto] == [a["id"]]
+    # O documento do devedor seguinte também casa com o principal.
+    assert {d["documento"] for d in em_aberto[0]["devedores"]} == {
+        DOC_UM.zfill(14), DOC_DOIS}
+
+
+def test_o_boleto_na_ficha_do_seguinte_e_recusado(con):
+    import protesto_boleto as PB
+    receber(con)
+    a, b = titulos(con)
+    porque = PB._porque_nao(banco(con), dict(b), hoje=HOJE)
+    assert "devedor seguinte" in porque and "ficha do título principal" in porque
+    assert "devedor seguinte" not in PB._porque_nao(banco(con), dict(a), hoje=HOJE)
+
+
+def test_a_baixa_do_boleto_do_seguinte_vira_pendencia_e_nao_paga(con):
+    import protesto_boleto as PB
+    import protesto_integracoes as INTEG
+    receber(con)
+    a, b = titulos(con)
+    PB.init_pt_boleto_schema(con)
+    con.execute("""INSERT INTO pt_boletos(titulo_id, ambiente, provedor, identificador,
+                       situacao, valor_titulo_centavos, emolumentos_centavos,
+                       valor_centavos, vencimento, nosso_numero, emitido_em)
+                   VALUES (?, ?, 'BANCO_DE_ENSAIO', 'ENSAIO-1', 'EMITIDO', 10000, 0,
+                           10000, '2026-12-09', '000123', ?)""",
+                (b["id"], INTEG.PRODUCAO, AGORA))
+    liq = {"evento_id": "EV-1", "nosso_numero": "000123", "valor": 10000,
+           "pago_em": "2026-12-04"}
+    with pytest.raises(PB.BoletoDominioError, match="ficha do título principal"):
+        PB._assentar(con, liq, cfg={"ambiente": INTEG.PRODUCAO,
+                                    "provedor": "BANCO_DE_ENSAIO"},
+                     sv=SV, data_extenso=EXTENSO, quem="", agora=AGORA)
+    assert [t["situacao"] for t in titulos(con)] == ["APONTADO", "APONTADO"]
+
+
+# ------------------------------------------ a desistência da CRA (M10)
+
+
+def test_a_desistencia_da_cra_vai_ao_principal_mesmo_quando_o_seguinte_vem_antes(con):
+    """A ligação manda, e não a ordem dos ids: o arquivo de desistência da CRA
+    lista os títulos do protocolo pelo id, e aqui o devedor seguinte é o
+    primeiro da lista. A desistência se lança uma vez, no principal."""
+    import protesto_desistencia as DS
+    exemplo = (Path(__file__).parent / "cra_desistencia_exemplo.txt").read_bytes()
+    pedido = DS.conferir(con, exemplo)["titulos"][0]
+    receber(con)
+    seguinte, principal = titulos(con)
+    con.execute("UPDATE pt_titulos SET protocolo=?, numero_titulo=? WHERE id IN (?, ?)",
+                (pedido["protocolo"], pedido["numero_do_titulo"],
+                 seguinte["id"], principal["id"]))
+    con.execute("UPDATE pt_titulos SET titulo_principal_id=NULL, controle_devedor='1' "
+                "WHERE id=?", (principal["id"],))
+    con.execute("UPDATE pt_titulos SET titulo_principal_id=?, controle_devedor='2' "
+                "WHERE id=?", (principal["id"], seguinte["id"]))
+    r = DS.aplicar(con, exemplo, protocolos=[pedido["protocolo"]], agora=AGORA)
+    assert len(r["aplicados"]) == 1 and not r["recusados"]
+    [ato] = _atos(con, principal["id"], "DESISTENCIA")
+    assert ato["ato_principal_id"] is None
+    [copia] = _atos(con, seguinte["id"], "DESISTENCIA")
+    assert copia["ato_principal_id"] == ato["id"]
+    assert [t["situacao"] for t in titulos(con)] == ["DESISTIDO", "DESISTIDO"]
+
+
+# ------------------------------- a intimação com o item tornada sem efeito
+
+
+def test_a_intimacao_com_o_item_sem_efeito_passa_o_item_ao_seguinte(con):
+    receber(con)
+    a, b = titulos(con)
+    primeira, segunda = _intimar(con, a["id"], b["id"])
+    con.execute("UPDATE pt_atos SET cancelado=1 WHERE id=?", (primeira["ato_id"],))
+    # A do seguinte passa a levar o 17.2 (entra na fila do selo da intimação),
+    # e a nova intimação do principal aponta para ela: o 17.2 continua um só.
+    na_fila = [x["ato_id"] for x in PSI._ler_sem_selo(banco(con), None)]
+    assert na_fila == [segunda["ato_id"]]
+    nova = PT.lancar_intimacao(con, a["id"], modo="PESSOAL", agora=AGORA)
+    assert nova["sem_selo_proprio"] and nova["item_no_ato"] == segunda["ato_id"]

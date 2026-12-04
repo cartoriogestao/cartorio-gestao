@@ -1227,6 +1227,12 @@ INDICES_DEPOIS_DA_MIGRACAO: tuple[str, ...] = (
      "ON pt_atos(desistencia_id)"),
     ("CREATE UNIQUE INDEX IF NOT EXISTS ux_pt_remessas_xml_chave "
      "ON pt_remessas(origem_xml_chave)"),
+    # O TITULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026): o grupo se le pela
+    # ligacao (`protesto_grupo.SQL_E_ACESSORIO`) e a copia pelo ato principal.
+    ("CREATE INDEX IF NOT EXISTS ix_pt_titulos_principal "
+     "ON pt_titulos(titulo_principal_id)"),
+    ("CREATE INDEX IF NOT EXISTS ix_pt_atos_principal "
+     "ON pt_atos(ato_principal_id)"),
 )
 
 

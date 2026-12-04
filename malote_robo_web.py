@@ -23,7 +23,7 @@ import re
 import json
 import secrets
 
-from flask import flash, redirect, render_template, request, url_for, jsonify
+from flask import flash, redirect, render_template, request, session, url_for, jsonify
 
 import automacao as AU
 import automacao_cofre as COFRE
@@ -47,6 +47,22 @@ def login_limpo(texto) -> str:
 
 def registrar_rotas(app, db, login_required, roles_required, audit):
     usuario_nome = app.extensions["usuario_nome"]
+
+    @app.context_processor
+    def _faixa_do_codigo_do_malote() -> dict:
+        """A faixa vermelha do topo, só para o administrador (quem digita o código)."""
+        vazio = {"malote_espera_codigo": None}
+        try:
+            if not session.get("user_id"):
+                return vazio
+            u = app.extensions["current_user"]()
+            if not u or u["role"] != "ADMIN":
+                return vazio
+            with db.connect() as con:
+                return {"malote_espera_codigo": MR.espera_do_codigo(con)}
+        except Exception:      # noqa: BLE001 — a faixa nunca derruba a tela
+            app.logger.warning("faixa do código do malote não pôde ser montada", exc_info=True)
+            return vazio
 
     def _pasta():
         from centrais_cred import pasta_de_dados

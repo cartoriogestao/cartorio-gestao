@@ -1110,12 +1110,23 @@ def finalizar(db, execucao_id: int, resultado: dict, *, agora: datetime | None =
             bd.escrever("UPDATE au_processos SET estado=%s WHERE id=%s",
                         (_dump(r["estado"]), e["processo_id"]))
         processo = obter(con, e["processo_id"])
+        anterior = bd.um("""SELECT erro FROM au_execucoes WHERE processo_id=%s AND id<%s
+                               AND situacao NOT IN (%s,%s) ORDER BY id DESC LIMIT 1""",
+                         (e["processo_id"], int(execucao_id), SCH.PULADA, SCH.RODANDO))
+        esperava_o_codigo = bool(anterior) and anterior["erro"] == SCH.ERRO_ESPERA_DO_CODIGO
     execucao_final = None
     with db.connect() as con:
         execucao_final = execucao(con, execucao_id)
     import automacao_avisos as AV
+    para_avisar = processo
+    if r.get("sem_tarefa"):
+        para_avisar = _sem_o_canal_da_tarefa(processo)
+    elif esperava_o_codigo and r["situacao"] in SCH.PROBLEMAS:
+        # A espera não abriu tarefa: o problema de verdade que vem depois dela não pode
+        # esperar o prazo do lembrete para ganhar a sua.
+        para_avisar = {**processo, "alertado_em": None}
     try:
-        AV.tratar(db, processo, execucao_final, agora=agora, pasta_dados=pasta_dados)
+        AV.tratar(db, para_avisar, execucao_final, agora=agora, pasta_dados=pasta_dados)
     except Exception as erro:                # noqa: BLE001 — aviso que falha não desfaz a rodada
         with db.transaction() as con:
             banco(con).escrever(
@@ -1170,7 +1181,18 @@ def normalizar_resultado(bruto: Any) -> dict:
             "achados": achados if isinstance(achados, list) else [achados],
             "acoes": acoes if isinstance(acoes, list) else [acoes],
             "erro": bruto.get("erro"), "estado": bruto.get("estado"),
-            "detalhe_tecnico": bruto.get("detalhe_tecnico")}
+            "detalhe_tecnico": bruto.get("detalhe_tecnico"),
+            "sem_tarefa": bruto.get("sem_tarefa") is True}
+
+
+def _sem_o_canal_da_tarefa(processo: dict) -> dict:
+    """O processo, só para os avisos desta rodada, sem o canal da tarefa.
+
+    Canais vazios valem «todos» (`automacao_avisos.tratar`): por isso o vazio é
+    aberto antes de desmarcar a tarefa. Nada disto volta para o cadastro.
+    """
+    canais = processo.get("canais") or {c: True for c in SCH.CANAIS}
+    return {**processo, "canais": {**canais, SCH.TAREFA: False}}
 
 
 # ------------------------------------------------------------------ o corredor

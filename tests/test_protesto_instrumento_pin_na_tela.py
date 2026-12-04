@@ -136,22 +136,23 @@ def test_o_lote_com_pin_vai_um_por_um_e_para_na_falha(s, servico):  # noqa: F811
     assert [_assinado(s, i) for i in ids].count(True) == 1
 
 
-def test_sem_https_de_fora_o_pin_e_recusado_e_o_campo_nem_aparece(s, servico):  # noqa: F811
+def test_de_outra_maquina_por_http_o_pin_vale(s, servico):  # noqa: F811
+    """O titular, 03/12/2026: o sistema não funciona no https, e o PIN tem de
+    funcionar nas outras máquinas logadas pelo administrador."""
     iid = _instrumento(s)
     tela = s["c"].get("/protesto/instrumentos", **DE_FORA).get_data(as_text=True)
-    assert 'name="pin"' not in tela and "https://" in tela
+    assert 'name="pin"' in tela and "conexão segura" not in tela
     r = _post(s, f"/protesto/instrumentos/{iid}/assinar", DE_FORA, pin="1234")
-    assert "conexão segura" in r.get_data(as_text=True)
-    assert servico["pin"] == [] and servico["windows"] == [] and not _assinado(s, iid)
+    assert "assinado por" in r.get_data(as_text=True)
+    assert servico["pin"] == [("1234", THUMB)] and _assinado(s, iid)
 
 
-def test_sem_https_de_fora_o_lote_com_pin_tambem_e_recusado(s, servico):  # noqa: F811
+def test_de_outra_maquina_por_http_o_lote_com_pin_vale(s, servico):  # noqa: F811
     ids = [_do_lote(s, n) for n in (1, 2)]
-    r = _post(s, "/protesto/instrumentos/assinar-lote", DE_FORA, pin="1234",
-              instrumento_id=[str(i) for i in ids])
-    assert "conexão segura" in r.get_data(as_text=True)
-    assert servico["pin"] == [] and servico["windows"] == []
-    assert not any(_assinado(s, i) for i in ids)
+    _post(s, "/protesto/instrumentos/assinar-lote", DE_FORA, pin="1234",
+          instrumento_id=[str(i) for i in ids])
+    assert len(servico["pin"]) == 2 and servico["windows"] == []
+    assert all(_assinado(s, i) for i in ids)
 
 
 def test_com_https_de_fora_o_pin_vale(s, servico):  # noqa: F811

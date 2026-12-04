@@ -17406,28 +17406,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     # encerramento mensal). O PIN não vai a banco, auditoria nem log. Só o
     # administrador; sem PIN, nada muda.
     #
-    # DUAS TRAVAS (02/12/2026, leitura do 07 no bloco F):
-    #   1. O sistema atende sem TLS (waitress na 8765). O PIN do A3 do titular
-    #      só se aceita por HTTPS ou vindo do próprio servidor (loopback); fora
-    #      disso, quem estiver na rede o leria. A tela nem mostra o campo.
-    #   2. PIN errado repetido bloqueia o token (e a CENPROT para). Depois de
+    # O PIN VALE DE QUALQUER MÁQUINA, por http:// (03/12/2026, o titular: «o
+    # sistema não funciona no https; é importante funcionar o PIN em outras
+    # máquinas logadas pelo admin»). A trava de HTTPS ou loopback (df0e6630)
+    # saiu por isso: o sistema atende sem TLS (waitress na 8765), e o PIN anda
+    # na rede da casa como as senhas de login. Decisão do titular.
+    #
+    # A TRAVA QUE FICA (02/12/2026, leitura do 07 no bloco F):
+    #   PIN errado repetido bloqueia o token (e a CENPROT para). Depois de
     #      PIN_DA_TELA_MAXIMO_DE_ERROS seguidos, a tela não manda mais PIN: o
     #      titular confere e assina um pela janela do token no servidor, que
     #      zera a conta do token e a daqui. A conta fica em `settings`, para
     #      não se zerar quando o serviço reinicia.
     PIN_DA_TELA_MAXIMO_DE_ERROS = 2
     CHAVE_ERROS_DO_PIN_DA_TELA = "protesto_a3_pin_da_tela_erros"
-
-    def _conexao_aceita_pin() -> bool:
-        """HTTPS, ou o pedido nasceu no próprio servidor. Só LÊ."""
-        if request.is_secure:
-            return True
-        origem = (request.remote_addr or "").strip().lower()
-        if origem.startswith("::ffff:"):
-            origem = origem[len("::ffff:"):]
-        return origem == "::1" or origem.startswith("127.")
-
-    app.add_template_global(_conexao_aceita_pin, "conexao_aceita_pin")
 
     def _erros_do_pin_da_tela() -> int:
         try:
@@ -17451,19 +17443,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
     def _pin_da_tela() -> dict | None:
         """`{"pin", "thumbprint"}` se veio PIN da tela; None se não veio. Recusa
-        (`InstrumentoError`) a conexão sem HTTPS de fora do servidor, quem não
-        é administrador, a tela já parada por PIN errado e o certificado que
-        não é o do titular, antes de qualquer coisa ir ao token."""
+        (`InstrumentoError`) quem não é administrador, a tela já parada por PIN
+        errado e o certificado que não é o do titular, antes de qualquer coisa
+        ir ao token."""
         import assinar_com_a3 as A3
         pin = request.form.get("pin") or ""
         if not pin.strip():
             return None
-        if not _conexao_aceita_pin():
-            raise PI.InstrumentoError(
-                "O PIN só é aceito por conexão segura (endereço que começa com "
-                "https://) ou no próprio servidor. Esta conexão não é segura, e "
-                "o PIN não foi enviado ao token. Assine pela janela do token no "
-                "servidor, ou abra o sistema pelo endereço https://.")
         if _papel_atual() != "ADMIN":
             raise PI.InstrumentoError(
                 "Só o administrador assina com o PIN digitado na tela. O PIN não "

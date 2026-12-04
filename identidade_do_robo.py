@@ -122,6 +122,15 @@ AGENTE_SERVIDOR = "servidor do Cartório Gestão"
 #: Janela da conferência, em dias.
 DIAS_DO_AVISO = 30
 
+#: O QUE A SESSÃO DO BANCO DECLARA (G023, 03/12/2026). Script que grava na
+#: auditoria por fora de `registrar` — SQL cru, `psql`, programa de fora do
+#: repositório — diz quem é UMA vez, na conexão, e o gatilho da corrente
+#: (`cg_auditoria_encadear`) preenche a linha sem usuário e sem `agente`.
+#: Nunca no processo do servidor: o pool reaproveita a conexão, e a declaração
+#: passaria para a linha de outra rotina.
+GUC_AGENTE = "cg.agente"
+GUC_A_MANDO_DE = "cg.a_mando_de"
+
 
 class _PeloResponsavel:
     """Marca para `a_mando_de=`: «o responsável pelas rotinas automáticas»,
@@ -270,6 +279,64 @@ def validar_responsavel_das_rotinas(con, user_id: int | None) -> None:
                          "não um robô.")
 
 
+# ------------------------------------------------- a declaração da sessão
+
+def declarar_na_sessao(con, agente: str, a_mando_de: Any = None, *,
+                       so_nesta_transacao: bool = True) -> dict:
+    """Declara na conexão quem grava e a mando de quem. Devolve o declarado.
+
+    Para o script que tem a SUA conexão e grava `audit_logs` por SQL cru. Com
+    `so_nesta_transacao` (o padrão) a declaração some no COMMIT — é o
+    `SET LOCAL`; `False` vale até a conexão fechar. `a_mando_de` aceita
+    `PELO_RESPONSAVEL`. Agente vazio é recusado: declarar «ninguém» não
+    identifica nada.
+    """
+    bd = banco(con)
+    if a_mando_de is PELO_RESPONSAVEL:
+        resp = responsavel_das_rotinas(bd)
+        a_mando_de = resp["nome"] if resp else None
+    agente, a_mando_de = _limpo(agente), _limpo(a_mando_de)
+    if not agente:
+        raise ValueError("Declare o nome de quem grava (agente).")
+    local = bool(so_nesta_transacao)
+    sql = "SELECT set_config(%s, %s, %s), set_config(%s, %s, %s)"
+    args = (GUC_AGENTE, agente, local, GUC_A_MANDO_DE, a_mando_de or "", local)
+    if local:
+        # A declaração da transação precisa da transação ABERTA: `escrever`
+        # abre a da ponte antes do comando, como `travar`. Conexão psycopg em
+        # autocommit não tem transação a abrir — nela, use `False`.
+        bd.escrever(sql, args)
+    else:
+        bd.valor(sql, args)
+    return {"agente": agente, "a_mando_de": a_mando_de}
+
+
+def declarado_na_sessao(con) -> tuple[str | None, str | None]:
+    """(agente, a_mando_de) que a conexão declarou; (None, None) sem nada."""
+    r = banco(con).um("SELECT current_setting(%s, true) AS agente, "
+                      "current_setting(%s, true) AS a_mando_de",
+                      (GUC_AGENTE, GUC_A_MANDO_DE))
+    if not r:
+        return None, None
+    return _limpo(r.get("agente")), _limpo(r.get("a_mando_de"))
+
+
+def opcoes_do_processo(agente: str, a_mando_de: Any = None, base: str = "") -> str:
+    """O `PGOPTIONS` de um processo filho que vai gravar no banco: `base` mais
+    a declaração. Toda conexão que o filho abrir sai declarada. O espaço e a
+    barra se escapam como a libpq pede (barra antes do espaço; barra dobrada)."""
+    def escapar(texto: str) -> str:
+        return texto.replace("\\", "\\\\").replace(" ", "\\ ")
+    agente, a_mando_de = _limpo(agente), _limpo(a_mando_de)
+    if not agente:
+        raise ValueError("Declare o nome de quem grava (agente).")
+    partes = [base.strip()] if base.strip() else []
+    partes.append(f"-c {GUC_AGENTE}={escapar(agente)}")
+    if a_mando_de:
+        partes.append(f"-c {GUC_A_MANDO_DE}={escapar(a_mando_de)}")
+    return " ".join(partes)
+
+
 # ------------------------------------------------------------ a identidade
 
 def identidade(con, user_id: Any = None, *, agente: Any = None,
@@ -353,6 +420,15 @@ def registrar(con, *, ts: str, user_id: Any, username: Any, action: str,
     """
     bd = banco(con)
     cols = _colunas(bd)
+    if user_id is None and not _limpo(agente):
+        # O script que declarou na conexão (`declarar_na_sessao`) e chama a
+        # função da casa sem `agente=`: vale o declarado — o mesmo que o
+        # gatilho da corrente gravaria.
+        agente_da_sessao, mando_da_sessao = declarado_na_sessao(bd)
+        if agente_da_sessao:
+            agente = agente_da_sessao
+            if a_mando_de is None:
+                a_mando_de = mando_da_sessao
     ident = identidade(bd, user_id, agente=agente, a_mando_de=a_mando_de, _cols=cols)
     veredito = decidir(ident["situacao"])
     if veredito == RECUSAR:
@@ -422,7 +498,8 @@ def frase_da_entidade(con, entity_type: str, entity_id: Any,
 def conferencia(con, hoje: date | None = None, dias: int = DIAS_DO_AVISO) -> dict:
     """O que está em falta nos últimos `dias`. Só lê. NÃO olha o texto.
 
-    {"medido", "desde", "sem_identificacao": [{"action","entity_type","n","ultima"}],
+    {"medido", "desde", "sem_identificacao": [{"action","entity_type","n","ultima",
+                                               "gravado_como","nomes"}],
      "total_sem_identificacao", "agentes_sem_mandante": [{"agente","n"}],
      "robos_sem_responsavel": [{"id","nome","linhas"}], "modo"}
     """
@@ -437,8 +514,13 @@ def conferencia(con, hoje: date | None = None, dias: int = DIAS_DO_AVISO) -> dic
     cols = _colunas(bd)
     if not {"audit_logs.agente", "audit_logs.a_mando_de"} <= cols:
         return vazio
+    # `gravado_como` é o nome com que a linha se gravou (`username_snapshot`):
+    # só para o oficial saber QUEM tem de corrigir o script — não classifica
+    # nada (G023, 03/12/2026).
     sem = bd.ler(
-        """SELECT action, entity_type, count(*) AS n, max(ts) AS ultima
+        """SELECT action, entity_type, count(*) AS n, max(ts) AS ultima,
+                  min(username_snapshot) AS gravado_como,
+                  count(DISTINCT username_snapshot) AS nomes
              FROM audit_logs
             WHERE ts >= %s AND user_id IS NULL AND agente IS NULL
             GROUP BY action, entity_type
@@ -461,7 +543,8 @@ def conferencia(con, hoje: date | None = None, dias: int = DIAS_DO_AVISO) -> dic
                     ORDER BY u.id""", (desde,)):
             robos.append({"id": int(r["id"]), "nome": _nome(r), "linhas": int(r["linhas"] or 0)})
     return {"medido": True, "desde": desde,
-            "sem_identificacao": [dict(x, n=int(x["n"])) for x in sem],
+            "sem_identificacao": [dict(x, n=int(x["n"]), nomes=int(x["nomes"] or 0))
+                                  for x in sem],
             "total_sem_identificacao": sum(int(x["n"]) for x in sem),
             "agentes_sem_mandante": [dict(x, n=int(x["n"])) for x in sem_mandante],
             "robos_sem_responsavel": robos, "modo": MODO}

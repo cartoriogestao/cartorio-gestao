@@ -1927,8 +1927,14 @@ def regra_identidade_dos_robos(con, hoje: date) -> list[dict]:
         return []
     saida = []
     if c["total_sem_identificacao"]:
-        origens = "; ".join(f"{s['action']}{' / ' + s['entity_type'] if s['entity_type'] else ''}: "
-                            f"{s['n']}" for s in c["sem_identificacao"][:8])
+        def _como(s):
+            nome = " ".join(str(s.get("gravado_como") or "").split())[:60]
+            if not nome:
+                return ""
+            mais = int(s.get("nomes") or 1) - 1
+            return f" (gravado como «{nome}»{f' e mais {mais}' if mais > 0 else ''})"
+        origens = "; ".join(f"{s['action']}{' / ' + s['entity_type'] if s['entity_type'] else ''}"
+                            f"{_como(s)}: {s['n']}" for s in c["sem_identificacao"][:8])
         saida.append(_achado(
             "IDENTIDADE:sem_identificacao", "IDENTIDADE_DOS_ROBOS", "ATENCAO", "GESTAO",
             f"{c['total_sem_identificacao']} linha(s) da auditoria sem usuário e sem "

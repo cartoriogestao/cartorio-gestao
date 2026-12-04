@@ -243,6 +243,42 @@ def test_o_sql_faz_a_copia_antes_e_roda_numa_transacao_so(com_banco):
     assert "acerto de configuração" in relatorio and "banco/01-antes.dump" in relatorio
 
 
+def test_o_sql_do_operador_grava_declarado(com_banco):
+    """G023: o `psql` do `op sql` abre a sessão dizendo quem age e a mando de
+    quem — a linha de auditoria que o SQL inserir já sai identificada."""
+    chamadas = []
+    INT.executar_sql(com_banco, ["settings"], "acerto", rodar=_rodar_de_mentira(chamadas))
+    opcoes = chamadas[1][1]["env"]["PGOPTIONS"]
+    assert "search_path=producao" in opcoes
+    assert "-c cg.agente=superusuario\\ (operador\\ de\\ IA)" in opcoes
+    assert "-c cg.a_mando_de=o\\ oficial" in opcoes
+
+
+def test_as_opcoes_do_operador_sao_as_da_casa():
+    """A cópia do operador escapa igual à de `identidade_do_robo`."""
+    sistema = str(Path(__file__).resolve().parent.parent)
+    if sistema not in sys.path:
+        sys.path.insert(0, sistema)
+    import identidade_do_robo as IDR
+    assert INT.opcoes_do_banco("-c x=1") == IDR.opcoes_do_processo(
+        INT.AGENTE, INT.A_MANDO_DE, base="-c x=1")
+
+
+def test_op_rodar_passa_a_declaracao_ao_filho(casa, monkeypatch):
+    import op as OP
+    vistos = {}
+
+    def rodar(comando, **argumentos):
+        vistos.update(argumentos)
+        return types.SimpleNamespace(returncode=0)
+    monkeypatch.setattr(OP.subprocess, "run", rodar)
+    monkeypatch.setenv("PGOPTIONS", "-c search_path=producao")
+    assert OP.rodar(["--", "python", "-c", "pass"]) == 0
+    opcoes = vistos["env"]["PGOPTIONS"]
+    assert opcoes.startswith("-c search_path=producao ")
+    assert "cg.agente=superusuario" in opcoes and "cg.a_mando_de=" in opcoes
+
+
 def test_sem_a_copia_nao_roda(com_banco):
     def falha(comando, **_):
         return types.SimpleNamespace(returncode=1, stdout="", stderr="sem permissão")

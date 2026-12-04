@@ -810,10 +810,57 @@ def _anotar_recebedor(bd, d: dict, nome: Any, documento: Any, *, por: str,
         pass
     frase = DP.recebedor_diverge(esperado, nome, documento)
     if frase and not d["recebedor_divergente"]:
+        aceite = _nome_ja_aceito_pelo_oficial(bd, d, esperado, nome, documento)
+        if aceite:
+            if not bd.um("SELECT id FROM dp_eventos WHERE despesa_id = %s AND operacao = "
+                         "'RECEBEDOR' AND resultado = 'conferido'", (int(d["id"]),)):
+                q = str(aceite["quando"])
+                DP._evento(bd, d["id"], "RECEBEDOR", "conferido",
+                           f"CNPJ igual e nome já aceito pelo oficial em {q[8:10]}/{q[5:7]} "
+                           f"(despesa {aceite['despesa_id']})", por, DP._carimbo(quando))
+            return False
         bd.escrever("UPDATE dp_despesas SET recebedor_divergente = %s WHERE id = %s",
                     (frase[:500], int(d["id"])))
         DP._evento(bd, d["id"], "RECEBEDOR", "não confere", frase, por, DP._carimbo(quando))
     return bool(frase or d["recebedor_divergente"])
+
+
+def _nome_ja_aceito_pelo_oficial(bd, d: dict, esperado: dict, nome: Any,
+                                 documento: Any) -> dict | None:
+    """O aceite do oficial que já cobre este CNPJ com este nome do banco. Só LÊ.
+
+    A GUIA DO TJMA E A CHAVE PIX DO FUNDO NUNCA TÊM O MESMO NOME (04/12/2026, G017/T050): a
+    guia grava o cedente do PDF, e o Inter devolve o nome da chave Pix do CNPJ. As seis
+    primeiras guias de FERJ e FERC travaram e foram aceitas à mão pelo oficial em 30/11. Não
+    se presume razão social (oficial, 31/10): o que passa é só o par que o próprio oficial já
+    aceitou — o CNPJ inteiro, sem máscara, igual ao do cadastro, e o MESMO nome do banco num
+    aceite dele (`DP.aceitar_recebedor`, que só o ADMIN faz) em outra despesa desse CNPJ. Só
+    vale para a guia do Portal do Selo; o Pix e o boleto das outras despesas não mudam.
+    """
+    if d.get("origem") != DP.ORIGEM_PORTAL_SELO:
+        return None
+    bruto = str(documento or "").strip()
+    cnpj = DP.digitos(bruto)
+    if (len(cnpj) != 14 or re.sub(r"[.\-/\s]", "", bruto) != cnpj
+            or DP.digitos(d.get("beneficiario_documento")) != cnpj
+            or DP.digitos(esperado.get("beneficiario_documento")) != cnpj):
+        return None
+    alvo = DP.nome_do_recebedor(nome)
+    if not alvo:
+        return None
+    for a in bd.ler(
+            """SELECT d.id AS despesa_id, d.beneficiario_documento, d.banco_recebedor_nome,
+                      d.banco_recebedor_documento, e.quando
+                 FROM dp_eventos e JOIN dp_despesas d ON d.id = e.despesa_id
+                WHERE e.operacao = 'RECEBEDOR' AND e.resultado = 'aceito'
+                  AND d.id <> %s AND d.recebedor_aceito_em IS NOT NULL
+                ORDER BY e.id""", (int(d["id"]),)):
+        banco_doc = str(a["banco_recebedor_documento"] or "")
+        if ("*" not in banco_doc and DP.digitos(banco_doc) == cnpj
+                and DP.digitos(a["beneficiario_documento"]) == cnpj
+                and DP.nome_do_recebedor(a["banco_recebedor_nome"]) == alvo):
+            return a
+    return None
 
 
 def atualizar(db, despesa_id: int, *, cliente: ClienteInter, por: str,

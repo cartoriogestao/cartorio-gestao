@@ -1381,6 +1381,40 @@ def itens_para_o_selo(con, protocolo_id, codigo: str | None) -> list[dict]:
 DIAS_DOS_CANDIDATOS = 30
 
 
+# ------------------------------------- a atribuição do protocolo só INFORMA
+#
+# O PROTOCOLO DA CASA É DO SERVIÇO, E NÃO DE UMA ATRIBUIÇÃO. Um só protocolo
+# reúne todos os atos e certidões do atendimento, de qualquer atribuição: o
+# de NOTAS da escritura leva também as certidões do RI (16.24.4) e as folhas
+# acrescidas (16.24.4.1), pagas. A lista do selo recusava esse protocolo com
+# «atribuição incompatível (NOTAS; este ato aceita RI)», mesmo com o item
+# pago e com saldo — e o selo da certidão não saía.
+#
+#   O QUE DECIDE É O ITEM PAGO (decisão do titular, 03/12/2026, «Aprovo»).
+#   Tendo o item pedido (o código exato ou a família, como «14.*») com saldo,
+#   o protocolo serve, seja qual for a atribuição. Continuam fora o protocolo
+#   encerrado, o sem item do grupo pedido e o sem saldo. A atribuição vai à
+#   tela só como informação («protocolo de NOTAS»), e nunca como aviso.
+#
+# O protocolo de firma aberto como RI (#84) também se resolve pelo item: com
+# o 13.17.2 pago ele serve à firma; o protocolo do RI que só tem item do
+# grupo 16 continua fora da firma, por «sem item do grupo pedido».
+
+
+def outra_atribuicao(atribuicao_do_protocolo, atribuicoes) -> str | None:
+    """A atribuição do protocolo quando ela não é a do ato; senão None. Só calcula.
+
+    É informação para a tela («protocolo de NOTAS»), e NUNCA motivo de ficar
+    fora. Protocolo sem atribuição, ou ato sem atribuição conhecida
+    (`atribuicoes` None), não informa nada.
+    """
+    atrib = str(atribuicao_do_protocolo or "").strip().upper()
+    if not atrib or atribuicoes is None:
+        return None
+    aceitas = {str(a).strip().upper() for a in atribuicoes}
+    return None if atrib in aceitas else atrib
+
+
 def pedidos_do_selo(pedidos) -> list[tuple[str, int]]:
     """[(código, quantidade), ...] limpo e somado por código. Só calcula.
 
@@ -1413,8 +1447,12 @@ def candidatos_para_o_selo(con, pedidos, *, atribuicoes=None,
 
     `pedidos` é `[(código, quantidade), ...]`. Entram os protocolos não
     encerrados, abertos nos últimos `dias` (ou o de `pre_marcar_protocolo_id`,
-    seja de quando for), da atribuição do ato (`atribuicoes`, um conjunto; None
-    não filtra) e com ao menos um item do código pedido com unidade sobrando.
+    seja de quando for) e com ao menos um item do código pedido com unidade
+    sobrando — SEJA QUAL FOR A ATRIBUIÇÃO DO PROTOCOLO (decisão do titular de
+    03/12/2026; ver `outra_atribuicao`). `atribuicoes`, as do ato (um
+    conjunto; None não diz nada), só ordenam e informam: entre os que cobrem,
+    o protocolo da atribuição do ato vem antes, e o de outra traz
+    `outra_atribuicao` («NOTAS») para a tela dizer «protocolo de NOTAS».
 
     Cada candidato traz, por código pedido, o saldo PAGO e o saldo total, e
     `cobre_tudo` diz se ele paga todos os selos na quantidade pedida. O que
@@ -1461,9 +1499,8 @@ def candidatos_para_o_selo(con, pedidos, *, atribuicoes=None,
     for r in linhas:
         if esta_encerrado(r.get("protocolo_situacao")):
             continue
+        # A atribuição do protocolo NÃO filtra (03/12/2026): só informa.
         atrib = str(r.get("protocolo_atribuicao") or "").upper()
-        if atribuicoes is not None and atrib and atrib not in atribuicoes:
-            continue
         sobra = saldo_do_item(r)
         if sobra <= 0:
             continue
@@ -1472,6 +1509,7 @@ def candidatos_para_o_selo(con, pedidos, *, atribuicoes=None,
             "numero": r.get("protocolo_numero"),
             "interessado": r.get("protocolo_interessado"),
             "atribuicao": atrib or None,
+            "outra_atribuicao": outra_atribuicao(atrib, atribuicoes),
             "data_abertura": r.get("protocolo_data"),
             "situacao": r.get("protocolo_situacao"),
             "itens": [], "por_codigo": {},
@@ -1506,7 +1544,7 @@ def candidatos_para_o_selo(con, pedidos, *, atribuicoes=None,
         c["pre_marcado"] = c["protocolo_id"] == pre
         saida.append(c)
     saida.sort(key=lambda c: (not c["pre_marcado"], not c["cobre_tudo"],
-                              -c["protocolo_id"]))
+                              bool(c["outra_atribuicao"]), -c["protocolo_id"]))
     return saida[:max(1, int(limite))]
 
 
@@ -1528,10 +1566,12 @@ def _item_do_pedido(codigo_item, pedidos) -> bool:
 def motivo_de_ficar_fora(protocolo, itens, pedidos, atribuicoes) -> str | None:
     """Por que este protocolo não entra na lista do selo, ou None se entra. Só calcula.
 
-    A ordem é a que o balcão corrige: encerrado primeiro, depois a atribuição
-    (o caso do protocolo de firma aberto como RI), depois a falta do item do
-    grupo, depois o saldo zerado. Atribuição em branco continua valendo — é
-    o que a lista já aceitava.
+    A ordem é a que o balcão corrige: encerrado primeiro, depois a falta do
+    item do grupo, depois o saldo zerado. A ATRIBUIÇÃO DO PROTOCOLO NÃO É
+    MOTIVO (decisão do titular, 03/12/2026): o protocolo de NOTAS com o
+    16.24.4 pago e com saldo serve à certidão do RI. `atribuicoes` fica na
+    assinatura para quem chama; quem quiser dizer a atribuição na tela usa
+    `outra_atribuicao`.
     """
     if not protocolo:
         return None
@@ -1540,12 +1580,6 @@ def motivo_de_ficar_fora(protocolo, itens, pedidos, atribuicoes) -> str | None:
         rotulo = "Entregue" if situacao == ENTREGUE else (
             "Cancelado" if situacao == CANCELADO else situacao)
         return f"encerrado ({rotulo})"
-    aceitas = ({str(a).upper() for a in atribuicoes}
-               if atribuicoes is not None else None)
-    atrib = str(protocolo.get("atribuicao") or "").strip().upper()
-    if aceitas is not None and atrib and atrib not in aceitas:
-        return (f"atribuição incompatível ({atrib}; este ato aceita "
-                f"{', '.join(sorted(aceitas))})")
     pedidos = pedidos_do_selo(pedidos)
     que_casam = [i for i in (itens or [])
                  if _item_do_pedido(i.get("codigo_ato"), pedidos)]
@@ -1599,6 +1633,7 @@ def acrescentar_o_atendimento_de_fora(con, candidatos, *, protocolo_id,
         "numero": protocolo.get("numero"),
         "interessado": protocolo.get("interessado"),
         "atribuicao": atrib or None,
+        "outra_atribuicao": outra_atribuicao(atrib, atribuicoes),
         "data_abertura": protocolo.get("data_abertura"),
         "situacao": protocolo.get("situacao"),
         "itens": visiveis,

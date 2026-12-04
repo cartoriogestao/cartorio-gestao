@@ -56,7 +56,10 @@ from bd_nativo import banco
 
 CODIGO_ATO = "16.42"
 TABELA = "ri_conferencias"
-#: O protocolo do balcão que pode emitir: o do RI (`cx_protocolos.atribuicao`).
+#: A atribuição do protocolo do RI (`cx_protocolos.atribuicao`). Só INFORMA:
+#: desde 03/12/2026 (decisão do titular) o protocolo de outra atribuição com o
+#: item 16.42 pago e com saldo também emite — o protocolo da casa reúne o
+#: serviço inteiro, e o que decide é o item.
 ATRIBUICAO = "RI"
 #: Teto por conferência — o mesmo que a tela de multi-selo do RI aceita por linha.
 MAXIMO_DE_DOCUMENTOS = 50
@@ -120,8 +123,9 @@ def conferir(con, protocolo_id, dados: dict) -> dict:
     """Confere o que a escrevente pediu e devolve limpo. Só LÊ.
 
     Recusa aqui, em português, o que a trava ou o selador recusariam depois:
-    protocolo que não é do RI, sem item 16.42 com saldo, quantidade fora do
-    saldo, documento sem descrição."""
+    protocolo encerrado, sem item 16.42 com saldo, quantidade fora do saldo,
+    documento sem descrição. A atribuição do protocolo não recusa: o de NOTAS
+    com o 16.42 pago emite (decisão do titular, 03/12/2026)."""
     import caixa_protocolo as CXP
     bd = banco(con)
     p = bd.um("SELECT * FROM cx_protocolos WHERE id = %s", (int(protocolo_id),))
@@ -131,10 +135,6 @@ def conferir(con, protocolo_id, dados: dict) -> dict:
         raise ConferenciaError(
             f"O protocolo {p['numero']} está encerrado. Reabra-o (com o motivo) "
             "antes de emitir o selo da conferência.")
-    if str(p.get("atribuicao") or "").strip().upper() != ATRIBUICAO:
-        raise ConferenciaError(
-            f"O protocolo {p['numero']} não é do Registro de Imóveis. A "
-            "conferência de documento eletrônico (16.42) sela pelo protocolo do RI.")
     itens = itens_do_protocolo(bd, protocolo_id)
     if not itens:
         raise ConferenciaError(

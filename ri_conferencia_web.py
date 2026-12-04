@@ -90,11 +90,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                   (int(protocolo_id),))
                 itens = RC.itens_do_protocolo(con, protocolo_id)
                 feitas = RC.do_protocolo(con, protocolo_id)
-            e_do_ri = str((p or {}).get("atribuicao") or "").strip().upper() == RC.ATRIBUICAO
+            atribuicao = str((p or {}).get("atribuicao") or "").strip().upper()
+            e_do_ri = atribuicao == RC.ATRIBUICAO
             if not (e_do_ri or itens or feitas):
                 return {}
+            # O protocolo de outra atribuição com o 16.42 emite (03/12/2026):
+            # a atribuição vai ao quadro só como informação.
             return {"conferencia_digital": {
-                "protocolo_id": protocolo_id, "e_do_ri": e_do_ri, "itens": itens,
+                "protocolo_id": protocolo_id, "e_do_ri": e_do_ri,
+                "atribuicao": atribuicao or None, "itens": itens,
                 "feitas": feitas, "papeis": PAPEIS_QUE_EMITEM,
                 "codigo": RC.CODIGO_ATO, "maximo": RC.MAXIMO_DE_DOCUMENTOS}}
         except Exception as erro:                      # noqa: BLE001 — o quadro some, a ficha abre

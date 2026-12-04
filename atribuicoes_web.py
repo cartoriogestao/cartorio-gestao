@@ -12399,12 +12399,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return redirect(volta)
 
     def _cobranca_vai_com_o_aviso(con) -> bool:
-        """As duas chaves da cobrança do aviso estão ligadas? Só LÊ."""
-        import protesto_boleto as PBOL
-        import protesto_integracoes as PINTEG
-        return (PBOL.ligada_no_aviso(con)
-                and PINTEG.configuracao(con, PINTEG.BOLETO)["modo"]
-                != PINTEG.DESLIGADO)
+        """As duas chaves da cobrança do aviso estão ligadas? Só LÊ. A régua
+        mora no lote, que a automação dos avisos também lê."""
+        return PELOTE.cobranca_vai_com_o_aviso(con)
 
     def _cobranca_do_aviso(r: dict) -> None:
         """A COBRANÇA QUE VAI COM O AVISO (PR007, 24/11/2026). ESCREVE NO PROVEDOR.
@@ -15339,6 +15336,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # pergunta de quem tem ato amarrado: a confirmação não tem nenhum.
             for arquivo in gerados:
                 arquivo["envio_manual"] = PRMAN.dados_do_envio(arquivo)
+                # O RASCUNHO DA AUTOMAÇÃO (PR012, 04/12/2026): não enviado, o
+                # balcão pode devolver os atos e gerar à mão.
+                arquivo["rascunho_da_automacao"] = PRE.e_rascunho_da_automacao(arquivo)
                 arquivo["atos_do_arquivo"] = (
                     PRE.atos_do_retorno(con, arquivo["id"])
                     if arquivo["atos_presos"] else [])
@@ -15485,8 +15485,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         voltaram = len(r["atos"]) - len(fora)
         if voltaram:
             flash(f"{voltaram} ato(s) de «{r['nome_arquivo']}» voltaram a "
-                  f"«Esperando retorno». O arquivo recusado fica gravado como foi; "
-                  f"gere um retorno novo para informá-los.", "success")
+                  f"«Esperando retorno». O arquivo fica gravado como foi e não "
+                  f"vai mais à CRA; gere um retorno novo para informá-los.",
+                  "success")
         if fora:
             flash(PRE.frase_dos_pulados(
                 fora, intro=("Estes atos não voltam à fila: a CRA já aceitou "

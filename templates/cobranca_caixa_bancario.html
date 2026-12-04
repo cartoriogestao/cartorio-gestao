@@ -9,7 +9,7 @@
 <tbody>{% for l in linhas %}<tr>
   <td>{{ l.data }} {{ l.hora }}</td><td>{{ l.data_pagamento or '—' }}</td>
   <td>{% if l.protocolo_id %}<a href="{{ url_for('caixa_protocolo', protocolo_id=l.protocolo_id) }}">{{ l.protocolo_numero }}</a>{% else %}—{% endif %}</td>
-  <td>{{ l.deposito_numero or '—' }}</td><td>{{ l.pagador }}</td><td>{{ l.forma_pagamento }}</td><td>R$ {{ l.valor }}</td><td>{{ 'Estornado' if l.excluido else 'Registrado' }}</td>
+  <td>{{ l.deposito_numero or '—' }}</td><td>{{ l.pagador }}</td><td>{{ l.forma_pagamento }}</td><td>R$ {{ l.valor }}</td><td>{% if l.excluido %}Estornado{% elif l.forma_pagamento == 'DEPOSITO_PREVIO' %}Uso do depósito: quita os itens, não é dinheiro novo{% else %}Registrado{% endif %}</td>
 </tr>{% else %}<tr><td colspan="8">Nenhum recebimento bancário registrado neste dia.</td></tr>{% endfor %}</tbody></table></div>
 <p><a href="{{ url_for('cobranca_lista') }}">Pix, boleto e cartão</a></p>
 {% endblock %}

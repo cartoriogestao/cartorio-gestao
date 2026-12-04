@@ -3778,7 +3778,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                         f"{p['numero']}/{p['livro']}"),
                             forma_pagamento=request.form.get("forma_pagamento"),
                             caixa_id=aberto["id"] if aberto else None,
-                            ri_protocolo_id=protocolo_id)
+                            ri_protocolo_id=protocolo_id,
+                            # O depósito com o valor da cobrança do protocolo
+                            # (G020) só entra com o «é outro pagamento».
+                            outro_pagamento_motivo=(
+                                (request.form.get("outro_pagamento_motivo") or "").strip()
+                                or None) if request.form.get("outro_pagamento") == "1"
+                            else None)
                     except ValueError as erro:
                         flash(str(erro), "danger")
                         return redirect(url_for("ri_protocolo_ver",

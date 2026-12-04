@@ -91,9 +91,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             linhas = CB.lista(con, situacao=situacao)
             contagem = CB.contagem(con)
             cfg = CB.configuracao(con)
+            antigas = CB.antigas_a_conferir(con)
         return render_template("cobranca_lista.html", linhas=linhas, contagem=contagem,
                                situacoes=CB.SITUACOES, situacao=situacao, cfg=cfg,
-                               bancos=CB.BANCOS, reais=DP.reais, papel=usuario_papel())
+                               bancos=CB.BANCOS, reais=DP.reais, papel=usuario_papel(),
+                               antigas=antigas)
 
     @app.route('/caixa/recebimentos-bancarios')
     @login_required

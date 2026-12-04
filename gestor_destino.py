@@ -103,6 +103,10 @@ DESTINO: dict[str, tuple[str, str]] = {
     "CENSEC": (TI_ADMIN, _CARGA),
     "CENSEC_AUTOMATICO": (TI_ADMIN, _CARGA),
     "DOI": (TI_ADMIN, _CARGA),
+    # A028 (04/12/2026): o lançamento é da rotina do agente; o achado só existe
+    # quando ela falha, e quem resolve é o oficial (o login do Auditus é dele).
+    "AUDITUS": (TI_ADMIN, "lançamento no Auditus que a rotina do agente não fez: "
+                          "login do oficial"),
     "CARGAS_RCPN_AGENTE_PARADO": (TI_ADMIN, _INFRA),
     "CARGAS_RCPN_DECISAO": (TI_ADMIN, _DECIDE),
     "CARGAS_RCPN_FALTA": (TI_ADMIN, "dado que falta para montar a carga: completar em lote"),

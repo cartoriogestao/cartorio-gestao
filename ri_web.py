@@ -12276,6 +12276,76 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
               + recado, "warning")
         return de_volta()
 
+    @app.route("/registro-imoveis/certidoes/<int:certidao_id>/selo-cancelado-no-portal",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_certidao_selo_cancelado_no_portal(certidao_id):
+        """A certidão JÁ CANCELADA teve o selo cancelado no Portal: o razão registra.
+
+        04/12/2026, fechamento de novembro (tarefa 846). Três certidões do RI
+        (13/11 e 18/11) foram canceladas pela própria emissão, com o motivo
+        «Selo não emitido: …», mas o selo tinha saído no Tribunal. O titular
+        cancelou os três no Portal do Selo para o Livro Diário de novembro não
+        contar a receita de certidão que não existe. O sistema não tinha onde
+        dizer isso: a rota de cancelar recusa a certidão já cancelada, e o
+        razão (`sd_selos`) seguia com os três vivos.
+
+        Aqui só se registra o que a pessoa fez no Portal: a declaração na
+        certidão e os selos dela marcados como cancelados no razão
+        (`CANC.espelhar_selos`). O motivo e o cancelamento da certidão ficam
+        como estavam, e a folha de segurança não se mexe (o destino dela se
+        decidiu quando a certidão foi cancelada). ESCREVE.
+        """
+        certidao = q1("SELECT * FROM ri_certidoes WHERE id=%s", (certidao_id,))
+        if not certidao:
+            abort(404)
+        para_a_ficha = (request.form.get("voltar") == "ficha"
+                        and certidao["matricula_id"])
+
+        def de_volta():
+            if para_a_ficha:
+                return redirect(url_for("ri_ficha",
+                                        matricula_id=certidao["matricula_id"]))
+            return redirect(url_for("ri_certidoes"))
+
+        if not int(certidao["cancelada"] or 0):
+            flash("A certidão não está cancelada. Use «cancelar», que já pede a "
+                  "declaração do selo.", "danger")
+            return de_volta()
+        motivo = (request.form.get("motivo") or "").strip()
+        if CANC.motivo_curto(motivo):
+            flash("Escreva o que foi feito no Portal do Selo (pelo menos dez "
+                  "letras): é o que explica, depois, por que o selo saiu das "
+                  "contas.", "danger")
+            return de_volta()
+        if not CANC.declaracao_confirmada(request.form.get("selo_cancelado_tjma")):
+            flash("Cancele o selo no Portal do Selo do TJMA primeiro e marque a "
+                  "declaração: o sistema não cancela selo no Tribunal.", "danger")
+            return de_volta()
+        quando = db.now()
+        quem = (app.extensions["usuario_nome"]() or "").strip() or None
+        with db.transaction() as con:
+            selos = CANC.espelhar_selos(con, tabela="ri_certidoes",
+                                        ato_id=certidao_id, motivo=motivo,
+                                        agora=quando, usuario=quem)
+            if selos:
+                banco(con).escrever(
+                    """UPDATE ri_certidoes
+                          SET declaracao_selo_tjma_em=%s,
+                              declaracao_selo_tjma_por=%s
+                        WHERE id=%s""",
+                    (quando, quem, certidao_id))
+        if not selos:
+            flash("Esta certidão não tem selo vivo no sistema: não há o que "
+                  "registrar.", "warning")
+            return de_volta()
+        audit("RI_CERTIDAO_SELO_CANCELADO_NO_PORTAL", "RI_CERTIDAO", certidao_id,
+              {"motivo": motivo, "selos": selos})
+        flash(f"Selo(s) {', '.join(selos)} registrado(s) como cancelado(s) no "
+              "Portal do Selo. A certidão continua cancelada, com o motivo de "
+              "antes.", "success")
+        return de_volta()
+
     @app.route("/registro-imoveis/importar", methods=["GET", "POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def ri_importar():

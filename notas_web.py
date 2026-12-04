@@ -4597,6 +4597,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 percentuais = {
                     p["id"]: (request.form.get(f"participacao_{p['id']}") or "").strip()
                     for p in partes_ato}
+                # «NÃO CONSTA», MARCADO DE PROPÓSITO (04/12/2026): o título que
+                # não diz a fração de cada um não obriga a inventar um número.
+                # O DOI-Web tem o indicador próprio; ver `ri_ctp.NAO_CONSTA`.
+                for p in partes_ato:
+                    if request.form.get(f"participacao_nao_consta_{p['id']}"):
+                        percentuais[p["id"]] = NDOI.NAO_CONSTA
                 if com_imovel:
                     alienantes, adquirentes, _ = NDOI.lados_das_partes(partes_ato)
                     for rotulo, lado in (("alienantes", alienantes),

@@ -808,7 +808,19 @@ No layout novo, os autos do usucapião ficam em abas (seção 23.4).
   mês com RI e escrituras. A tela confere antes de gerar e aponta o que impede
   (por exemplo, parte cuja qualificação não diz de que lado do negócio está); a
   participação de cada parte vem sugerida em partes iguais e é editável.
-  Registre o recibo depois do envio.
+  Quando o título não diz a fração, marque **não consta** (na ficha da
+  escritura ou na tela da CTP): o lado inteiro vai assim, sem número inventado.
+  Registre o recibo depois do envio; um recibo novo se **acrescenta** aos já
+  anotados, inclusive em mês já entregue.
+  - **Cada declaração** tem a sua linha, no quadro **Declarações do mês**:
+    pendente de dado, pronta, gerada, importada, gravada ou entregue, com o
+    número de controle do DOI-Web, o recibo, a data da entrega, o que falta e
+    com quem. «Anotar» registra o que aconteceu no DOI-Web; a declaração feita
+    fora da tela (montada à mão, ou direto no DOI-Web) também se anota, e o mês
+    sem arquivo gerado aceita o recibo dela.
+  - **Declarações em aberto, de todos os meses** fica no alto da tela, da mais
+    atrasada para a mais folgada. Antes do corte da implantação, e nos meses já
+    registrados, aparece só o que foi anotado.
 - **CNIB**, **ONR**, **Exportação ONR**, **Carga do Next Cloud SAS**: seção 16.
 - **ONR — certidões a emitir**: os pedidos que chegam pelo Ofício Eletrônico.
   Custas, enviar, finalizar e devolver são um clique sobre um pedido; buscar só

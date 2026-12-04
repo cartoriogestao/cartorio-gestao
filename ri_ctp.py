@@ -239,6 +239,36 @@ def _bool(valor: Any) -> bool:
     return str(valor).strip().lower() in ("1", "true", "on", "sim", "s")
 
 
+# «NÃO CONSTA» NA PARTICIPAÇÃO — 04/12/2026.
+#
+#   O título que não diz a fração de cada vendedor (a R-3 de uma compra e
+#   venda de 01/2026, declarada com atraso) travava a declaração: a
+#   conferência pedia um percentual, e o único jeito de passar era inventar
+#   um. O layout do DOI-Web tem a saída honesta,
+#   `indicadorNaoConstaParticipacaoOperacao`, e `_pessoa` já a emitia quando
+#   faltava o número. Faltava a tela poder DIZER «não consta» — que é
+#   diferente de «ninguém digitou».
+#
+#   O valor guardado é este texto, no mesmo campo do percentual: quem lê a
+#   ficha vê o que foi decidido, e nenhum número sai daqui.
+NAO_CONSTA = "NÃO CONSTA"
+
+
+def participacao_nao_consta(valor: Any) -> bool:
+    """O campo da participação diz «não consta» (com ou sem acento e caixa)."""
+    s = _sem_acento(valor).strip().replace("_", " ")
+    return s in ("nao consta", "n/c", "nc")
+
+
+def participacao_da_parte(parte: dict, dados: dict | None = None) -> Any:
+    """O que vale como participação da parte: o «não consta» marcado na tela
+    ganha de tudo; senão o percentual gravado na parte, senão o da tela."""
+    da_tela = (dados or {}).get(f"participacao_{parte.get('id')}")
+    if participacao_nao_consta(da_tela):
+        return NAO_CONSTA
+    return parte.get("participacao") or da_tela
+
+
 # ------------------------------------------------------------ conferencia
 
 def conferir(ato: dict, m: dict, partes: list[dict], dados: dict) -> list[str]:
@@ -348,8 +378,8 @@ def _pessoa(parte: dict, dados: dict) -> dict:
     # A PARTICIPAÇÃO DIGITADA NA TELA TAMBÉM VALE — `notas_doi.conferir_do_ctp`
     # já a aceitava (`participacao_<id>`), e o arquivo saía com «não consta»:
     # a conferência aprovava o que o papel não levava (21/10/2026).
-    participacao = _decimal(parte.get("participacao")
-                            or dados.get(f"participacao_{parte.get('id')}"))
+    bruto = participacao_da_parte(parte, dados)
+    participacao = None if participacao_nao_consta(bruto) else _decimal(bruto)
     if participacao:
         reg["participacao"] = participacao
         reg["indicadorNaoConstaParticipacaoOperacao"] = False

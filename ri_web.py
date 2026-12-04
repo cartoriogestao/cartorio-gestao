@@ -50,6 +50,7 @@ import navegacao_web as NAVWEB
 import ri_abas as RIABAS
 import ri_fases_prenotacao as RIFASESP
 import ri_doi as RDOI
+import doi_controle as DCTL
 import onr_carga as OCG
 import onr_indicador_xml as ONRXML
 import ri_onr_central as ONRC
@@ -61,7 +62,9 @@ from ri_ctp import (codigo_ibge_da_casa,
                     FORMA_PAGAMENTO, MOTIVO_SEM_NI,
                     TIPO_IMOVEL as TIPO_IMOVEL_CTP, TIPO_OPERACAO,
                     TIPO_PARTE_TRANSACIONADA, conferir, gerar_carga, montar_registro,
-                    nome_arquivo as nome_ctp, operacao_sugerida)
+                    nome_arquivo as nome_ctp, operacao_sugerida,
+                    NAO_CONSTA, _papel as _papel_ctp, participacao_da_parte,
+                    participacao_nao_consta)
 from ri_doc import (conferir as conferir_doc, resumo as resumo_doc,
                     teor_html as teor_html_doc)
 from ri_doc_extrair import extrair as extrair_doc
@@ -12752,6 +12755,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         continue
                     dados = {k[len(pref):]: (request.form.get(k) or "").strip()
                              for k in request.form if k.startswith(pref)}
+                    # A PARTICIPAÇÃO DE CADA PARTE, AGORA À VISTA — 04/12/2026.
+                    # A caixa «não consta» vira o valor do próprio campo
+                    # (`ri_ctp.NAO_CONSTA`): é o que a conferência e o
+                    # montador leem, e quem abre a tela vê o que se decidiu.
+                    for k in [k for k in dados if k.startswith("participacao_nao_consta_")]:
+                        marcado = dados.pop(k)
+                        if marcado:
+                            dados["participacao_" + k[len("participacao_nao_consta_"):]] = NAO_CONSTA
                     operacao = dados.get("operacao") or ""
                     incluir = 1 if request.form.get(f"incluir_{a['id']}") else 0
                     bd.escrever(
@@ -12802,6 +12813,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
             linhas.append({
                 "ato": ato, "m": m, "partes": partes, "dados": dados,
+                # Quem aliena e quem adquire, com a participação de cada um. A
+                # tela não a mostrava, e a gravação a apagava (roteiro da DOI,
+                # armadilha 1a); o «não consta» precisa de um lugar para ser
+                # marcado.
+                "partes_doi": [
+                    {"p": p, "lado": _papel_ctp(p),
+                     "nao_consta": participacao_nao_consta(participacao_da_parte(p, dados)),
+                     "valor": ("" if participacao_nao_consta(participacao_da_parte(p, dados))
+                               else (participacao_da_parte(p, dados) or ""))}
+                    for p in partes if _papel_ctp(p) in ("ALIENANTE", "ADQUIRENTE")],
                 "incluir": incluir, "pendencias": pendencias, "entra": entra,
                 "origem_sugestao": origem_sugestao,
                 # O QUE A DOI PEDE E A CTP NÃO — a folha do ato, a natureza do
@@ -12890,11 +12911,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         remessa = q1("SELECT * FROM ri_doi_remessas WHERE competencia=%s", (competencia,))
         entregue = bool(remessa and remessa["situacao"] == "ENTREGUE")
 
-        if request.method == "POST" and not entregue:
-            acao = request.form.get("acao") or ""
-            agora = db.now()
+        acao = (request.form.get("acao") or "") if request.method == "POST" else ""
+        agora = db.now()
+        uid = session.get("user_id")
+        if request.method == "POST":
 
-            if acao == "negativa":
+            if acao == "negativa" and not entregue:
                 with db.transaction() as con:
                     banco(con).escrever(
                         """INSERT INTO ri_doi_remessas
@@ -12924,197 +12946,292 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             if acao == "recibo":
                 # O RECIBO É A PROVA DA ENTREGA, e prova sem o que provar não é
                 # prova — débito do backlog do balcão: «recibo DOI diz sucesso
-                # sem remessa».
+                # sem remessa». O `UPDATE` sem remessa mudava zero linhas e a
+                # tela dizia «registrado» do mesmo jeito.
                 #
-                #   O `UPDATE` não conferia se havia remessa daquela
-                #   competência. Sem ela, ele mudava **zero linhas** e a tela
-                #   dizia «Recibo da DOI registrado» do mesmo jeito. O
-                #   escrevente ia embora achando que a obrigação estava
-                #   cumprida, e o mês continuava em aberto — e a DOI é
-                #   obrigação com multa da Receita Federal.
+                # O QUE MUDOU EM 04/12/2026, e por quê:
                 #
-                #   `rowcount` é a resposta do banco, e não a nossa suposição.
+                #   1. O RECIBO SE ACRESCENTA. O `UPDATE` gravava o número novo
+                #      por cima do antigo, e a competência registrada recusava
+                #      qualquer outro: a retificadora, ou a declaração atrasada
+                #      de um mês já entregue, não tinham onde ficar. Agora o
+                #      número entra ao lado dos que já havia (`DCTL.acrescentar`),
+                #      e a competência entregue continua aceitando recibo.
+                #
+                #   2. A DECLARAÇÃO FEITA FORA DA TELA TAMBÉM PROVA. Sem remessa,
+                #      o recibo continua recusado — a não ser que o mês tenha
+                #      declaração anotada (`ri_doi_declaracoes`): aí ele não fica
+                #      solto, diz de que declarações é, e a remessa nasce
+                #      ENTREGUE sem arquivo. Foi o caso da R-3 de 01/2026,
+                #      montada fora da tela e gravada no DOI-Web.
+                #
+                #   3. AS DECLARAÇÕES DO MÊS ACOMPANHAM. Registrar a entrega do
+                #      mês diz que todas foram entregues (roteiro da DOI, 4.6):
+                #      as anotadas que ainda não estavam entregues passam a
+                #      estar, na data informada; se vierem tantos recibos
+                #      quantas são elas, cada uma leva o seu, na ordem.
                 numero = (request.form.get("recibo") or "").strip()
                 if not numero:
                     flash("Informe o número do recibo que a Receita devolveu. "
                           "Recibo sem número não prova entrega nenhuma.",
                           "danger")
                     return redirect(url_for("ri_doi", competencia=competencia))
+                data_entrega = (request.form.get("data_entrega") or "").strip() or hoje
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data_entrega) or data_entrega > hoje:
+                    flash("A data da entrega tem de ser uma data (AAAA-MM-DD) "
+                          "até hoje.", "danger")
+                    return redirect(url_for("ri_doi", competencia=competencia))
+                protocolo = (request.form.get("protocolo") or "").strip() or None
                 with db.transaction() as con:
                     bd = banco(con)
-                    bd.escrever(
-                        """UPDATE ri_doi_remessas
-                              SET situacao='ENTREGUE', recibo=%s, protocolo=%s,
-                                  entregue_em=COALESCE(entregue_em, %s)
-                            WHERE competencia=%s""",
-                        (numero,
-                         (request.form.get("protocolo") or "").strip() or None,
-                         agora, competencia))
-                    quantas = bd.linhas_afetadas
-                if not quantas:
-                    flash(f"Não há remessa da DOI de {competencia} neste "
-                          f"sistema, e por isso o recibo não foi guardado — "
-                          f"ele ficaria solto, sem dizer de que arquivo é. "
-                          f"Gere a remessa primeiro, e depois anote o recibo.",
-                          "danger")
+                    atual = bd.um("SELECT * FROM ri_doi_remessas WHERE competencia=%s",
+                                  (competencia,))
+                    anotadas = bd.ler("""SELECT * FROM ri_doi_declaracoes
+                                          WHERE competencia=%s ORDER BY id""",
+                                      (competencia,))
+                    if not atual and not anotadas:
+                        recusa = True
+                    else:
+                        recusa = False
+                        ja_entregue = bool(atual and atual["situacao"] == "ENTREGUE")
+                        if not atual:
+                            bd.escrever(
+                                """INSERT INTO ri_doi_remessas
+                                   (competencia, situacao, quantidade, negativa, prazo,
+                                    recibo, protocolo, observacao, gerado_em,
+                                    entregue_em, entregue_por)
+                                   VALUES (%s, 'ENTREGUE', %s, 0, %s, %s, %s, %s, %s, %s, %s)""",
+                                (competencia, len(anotadas),
+                                 NDOI.prazo_de_entrega(f"{competencia}-01"),
+                                 DCTL.acrescentar(None, numero), protocolo,
+                                 "Declarações feitas fora do botão «Gerar»; "
+                                 "ver a lista das declarações do mês.",
+                                 agora, agora, uid))
+                        else:
+                            bd.escrever(
+                                """UPDATE ri_doi_remessas
+                                      SET situacao='ENTREGUE', recibo=%s, protocolo=%s,
+                                          entregue_em=COALESCE(entregue_em, %s),
+                                          entregue_por=COALESCE(entregue_por, %s)
+                                    WHERE competencia=%s""",
+                                (DCTL.acrescentar(atual["recibo"], numero),
+                                 DCTL.acrescentar(atual["protocolo"], protocolo, " | "),
+                                 agora, uid, competencia))
+                        if not ja_entregue:
+                            faltavam = [a for a in anotadas
+                                        if a["situacao"] != DCTL.ENTREGUE]
+                            recibos = DCTL.separar_recibos(numero)
+                            um_por_uma = len(recibos) == len(faltavam)
+                            for i, a in enumerate(faltavam):
+                                bd.escrever(
+                                    """UPDATE ri_doi_declaracoes
+                                          SET situacao='ENTREGUE',
+                                              entregue_em=COALESCE(entregue_em, %s),
+                                              recibo=%s, atualizado_em=%s,
+                                              atualizado_por=%s
+                                        WHERE id=%s""",
+                                    (data_entrega,
+                                     DCTL.acrescentar(a["recibo"], recibos[i])
+                                     if um_por_uma else a["recibo"],
+                                     agora, uid, a["id"]))
+                if recusa:
+                    flash(f"Não há remessa nem declaração anotada da DOI de "
+                          f"{competencia} neste sistema, e por isso o recibo não "
+                          f"foi guardado — ele ficaria solto, sem dizer de que "
+                          f"declaração é. Gere o arquivo, ou anote a declaração "
+                          f"feita fora da tela (quadro «Declarações do mês»), e "
+                          f"depois anote o recibo.", "danger")
                     return redirect(url_for("ri_doi", competencia=competencia))
                 audit("RI_DOI_ENTREGUE", "RI_DOI", None,
-                      {"competencia": competencia, "recibo": numero})
-                flash(f"Recibo {numero} guardado na remessa de {competencia}.",
+                      {"competencia": competencia, "recibo": numero,
+                       "acrescentado": ja_entregue})
+                flash(f"Recibo {numero} guardado na remessa de {competencia}."
+                      + (" Os recibos anteriores continuam lá." if ja_entregue else ""),
                       "success")
                 return redirect(url_for("ri_doi", competencia=competencia))
 
-        # ---- monta as declarações a partir do que já foi digitado para a CTP
-        atos = q("""SELECT a.*, m.numero matricula_numero
-                    FROM ri_atos a JOIN ri_matriculas m ON m.id = a.matricula_id
-                    WHERE a.cancelado = 0 AND substr(a.data_ato, 1, 7) = %s
-                    ORDER BY a.data_ato,
-                             coalesce(substring(m.numero FROM '^[0-9]+')::bigint, 0),
-                             a.numero, a.id""",
-                 (competencia,))
-        salvos = {r["ato_id"]: r for r in
-                  q("SELECT * FROM ri_ctp_itens WHERE competencia=%s", (competencia,))}
+        # A MONTAGEM DO MÊS VIROU FUNÇÃO — 04/12/2026: o painel das declarações
+        # em aberto calcula também os OUTROS meses que devem, e a regra tem de
+        # ser a mesma da competência aberta na tela.
+        def montar(competencia):
+            # ---- monta as declarações a partir do que já foi digitado para a CTP
+            atos = q("""SELECT a.*, m.numero matricula_numero
+                        FROM ri_atos a JOIN ri_matriculas m ON m.id = a.matricula_id
+                        WHERE a.cancelado = 0 AND substr(a.data_ato, 1, 7) = %s
+                        ORDER BY a.data_ato,
+                                 coalesce(substring(m.numero FROM '^[0-9]+')::bigint, 0),
+                                 a.numero, a.id""",
+                     (competencia,))
+            salvos = {r["ato_id"]: r for r in
+                      q("SELECT * FROM ri_ctp_itens WHERE competencia=%s", (competencia,))}
 
-        # ------------------- AS ESCRITURAS DO TABELIONATO ENTRAM NO MESMO
-        #
-        # «Consta apenas DOI e CTP no registro de imóveis, deveríamos ter para
-        #  as escrituras também, com intercomunicabilidade para que o arquivo
-        #  da DOI seja possível gerar único, com tudo da serventia.»
-        #                                        — o oficial, 27/08/2026
-        #
-        # E ele decidiu em 28/08: **um arquivo só, das duas atribuições**. É o
-        # que a Receita espera — uma declaração por serventia por mês —, e esta
-        # casa tem um CNS só, de ofício único.
-        #
-        # POR QUE AS DUAS FONTES E NÃO DUAS TELAS: duas telas gerariam dois
-        # arquivos e alguém mandaria um só. O prazo é do mês, e quem controla o
-        # prazo tem de ver o mês inteiro num lugar.
-        # A COMPETENCIA VAI COMO FAIXA DE DATAS, e nao recortando os sete
-        # primeiros caracteres dentro do SQL. O recorte de texto no SQL tem
-        # teto por modulo em `tests/test_portabilidade.py`, e o teto pegou
-        # este — modulo antigo pode diminuir, nunca aumentar.
-        #
-        # E o varredor conta o ARQUIVO, e nao o codigo: escrever a funcao
-        # proibida dentro de um comentario para explica-la ja conta como uso.
-        # Foi o que aconteceu comigo aqui, e por isso este comentario a
-        # descreve por extenso em vez de escreve-la.
-        #
-        # A faixa ainda usa o indice de data, que o recorte descartaria.
-        ano, mes = int(competencia[:4]), int(competencia[5:7])
-        primeiro = f"{ano:04d}-{mes:02d}-01"
-        seguinte = (f"{ano + 1:04d}-01-01" if mes == 12
-                    else f"{ano:04d}-{mes + 1:02d}-01")
-        #
-        # SÓ A ESCRITURA LAVRADA DECLARA — 17/11/2026. O filtro era «tudo
-        # menos SEM_EFEITO», e o rascunho (EM_LAVRATURA, sem livro, folha nem
-        # selo) entrava como escritura «parada»: dois rascunhos abandonados
-        # pareciam declarações atrasadas de um mês. A situação vem de
-        # `notas_doi`, a mesma que a conferência do gestor lê.
-        escrituras = q("""SELECT * FROM nt_atos
-                           WHERE tipo = 'ESCRITURA' AND com_imovel = 1
-                             AND situacao = %s
-                             AND data >= %s AND data < %s
-                           ORDER BY data, id""",
-                       (NDOI.SITUACAO_QUE_DECLARA, primeiro, seguinte))
-        # O rascunho com imóvel não declara nem entra na conta das paradas,
-        # mas é avisado à parte: se foi assinado no papel, é deste mês.
-        rascunhos = q("""SELECT id, numero_ordem, natureza, data FROM nt_atos
-                          WHERE tipo = 'ESCRITURA' AND com_imovel = 1
-                            AND situacao = %s
-                            AND data >= %s AND data < %s
-                          ORDER BY data, id""",
-                      (NDOI.SITUACAO_RASCUNHO, primeiro, seguinte))
+            # ------------------- AS ESCRITURAS DO TABELIONATO ENTRAM NO MESMO
+            #
+            # «Consta apenas DOI e CTP no registro de imóveis, deveríamos ter para
+            #  as escrituras também, com intercomunicabilidade para que o arquivo
+            #  da DOI seja possível gerar único, com tudo da serventia.»
+            #                                        — o oficial, 27/08/2026
+            #
+            # E ele decidiu em 28/08: **um arquivo só, das duas atribuições**. É o
+            # que a Receita espera — uma declaração por serventia por mês —, e esta
+            # casa tem um CNS só, de ofício único.
+            #
+            # POR QUE AS DUAS FONTES E NÃO DUAS TELAS: duas telas gerariam dois
+            # arquivos e alguém mandaria um só. O prazo é do mês, e quem controla o
+            # prazo tem de ver o mês inteiro num lugar.
+            # A COMPETENCIA VAI COMO FAIXA DE DATAS, e nao recortando os sete
+            # primeiros caracteres dentro do SQL. O recorte de texto no SQL tem
+            # teto por modulo em `tests/test_portabilidade.py`, e o teto pegou
+            # este — modulo antigo pode diminuir, nunca aumentar.
+            #
+            # E o varredor conta o ARQUIVO, e nao o codigo: escrever a funcao
+            # proibida dentro de um comentario para explica-la ja conta como uso.
+            # Foi o que aconteceu comigo aqui, e por isso este comentario a
+            # descreve por extenso em vez de escreve-la.
+            #
+            # A faixa ainda usa o indice de data, que o recorte descartaria.
+            ano, mes = int(competencia[:4]), int(competencia[5:7])
+            primeiro = f"{ano:04d}-{mes:02d}-01"
+            seguinte = (f"{ano + 1:04d}-01-01" if mes == 12
+                        else f"{ano:04d}-{mes + 1:02d}-01")
+            #
+            # SÓ A ESCRITURA LAVRADA DECLARA — 17/11/2026. O filtro era «tudo
+            # menos SEM_EFEITO», e o rascunho (EM_LAVRATURA, sem livro, folha nem
+            # selo) entrava como escritura «parada»: dois rascunhos abandonados
+            # pareciam declarações atrasadas de um mês. A situação vem de
+            # `notas_doi`, a mesma que a conferência do gestor lê.
+            escrituras = q("""SELECT * FROM nt_atos
+                               WHERE tipo = 'ESCRITURA' AND com_imovel = 1
+                                 AND situacao = %s
+                                 AND data >= %s AND data < %s
+                               ORDER BY data, id""",
+                           (NDOI.SITUACAO_QUE_DECLARA, primeiro, seguinte))
+            # O rascunho com imóvel não declara nem entra na conta das paradas,
+            # mas é avisado à parte: se foi assinado no papel, é deste mês.
+            rascunhos = q("""SELECT id, numero_ordem, natureza, data FROM nt_atos
+                              WHERE tipo = 'ESCRITURA' AND com_imovel = 1
+                                AND situacao = %s
+                                AND data >= %s AND data < %s
+                              ORDER BY data, id""",
+                          (NDOI.SITUACAO_RASCUNHO, primeiro, seguinte))
 
-        linhas, registros, impedidas = [], [], []
-        for e in escrituras:
-            ato = dict(e)
-            partes_e = [dict(x) for x in q(
-                "SELECT * FROM nt_ato_partes WHERE ato_id=%s ORDER BY id",
-                (ato["id"],))]
-            # A MONTAGEM E A CONFERÊNCIA DA ESCRITURA MORAM EM
-            # `notas_doi.declaracao_da_escritura` desde 22/10/2026: a CTP da
-            # CENSEC declara as mesmas escrituras, e o montador é um só.
-            # UMA DECLARAÇÃO POR IMÓVEL — 16/11/2026: a escritura de duas
-            # matrículas dá duas linhas aqui e duas declarações no arquivo, e
-            # vai INTEIRA ou fica INTEIRA, como na CTP (`censec_ctp`).
-            with db.connect() as con_im:
-                imoveis_e = NDOI.imoveis_da_escritura(con_im, ato)
-            decls = NDOI.declaracoes_da_escritura(ato, partes_e, imoveis_e, cns, ibge)
-            varias = len(decls) > 1
-            problemas_e = [dict(x, motivo=(f"matrícula {d['imovel'].get('matricula') or '?'}: "
-                                           f"{x['motivo']}" if varias else x["motivo"]))
-                           for d in decls for x in d["problemas"]]
-            rotulo_e = (f"Escritura {ato.get('numero_ordem') or ato['id']}"
-                        f" — {ato.get('natureza') or 'sem natureza'}")
-            if problemas_e:
-                # NÃO ENTRA, E DIZ O QUE FALTA. Declaração incompleta é recusada
-                # pela Receita sem dizer qual linha — e a multa é da serventia.
-                impedidas.append({"ato": ato | {"rotulo": rotulo_e},
-                                  "problemas": problemas_e})
-            else:
-                registros.extend(d["registro"] for d in decls)
-            # A OPERACAO VAI COMO TEXTO PORQUE `TIPO_OPERACAO` E TABELA DE
-            # TEXTO. A coluna e INTEGER, e o `11` volta do banco como numero:
-            # `TIPO_OPERACAO.get(11)` nao acha nada, e a tela mostrava o
-            # codigo cru — «11» na cara de quem confere, em vez de «Compra e
-            # venda». Mesma armadilha da afinidade, agora do lado da tela.
-            for d in decls:
-                linhas.append({"ato": ato, "m": {"numero": d["imovel"].get("matricula")},
-                               "dados": {"operacao": str(ato.get("doi_transacao") or "")},
-                               "incluir": True, "problemas": problemas_e,
-                               "entra": not problemas_e,
-                               "rotulo": rotulo_e + (f" · matrícula {d['imovel'].get('matricula')}"
-                                                     if varias else ""),
-                               "do_tabelionato": True})
+            linhas, registros, impedidas, metas = [], [], [], []
+            for e in escrituras:
+                ato = dict(e)
+                partes_e = [dict(x) for x in q(
+                    "SELECT * FROM nt_ato_partes WHERE ato_id=%s ORDER BY id",
+                    (ato["id"],))]
+                # A MONTAGEM E A CONFERÊNCIA DA ESCRITURA MORAM EM
+                # `notas_doi.declaracao_da_escritura` desde 22/10/2026: a CTP da
+                # CENSEC declara as mesmas escrituras, e o montador é um só.
+                # UMA DECLARAÇÃO POR IMÓVEL — 16/11/2026: a escritura de duas
+                # matrículas dá duas linhas aqui e duas declarações no arquivo, e
+                # vai INTEIRA ou fica INTEIRA, como na CTP (`censec_ctp`).
+                with db.connect() as con_im:
+                    imoveis_e = NDOI.imoveis_da_escritura(con_im, ato)
+                decls = NDOI.declaracoes_da_escritura(ato, partes_e, imoveis_e, cns, ibge)
+                varias = len(decls) > 1
+                problemas_e = [dict(x, motivo=(f"matrícula {d['imovel'].get('matricula') or '?'}: "
+                                               f"{x['motivo']}" if varias else x["motivo"]))
+                               for d in decls for x in d["problemas"]]
+                rotulo_e = (f"Escritura {ato.get('numero_ordem') or ato['id']}"
+                            f" — {ato.get('natureza') or 'sem natureza'}")
+                if problemas_e:
+                    # NÃO ENTRA, E DIZ O QUE FALTA. Declaração incompleta é recusada
+                    # pela Receita sem dizer qual linha — e a multa é da serventia.
+                    impedidas.append({"ato": ato | {"rotulo": rotulo_e},
+                                      "problemas": problemas_e})
+                else:
+                    registros.extend(d["registro"] for d in decls)
+                    metas.extend({"chave": DCTL.chave_notas(ato["id"], d["imovel"].get("matricula")),
+                                  "origem": "NOTAS",
+                                  "rotulo": rotulo_e + (f" · matrícula {d['imovel'].get('matricula')}"
+                                                        if varias else ""),
+                                  "matricula": d["imovel"].get("matricula"),
+                                  "data": ato.get("data")} for d in decls)
+                # A OPERACAO VAI COMO TEXTO PORQUE `TIPO_OPERACAO` E TABELA DE
+                # TEXTO. A coluna e INTEGER, e o `11` volta do banco como numero:
+                # `TIPO_OPERACAO.get(11)` nao acha nada, e a tela mostrava o
+                # codigo cru — «11» na cara de quem confere, em vez de «Compra e
+                # venda». Mesma armadilha da afinidade, agora do lado da tela.
+                for d in decls:
+                    linhas.append({"ato": ato, "m": {"numero": d["imovel"].get("matricula")},
+                                   "dados": {"operacao": str(ato.get("doi_transacao") or "")},
+                                   "incluir": True, "problemas": problemas_e,
+                                   "entra": not problemas_e,
+                                   "rotulo": rotulo_e + (f" · matrícula {d['imovel'].get('matricula')}"
+                                                         if varias else ""),
+                                   "do_tabelionato": True,
+                                   "chave": DCTL.chave_notas(ato["id"], d["imovel"].get("matricula")),
+                                   "origem": "NOTAS", "matricula": d["imovel"].get("matricula"),
+                                   "data": ato.get("data")})
 
-        # O RTD NO MESMO ARQUIVO: imóvel por instrumento particular (CN-MA art. 962).
-        with db.connect() as con_rtd:
-            do_rtd = RG_DOI.declaracoes_da_competencia(con_rtd, primeiro, seguinte, cns, ibge)
-        for d in do_rtd:
-            if d["problemas"]:
-                impedidas.append({"ato": d["ato"] | {"rotulo": d["rotulo"]}, "problemas": d["problemas"]})
-            else:
-                registros.append(d["registro"])
-            linhas.append({"ato": d["ato"], "m": {"numero": d["ato"].get("doi_matricula")},
-                           "dados": {"operacao": str(d["ato"].get("doi_transacao") or "")},
-                           "incluir": True, "problemas": d["problemas"], "entra": not d["problemas"],
-                           "rotulo": d["rotulo"], "do_rtd": True})
+            # O RTD NO MESMO ARQUIVO: imóvel por instrumento particular (CN-MA art. 962).
+            with db.connect() as con_rtd:
+                do_rtd = RG_DOI.declaracoes_da_competencia(con_rtd, primeiro, seguinte, cns, ibge)
+            for d in do_rtd:
+                if d["problemas"]:
+                    impedidas.append({"ato": d["ato"] | {"rotulo": d["rotulo"]}, "problemas": d["problemas"]})
+                else:
+                    registros.append(d["registro"])
+                    metas.append({"chave": DCTL.chave_rtd(d["ato"]["id"]), "origem": "RTD",
+                                  "rotulo": d["rotulo"], "matricula": d["ato"].get("doi_matricula"),
+                                  "data": d["ato"].get("data")})
+                linhas.append({"ato": d["ato"], "m": {"numero": d["ato"].get("doi_matricula")},
+                               "dados": {"operacao": str(d["ato"].get("doi_transacao") or "")},
+                               "incluir": True, "problemas": d["problemas"], "entra": not d["problemas"],
+                               "rotulo": d["rotulo"], "do_rtd": True,
+                               "chave": DCTL.chave_rtd(d["ato"]["id"]), "origem": "RTD",
+                               "matricula": d["ato"].get("doi_matricula"),
+                               "data": d["ato"].get("data")})
 
-        for a in atos:
-            ato = dict(a)
-            salvo = salvos.get(ato["id"])
-            dados = json.loads(salvo["dados"]) if salvo and salvo["dados"] else {}
-            incluir = bool(salvo["incluir"]) if salvo else True
-            m = dict(q1("SELECT * FROM ri_matriculas WHERE id=%s", (ato["matricula_id"],)))
-            partes = [dict(p) for p in
-                      q("""SELECT * FROM ri_partes
-                           WHERE ato_id=%s OR (ato_id IS NULL AND matricula_id=%s)
-                           ORDER BY id""", (ato["id"], ato["matricula_id"]))]
+            for a in atos:
+                ato = dict(a)
+                salvo = salvos.get(ato["id"])
+                dados = json.loads(salvo["dados"]) if salvo and salvo["dados"] else {}
+                incluir = bool(salvo["incluir"]) if salvo else True
+                m = dict(q1("SELECT * FROM ri_matriculas WHERE id=%s", (ato["matricula_id"],)))
+                partes = [dict(p) for p in
+                          q("""SELECT * FROM ri_partes
+                               WHERE ato_id=%s OR (ato_id IS NULL AND matricula_id=%s)
+                               ORDER BY id""", (ato["id"], ato["matricula_id"]))]
 
-            problemas = NDOI.conferir_do_ctp(ato, m, partes, dados)
-            # A DECLARAÇÃO DO RI É DO DOI-WEB, E NÃO DA CTP — 22/10/2026. Até
-            # aqui saía `montar_registro`, o montador da CENSEC, com serviço
-            # «Notarial», sem livro, natureza nem registro, e com a folha da
-            # matrícula: ver `ri_doi`. E ela passa pelo layout oficial antes de
-            # entrar no arquivo — o que ele recusar, a Receita recusaria.
-            if dados.get("operacao"):
-                problemas += [NDOI.Impedimento("doi", x)
-                              for x in RDOI.pendencias(ato, m, dados)]
-            reg = None
-            if incluir and dados.get("operacao") and not problemas:
-                reg = RDOI.montar(ato, m, partes, dados, cns, ibge)
-                problemas += [NDOI.Impedimento("layout", x)
-                              for x in RDOI.conferir_layout(reg)]
-            entra = bool(incluir and dados.get("operacao") and not problemas)
-            if entra:
-                registros.append(reg)
-            elif incluir:
-                impedidas.append({"ato": ato, "problemas": [x.como_dict()
-                                                            for x in problemas]})
-            linhas.append({"ato": ato, "m": m, "dados": dados, "incluir": incluir,
-                           "problemas": problemas, "entra": entra,
-                           "rotulo": rotulo_ato(ato["tipo"], ato["numero"],
-                                                m["numero"])})
+                problemas = NDOI.conferir_do_ctp(ato, m, partes, dados)
+                # A DECLARAÇÃO DO RI É DO DOI-WEB, E NÃO DA CTP — 22/10/2026. Até
+                # aqui saía `montar_registro`, o montador da CENSEC, com serviço
+                # «Notarial», sem livro, natureza nem registro, e com a folha da
+                # matrícula: ver `ri_doi`. E ela passa pelo layout oficial antes de
+                # entrar no arquivo — o que ele recusar, a Receita recusaria.
+                if dados.get("operacao"):
+                    problemas += [NDOI.Impedimento("doi", x)
+                                  for x in RDOI.pendencias(ato, m, dados)]
+                reg = None
+                if incluir and dados.get("operacao") and not problemas:
+                    reg = RDOI.montar(ato, m, partes, dados, cns, ibge)
+                    problemas += [NDOI.Impedimento("layout", x)
+                                  for x in RDOI.conferir_layout(reg)]
+                entra = bool(incluir and dados.get("operacao") and not problemas)
+                rotulo_ri = rotulo_ato(ato["tipo"], ato["numero"], m["numero"])
+                if entra:
+                    registros.append(reg)
+                    metas.append({"chave": DCTL.chave_ri(ato["id"]), "origem": "RI",
+                                  "rotulo": rotulo_ri, "matricula": m["numero"],
+                                  "data": ato.get("data_ato")})
+                elif incluir:
+                    impedidas.append({"ato": ato, "problemas": [x.como_dict()
+                                                                for x in problemas]})
+                linhas.append({"ato": ato, "m": m, "dados": dados, "incluir": incluir,
+                               "problemas": problemas, "entra": entra,
+                               "rotulo": rotulo_ri,
+                               "chave": DCTL.chave_ri(ato["id"]), "origem": "RI",
+                               "matricula": m["numero"], "data": ato.get("data_ato")})
+
+            return {"linhas": linhas, "registros": registros, "metas": metas,
+                    "impedidas": impedidas, "rascunhos": rascunhos}
+
+        mes = montar(competencia)
+        linhas, registros, metas = mes["linhas"], mes["registros"], mes["metas"]
+        impedidas, rascunhos = mes["impedidas"], mes["rascunhos"]
 
         if request.method == "POST" and not entregue and \
                 request.form.get("acao") == "gerar":
@@ -13177,9 +13294,46 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     (competencia, len(registros),
                      NDOI.prazo_de_entrega(f"{competencia}-01"), arquivo,
                      hash_novo, conteudo, db.now()))
+                # CADA DECLARAÇÃO DO ARQUIVO FICA ANOTADA — 04/12/2026: é daqui
+                # que se acompanha cada uma até a entrega. A que já andou no
+                # DOI-Web (importada, gravada, entregue) não volta a «gerada».
+                ja_no_doiweb = []
+                for meta in metas:
+                    antes = bd.um("""SELECT situacao, controle FROM ri_doi_declaracoes
+                                      WHERE competencia=%s AND chave=%s""",
+                                  (competencia, meta["chave"]))
+                    if antes and antes["situacao"] != DCTL.GERADA:
+                        ja_no_doiweb.append(f"{meta['rotulo']} ({DCTL.SITUACAO[antes['situacao']]}"
+                                            + (f", controle {antes['controle']}"
+                                               if antes["controle"] else "") + ")")
+                        continue
+                    bd.escrever(
+                        """INSERT INTO ri_doi_declaracoes
+                           (competencia, chave, origem, rotulo, matricula, data_ato,
+                            situacao, arquivo_hash, criado_em, atualizado_em,
+                            atualizado_por)
+                           VALUES (%s, %s, %s, %s, %s, %s, 'GERADA', %s, %s, %s, %s)
+                           ON CONFLICT(competencia, chave) DO UPDATE SET
+                             rotulo=excluded.rotulo, matricula=excluded.matricula,
+                             data_ato=excluded.data_ato,
+                             arquivo_hash=excluded.arquivo_hash,
+                             atualizado_em=excluded.atualizado_em,
+                             atualizado_por=excluded.atualizado_por""",
+                        (competencia, meta["chave"], meta["origem"],
+                         meta["rotulo"], meta.get("matricula"),
+                         str(meta.get("data") or "")[:10] or None, hash_novo,
+                         agora, agora, uid))
             audit("RI_DOI_GERADA", "RI_DOI", None,
                   {"competencia": competencia, "declaracoes": len(registros),
                    "anterior_guardado": guardou_anterior})
+            if ja_no_doiweb:
+                # ARMADILHA 1d DO ROTEIRO: importar de novo o que já está no
+                # DOI-Web duplica a declaração. O arquivo sai inteiro — é o
+                # arquivo do mês —, e a tela diz o que NÃO subir de novo.
+                flash("Atenção: estas declarações do arquivo já estão no DOI-Web "
+                      "e não devem ser importadas de novo: "
+                      + "; ".join(ja_no_doiweb) + ". Para importar só as novas, "
+                      "monte um arquivo só com elas.", "warning")
             if guardou_anterior:
                 # A resposta é o download, e o aviso aparece na próxima tela.
                 flash(f"O arquivo anterior da DOI de {competencia} ficou "
@@ -13188,6 +13342,96 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return Response(conteudo.encode("utf-8"), mimetype="application/json",
                             headers={"Content-Disposition":
                                      f'attachment; filename="{arquivo}"'})
+
+        if request.method == "POST" and acao == "declaracao":
+            # ANOTAR UMA DECLARAÇÃO — 04/12/2026. O que aconteceu com ela no
+            # DOI-Web: importada (rascunho), gravada, entregue; o número de
+            # controle e o recibo. Vale também para a declaração que NÃO saiu
+            # do botão «Gerar» — a montada fora da tela, ou a feita à mão no
+            # DOI-Web —, e por isso vale em competência já entregue.
+            situacao = (request.form.get("situacao") or "").strip().upper()
+            voltar = redirect(url_for("ri_doi", competencia=competencia) + "#declaracoes")
+            if situacao not in DCTL.ANOTAVEIS:
+                flash("Escolha a situação da declaração no DOI-Web.", "danger")
+                return voltar
+            chave = (request.form.get("chave") or "").strip()
+            linha = next((l for l in linhas if l.get("chave") == chave), None) if chave else None
+            anotada = q1("SELECT * FROM ri_doi_declaracoes WHERE competencia=%s AND chave=%s",
+                         (competencia, chave)) if chave else None
+            if chave and not (linha or anotada):
+                flash("Essa declaração não é deste mês. Abra a competência certa.", "danger")
+                return voltar
+            if linha:
+                origem, rotulo = linha["origem"], linha["rotulo"]
+                matricula, data_ato = linha.get("matricula"), str(linha.get("data") or "")[:10]
+            elif anotada:
+                origem, rotulo = anotada["origem"], anotada["rotulo"]
+                matricula, data_ato = anotada["matricula"], anotada["data_ato"]
+            else:
+                rotulo = (request.form.get("rotulo") or "").strip()[:120]
+                matricula = (request.form.get("matricula") or "").strip()[:20] or None
+                data_ato = (request.form.get("data_ato") or "").strip() or None
+                if not rotulo:
+                    flash("Diga que ato é (por exemplo «R-3/1234» ou «Escritura, "
+                          "livro 30, fl. 10»).", "danger")
+                    return voltar
+                if data_ato and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data_ato):
+                    flash("A data do ato vai como AAAA-MM-DD.", "danger")
+                    return voltar
+                origem, chave = "AVULSA", DCTL.chave_avulsa(rotulo, matricula)
+                anotada = q1("SELECT * FROM ri_doi_declaracoes WHERE competencia=%s AND chave=%s",
+                             (competencia, chave))
+            controle = (request.form.get("controle") or "").strip()[:20] or None
+            recibo = (request.form.get("recibo") or "").strip() or None
+            observacao = (request.form.get("observacao") or "").strip() or None
+            data_entrega = (request.form.get("data_entrega") or "").strip() or None
+            if situacao == DCTL.ENTREGUE:
+                data_entrega = data_entrega or (anotada and anotada["entregue_em"]) or hoje
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data_entrega) or data_entrega > hoje:
+                    flash("A data da entrega tem de ser uma data (AAAA-MM-DD) até hoje.",
+                          "danger")
+                    return voltar
+            else:
+                data_entrega = None
+            if anotada and not DCTL.pode_mudar(anotada["situacao"], situacao):
+                flash(f"{rotulo} está como «{DCTL.SITUACAO[anotada['situacao']]}» e não "
+                      f"volta para «{DCTL.SITUACAO[situacao]}». Declaração entregue só "
+                      f"se corrige com retificadora ou canceladora, no DOI-Web.", "danger")
+                return voltar
+            if anotada and anotada["controle"] and controle and controle != anotada["controle"]:
+                flash(f"{rotulo} já tem o número de controle {anotada['controle']}. Outro "
+                      f"número é outra declaração: anote-a à parte.", "danger")
+                return voltar
+            with db.transaction() as con:
+                banco(con).escrever(
+                    """INSERT INTO ri_doi_declaracoes
+                       (competencia, chave, origem, rotulo, matricula, data_ato,
+                        situacao, controle, recibo, entregue_em, observacao,
+                        criado_em, atualizado_em, atualizado_por)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       ON CONFLICT(competencia, chave) DO UPDATE SET
+                         situacao=excluded.situacao,
+                         controle=COALESCE(ri_doi_declaracoes.controle, excluded.controle),
+                         recibo=excluded.recibo,
+                         entregue_em=COALESCE(ri_doi_declaracoes.entregue_em,
+                                              excluded.entregue_em),
+                         observacao=excluded.observacao,
+                         atualizado_em=excluded.atualizado_em,
+                         atualizado_por=excluded.atualizado_por""",
+                    (competencia, chave, origem, rotulo, matricula, data_ato, situacao,
+                     controle,
+                     DCTL.acrescentar(anotada["recibo"] if anotada else None, recibo),
+                     data_entrega,
+                     DCTL.acrescentar(anotada["observacao"] if anotada else None,
+                                      observacao, " | "),
+                     agora, agora, uid))
+            audit("RI_DOI_DECLARACAO", "RI_DOI", None,
+                  {"competencia": competencia, "chave": chave, "situacao": situacao,
+                   "controle": controle, "recibo": recibo})
+            flash(f"{rotulo}: anotada como «{DCTL.SITUACAO[situacao]}»"
+                  + (f", controle {controle}" if controle else "")
+                  + (f", recibo {recibo}" if recibo else "") + ".", "success")
+            return voltar
 
         # ---- o que ainda deve satisfação à Receita, mês a mês
         com_ato = [r["c"] for r in
@@ -13212,8 +13456,38 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                        (competencia,))
         from gestor_conferencia import IMPLANTACAO
 
+        # ---- cada declaração: a do mês aberto, e as em aberto de todos os meses
+        #
+        # Os meses que devem (do corte da implantação em diante) entram com o
+        # que se calcula dos atos — o que está parado, o que está pronto. Os
+        # outros, inclusive os de ANTES do corte e os já entregues, entram só
+        # com o que foi anotado: a declaração atrasada de 01/2026 aparece, e o
+        # acervo antigo, que ninguém vai declarar, não.
+        anotadas = {}
+        for a in q("SELECT * FROM ri_doi_declaracoes ORDER BY competencia, id"):
+            anotadas.setdefault(a["competencia"], []).append(dict(a))
+
+        def remessa_de(c):
+            return remessa if c == competencia else q1(
+                "SELECT * FROM ri_doi_remessas WHERE competencia=%s", (c,))
+
+        declaracoes_do_mes = DCTL.declaracoes(
+            competencia, linhas, anotadas.get(competencia, []), remessa, hoje)
+        por_mes = {}
+        for c in [x["competencia"] for x in em_aberto]:
+            linhas_c = linhas if c == competencia else montar(c)["linhas"]
+            por_mes[c] = DCTL.declaracoes(c, linhas_c, anotadas.get(c, []),
+                                          remessa_de(c), hoje)
+        for c, lista in anotadas.items():
+            if c not in por_mes:
+                por_mes[c] = DCTL.declaracoes(c, [], lista, remessa_de(c), hoje)
+        pendentes_doi = DCTL.pendentes(por_mes)
+
         return render_template(
             "ri_doi.html", competencia=competencia, linhas=linhas, meses=meses,
+            declaracoes_do_mes=declaracoes_do_mes, pendentes_doi=pendentes_doi,
+            SITUACAO_DOI=DCTL.SITUACAO, ANOTAVEIS_DOI=DCTL.ANOTAVEIS,
+            ORIGEM_DOI=DCTL.ORIGENS,
             remessa=remessa, remessas=remessas, entregue=entregue, cns=cns,
             anteriores=anteriores, rascunhos=rascunhos,
             corte_da_implantacao="/".join(reversed(IMPLANTACAO.split("-"))),

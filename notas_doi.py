@@ -77,8 +77,9 @@ from typing import Any
 from notas_partes import documento_valido, so_digitos
 # O layout e as tabelas de dominio vem do ri_ctp, que os tirou da
 # especificacao publicada. Uma fonte so, para nao divergirem.
-from ri_ctp import (FORMA_PAGAMENTO, TIPO_IMOVEL, TIPO_OPERACAO,
-                    montar_registro)
+from ri_ctp import (FORMA_PAGAMENTO, NAO_CONSTA, TIPO_IMOVEL, TIPO_OPERACAO,
+                    montar_registro, participacao_da_parte,
+                    participacao_nao_consta)
 
 # --------------------------------------------------------------- dominios
 
@@ -244,18 +245,39 @@ def conferir_participacoes(partes: list[dict], papel: str) -> list[Impedimento]:
     E validacao da propria Receita, nao arredondamento nosso: fora dessa faixa
     o arquivo e recusado. A folga de um ponto existe porque a divisao de um
     imovel entre tres nao fecha em cem — 33,33 tres vezes da 99,99.
+
+    «NÃO CONSTA», MARCADO DE PROPÓSITO, PASSA — 04/12/2026
+        Quando o título não diz a fração, o layout do DOI-Web tem
+        `indicadorNaoConstaParticipacaoOperacao`, e é ele que sai (ver
+        `ri_ctp.NAO_CONSTA`). O campo VAZIO continua parando: vazio é
+        «ninguém conferiu», e não «o título não diz».
+
+        O lado é todo «não consta» ou todo com percentual. Metade com número
+        e metade sem deixaria a soma sem sentido — 50% de um lado que não se
+        sabe quanto é —, e a regra da faixa não teria o que conferir.
     """
     p: list[Impedimento] = []
     if not partes:
         p.append(Impedimento(papel, f"declaração sem nenhum {papel[:-1]}"))
         return p
     soma = 0.0
+    sem_fracao = [x for x in partes if participacao_nao_consta(x.get("participacao"))]
+    if sem_fracao and len(sem_fracao) < len(partes):
+        p.append(Impedimento(
+            f"{papel}.participacao",
+            f"nos {papel}, uma parte está como «não consta» e outra com "
+            "percentual: marque «não consta» em todas ou informe o "
+            "percentual de todas"))
+        return p
+    if sem_fracao:
+        return p
     for parte in partes:
         pct = _numero(parte.get("participacao"))
         if pct is None:
             p.append(Impedimento(f"{papel}.participacao",
                                  f"{parte.get('nome') or 'parte'} sem percentual "
-                                 "de participação na operação"))
+                                 "de participação na operação (ou marque "
+                                 "«não consta», se o título não diz)"))
             continue
         soma += pct
     if p:
@@ -891,8 +913,7 @@ def conferir_do_ctp(ato: dict, m: dict, partes: list[dict],
 
     for papel, filtro in (("alienantes", "ALIENANTE"), ("adquirentes", "ADQUIRENTE")):
         from ri_ctp import _papel as papel_ctp
-        do_papel = [dict(x, participacao=x.get("participacao")
-                         or dados.get(f"participacao_{x.get('id')}"))
+        do_papel = [dict(x, participacao=participacao_da_parte(x, dados))
                     for x in partes if papel_ctp(x) == filtro]
         if do_papel:
             p += conferir_participacoes(do_papel, papel)

@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block heading %}<h1>Trazer teor divergente — matrícula {{ linha.numero }}</h1>{% endblock %}
+{% block content %}
+<div class="actions">
+  <a class="button" href="{{ url_for('ri_matriculas_doc', situacao='DIVERGENTE') }}">&larr; Matrículas em Word</a>
+  {% if linha.matricula_id %}
+  <a class="button" href="{{ url_for('ri_ficha', matricula_id=linha.matricula_id) }}">ver ficha</a>
+  {% endif %}
+</div>
+
+<div class="notice warning">
+  <strong>Os dois textos se contradizem.</strong>
+  Semelhança {{ ((linha.semelhanca or 0) * 100)|round|int }}%;
+  {{ ((linha.contido or 0) * 100)|round|int }}% do teor do sistema reaparece no Word.
+  Trazer o Word substitui o teor da ficha, deixa a matrícula como <em>não conferida</em>,
+  faz backup automático em <code>teor_anterior</code> e <strong>não mexe</strong> em
+  <code>ri_atos</code> nem na cadeia de hash. A conferência contra o livro físico continua
+  obrigatória.
+</div>
+
+<section class="panel">
+  <div class="panel-head"><span>Comparação lado a lado</span>
+    <span class="small muted">{{ linha.arquivo }}{% if linha.letras_doc %} · {{ linha.letras_doc }} / {{ linha.letras_sistema }} letras{% endif %}</span>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px">
+    <div>
+      <strong>No sistema (atual)</strong>
+      <pre class="small" style="white-space:pre-wrap;max-height:28rem;overflow:auto;background:#f7f7f5;padding:10px;border:1px solid #ddd">{{ teor_sistema }}</pre>
+    </div>
+    <div>
+      <strong>No Word (candidato)</strong>
+      <pre class="small" style="white-space:pre-wrap;max-height:28rem;overflow:auto;background:#f7f7f5;padding:10px;border:1px solid #ddd">{{ teor_word }}</pre>
+    </div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span>Declarar e trazer</span></div>
+  <form method="post" style="padding:14px;display:grid;gap:12px;max-width:42rem">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Motivo escrito (mínimo {{ minimo_motivo }} letras)
+      <textarea name="motivo" rows="3" style="width:100%" required
+                placeholder="Por que o teor do Word deve substituir o do sistema nesta ficha"></textarea>
+    </label>
+    <label style="display:block">
+      <input type="checkbox" name="afirmo" value="1">
+      {{ modelo_afirmacao }}
+      <input name="afirmacao" style="width:100%;margin-top:6px"
+             placeholder="o teor do Word é o que vale nesta ficha, sob minha responsabilidade — 30 letras além da frase">
+    </label>
+    <div>
+      <button class="primary" type="submit">Trazer o teor do Word para a ficha</button>
+      <span class="small muted">Só ADMIN/MANAGER. Entra como não conferido.</span>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -62,9 +62,19 @@ from ri_ctp import (codigo_ibge_da_casa,
                     TIPO_IMOVEL as TIPO_IMOVEL_CTP, TIPO_OPERACAO,
                     TIPO_PARTE_TRANSACIONADA, conferir, gerar_carga, montar_registro,
                     nome_arquivo as nome_ctp, operacao_sugerida)
-from ri_doc import (conferir as conferir_doc, resumo as resumo_doc,
-                    teor_html as teor_html_doc)
+from ri_doc import (achar_divergente as achar_divergente_doc,
+                    aplicar_teor_divergente as aplicar_teor_divergente_doc,
+                    conferir as conferir_doc,
+                    DivergenteError as DivergenteDocError,
+                    exigir_motivo as exigir_motivo_doc,
+                    gravar_backup_teor_anterior as backup_teor_anterior_doc,
+                    MINIMO_MOTIVO_LETRAS as MINIMO_MOTIVO_DOC,
+                    REGRA_DIVERGENTE as REGRA_DOC_DIVERGENTE,
+                    resumo as resumo_doc,
+                    teor_html as teor_html_doc,
+                    teor_para_comparar as teor_para_comparar_doc)
 from ri_doc_extrair import extrair as extrair_doc
+import afirmacoes_expressas as AFX
 from ri_naturezas import nomes as nomes_natureza
 from serventia import (dados as dados_serventia, mascarar_documento,
                        mascarar_email, mascarar_telefone, mascarar_texto)
@@ -12902,6 +12912,139 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                linhas=recorte, resumo=res, filtro=filtro,
                                pagina=pagina, paginas=paginas, total=total,
                                pasta=pasta)
+
+    def _arquivo_das_matriculas_doc():
+        """O JSONL da última leitura — o mesmo que a lista usa."""
+        raiz = Path(db.get_setting("archive_root", "").strip()
+                    or (Path(db.db_path).parent / "arquivos")) / "ri"
+        raiz.mkdir(parents=True, exist_ok=True)
+        destino = raiz / "matriculas_doc.jsonl"
+        arquivo = destino if destino.exists() else None
+        if not arquivo:
+            achados = procurar_arquivos("matriculas_doc.jsonl")
+            arquivo = achados[0] if achados else None
+        informado = (request.values.get("arquivo") or "").strip()
+        if informado:
+            arquivo = app.extensions["pasta_da_casa"](informado)
+        return raiz, arquivo
+
+    def _linhas_das_matriculas_doc(arquivo):
+        acervo = q("SELECT id, numero, teor, tipo_ficha, conferido, livro "
+                   "FROM ri_matriculas ORDER BY id")
+        no_sistema, vistos, ambiguos = {}, set(), set()
+        for r in acervo:
+            n = str(r["numero"])
+            if n in vistos:
+                ambiguos.add(n)
+            vistos.add(n)
+            no_sistema[n] = dict(r)
+        return conferir_doc(arquivo, no_sistema, ambiguos), no_sistema
+
+    @app.route("/registro-imoveis/matriculas-doc/divergente/<numero>",
+               methods=["GET", "POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_matriculas_doc_divergente(numero):
+        """Trazer um DIVERGENTE de forma consciente (só registrador).
+
+        Compara lado a lado, exige motivo e declaração de responsabilidade,
+        faz backup em `teor_anterior`, grava auditoria com os sha e deixa
+        `conferido=0`. Não mexe em `ri_atos` nem na cadeia de hash. O lote
+        de NOVA / SO_NO_DOC / AMPLIADA continua como estava.
+        """
+        import selo_robo as SR
+        if SR.usuario_e_robo():
+            abort(403)
+        numero = str(numero or "").strip()
+        voltar = redirect(url_for("ri_matriculas_doc", situacao="DIVERGENTE"))
+        try:
+            raiz, arquivo = _arquivo_das_matriculas_doc()
+        except PDC.ForaDaCasa as recusa:
+            flash(str(recusa), "danger")
+            return voltar
+        if not arquivo or not Path(arquivo).exists():
+            flash("Ainda não há leitura das matrículas digitadas em Word.",
+                  "warning")
+            return voltar
+        linhas, no_sistema = _linhas_das_matriculas_doc(arquivo)
+        try:
+            linha = achar_divergente_doc(linhas, numero)
+        except DivergenteDocError as erro:
+            flash(str(erro), "danger")
+            return voltar
+        ficha = no_sistema.get(numero) or q1(
+            "SELECT id, numero, teor, conferido FROM ri_matriculas WHERE id=%s",
+            (linha["matricula_id"],))
+        if not ficha:
+            flash("Ficha não encontrada.", "danger")
+            return voltar
+
+        if request.method == "POST":
+            try:
+                motivo = exigir_motivo_doc(request.form.get("motivo"))
+                afirmacao = AFX.validar(
+                    request.form.get("afirmo") == "1",
+                    request.form.get("afirmacao"),
+                    por_que="Trazer um teor divergente exige declaração "
+                            "expressa de responsabilidade.",
+                    robo=SR.usuario_e_robo())
+            except (DivergenteDocError, AFX.AfirmacaoError) as erro:
+                flash(str(erro), "danger")
+                return redirect(url_for("ri_matriculas_doc_divergente",
+                                        numero=numero))
+
+            corpo = teor_html_doc(linha["texto"])
+            agora = db.now()
+            quem = app.extensions["usuario_nome"]()
+            # Backup ANTES da troca: se a gravação falhar, o arquivo fica;
+            # se o disco falhar, o banco ainda tem o teor antigo.
+            backup = backup_teor_anterior_doc(
+                raiz, matricula_id=int(linha["matricula_id"]),
+                numero=str(ficha.get("numero") or numero),
+                teor=ficha.get("teor") or "",
+                agora=agora,
+                meta={"motivo": motivo, "usuario": quem,
+                      "arquivo_word": linha.get("arquivo")})
+            with db.transaction() as con:
+                aplicado = aplicar_teor_divergente_doc(
+                    con, matricula_id=int(linha["matricula_id"]),
+                    teor_novo=corpo, agora=agora)
+            # Auditoria FORA da transação: `audit` abre a sua.
+            detalhes = {
+                "numero": aplicado["numero"],
+                "motivo": motivo,
+                "afirmacao": afirmacao,
+                "usuario": quem,
+                "sha_antigo": aplicado["sha_antigo"],
+                "sha_novo": aplicado["sha_novo"],
+                "arquivo": linha.get("arquivo"),
+                "backup": backup["caminho"],
+                "semelhanca": linha.get("semelhanca"),
+                "contido": linha.get("contido"),
+            }
+            audit("RI_DOC_DIVERGENTE_IMPORTADO", "RI_MATRICULA",
+                  aplicado["matricula_id"], detalhes)
+            audit("AFIRMACAO_EXPRESSA", "RI_MATRICULA",
+                  aplicado["matricula_id"],
+                  {"regra": REGRA_DOC_DIVERGENTE, "afirmacao": afirmacao,
+                   "o_que_faltava": (
+                       "teor do sistema e do Word se contradizem "
+                       f"(semelhança {linha.get('semelhanca')})")})
+            flash(
+                f"Matrícula {aplicado['numero']}: teor do Word entrou no lugar "
+                f"do anterior. Backup em teor_anterior; conferido=0. "
+                f"ri_atos e a cadeia de hash não foram alterados. "
+                f"A conferência contra o livro continua obrigatória.",
+                "success")
+            return redirect(url_for("ri_ficha",
+                                    matricula_id=aplicado["matricula_id"]))
+
+        return render_template(
+            "ri_matriculas_doc_divergente.html",
+            linha=linha,
+            teor_sistema=teor_para_comparar_doc(ficha.get("teor")),
+            teor_word=linha.get("texto") or "",
+            modelo_afirmacao=AFX.MODELO,
+            minimo_motivo=MINIMO_MOTIVO_DOC)
 
     # --------------------------------------------------------- delegatarios
 

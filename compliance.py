@@ -427,6 +427,67 @@ def gravidade_do_erro_do_servico(bloco: str, agora: datetime) -> tuple[str, str]
     return "ATENCAO", "tem erro antigo no log do serviço (a linha do erro não tem data)"
 
 
+def log_continuo(texto: str, rotina: dict) -> bool:
+    """O log não se divide em rodadas: ou é de um SERVIÇO (sem próxima execução),
+    ou nunca recebeu separador e a rotina não é diária.
+
+    O DESPACHANTE DA AUTOMAÇÃO É O SEGUNDO CASO (G018, 03/12/2026). Ele roda a
+    cada minuto — o Agendador mostra a próxima execução — e o lançador só faz
+    `>>` no log, sem separador: o «último bloco» era o arquivo inteiro desde a
+    instalação. Um traceback de 29/10 (a trava única de gravação que não veio
+    em 15 s) foi CRITICO em todo relatório até 03/12, com a central rodando. A
+    rotina diária sem separador continua lida como antes."""
+    if not rotina.get("proxima"):
+        return True
+    return _SEPARADOR.search(texto) is None and not rotina.get("diario")
+
+
+def achados_do_log(nome: str, texto: str, rotina: dict, agora: datetime,
+                   evidencia: str = "") -> list[dict]:
+    """Os achados do log de UMA rotina — a conta de `regra_log_das_rotinas`,
+    sem o Agendador nem o disco (que só existem no Windows)."""
+    achados = []
+    bloco = ultimo_bloco_do_log(texto)
+    m = _SAIDA.search(bloco)
+    rodando = (rotina.get("estado") or "").lower() == "running"
+    # Só cobra a linha do código de saída de quem costuma escrevê-la: a
+    # rotina das minutas do CNIB não a escreve nunca (medido em 09/10/2026).
+    escreve_saida = _SAIDA.search(texto) is not None
+    if m and int(m.group(1)) != 0:
+        achados.append(_achado(
+            f"LOG:{nome}:saida", "AGENTES", "LOG_DA_ROTINA", "CRITICO",
+            f"A última rodada de «{nome}» saiu com código {m.group(1)}",
+            bloco.strip()[-600:], evidencia=evidencia))
+    elif not m and escreve_saida and not rodando:
+        achados.append(_achado(
+            f"LOG:{nome}:incompleto", "AGENTES", "LOG_DA_ROTINA", "ATENCAO",
+            f"O último registro de «{nome}» não diz como terminou",
+            "Sem a linha do código de saída: a rodada foi interrompida no meio.",
+            evidencia=evidencia))
+    if re.search(r"^\s*(ERRO|Traceback)", bloco, re.M) and log_continuo(texto, rotina):
+        # LOG CONTÍNUO: o «último bloco» é o log inteiro; só o erro recente é
+        # CRITICO, e o trecho mostrado é o do ÚLTIMO erro, não o do primeiro.
+        gravidade, como = gravidade_do_erro_do_servico(bloco, agora)
+        if not rotina.get("proxima"):
+            titulo = f"O serviço «{nome}» {como}"
+        else:
+            titulo = f"«{nome}» {como.replace('log do serviço', 'log contínuo')}"
+        achados.append(_achado(
+            f"LOG:{nome}:erro", "AGENTES", "LOG_DA_ROTINA", gravidade, titulo,
+            _trecho_do_ultimo(bloco, r"^\s*(ERRO|Traceback)"), evidencia=evidencia))
+    elif re.search(r"^\s*(ERRO|Traceback)", bloco, re.M):
+        achados.append(_achado(
+            f"LOG:{nome}:erro", "AGENTES", "LOG_DA_ROTINA", "CRITICO",
+            f"A última rodada de «{nome}» registrou erro",
+            _trecho(bloco, r"^\s*(ERRO|Traceback)"), evidencia=evidencia))
+    elif re.search(r"^\s*AVISO", bloco, re.M):
+        achados.append(_achado(
+            f"LOG:{nome}:aviso", "AGENTES", "LOG_DA_ROTINA", "ATENCAO",
+            f"A última rodada de «{nome}» terminou com aviso",
+            _trecho(bloco, r"^\s*AVISO"), evidencia=evidencia))
+    return achados
+
+
 def regra_log_das_rotinas(ctx: Contexto) -> list[dict]:
     """O log que fica ao lado do .cmd de cada rotina: o código de saída e os
     avisos da ÚLTIMA rodada. «Código de saída 0» com AVISO dentro é a falha
@@ -441,48 +502,22 @@ def regra_log_das_rotinas(ctx: Contexto) -> list[dict]:
         if not log.exists():
             continue
         texto = log.read_bytes().decode("utf-8", "replace")
-        bloco = ultimo_bloco_do_log(texto)
-        nome = t.get("nome") or cmd.stem
-        m = _SAIDA.search(bloco)
-        rodando = (t.get("estado") or "").lower() == "running"
-        # Só cobra a linha do código de saída de quem costuma escrevê-la: a
-        # rotina das minutas do CNIB não a escreve nunca (medido em 09/10/2026).
-        escreve_saida = _SAIDA.search(texto) is not None
-        if m and int(m.group(1)) != 0:
-            achados.append(_achado(
-                f"LOG:{nome}:saida", "AGENTES", "LOG_DA_ROTINA", "CRITICO",
-                f"A última rodada de «{nome}» saiu com código {m.group(1)}",
-                bloco.strip()[-600:], evidencia=str(log)))
-        elif not m and escreve_saida and not rodando:
-            achados.append(_achado(
-                f"LOG:{nome}:incompleto", "AGENTES", "LOG_DA_ROTINA", "ATENCAO",
-                f"O último registro de «{nome}» não diz como terminou",
-                "Sem a linha do código de saída: a rodada foi interrompida no meio.",
-                evidencia=str(log)))
-        if re.search(r"^\s*(ERRO|Traceback)", bloco, re.M) and not t.get("proxima"):
-            # SERVIÇO (sem próxima execução): o «último bloco» é o log inteiro desde
-            # que ele subiu; só o erro recente é CRITICO.
-            gravidade, como = gravidade_do_erro_do_servico(bloco, ctx.agora)
-            achados.append(_achado(
-                f"LOG:{nome}:erro", "AGENTES", "LOG_DA_ROTINA", gravidade,
-                f"O serviço «{nome}» {como}",
-                _trecho(bloco, r"^\s*(ERRO|Traceback)"), evidencia=str(log)))
-        elif re.search(r"^\s*(ERRO|Traceback)", bloco, re.M):
-            achados.append(_achado(
-                f"LOG:{nome}:erro", "AGENTES", "LOG_DA_ROTINA", "CRITICO",
-                f"A última rodada de «{nome}» registrou erro",
-                _trecho(bloco, r"^\s*(ERRO|Traceback)"), evidencia=str(log)))
-        elif re.search(r"^\s*AVISO", bloco, re.M):
-            achados.append(_achado(
-                f"LOG:{nome}:aviso", "AGENTES", "LOG_DA_ROTINA", "ATENCAO",
-                f"A última rodada de «{nome}» terminou com aviso",
-                _trecho(bloco, r"^\s*AVISO"), evidencia=str(log)))
+        achados += achados_do_log(t.get("nome") or cmd.stem, texto, t, ctx.agora,
+                                  evidencia=str(log))
     return achados
 
 
 def _trecho(texto: str, padrao: str, tamanho: int = 500) -> str:
     m = re.search(padrao, texto, re.M)
     return texto[m.start():m.start() + tamanho].strip() if m else texto[-tamanho:].strip()
+
+
+def _trecho_do_ultimo(texto: str, padrao: str, tamanho: int = 500) -> str:
+    """Como `_trecho`, a partir da ÚLTIMA ocorrência."""
+    todas = list(re.finditer(padrao, texto, re.M))
+    if not todas:
+        return texto[-tamanho:].strip()
+    return texto[todas[-1].start():todas[-1].start() + tamanho].strip()
 
 
 def regra_execucoes_do_gestor(ctx: Contexto) -> list[dict]:

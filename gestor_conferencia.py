@@ -1730,6 +1730,47 @@ def regra_caixa(con, hoje: date) -> list[dict]:
     return saida
 
 
+def regra_baixa_informada_sem_compensacao(con, hoje: date) -> list[dict]:
+    """A baixa do boleto informada à mão que a compensação não confirmou.
+
+    «garanta que seja possível informar manualmente que um boleto da parcela
+    foi pago para agilizar a lavratura do ato. caso a compensação não confirme,
+    cria aviso vermelho para escrevente e admin resolver» — o titular,
+    03/12/2026. A baixa fica ligada à cobrança (`cobranca.ligar_baixa_informada`);
+    se a cobrança acaba sem pagamento, ou passa do prazo de compensação, o
+    aviso é CRÍTICO — a janela de avisos da casa — para quem informou e para o
+    administrador, com o protocolo, o valor, a data e os atos já selados.
+    """
+    import cobranca as CB
+    saida = []
+    for b in CB.baixas_sem_compensacao(con, hoje):
+        c = b["cobranca"]
+        numero = " / ".join(str(x.get("seu_numero") or x["id"]) for x in b["cobrancas"])
+        dia = b["informada"]
+        situacoes = ", ".join(sorted({CB.SITUACOES.get(x["situacao"], x["situacao"]).lower()
+                                      for x in b["cobrancas"]}))
+        motivo = (f"a cobrança não pode mais ser paga ({situacoes})" if b["acabou"]
+                  else f"o banco não confirmou o pagamento até {b['limite']:%d/%m}")
+        titulo = (f"Boleto {numero} informado como pago em {dia:%d/%m} e não compensado "
+                  f"— protocolo {c.get('protocolo_numero') or '?'}, "
+                  f"R$ {CB.reais(b['valor_informado'])}")
+        detalhe = (f"A baixa foi informada à mão por {c.get('baixa_informada_por') or '?'} "
+                   f"em {dia:%d/%m/%Y}, e {motivo}. Lançamentos da baixa: "
+                   f"{', '.join(str(i) for i in b['lancamentos'])}. Atos já selados com "
+                   f"este pagamento: {', '.join(b['atos_selados']) or 'nenhum'}. "
+                   f"Confira o extrato da instituição: se o dinheiro entrou, a baixa "
+                   f"fica; se não entrou, estorne a baixa e cobre o cliente.")
+        pessoa = _pessoa_do_operador(con, c.get("baixa_informada_por"))
+        if pessoa != "GESTAO":
+            saida.append(_achado(f"BAIXA_INFORMADA:{c['id']}", "BAIXA_SEM_COMPENSACAO",
+                                 "CRITICO", pessoa, titulo, detalhe, dia,
+                                 "ajuste do titular de 03/12/2026"))
+        saida.append(_achado(f"BAIXA_INFORMADA_ADM:{c['id']}", "BAIXA_SEM_COMPENSACAO",
+                             "CRITICO", "GESTAO", titulo, detalhe, dia,
+                             "ajuste do titular de 03/12/2026"))
+    return saida
+
+
 _GRUPO_DO_SELO = {"IMOVEL": "RI", "RI": "RI", "LIVRO3": "RI", "RCPN": "RCPN",
                   "CIVIL": "RCPN", "NOTAS": "Notas", "RCPJ": "RTD/PJ",
                   "RCPJ_RTD": "RTD/PJ", "RTDPJ": "RTD/PJ", "PROTESTO": "Protesto"}
@@ -1866,12 +1907,22 @@ def regra_fechamento_do_mes(con, hoje: date) -> list[dict]:
         import rc_materializacao_repasse as RMR
         devolucoes = RMR.ids_de_devolucao(con)
         for lanc in banco(con).ler(
-                """SELECT id, valor, sentido, natureza, protocolo_id FROM cx_lancamentos
+                """SELECT id, valor, sentido, natureza, protocolo_id, descricao FROM cx_lancamentos
                     WHERE data ILIKE %s AND data >= %s
                       AND COALESCE(estornado,0) = 0 AND COALESCE(excluido,0) = 0
                     ORDER BY id""",
                 (comp + "%", IMPLANTACAO)):
             if lanc["natureza"] == RMR.NATUREZA or int(lanc["id"]) in devolucoes:
+                continue
+            # O DEPÓSITO PRÉVIO NÃO É O ATO (G020 § 7; verificação do #686,
+            # 04/12/2026): o que o selo declara é o USO do depósito, que tem o
+            # seu lançamento (o «usar» do caixa e o uso pela cobrança). Somado
+            # o cadastro do depósito também, o mesmo dinheiro contava duas
+            # vezes — em novembro/2026, +R$ 53,6 mil. A devolução do saldo
+            # do depósito sai junto, pela mesma razão.
+            if str(lanc["natureza"] or "").upper() == "DEPOSITO_PREVIO" or (
+                    str(lanc["natureza"] or "").upper() == "DEVOLUCAO"
+                    and str(lanc["descricao"] or "").startswith("Devolução do depósito prévio")):
                 continue
             v, sentido, prot = lanc["valor"], lanc["sentido"], lanc["protocolo_id"]
             caixa += _reais(v) * (1 if (sentido or "ENTRADA") == "ENTRADA" else -1)
@@ -1993,6 +2044,7 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("LEITURA_DO_TEXTO", regra_leitura_do_texto),
     # camada 3 — o dinheiro
     ("CAIXA", regra_caixa),
+    ("BAIXA_SEM_COMPENSACAO", regra_baixa_informada_sem_compensacao),
     ("FECHAMENTO_DO_MES", regra_fechamento_do_mes),
     ("REPASSE_DE_TERCEIRO", regra_repasse_de_terceiro),
     # o agente de cargas do RI (09/10/2026)

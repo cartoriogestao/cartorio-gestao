@@ -405,6 +405,7 @@
     <label class="span2">Observação
       <input name="observacao"
              placeholder="em branco, anota que é do título {{ p.numero }}/{{ p.livro }}"></label>
+    {% include "_deposito_outro_pagamento.html" %}
     <div class="span2">
       <button class="primary" name="acao" value="deposito">Registrar depósito</button>
       <span class="small muted">Entra no caixa do dia do operador. Não havendo caixa

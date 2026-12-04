@@ -27,6 +27,10 @@ O QUE ELES CONFEREM
         guia, com o vencimento no prazo do repasse — inclusive a que já
         existia; a da CRA não (o robô do boleto a cadastra com a linha
         digitável); a despesa que não se cadastra vira ERRO (04/12/2026);
+      - o pagamento se registra uma vez, em Despesas: a despesa paga dá a
+        guia por paga na rodada; valor diferente não acerta; a guia paga ou
+        cancelada em Repasses com a despesa aberta vira aviso, porque fechar
+        a despesa é do oficial (04/12/2026);
       - a rotina nasce no catálogo da automação, e não fala com rede nenhuma;
       - a tela mostra o que falta e onde a guia se emite, e o botão gera as
         relações do dia com rastro.
@@ -475,6 +479,8 @@ def test_a_guia_da_cenprot_vira_despesa_esperando_o_oficial_e_a_da_cra_nao(casa)
     assert d["origem"] == RA.ORIGEM_DA_DESPESA
     assert d["chave_origem"] == f"CENPROT:GUIA:{guia['numero']}/{guia['ano']}"
     assert "portal da CENPROT" in d["descricao"]
+    # O pagamento se registra uma vez, em Despesas: a guia se acerta sozinha.
+    assert "só aqui" in d["descricao"] and "aqui e na guia" not in d["descricao"]
     assert "Cadastrada(s) em Despesas" in r["relato"]
     assert [a["acao"] for a in r["acoes"]].count("cadastrou a despesa da guia") == 1
     assert [args[2] for args, _ in ctx.db.rastro].count("DESPESA_CADASTRADA_PELO_ROBO") == 1
@@ -538,6 +544,106 @@ def test_a_despesa_que_nao_se_cadastra_vira_erro_com_o_motivo(casa, monkeypatch)
     assert "categoria fora do catálogo no teste" in r["erro"]
     # A relação da guia saiu mesmo assim: uma falha não desfaz a outra.
     assert len(nativo(con).ler("SELECT id FROM pt_repasse_guias")) == 1
+
+
+
+# ----------------------------- a despesa paga dá a guia por paga (04/12)
+
+
+def _guia_com_despesa(con) -> tuple[dict, dict]:
+    """Uma guia da CENPROT e a despesa que a rotina cadastrou para ela."""
+    pago(con)
+    RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    g = dict(nativo(con).um("SELECT * FROM pt_repasse_guias ORDER BY id DESC LIMIT 1"))
+    [d] = _despesas(con)
+    return g, d
+
+
+def _pagar_fora(con, despesa_id: int, dia: str = "2026-10-19") -> None:
+    import despesas as DP
+    DP.registrar_pago_fora(con, despesa_id, agora=datetime(2026, 10, 19, 10, 0),
+                           hoje="2026-10-19", por="mario", papel="ADMIN",
+                           data_pagamento=dia)
+
+
+def test_a_despesa_paga_da_a_guia_por_paga_na_rodada(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    _pagar_fora(con, d["id"])
+    ctx = _contexto(con, pode_agir=True)
+    r = RA.gerar_a_relacao_do_dia(ctx)
+    guia = REP.guia(con, g["id"])
+    assert guia["situacao"] == "PAGA"
+    assert str(guia["paga_em"])[:10] == "2026-10-19"
+    assert guia["identificador"] == f"despesa {d['id']}"
+    assert f"despesa {d['id']}" in guia["comprovante"]
+    assert {x["situacao"] for x in nativo(con).ler(
+        "SELECT situacao FROM pt_repasses WHERE guia_id = %s", (g["id"],))} == {"REPASSADO"}
+    assert REP.pendencias_do_repasse(con, hoje=HOJE) == []
+    assert r["situacao"] == "OK"
+    assert "dada(s) por paga(s) pela despesa paga" in r["relato"]
+    assert {"acao": "deu a guia por paga pela despesa", "guia": f"{g['numero']}/{g['ano']}",
+            "despesa_id": d["id"], "paga_em": "2026-10-19"} in r["acoes"]
+    assert [a[2] for a, _ in ctx.db.rastro].count(
+        "PROTESTO_REPASSE_GUIA_PAGA_PELA_DESPESA") == 1
+    # Rodar de novo não paga duas vezes.
+    r2 = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert "dada(s) por paga(s)" not in r2["relato"]
+
+
+def test_a_guia_ja_registrada_guarda_o_numero_do_portal(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    REP.registrar_guia(con, g["id"], identificador="LIQ-98765", vencimento=None,
+                       agora=AGORA, usuario="mario")
+    _pagar_fora(con, d["id"])
+    RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    guia = REP.guia(con, g["id"])
+    assert guia["situacao"] == "PAGA" and guia["identificador"] == "LIQ-98765"
+
+
+def test_a_despesa_aberta_nao_mexe_na_guia(casa):
+    con = casa
+    g, _d = _guia_com_despesa(con)
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert REP.guia(con, g["id"])["situacao"] == "GERADA"
+    assert r["situacao"] == "AVISO"
+
+
+def test_valor_diferente_nao_da_a_guia_por_paga_e_vira_erro(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    nativo(con).escrever("UPDATE dp_despesas SET valor = valor + 100 WHERE id = %s",
+                         (d["id"],))
+    _pagar_fora(con, d["id"])
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert REP.guia(con, g["id"])["situacao"] == "GERADA"
+    assert r["situacao"] == "ERRO"
+    assert "NÃO foi dada por paga" in r["relato"] and "confira" in r["erro"]
+
+
+def test_a_guia_paga_em_repasses_com_a_despesa_aberta_vira_aviso(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    REP.registrar_guia(con, g["id"], identificador="LIQ-98765", vencimento=None,
+                       agora=AGORA, usuario="carla")
+    REP.pagar_guia(con, g["id"], paga_em=HOJE, comprovante="TED 123456",
+                   agora=AGORA, usuario="carla")
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert r["situacao"] == "AVISO"
+    assert f"despesa {d['id']}" in r["relato"] and "paga fora do banco" in r["relato"]
+    # O robô não fecha a despesa: é do oficial.
+    assert _despesas(con)[0]["situacao"] == "AGUARDANDO_AUTORIZACAO"
+
+
+def test_a_guia_cancelada_com_a_despesa_aberta_pede_o_cancelamento(casa):
+    con = casa
+    g, d = _guia_com_despesa(con)
+    REP.cancelar_guia(con, g["id"], motivo="relação refeita no teste", agora=AGORA,
+                      usuario="mario")
+    r = RA.gerar_a_relacao_do_dia(_contexto(con, pode_agir=True))
+    assert f"despesa {d['id']}" in r["relato"] and "cancele-a em Despesas" in r["relato"]
+    assert _despesas(con)[0]["situacao"] == "AGUARDANDO_AUTORIZACAO"
 
 
 def test_a_rotina_esta_no_catalogo_da_automacao():

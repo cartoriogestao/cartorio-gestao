@@ -196,14 +196,57 @@ def test_o_admin_com_afirmacao_passa_e_grava(casa):
     assert [(x["d"]["chave"], x["d"]["de"], x["d"]["para"]) for x in alteradas] == [
         (CHAVE, None, "15:00")]
     assert alteradas[0]["d"]["afrouxa"] is True, "de 14:00 (padrão) para 15:00 afrouxa"
-    # a tarefa do oficial, sem e-mail por evento
-    tarefas = _tarefas(db)
-    assert len(tarefas) == 1 and "alterada" in tarefas[0]["title"]
+    # S012 (04/12/2026): quem alterou é o próprio oficial (o dono da mesa) — a
+    # mudança fica na auditoria, e não vira tarefa dele
+    assert "não vira tarefa" in html
+    assert _tarefas(db) == []
     # e a afirmação entra na lista das afirmações expressas do oficial
     import afirmacoes_expressas as AFX
     with db.connect() as con:
         lista = AFX.listar(con, hoje=db.now())
     assert "CONFIG_DE_COBRANCA" in lista["regras"]
+
+
+def _dono(db):
+    import oficial_pauta as OP
+    with db.connect() as con:
+        return OP.dono_da_mesa(con)
+
+
+def test_o_oficial_que_altera_nao_ganha_tarefa_de_si_mesmo(casa):
+    # S012, ordem do titular de 04/12/2026: «avisos e possíveis falhas futuras
+    # [...] não deveriam estar lá». Avisar o oficial da mudança que ele mesmo
+    # fez não é tarefa; a auditoria guarda tudo.
+    db = casa["db"]
+    oficial = _dono(db)
+    assert oficial == casa["ids"]["mario"]
+    feito = _aprovar(db, oficial, CHAVE, "15:00")
+    assert feito["mudou"] and feito["tarefa_id"] is None
+    assert _tarefas(db) == []
+    assert [x["user_id"] for x in _linhas(db, CC.ACAO_ALTERADA)] == [oficial]
+    assert [x["d"]["regra"] for x in _linhas(db, CC.ACAO_AFIRMACAO)] == [CC.REGRA]
+
+
+def test_outro_admin_que_altera_vira_tarefa_do_oficial(casa):
+    # A regra antifraude continua: a mudança de OUTRA pessoa vai à mesa do oficial.
+    db = casa["db"]
+    outro = db.create_user("helena", "HELENA EXEMPLO DE LIMA", SENHA, "ADMIN")
+    assert _dono(db) != outro
+    feito = _aprovar(db, outro, CHAVE, "15:00")
+    tarefas = _tarefas(db)
+    assert len(tarefas) == 1 and tarefas[0]["id"] == feito["tarefa_id"]
+    assert "alterada" in tarefas[0]["title"] and "HELENA EXEMPLO DE LIMA" in tarefas[0]["description"]
+    assert tarefas[0]["assigned_user_id"] == _dono(db)
+    assert [x["user_id"] for x in _linhas(db, CC.ACAO_ALTERADA)] == [outro]
+
+
+def test_a_tentativa_recusada_continua_virando_tarefa_do_oficial(casa):
+    db = casa["db"]
+    c = _cliente(casa, "carla")
+    _postar(c, chave=CHAVE, valor="20:00", afirmo="1", afirmacao=AFIRMACAO)
+    tarefas = _tarefas(db)
+    assert len(tarefas) == 1 and "Tentativa recusada" in tarefas[0]["title"]
+    assert tarefas[0]["assigned_user_id"] == _dono(db)
 
 
 def test_o_valor_torto_nao_grava_e_nao_e_tentativa(casa):

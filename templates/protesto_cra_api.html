@@ -258,6 +258,13 @@
               {% if custas.fora %}<small class="muted">— por exemplo:
                 {% for f in custas.fora[:3] %}protocolo {{ f.protocolo or '—' }} ({{ f.motivo }}){% if not loop.last %}; {% endif %}{% endfor %}
               </small>{% endif %}</td></tr>
+        {% set c_retidos = custas.retidos|default([]) %}
+        {% if c_retidos %}
+        <tr><td><strong>Retidos por recusa da CRA</strong></td>
+            <td>{{ c_retidos|length }} título(s) <small class="muted">— reenviar não resolve; não vão até mudar o apresentante do título ou serem liberados:
+                {% for r in c_retidos[:3] %}protocolo {{ r.protocolo or '—' }} ({{ r.motivo }}){% if not loop.last %}; {% endif %}{% endfor %}
+              </small></td></tr>
+        {% endif %}
         <tr><td><strong>Tabela</strong></td>
             <td>{{ custas.vigencia or '—' }} · vigência {{ custas.fim or 'indefinida' }}</td></tr>
         <tr><td><strong>Nesta rodada</strong></td>
@@ -288,6 +295,13 @@
     {% elif custas.filtro_sem_pendencia %}
     <p class="muted"><small>Do filtro, sem custa a informar (já em dia, sem dado
       para ir, ou não vieram da CRA): {{ custas.filtro_sem_pendencia|join(', ') }}.</small></p>
+    {% endif %}
+    {% if not custas.erro_filtro and custas.filtro_retidos|default([]) %}
+    <div class="alert alert-warning" data-custas-filtro-retidos="{{ custas.filtro_retidos|length }}">
+      Do filtro, retido(s) por recusa da CRA que reenviar não resolve:
+      {% for r in custas.filtro_retidos %}título {{ r.titulo_id }} (protocolo {{ r.protocolo or '—' }}) — {{ r.motivo }}, recusado em {{ r.recusado_dia }}{% if not loop.last %}; {% endif %}{% endfor %}.
+      {{ como_liberar_custas|default('') }}
+    </div>
     {% endif %}
     <div class="actions">
       <form method="post" action="{{ url_for('protesto_cra_custas_enviar') }}" style="display:inline"

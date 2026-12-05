@@ -54,14 +54,10 @@ def _processo(db):
         return AU.por_codigo(con, CODIGO)
 
 
-def _tela(casa, usuario="mario", layout=None):
+def _tela(casa, usuario="mario"):
     from conftest import cg_login
     c = casa["app"].test_client()
     cg_login(c, usuario, SENHA)
-    if layout:
-        with c.session_transaction() as s:
-            csrf = s["csrf_token"]
-        c.post("/preferencias/layout", data={"csrf_token": csrf, "layout": layout, "next": "/automacao"})
     r = c.get("/automacao")
     assert r.status_code == 200
     return r.get_data(as_text=True)
@@ -135,7 +131,7 @@ def test_processo_desligado_nao_mostra_a_faixa(casa):
     assert "data-malote-codigo" not in _tela(casa)
 
 
-def test_a_faixa_esta_nos_dois_layouts_uma_vez_so(casa):
+def test_a_faixa_aparece_uma_vez_so(casa):
+    # Só há uma moldura desde a saída do menu antigo (#717).
     _rodada(casa["db"], dict(ESPERA))
-    for layout in ("antigo", "novo"):
-        assert _tela(casa, layout=layout).count('<div role="alert" data-malote-codigo') == 1, layout
+    assert _tela(casa).count('<div role="alert" data-malote-codigo') == 1

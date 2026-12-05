@@ -87,8 +87,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                           if aba == CDO.PROPOSTA and atribuicao in (None, CDO.ATRIBUICAO_PROTESTO)
                           else [])
         quem = _quem()
+        decide = bool(quem and quem["role"] in CDO.QUEM_APROVA
+                      and not SR.usuario_e_robo(quem))
+        lotes = []
+        if decide and aba == CDO.PROPOSTA:
+            with db.connect() as con:
+                lotes = CDO.tipos_com_lote(con)
         return render_template(
             "correcoes_de_oficio.html", lista=lista, contagem=contagem, aba=aba,
+            lotes=lotes,
             abas=CDO.ROTULO_DA_SITUACAO, pendencias=pendencias,
             atribuicao=atribuicao,
             nome_da_atribuicao=CDO.NOME_DA_ATRIBUICAO.get(atribuicao or "", ""),
@@ -254,6 +261,55 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         else:
             flash(r["recusa"], "danger")
         return redirect(url_for("correcoes_de_oficio_ficha", correcao_id=correcao_id))
+
+    # ------------------------------------------------------------- o lote
+
+    @app.route("/administrativo/correcoes-de-oficio/lote")
+    @login_required
+    @roles_required(*CDO.QUEM_APROVA)
+    def correcoes_de_oficio_lote():
+        """As propostas abertas de um tipo, com o antes e o depois de cada uma,
+        para o oficial marcar e aprovar de uma vez. Só LÊ."""
+        quem = _quem()
+        if SR.usuario_e_robo(quem):
+            abort(403)
+        tipo = str(request.args.get("tipo") or "")
+        if tipo not in CDO.CATALOGO:
+            abort(404)
+        with db.connect() as con:
+            lote = CDO.lote_para_aprovar(con, tipo=tipo)
+        return render_template(
+            "correcoes_de_oficio_lote.html", lote=lote, limite=CDO.LIMITE_DO_LOTE,
+            minimo_da_afirmacao=PSELO.MINIMO_DE_LETRAS_DA_AFIRMACAO,
+            modelo_da_afirmacao=PSELO.MODELO_DA_AFIRMACAO)
+
+    @app.route("/administrativo/correcoes-de-oficio/aprovar-em-lote", methods=["POST"])
+    @login_required
+    @roles_required(*CDO.QUEM_APROVA)
+    def correcoes_de_oficio_aprovar_em_lote():
+        """O oficial aprova as marcadas com UMA afirmação; o servidor executa
+        cada uma na sua transação, como na ficha."""
+        quem = _quem()
+        if SR.usuario_e_robo(quem):
+            abort(403)
+        tipo = str(request.form.get("tipo") or "")
+        r = CDO.aprovar_em_lote(db.transaction, request.form.getlist("ids"), tipo=tipo,
+                                aprovador=quem, afirmo=request.form.get("afirmo") == "1",
+                                afirmacao=request.form.get("afirmacao"),
+                                agora=db.now(), ip=request.remote_addr)
+        if not r["ok"]:
+            flash(r["recusa"], "danger")
+            return redirect(url_for("correcoes_de_oficio_lote", tipo=tipo))
+        flash(f"{len(r['executadas'])} correção(ões) aprovada(s) e executada(s) pelo "
+              "servidor, cada uma com a sua auditoria e a sua afirmação.", "success")
+        if r["falharam"]:
+            flash(f"{len(r['falharam'])} NÃO foram executadas e ficaram como FALHOU "
+                  "(o motivo está na ficha de cada uma): "
+                  + ", ".join(str(n) for n, _ in r["falharam"][:30]) + ".", "danger")
+        if r["puladas"]:
+            flash(f"{len(r['puladas'])} já estavam decididas e ficaram como estavam: "
+                  + ", ".join(str(n) for n, _ in r["puladas"][:30]) + ".", "warning")
+        return redirect(url_for("correcoes_de_oficio_lista"))
 
     # ------------------------------------------------- o contador do painel
 

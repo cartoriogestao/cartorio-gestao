@@ -648,7 +648,112 @@ def test_o_robo_alcanca_so_as_tres_rotas_de_propor():
     for rota in ("correcoes_de_oficio_aprovar", "correcoes_de_oficio_recusar",
                  "correcoes_de_oficio_anexar", "correcoes_de_oficio_lista"):
         assert not SR.rota_permitida_ao_robo(rota), rota
+    for rota in ("correcoes_de_oficio_lote", "correcoes_de_oficio_aprovar_em_lote"):
+        assert not SR.rota_permitida_ao_robo(rota), rota
     assert set(RR.DA_FILA_DE_CORRECOES) <= RR.ROTAS_PERMITIDAS_AO_ROBO
+
+
+# ------------------------------------------------------------- o lote
+#
+# Decisão do titular, 05/12/2026: aprovar em lote, com uma afirmação, as
+# propostas de um tipo — cada uma pela mesma `aprovar`, na sua transação.
+
+SUSTENTADA = "PT_SITUACAO_SUSTENTADA"
+
+
+def _lote(db, quem: dict, ids, *, tipo=SUSTENTADA, afirmo=True,
+          afirmacao=AFIRMACAO) -> dict:
+    return CDO.aprovar_em_lote(db.transaction, ids, tipo=tipo, aprovador=quem,
+                               afirmo=afirmo, afirmacao=afirmacao, agora=AGORA)
+
+
+def test_o_lote_aprova_cada_uma_na_sua_transacao(cg_casa):
+    db = cg_casa["db"]
+    p = _pessoas(db)
+    titulos = [_pago_sem_pagamento(db, f"LT/{i}") for i in range(4)]
+    feitas = [_propor(db, p["carla"], SUSTENTADA, {"titulo_ids": [t]})["id"]
+              for t in titulos]
+    # a terceira teve o antes mudado; a quarta o oficial não marcou
+    _ato(db, titulos[2], "PAGAMENTO")
+    r = _lote(db, p["mario"], [str(n) for n in feitas[:3]])
+    assert r["ok"], r
+    assert r["executadas"] == feitas[:2]
+    assert [n for n, _ in r["falharam"]] == [feitas[2]] and r["puladas"] == []
+    assert [_situacao(db, t) for t in titulos] == ["APONTADO", "APONTADO", "PAGO", "PAGO"]
+    situacoes = {x["id"]: x["situacao"] for x in _ler(
+        db, "SELECT id, situacao FROM correcoes_de_oficio ORDER BY id")}
+    assert [situacoes[n] for n in feitas] == [CDO.APROVADA_EXECUTADA, CDO.APROVADA_EXECUTADA,
+                                              CDO.FALHOU, CDO.PROPOSTA]
+    # cada uma com a sua auditoria e a sua afirmação; o lote, com a dele
+    assert len(_auditoria(db, CDO.ACAO_EXECUTADA)) == 2
+    assert len(_auditoria(db, CDO.ACAO_DA_AFIRMACAO)) == 2
+    assert len(_auditoria(db, CDO.ACAO_FALHOU)) == 1
+    [lote] = _auditoria(db, CDO.ACAO_DO_LOTE)
+    detalhe = json.loads(lote["details"])
+    assert detalhe["marcadas"] == feitas[:3] and detalhe["executadas"] == feitas[:2]
+    assert detalhe["falharam"] == [feitas[2]] and lote["user_id"] == p["mario"]["id"]
+    # de novo: as decididas são puladas, sem mudar nada
+    r = _lote(db, p["mario"], feitas[:2])
+    assert r["ok"] and r["executadas"] == [] and len(r["puladas"]) == 2
+
+
+def test_o_lote_recusa_antes_de_tocar_em_qualquer_uma(cg_casa):
+    db = cg_casa["db"]
+    p = _pessoas(db)
+    t = _pago_sem_pagamento(db, "LR/1")
+    feita = _propor(db, p["carla"], SUSTENTADA, {"titulo_ids": [t]})["id"]
+    outro_tipo = next(k for k in sorted(CDO.CATALOGO) if k != SUSTENTADA)
+    antes = _foto(db)
+    casos = [
+        (p["beatriz"], [feita], {}, "oficial"),
+        (p["robo"], [feita], {}, "robô"),
+        (p["mario"], [feita], {"afirmo": False}, "Afirmo"),
+        (p["mario"], [feita], {"afirmacao": "Afirmo que sim."}, "Afirmo"),
+        (p["mario"], [], {}, "Marque"),
+        (p["mario"], ["12a"], {}, "Marque"),
+        (p["mario"], [feita, 999999], {}, "Não existem"),
+        (p["mario"], [feita], {"tipo": outro_tipo}, "tipo só"),
+        (p["mario"], [feita], {"tipo": "NAO_EXISTE"}, "catálogo"),
+        (p["mario"], list(range(1, CDO.LIMITE_DO_LOTE + 2)), {}, "até"),
+    ]
+    for quem, ids, kw, frase in casos:
+        r = _lote(db, quem, ids, **kw)
+        assert not r["ok"] and frase in r["recusa"], (frase, r)
+    assert _foto(db) == antes
+    assert _um(db, "SELECT situacao FROM correcoes_de_oficio WHERE id = %s",
+               (feita,))["situacao"] == CDO.PROPOSTA
+    assert _auditoria(db, CDO.ACAO_DO_LOTE) == []
+
+
+def test_a_tela_do_lote(cg_casa):
+    db = cg_casa["db"]
+    p = _pessoas(db)
+    titulos = [_pago_sem_pagamento(db, f"TV/{i}") for i in range(3)]
+    feitas = [_propor(db, p["carla"], SUSTENTADA, {"titulo_ids": [t]})["id"]
+              for t in titulos]
+    mario = _entrar(cg_casa, "mario")
+    lista = mario.get(URL).get_data(as_text=True)
+    assert "Aprovar em lote" in lista and f"{URL}/lote?tipo={SUSTENTADA}" in lista
+    tela = mario.get(f"{URL}/lote?tipo={SUSTENTADA}").get_data(as_text=True)
+    for n in feitas:
+        assert f'name="ids" value="{n}" checked' in tela
+    assert "APONTADO" in tela and "PAGO" in tela
+    assert mario.get(f"{URL}/lote?tipo=NAO_EXISTE").status_code == 404
+    # a escrevente nem vê o lote
+    escrevente = _entrar(cg_casa, "carla")
+    assert "Aprovar em lote" not in escrevente.get(URL).get_data(as_text=True)
+    assert escrevente.get(f"{URL}/lote?tipo={SUSTENTADA}").status_code == 403
+    # sem afirmação volta à tela, e nada muda
+    r = mario.post(f"{URL}/aprovar-em-lote",
+                   data={"csrf_token": _token(tela), "tipo": SUSTENTADA, "ids": feitas})
+    assert r.status_code == 302 and "/lote" in r.headers["Location"]
+    assert [_situacao(db, t) for t in titulos] == ["PAGO"] * 3
+    # o oficial desmarca a última e aprova as outras
+    r = mario.post(f"{URL}/aprovar-em-lote",
+                   data={"csrf_token": _token(tela), "tipo": SUSTENTADA,
+                         "ids": feitas[:2], "afirmo": "1", "afirmacao": AFIRMACAO})
+    assert r.status_code == 302
+    assert [_situacao(db, t) for t in titulos] == ["APONTADO", "APONTADO", "PAGO"]
 
 
 @pytest.mark.parametrize("tipo", sorted(CDO.CATALOGO))

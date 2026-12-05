@@ -12,6 +12,7 @@ import processos as PR
 import sys as _sys
 _sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
 from banco_de_teste import conexao_de_teste  # noqa: E402
+from bd_nativo import banco  # noqa: E402
 
 
 def _um(db, sql, args=()):
@@ -74,6 +75,26 @@ def test_so_ciencia_arquiva_a_entrada_sem_abrir_processo(cg_casa_logada):
     assert _um(db, "SELECT stage FROM expedientes WHERE id=?", (exp,))[0] == "ARQUIVADO"
     assert _um(db, "SELECT COUNT(*) FROM tasks WHERE linked_expediente_id=?", (exp,))[0] == 0
     assert "Circular para conhecimento de exemplo" not in c.get("/processos").get_data(as_text=True)
+
+
+def test_o_quadro_mostra_o_que_a_ia_leu(cg_casa_logada):
+    import json
+
+    import gestor_expedientes as GX
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    exp = db.create_expediente({"source": "Malote Digital", "subject": "Comunicado de exemplo",
+                                "category": "Circulares", "received_at": "2026-08-19"}, _uid(db))
+    with db.connect() as con:
+        GX.init_schema(con)
+    with db.transaction() as con:
+        banco(con).escrever(
+            """INSERT INTO ge_triagens (expediente_id, hash_dossie, lido_em, provedor, resultado_json)
+               VALUES (%s, 'x', '2026-08-19T09:00:00', 'x', %s)""",
+            (exp, json.dumps({"tipo": "CIENCIA", "resumo": "Alerta de golpe de exemplo",
+                              "lido_por_imagem": True})))
+    html = c.get("/processos").get_data(as_text=True)
+    assert "Alerta de golpe de exemplo" in html and "Só ciência:" in html
+    assert "confira no original" in html
 
 
 def test_ler_a_lista_nao_grava_nada(cg_casa_logada):
@@ -200,3 +221,9 @@ def test_o_administrador_ve_o_controle_e_baixa_a_planilha(cg_casa_logada):
     r = c.get(f"/processos.csv?vista=ABERTOS&responsavel={uid}&prazo=VENCIDO")
     texto = r.get_data(as_text=True)
     assert r.status_code == 200 and '"processo";"assunto"' in texto and "Processo de exemplo da planilha" in texto
+
+
+def test_o_aviso_do_quadro_nao_depende_de_haver_resumo():
+    leitura = PR._para_o_quadro({"tipo": "CIENCIA", "prazo_dias": 5}, "2026-11-28")
+    assert leitura["resumo"] == "—"
+    assert "até 28/11" in leitura["avisos"][0]

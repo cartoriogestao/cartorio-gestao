@@ -847,6 +847,11 @@ def regra_triagem_duvidosa(ctx: Contexto) -> list[dict]:
             continue
         if (r.get("tipo") or "").upper() != "CIENCIA":
             continue
+        # Ciência não tem tarefa: dada por uma pessoa (expediente encerrado), está vista.
+        if _tem_tabela(con, "expedientes") and _linhas(
+                con, "SELECT 1 AS um FROM expedientes WHERE id = %s "
+                     "AND stage IN ('RESPONDIDO','ARQUIVADO')", (t["expediente_id"],)):
+            continue
         texto = " ".join(str(r.get(k) or "") for k in ("resumo", "o_que_fazer"))
         if r.get("prazo_dias") or r.get("data_limite") or _PRAZO_NO_TEXTO.search(texto):
             limite = _dt(r.get("data_limite"))

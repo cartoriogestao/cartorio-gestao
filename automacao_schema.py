@@ -87,6 +87,10 @@ def selo(situacao: Any) -> dict[str, str]:
 
 # ---------------------------------------------------------------- os avisos
 
+#: O `erro` da rodada que parou esperando o código de dois fatores de um portal. Essa
+#: espera não abre tarefa; quem avisa é a faixa vermelha do administrador.
+ERRO_ESPERA_DO_CODIGO = "aguardando o código de dois fatores"
+
 PAINEL, TAREFA, EMAIL, WHATSAPP = "PAINEL", "TAREFA", "EMAIL", "WHATSAPP"
 CANAIS = (PAINEL, TAREFA, EMAIL, WHATSAPP)
 NOME_DO_CANAL = {PAINEL: "painel e sino", TAREFA: "tarefa do responsável",

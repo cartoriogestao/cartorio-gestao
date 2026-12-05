@@ -193,6 +193,19 @@ def emitir_um(con: sqlite3.Connection, titulo_id: int, *, hoje: str, agora: str,
     return r
 
 
+def cobranca_vai_com_o_aviso(con: Any) -> bool:
+    """As duas chaves da cobrança do aviso estão ligadas? Só LÊ.
+
+    Com elas ligadas, o lote não emite sem que alguém diga que os avisos saem
+    sem a cobrança (a tela pede a marca; a automação não emite).
+    """
+    import protesto_boleto as PBOL
+    import protesto_integracoes as PINTEG
+    return (PBOL.ligada_no_aviso(con)
+            and PINTEG.configuracao(con, PINTEG.BOLETO)["modo"]
+            != PINTEG.DESLIGADO)
+
+
 def a_imprimir(con: sqlite3.Connection, hoje: str,
                pedidos: list[int] | None = None) -> list[dict]:
     """Os avisos em aberto, mais os `pedidos`. Só LÊ.

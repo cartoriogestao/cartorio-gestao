@@ -302,7 +302,7 @@ def lugar_do_assento(con, assento_id: int) -> dict:
     if linha:
         return lugar_das_colunas(
             {"livro_volume": linha["livro_volume"],
-             "numero_sufixo": linha["numero_sufixo"]},
+             "numero_sufixo": linha.get("numero_sufixo")},
             {"folha": linha["folha"], "rotulo": linha["rotulo"],
              "numero_ordem": linha["numero_ordem"],
              "livro_numero": linha["numero"],

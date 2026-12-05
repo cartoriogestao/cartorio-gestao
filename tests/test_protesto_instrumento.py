@@ -73,7 +73,7 @@ def titulo(con, **campos) -> int:
     con.execute("""INSERT INTO pt_devedores(titulo_id, nome, documento_tipo,
                        documento_numero, endereco, cidade, uf, nome_norm)
                    VALUES (?,?,?,?,?,?,?,?)""",
-                (tid, "MARIA DA SILVA", "F", "02832147593", "RUA A, 10",
+                (tid, "MARIA DA SILVA", "F", "00000006041", "RUA A, 10",
                  "CIDADE EXEMPLO", "MA", "maria da silva"))
     return tid
 

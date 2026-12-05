@@ -179,7 +179,7 @@ def test_botao_selar_cartao_humano_apos_robo_e_403_no_robo(casa):
             "/notas/cartoes",
             data={
                 "acao": "novo", "nome": "ANA PENDENTE",
-                "documento": "39053344705",
+                "documento": "00000006203",
                 "csrf_token": _token(html),
             },
             follow_redirects=True,

@@ -25,10 +25,8 @@ from __future__ import annotations
 
 import contextlib
 import glob
-import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -40,8 +38,9 @@ sys.path.insert(0, str(RAIZ))
 import modulos as MOD
 import modulos_ligados as MODLIG
 
-DADOS = str(Path(tempfile.gettempdir()) /
-            ("test_mod_alcance_" + os.environ.get("PYTEST_XDIST_WORKER", "solo")))
+# A pasta é do pytest, nova a cada rodada (04/12/2026): a fixa em `gettempdir()` dava, no
+# PostgreSQL, o mesmo schema em toda rodada (o schema é o hash do caminho).
+DADOS = ""  # preenchida pela fixture `app`
 
 SEM_CONFIG = lambda chave, padrao=None: padrao
 
@@ -52,9 +51,10 @@ def config(**linhas):
 
 
 @pytest.fixture(scope="module")
-def app():
+def app(tmp_path_factory):
+    global DADOS
+    DADOS = str(tmp_path_factory.mktemp("mod_alcance"))
     from app import create_app
-    Path(DADOS).mkdir(parents=True, exist_ok=True)
     return create_app({"DATA_DIR": DADOS})
 
 

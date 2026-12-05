@@ -55,6 +55,27 @@ if str(RAIZ) not in sys.path:
 import os  # noqa: E402
 import threading  # noqa: E402
 
+# O AMBIENTE QUE A SUÍTE RECUSA, ANTES DE QUALQUER CONEXÃO. 11/11/2026: a suíte
+# herdou CG_PG_SCHEMA=producao e o semear derrubou a produção. 04/12/2026: também
+# o CG_PG_DSN na porta 5434 (produção no Windows, reserva no Mac) e o
+# CG_MODO_RESERVA=1 herdado. A regra mora em `tools/trava_producao.py`.
+from tools.trava_producao import ProducaoProtegida, exigir_ambiente_da_suite  # noqa: E402
+
+try:
+    exigir_ambiente_da_suite(os.environ)
+except ProducaoProtegida as _erro_de_producao:
+    raise RuntimeError(str(_erro_de_producao)) from _erro_de_producao
+
+# A REDE FICA NO LOOPBACK (04/12/2026). A CI roda sem rede (`--network none`),
+# mas no Mac e no Windows nada impedia um teste de falar com o selador ou com uma
+# central de verdade. Ver `tests/trava_de_rede.py`.
+_PASTA_DOS_TESTES = str(Path(__file__).resolve().parent)
+if _PASTA_DOS_TESTES not in sys.path:
+    sys.path.insert(0, _PASTA_DOS_TESTES)
+import trava_de_rede as _trava_de_rede  # noqa: E402
+
+_trava_de_rede.ligar()
+
 import flask  # noqa: E402
 from itsdangerous import timed as _assinatura_com_hora  # noqa: E402
 
@@ -151,13 +172,8 @@ def _banco_do_trabalhador(dsn: str, trabalhador: str) -> str:
 if BACKEND_PG:
     if not os.environ.get("CG_PG_DSN", "").strip():
         raise RuntimeError("CG_TEST_BACKEND=pg exige CG_PG_DSN")
-    # 11/11/2026: a suíte herdou CG_PG_SCHEMA=producao e o semear derrubou a
-    # produção. A recusa é antes de qualquer conexão, inclusive a do trabalhador.
-    from tools.trava_producao import ProducaoProtegida, exigir_schema_de_teste
-    try:
-        exigir_schema_de_teste(os.environ.get("CG_PG_SCHEMA", ""))
-    except ProducaoProtegida as _erro_de_producao:
-        raise RuntimeError(str(_erro_de_producao)) from _erro_de_producao
+    # A recusa do schema e da porta da produção já foi feita lá em cima
+    # (`exigir_ambiente_da_suite`), antes de qualquer conexão, inclusive a do trabalhador.
     if os.environ.get("PYTEST_XDIST_WORKER", "").strip():
         os.environ["CG_PG_DSN"] = _banco_do_trabalhador(
             os.environ["CG_PG_DSN"], os.environ["PYTEST_XDIST_WORKER"].strip())
@@ -678,6 +694,16 @@ def cg_casa(cg_app, cg_db, _cg_boot) -> dict:
         "banco": _cg_boot["db_path"],
         "db": cg_db,
         "dados": _cg_boot["data_dir"],
+@pytest.fixture(autouse=True, scope="session")
+def _pastas_temporarias_do_pytest(tmp_path_factory):
+    """O ajudante sem `tmp_path` (`banco_de_teste.pasta_temporaria`, e por ele o
+    `conexao_de_teste`) cria a pasta dentro da do pytest, e não solta no `/tmp`."""
+    import banco_de_teste
+    banco_de_teste._FABRICA[:] = [tmp_path_factory]
+    yield
+    banco_de_teste._FABRICA.clear()
+
+
         "acervo": _cg_boot["data_dir"] / "arquivos",
     }
 
@@ -706,6 +732,13 @@ def cg_casa_logada(cg_casa):
 def _cg_pg_apaga_schemas_do_teste():
     """No PostgreSQL, cada `Database(tmp_path)` cria um schema com centenas de
     tabelas; sem apagar, a suíte enche o disco. O que nasceu durante o teste
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """O que a trava de rede barrou (`tests/trava_de_rede.py`), mesmo quando o código engoliu o erro."""
+    resumo = _trava_de_rede.resumo()
+    if resumo:
+        terminalreporter.write_line(resumo, yellow=True)
     morre com ele (os de módulo morrem no fim da sessão)."""
     if not BACKEND_PG:
         yield

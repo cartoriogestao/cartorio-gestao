@@ -533,7 +533,7 @@ def passo_sinais(casa) -> None:
 def passo_veiculo(casa) -> None:
     c = casa.cliente("ADMIN", "novo")
     r = _enviar(casa, c, "/notas/veiculos/nova", "comunicação de venda de veículo",
-                documento="ATPV_E", placa="ABC1D23", renavam="00639884962",
+                documento="ATPV_E", placa="ABC1D23", renavam="00100000002",
                 vendedor_nome="Mario Exemplo", vendedor_documento="00000000191",
                 comprador_nome="Beatriz Exemplo", comprador_documento="00000000272",
                 data_venda=casa.hoje, valor="25.000,00", municipio="Cidade Exemplo", uf="MA")

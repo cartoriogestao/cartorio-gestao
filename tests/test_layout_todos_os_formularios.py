@@ -103,7 +103,7 @@ def _valor_de_ensaio(c: dict, hoje: str) -> str:
     if tipo == "tel" or "telefone" in nome or "celular" in nome:
         return "(00) 90000-0000"
     if "cnpj" in nome:
-        return "00000000000191"
+        return "00000060000104"
     if "cpf" in nome or "documento" in nome:
         return "00000000191"
     if "cep" in nome:

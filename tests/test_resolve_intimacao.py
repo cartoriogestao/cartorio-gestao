@@ -77,7 +77,7 @@ def _titulo(s, **troca) -> int:
              "valor_centavos": 225539, "saldo_centavos": 225539,
              "situacao": "APONTADO", "protocolo": "2604170001",
              "cedente_nome": "BANCO EXEMPLO S/A",
-             "cedente_documento": "45315321000113",
+             "cedente_documento": "00000062000101",
              "apresentante_nome": "BANCO EXEMPLO S/A",
              "origem": "CRA", "criado_em": "2026-09-03"}
     dados.update(troca)
@@ -570,7 +570,7 @@ def _montado(**troca_titulo):
     titulo = {"especie": "DM", "numero_titulo": "1", "chave_cenprot": CHAVE,
               "data_vencimento": "2026-10-09", "valor_centavos": 10000,
               "protocolo": "2604170001", "cedente_nome": "BANCO EXEMPLO S/A",
-              "cedente_documento": "45315321000113",
+              "cedente_documento": "00000062000101",
               "apresentante_nome": "BANCO EXEMPLO S/A"}
     titulo.update(troca_titulo)
     devedor = {"nome": "FULANO", "documento_numero": "04243752101",
@@ -590,9 +590,9 @@ def test_apresentante_sem_documento_nao_vai_pela_metade():
     """O contrato exige nome E documento no apresentante, e a casa não tem o
     documento dele — ele é opcional no lote: vai inteiro, ou não vai."""
     assert "apresentante" not in _montado()
-    com_doc = _montado(apresentante_documento="45315321000113")
+    com_doc = _montado(apresentante_documento="00000062000101")
     assert com_doc["apresentante"] == {"nome": "BANCO EXEMPLO S/A",
-                                       "documento": "45315321000113"}
+                                       "documento": "00000062000101"}
     API.conferir_lote([_montado()])          # o lote montado passa na conferência
 
 

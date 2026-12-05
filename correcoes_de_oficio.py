@@ -3583,6 +3583,122 @@ def recusar(con, correcao_id: Any, *, aprovador: dict | None, motivo: Any,
     return {"ok": True, "situacao": RECUSADA}
 
 
+# ================================================================ o lote
+#
+# DECISÃO DO TITULAR, 05/12/2026: «não tenho como aprovar manualmente 185
+# correções». O lote é a MESMA aprovação, repetida: o oficial vê o antes e o
+# depois de cada proposta numa tela só, marca as que aprova e afirma UMA vez;
+# cada proposta passa por `aprovar` — presa, com o «antes» relido, executada
+# e conferida na SUA transação, com a sua auditoria e a afirmação gravada nela.
+# A que falha fica FALHOU sem desfazer as outras. Um lote é de um tipo só: a
+# afirmação vale para o que a tela mostrou, e a tela mostra um tipo.
+
+#: O teto de propostas por lote (a tela mostra até este número).
+LIMITE_DO_LOTE = 300
+ACAO_DO_LOTE = "CORRECAO_DE_OFICIO_LOTE_APROVADO"
+
+
+def lote_para_aprovar(con, *, tipo: Any, limite: int = LIMITE_DO_LOTE) -> dict:
+    """As propostas abertas de um tipo, da mais antiga para a mais nova, com
+    as linhas «antes → depois» de cada uma. Só LÊ."""
+    t = CATALOGO.get(str(tipo or ""))
+    saida: dict[str, Any] = {"tipo": str(tipo or ""), "rotulo": t.rotulo if t else "",
+                             "itens": [], "cortado": False}
+    if t is None:
+        return saida
+    linhas = banco(con).ler(
+        """SELECT id, atribuicao, tipo, resumo, motivo, situacao, proposta_em,
+                  proposta_por, agente, a_mando_de, antes_json, depois_json
+             FROM correcoes_de_oficio WHERE situacao = %s AND tipo = %s
+            ORDER BY id LIMIT %s""", (PROPOSTA, t.chave, int(limite) + 1))
+    saida["cortado"] = len(linhas) > limite
+    for r in linhas[:limite]:
+        d = _da_linha(r)
+        try:
+            d["linhas"] = t.mudancas(_ler_json(r["antes_json"], {}),
+                                     _ler_json(r["depois_json"], {}), None)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            d["linhas"] = []           # a ficha mostra; o lote não esconde a proposta
+        del d["antes_json"], d["depois_json"]
+        saida["itens"].append(d)
+    return saida
+
+
+def tipos_com_lote(con) -> list[dict]:
+    """Os tipos que têm mais de uma proposta aberta: {chave, rotulo, n}. Só LÊ."""
+    linhas = banco(con).ler(
+        """SELECT tipo, count(*) AS n FROM correcoes_de_oficio
+            WHERE situacao = %s GROUP BY tipo HAVING count(*) > 1 ORDER BY tipo""",
+        (PROPOSTA,))
+    return [{"chave": r["tipo"], "n": int(r["n"]),
+             "rotulo": CATALOGO[r["tipo"]].rotulo if r["tipo"] in CATALOGO else r["tipo"]}
+            for r in linhas]
+
+
+def aprovar_em_lote(transacao, ids: Any, *, tipo: Any, aprovador: dict | None,
+                    afirmo: Any, afirmacao: Any, agora: str, ip: Any = None) -> dict:
+    """Aprova as propostas marcadas, uma por uma, cada uma na sua transação
+    (`transacao()` abre uma e confirma ao sair). ESCREVE.
+
+    Antes de tocar em qualquer uma: quem aprova, a afirmação, os números (um
+    tipo só, todas PROPOSTA, até `LIMITE_DO_LOTE`). Faltando algo, nada muda.
+
+    Devolve {"ok", "recusa"?, "executadas": [ids], "falharam": [(id, frase)],
+    "puladas": [(id, frase)]}.
+    """
+    saida: dict[str, Any] = {"ok": False, "executadas": [], "falharam": [], "puladas": []}
+    recusa = _quem_aprova(aprovador)
+    if recusa is None:
+        recusa = _afirmacao(afirmo, afirmacao)[1]
+    numeros, ruins = _ids(ids)
+    if recusa is None and (ruins or not numeros):
+        recusa = "Marque pelo menos uma proposta."
+    if recusa is None and len(numeros) > LIMITE_DO_LOTE:
+        recusa = f"Um lote vai até {LIMITE_DO_LOTE} propostas."
+    t = CATALOGO.get(str(tipo or ""))
+    if recusa is None and t is None:
+        recusa = f"O tipo «{tipo}» não está no catálogo."
+    if recusa is None:
+        with transacao() as con:
+            marcas = ", ".join(["%s"] * len(numeros))
+            achadas = {int(r["id"]): r for r in banco(con).ler(
+                f"SELECT id, tipo FROM correcoes_de_oficio WHERE id IN ({marcas})",
+                tuple(numeros))}
+        faltam = [n for n in numeros if n not in achadas]
+        outro = [n for n in numeros if n in achadas and achadas[n]["tipo"] != t.chave]
+        if faltam:
+            recusa = "Não existem: " + ", ".join(map(str, faltam[:20])) + "."
+        elif outro:
+            recusa = ("O lote é de um tipo só; estas são de outro: "
+                      + ", ".join(map(str, outro[:20])) + ".")
+    if recusa:
+        saida["recusa"] = recusa
+        return saida
+    for n in numeros:
+        with transacao() as con:
+            r = aprovar(con, n, aprovador=aprovador, afirmo=afirmo,
+                        afirmacao=afirmacao, agora=agora, ip=ip)
+        if r["ok"]:
+            saida["executadas"].append(n)
+        elif r.get("situacao") == FALHOU:
+            saida["falharam"].append((n, r.get("falha") or ""))
+        else:
+            saida["puladas"].append((n, r.get("recusa") or ""))
+    texto = _afirmacao(afirmo, afirmacao)[0]
+    with transacao() as con:
+        IDR.registrar(banco(con), ts=agora, user_id=int(aprovador["id"]),
+                      username=aprovador.get("username"), action=ACAO_DO_LOTE,
+                      entity_type=ENTIDADE, entity_id=None,
+                      details={"tipo": t.chave, "afirmacao": texto,
+                               "marcadas": numeros[:LIMITE_DO_LOTE],
+                               "executadas": saida["executadas"],
+                               "falharam": [n for n, _ in saida["falharam"]],
+                               "puladas": [n for n, _ in saida["puladas"]]},
+                      ip_address=ip)
+    saida["ok"] = True
+    return saida
+
+
 # ================================================================ ler
 
 def _da_linha(linha: dict) -> dict:

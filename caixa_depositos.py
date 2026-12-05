@@ -35,6 +35,10 @@ from bd_nativo import banco
 from caixa_schema import reais
 
 
+class DepositoRepeteCobranca(ValueError):
+    """O depósito à mão tem o valor de uma cobrança do mesmo protocolo."""
+
+
 def proximo_numero(con, hoje: date | None = None) -> str:
     """O numero de controle do deposito: DP<ano>.<mes>.<sequencial>.
 
@@ -61,7 +65,9 @@ def criar(con, *, valor_centavos: int, depositante: str,
           atribuicao: str | None = None,
           servico_codigo: int | None = None,
           hoje: date | None = None,
-          data_do_deposito: date | None = None) -> dict:
+          data_do_deposito: date | None = None,
+          outro_pagamento_motivo: str | None = None,
+          da_cobranca: bool = False) -> dict:
     """Grava o deposito e o lanca no caixa do dia. Devolve o que foi criado.
 
     `caixa_id` vindo None quer dizer que nao ha caixa aberto para o operador. O
@@ -100,6 +106,24 @@ def criar(con, *, valor_centavos: int, depositante: str,
     # O «A RECEBER PELA CRA» NÃO É DEPÓSITO (T041): não entrou dinheiro.
     from caixa_schema import recusar_forma_so_do_sistema
     recusar_forma_so_do_sistema(forma_pagamento)
+    # O DEPÓSITO À MÃO QUE REPETE A COBRANÇA (G020, tarefa 846, 03/12/2026).
+    # A cobrança paga vira depósito sozinha (`cobranca._depositar_cobranca`,
+    # que passa `da_cobranca`); o cadastro à mão do mesmo boleto contou o
+    # mesmo dinheiro duas vezes em novembro/2026 (DP2026.11.2, .3, .5 e .6).
+    # Com o valor de uma cobrança do mesmo protocolo, só entra com o motivo de
+    # quem afirma que é outro pagamento, e o motivo fica na observação.
+    outro_pagamento = None
+    if not da_cobranca:
+        import cobranca as CB
+        try:
+            outro_pagamento = CB.conferir_deposito_manual(
+                bd, valor_centavos=valor_centavos, protocolo_id=protocolo_id,
+                ri_protocolo_id=ri_protocolo_id,
+                outro_pagamento_motivo=outro_pagamento_motivo)
+        except CB.CobrancaError as erro:
+            raise DepositoRepeteCobranca(str(erro)) from erro
+    if outro_pagamento:
+        observacao = " | ".join(t for t in ((observacao or "").strip(), outro_pagamento) if t)
 
     qual = (str(atribuicao or "").strip().upper()) or None
     if qual and qual not in ATRIBUICOES:
@@ -206,7 +230,9 @@ def criar(con, *, valor_centavos: int, depositante: str,
             # derruba o depósito: quem manda é o vínculo, e quem confere é quem
             # atende. Devolvida para a tela poder dizer.
             "aviso": dica["aviso"],
-            "lancado_no_caixa": bool(caixa_id)}
+            "lancado_no_caixa": bool(caixa_id),
+            # O «é outro pagamento» de quem cadastrou, para a auditoria.
+            "outro_pagamento": outro_pagamento}
 
 
 def do_titulo(con, ri_protocolo_id: int) -> list[dict]:

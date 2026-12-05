@@ -13624,9 +13624,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     imoveis_e = NDOI.imoveis_da_escritura(con_im, ato)
                 decls = NDOI.declaracoes_da_escritura(ato, partes_e, imoveis_e, cns, ibge)
                 varias = len(decls) > 1
-                problemas_e = [dict(x, motivo=(f"matrícula {d['imovel'].get('matricula') or '?'}: "
-                                               f"{x['motivo']}" if varias else x["motivo"]))
-                               for d in decls for x in d["problemas"]]
+                # A MESMA LISTA QUE TRAVA A LAVRATURA E A RÉGUA DA FICHA
+                # (`notas_doi.faltas_da_doi`, 04/12/2026).
+                problemas_e = NDOI.problemas_das_declaracoes(decls)
                 rotulo_e = (f"Escritura {ato.get('numero_ordem') or ato['id']}"
                             f" — {ato.get('natureza') or 'sem natureza'}")
                 if problemas_e:

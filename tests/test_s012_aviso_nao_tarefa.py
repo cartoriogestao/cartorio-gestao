@@ -297,20 +297,24 @@ def test_a_ciencia_que_fala_em_prazo_o_compliance_acusa(con, com_chave, tmp_path
     assert [a["regra"] for a in achados] == ["TRIAGEM_DUVIDOSA"]
 
 
-def test_sem_conta_de_robo_a_ciencia_volta_a_ser_tarefa(sem_robo, com_chave, tmp_path):
-    """A rede do A5 não depende de configuração: sem quem assine o aviso, a
-    ciência fica na fila do oficial como no LX13."""
+def test_sem_conta_de_robo_a_ciencia_nao_vira_tarefa_e_fica_no_quadro(sem_robo, com_chave,
+                                                                       tmp_path):
+    """Sem quem assine o aviso, a ciência continua NÃO sendo tarefa («NUNCA, não
+    quero que fique abrindo tarefa», 04/12/2026): fica no quadro de Processos e no
+    despacho, e a triagem anota por que o aviso não saiu."""
+    import processos as PR
     con = sem_robo
     eid = _exp(con, "Circular")
     r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta()))
-    assert r["ciencias"] == 1
-    [t] = con.execute("SELECT * FROM tasks WHERE linked_expediente_id = ?", (eid,)).fetchall()
-    assert t["title"].startswith(f"[{GX.SO_CIENCIA}]") and t["status"] == "ABERTA"
-    assert "conclua esta tarefa" in t["description"]
-    nota = con.execute("SELECT note FROM task_history WHERE task_id = ? ORDER BY id LIMIT 1",
-                       (t["id"],)).fetchone()[0]
-    assert "O aviso de ciência não saiu" in nota and "robô" in nota
+    assert r["ciencias"] == 1 and r["no_quadro"] == 1
+    assert con.execute("SELECT count(*) FROM tasks WHERE linked_expediente_id = ?",
+                       (eid,)).fetchone()[0] == 0
     assert con.execute("SELECT count(*) FROM cm_avisos").fetchone()[0] == 0
+    triagem = con.execute("SELECT resultado_json FROM ge_triagens WHERE expediente_id = ?",
+                          (eid,)).fetchone()
+    assert "robô" in json.loads(triagem["resultado_json"])["aviso_recusado"]
+    assert [e["id"] for e in PR.entradas_sem_processo(con) if e["id"] == eid] == [eid]
+    assert [c["id"] for c in GX.para_ciencia(con)] == [eid]
 
 
 def test_o_pdf_sem_leitura_continua_tarefa(con, com_chave, textos, tmp_path):

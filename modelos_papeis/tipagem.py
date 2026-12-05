@@ -164,6 +164,11 @@ TIPOS_POR_CHAVE.update({
     'RC_REQUERIMENTO_INTEIRO_TEOR': ('TEXTO', 'Montado a cada impressão; o assinado se guarda como anexo'),
 })
 
+# RC014 (05/12/2026): o ofício ao juiz da averiguação oficiosa de paternidade.
+TIPOS_POR_CHAVE.update({
+    'RC_OFICIO_AVERIGUACAO_PATERNIDADE': ('TEXTO', 'Montado a cada impressão; o hash do último fica no termo'),
+})
+
 # LD02 (21/10/2026): a certidão das Notas em breve relato — a cópia resumida
 # do art. 851. Bloco à parte, pelo motivo dos de cima.
 TIPOS_POR_CHAVE.update({

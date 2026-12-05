@@ -32,11 +32,26 @@ A TERCEIRA SAÍDA: A MÃE NÃO COMPARECEU — decisão do oficial em 27/10/2026
     há suposto pai a indicar) e não entra no painel do que falta remeter. A
     redação da anotação é sugestão para o oficial conferir.
 
+A VIA ASSINADA FECHA O TERMO — RC014, 05/12/2026 (o titular aprovou)
+    Imprimir o `.odt` não é assinar. O termo de alegação, e o negativo, só se
+    dão por feitos quando a via ASSINADA pela mãe e pelo oficial volta
+    digitalizada (`attachments`, tipo `ANEXO`), com quem a conferiu e em que
+    dia (`registrar_via_assinada`). Até lá o termo fica no painel do que
+    ficou pelo caminho (`inacabados`, RCPN_TERMO_PATERNIDADE_SEM_ASSINATURA).
+    O painel da REMESSA só cobra depois do anexo: remeter ao juiz termo sem
+    assinatura é remeter papel que não vale — e `registrar_remessa` recusa.
+
+O OFÍCIO AO JUIZ — RC014
+    O ofício de remessa, com o termo e a certidão integral do registro, sai do
+    papel `RC_OFICIO_AVERIGUACAO_PATERNIDADE` (`rc_averiguacao_oficiosa`). A
+    certidão vai como documento de remessa, sem selo, e passa pela trava do
+    inteiro teor como REMESSA ao juízo (`rc_requerimento_inteiro_teor`).
+
 O QUE ELE NÃO FAZ
     Não remete nada ao juiz — a remessa é do balcão, pelo PJe. O que o sistema
     guarda é QUANDO foi remetido e em que processo, e o termo de alegação sem
     remessa aparece no painel do que ficou pelo caminho até ser remetido. Não
-    julga a alegação nem a investiga.
+    julga a alegação nem a investiga. Não sela nem emite certidão.
 """
 from __future__ import annotations
 
@@ -60,6 +75,10 @@ TIPOS_COM_TERMO = frozenset({ALEGACAO, NEGATIVO})
 #: explica, anos depois, por que a averiguação não começou.
 MOTIVO_MINIMO_LETRAS = 5
 MOTIVO_MAXIMO_LETRAS = 300
+
+#: O `entity_type` da via assinada e digitalizada do termo (RC014). Abre pela
+#: ficha do assento (`app.TELA_DO_ANEXO`).
+ANEXO = "rc_termo_paternidade"
 
 #: Dias que a casa tem para remeter o termo de alegação ao juiz. O painel
 #: avisa antes (`inacabados`), para a remessa não sair no último dia.
@@ -260,7 +279,77 @@ def do_assento(con: Any, assento_id: int) -> dict | None:
     d["nome_do_tipo"] = TIPOS.get(d["tipo"], d["tipo"])
     d["tem_termo"] = d["tipo"] in TIPOS_COM_TERMO
     d["anotacao"] = anotacao(d)
+    d["assinado"] = bool(d.get("assinado_anexo_id"))
+    d["situacao_da_averiguacao"] = situacao(d)
     return d
+
+
+def situacao(termo: dict | None) -> str:
+    """Onde o termo está, numa palavra que a ficha e o relatório usam. Só calcula.
+
+    SEM_TERMO (mãe não compareceu) · FALTA_ASSINADO · ARQUIVADO (negativo
+    assinado) · FALTA_REMETER (alegação assinada) · REMETIDO.
+    """
+    if not termo or termo.get("tipo") not in TIPOS_COM_TERMO:
+        return "SEM_TERMO"
+    if not termo.get("assinado_anexo_id"):
+        return "FALTA_ASSINADO"
+    if termo["tipo"] == NEGATIVO:
+        return "ARQUIVADO"
+    return "REMETIDO" if termo.get("remetido_em") else "FALTA_REMETER"
+
+
+def registrar_via_assinada(con: Any, assento_id: int, *, anexo_id: int,
+                           conferido_em: Any, conferido_por: Any, agora: str,
+                           usuario: str | None = None) -> dict:
+    """Grava a via ASSINADA do termo, já digitalizada (RC014). ESCREVE.
+
+    `anexo_id` é a linha de `attachments` que a rota acabou de gravar, do
+    tipo `ANEXO` e deste assento. Quem conferiu e quando são fato: não se
+    regravam. Trocar uma via anexada por engano é correção do oficial.
+    """
+    termo = do_assento(con, assento_id)
+    if not termo:
+        raise PaternidadeError("Este assento não tem termo de paternidade.")
+    if not termo["tem_termo"]:
+        raise PaternidadeError(
+            "Neste assento a mãe não compareceu: não há termo para assinar, "
+            "e por isso não há via assinada a anexar.")
+    if termo.get("assinado_anexo_id"):
+        raise PaternidadeError(
+            f"A via assinada já foi anexada, conferida por "
+            f"{termo.get('assinado_conferido_por') or '—'} em "
+            f"{data_do_balcao(termo.get('assinado_conferido_em'))}.")
+    bd = banco(con)
+    if bd.valor("SELECT situacao FROM rc_assentos WHERE id=%s",
+                (int(assento_id),)) == "CANCELADO":
+        raise PaternidadeError("O assento está cancelado: não há termo a fechar.")
+    anexo = bd.um("SELECT entity_type, entity_id FROM attachments WHERE id=%s",
+                  (int(anexo_id or 0),)) if anexo_id else None
+    if (not anexo or anexo["entity_type"] != ANEXO
+            or int(anexo["entity_id"] or 0) != int(assento_id)):
+        raise PaternidadeError(
+            "Anexe a via assinada, digitalizada (PDF ou imagem): sem o arquivo "
+            "o termo continua pendente.")
+    quem, quando = _texto(conferido_por), _texto(conferido_em)[:10]
+    if not quem:
+        raise PaternidadeError("Diga quem conferiu a via assinada.")
+    if len(quando) != 10 or quando[4] != "-" or quando[7] != "-":
+        raise PaternidadeError("Informe a data em que a via assinada foi conferida.")
+    if quando > _texto(agora)[:10]:
+        raise PaternidadeError("A data da conferência não pode ser futura.")
+    if quando < _texto(termo.get("criado_em"))[:10]:
+        raise PaternidadeError(
+            "A data da conferência é anterior ao termo: confira a data.")
+    bd.escrever(
+        """UPDATE rc_termos_paternidade
+              SET assinado_anexo_id=%s, assinado_conferido_em=%s,
+                  assinado_conferido_por=%s, assinado_registrado_em=%s
+            WHERE assento_id=%s AND assinado_anexo_id IS NULL""",
+        (int(anexo_id), quando, quem, agora, int(assento_id)))
+    return {"assento_id": int(assento_id), "anexo_id": int(anexo_id),
+            "conferido_em": quando, "conferido_por": quem, "tipo": termo["tipo"],
+            "registrado_por": usuario}
 
 
 def anotacao(termo: dict | None) -> str:
@@ -293,15 +382,32 @@ def registrar_remessa(con: Any, assento_id: int, *, processo: str, data: str,
         raise PaternidadeError(
             f"O termo já foi remetido em {termo['remetido_em']} "
             f"(processo {termo.get('remessa_processo') or 'não informado'}).")
+    if not termo.get("assinado_anexo_id"):
+        # RC014: sem a via assinada, o termo não está pronto para ir ao juiz.
+        raise PaternidadeError(
+            "Antes de remeter, anexe a via ASSINADA do termo de alegação "
+            "(digitalizada), com quem conferiu e quando. O juiz recebe o termo "
+            "assinado, e não o rascunho impresso.")
     processo, data = _texto(processo), _texto(data)[:10]
     if not processo:
         raise PaternidadeError("Informe o número do processo no PJe.")
     if len(data) != 10:
         raise PaternidadeError("Informe a data da remessa.")
+    if data > _texto(agora)[:10]:
+        raise PaternidadeError("A data da remessa não pode ser futura.")
+    if data < _texto(termo.get("assinado_conferido_em"))[:10]:
+        raise PaternidadeError(
+            "A data da remessa é anterior à conferência da via assinada: "
+            "confira a data.")
     banco(con).escrever(
         """UPDATE rc_termos_paternidade
               SET remetido_em=%s, remessa_processo=%s, remetido_por=%s
             WHERE assento_id=%s""",
         (data, processo, usuario, int(assento_id)))
+    if termo.get("remessa_requerimento_id"):
+        # A linha da remessa na trava do inteiro teor ganha o número do PJe.
+        import rc_requerimento_inteiro_teor as RCRIT
+        RCRIT.anotar_processo_da_remessa(
+            con, int(termo["remessa_requerimento_id"]), processo=processo)
     return {"assento_id": int(assento_id), "remetido_em": data,
             "processo": processo, "registrado_em": agora}

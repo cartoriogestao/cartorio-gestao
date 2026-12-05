@@ -6506,6 +6506,128 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               f"{r['remetido_em']}.", "success")
         return redirect(url_for("rcpn_assento", assento_id=assento_id))
 
+    # ------------------- a averiguação oficiosa até o fim (RC014, 05/12/2026)
+
+    @app.route("/rcpn/<int:assento_id>/paternidade/assinado", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_paternidade_assinado(assento_id: int):
+        """Anexa a via ASSINADA do termo (alegação ou negativo). ESCREVE.
+
+        O arquivo vira anexo `rc_termo_paternidade` (`rc_paternidade.ANEXO`);
+        quem conferiu é quem está logado e marca a conferência, e a data é a
+        do formulário (a via pode ter sido assinada antes de alguém lançar).
+        """
+        import rc_paternidade as RP
+        from storage import safe_component, save_upload
+        volta = url_for("rcpn_assento", assento_id=assento_id) + "#paternidade"
+        arquivo = request.files.get("termo_assinado")
+        if not (arquivo and arquivo.filename):
+            flash("Escolha o arquivo da via assinada, digitalizada (PDF ou "
+                  "imagem).", "danger")
+            return redirect(volta)
+        if _campo("conferi") != "1":
+            flash("Marque que conferiu a via: assinada pela declarante e pelo "
+                  "oficial, com o mesmo texto do termo gravado.", "danger")
+            return redirect(volta)
+        with db.connect() as con:
+            termo = RP.do_assento(con, assento_id)
+        if not termo or not termo["tem_termo"] or termo.get("assinado_anexo_id"):
+            flash("Este assento não tem termo a assinar, ou a via assinada já "
+                  "foi anexada.", "warning")
+            return redirect(volta)
+        destino = (pasta_dos_arquivos() / "RCPN" / "TERMOS_PATERNIDADE"
+                   / safe_component(str(assento_id)))
+        info = save_upload(arquivo, destino)
+        # O tipo é `rc_paternidade.ANEXO`, escrito por extenso: o teste dos
+        # anexos (`test_seguranca_ls02`) lê o 1º argumento desta chamada.
+        anexo_id = db.add_attachment(
+            "rc_termo_paternidade", assento_id, info, session.get("user_id"),
+            f"{termo['nome_do_tipo']} — via assinada")
+        try:
+            with db.transaction() as con:
+                r = RP.registrar_via_assinada(
+                    con, assento_id, anexo_id=anexo_id,
+                    conferido_em=_campo("conferido_em") or hoje(),
+                    conferido_por=usuario_nome(), agora=agora(),
+                    usuario=usuario_nome())
+        except RP.PaternidadeError as erro:
+            # O arquivo não fica pendurado num termo que não o aceitou.
+            db.delete_attachment(anexo_id)
+            flash(str(erro), "danger")
+            return redirect(volta)
+        audit("RCPN_TERMO_PATERNIDADE_ASSINADO", "rc_termos_paternidade",
+              termo["id"], {"assento_id": assento_id, "tipo": r["tipo"],
+                            "anexo_id": anexo_id, "sha256": info.get("sha256"),
+                            "conferido_por": r["conferido_por"],
+                            "conferido_em": r["conferido_em"]})
+        flash("Via assinada anexada"
+              + (". Agora gere o ofício e remeta ao juiz pelo PJe."
+                 if r["tipo"] == RP.ALEGACAO else
+                 ". O termo negativo fica arquivado na serventia."), "success")
+        return redirect(volta)
+
+    @app.route("/rcpn/<int:assento_id>/paternidade/oficio", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_paternidade_oficio(assento_id: int):
+        """O ofício ao juiz, com o termo e a certidão integral. PDF ou ODT.
+
+        ESCREVE só a passagem pela trava do inteiro teor (a linha da remessa,
+        na primeira vez) e o último ofício gerado — com auditoria. A certidão
+        vai como documento de remessa: não é selada nem emitida (RC014).
+        """
+        import impressao_pdf as PDFIMP
+        import rc_averiguacao_oficiosa as AV
+        volta = url_for("rcpn_assento", assento_id=assento_id) + "#paternidade"
+        # O juízo em branco é a comarca da serventia (`AV.juizo_sugerido`).
+        numero = _campo("oficio_numero")
+        juizo = _campo("oficio_juizo") or AV.juizo_sugerido(sv())
+        try:
+            with db.transaction() as con, TEXTOS.lendo_da_casa(con):
+                p = AV.preparar_remessa(con, assento_id, juizo=juizo,
+                                        agora=agora(), usuario=usuario_nome())
+                assento = dict(banco(con).um(
+                    "SELECT * FROM rc_assentos WHERE id=%s", (assento_id,)))
+                lugar = RCE.lugar_do_assento(con, assento_id)
+                texto = AV.texto(AV.claros(
+                    termo=p["termo"], assento=assento, lugar=lugar, sv=sv(),
+                    numero=numero, juizo=juizo, data_extenso=hoje_extenso()))
+                certidao = AV.certidao_de_remessa(con, assento_id, sv=sv())
+                aviso = TEXTOS.texto(AV.PECA_DOCUMENTO_DE_REMESSA).strip()
+                impressao = AV.registrar_oficio(
+                    con, assento_id, numero=numero, juizo=juizo,
+                    texto_do_oficio=texto, agora=agora(),
+                    usuario=usuario_nome())
+                arquivo = AV.odt(texto, teor_do_termo=p["termo"]["teor"],
+                                 certidao=certidao, aviso_de_remessa=aviso,
+                                 sv=sv(), titulo=f"Ofício — averiguação de "
+                                                 f"paternidade — assento {assento_id}")
+        except AV.AveriguacaoError as erro:
+            flash(str(erro), "danger")
+            return redirect(volta)
+        # A AUDITORIA VEM ANTES DO PDF: a linha da remessa já foi gravada, e o
+        # PDF que não sai (sem o LibreOffice) não a desfaz.
+        if p["nova"]:
+            audit("RCPN_REQUERIMENTO_IT_REMESSA", "rc_requerimentos_inteiro_teor",
+                  p["remessa"]["id"], {"assento_id": assento_id,
+                                       "tipo": "REMESSA_JUDICIAL", "juizo": juizo,
+                                       "termo_paternidade_id": p["termo"]["id"]})
+        audit("RCPN_AVERIGUACAO_OFICIO_GERADO", "rc_termos_paternidade",
+              p["termo"]["id"], {"assento_id": assento_id, "numero": numero or None,
+                                 "juizo": juizo,
+                                 "formato": _campo("formato") or "padrão",
+                                 "remessa_requerimento_id": p["remessa"]["id"],
+                                 "reservas": [x["chave"] for x in p["reservas"]],
+                                 "hash": impressao})
+        try:
+            conteudo, tipo, nome, entrega = PDFIMP.papel_para_baixar(
+                arquivo, nome=f"oficio-averiguacao-paternidade-{assento_id}",
+                formato=_campo("formato") or None, get_setting=db.get_setting)
+        except PDFIMP.PdfError as erro:
+            flash(f"O PDF do ofício não saiu: {erro} Peça em ODT.", "danger")
+            return redirect(volta)
+        return Response(conteudo, mimetype=tipo, headers={
+            "Content-Disposition": f'{entrega}; filename="{nome}"'})
+
     @app.route("/rcpn/<int:assento_id>")
     @login_required
     def rcpn_assento(assento_id: int):

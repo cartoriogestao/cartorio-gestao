@@ -29,4 +29,7 @@ PAPEIS: tuple[dict, ...] = (
     # RC011 (02/12/2026): o requerimento escrito do inteiro teor, que o
     # requerente imprime e assina (decisão do titular; CNN, art. 117).
     {'chave': 'RC_REQUERIMENTO_INTEIRO_TEOR', 'padrao': ('rc_requerimento_inteiro_teor', 'MODELO_REQUERIMENTO'), 'elementos_comuns': False},
+    # RC014 (05/12/2026): o ofício ao juiz da averiguação oficiosa de
+    # paternidade, com o termo e a certidão integral (Lei 8.560/1992, art. 2º).
+    {'chave': 'RC_OFICIO_AVERIGUACAO_PATERNIDADE', 'padrao': ('rc_averiguacao_oficiosa', 'MODELO_OFICIO'), 'elementos_comuns': False},
 )

@@ -1,8 +1,8 @@
-"""A ficha da matrícula em abas, com o sistema de pé: as duas molduras oferecem o mesmo.
+"""A ficha da matrícula em abas, com o sistema de pé.
 
 O QUE ELES DEFENDEM
-    Que trocar de layout não tira botão nenhum. A comparação é do que o servidor recebe, e não
-    da aparência: todo endereço de formulário da ficha tem de estar nas duas molduras.
+    Que a ficha abre na aba certa e continua mandando os seus formulários. O layout antigo, que
+    servia de comparação, saiu do código em 04/12/2026.
 """
 from __future__ import annotations
 
@@ -33,11 +33,6 @@ def _entrar(app, usuario: str = "mat_a", papel: str = "ADMIN"):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _matricula(app) -> int:
     d = app.extensions["db"]
     with d.transaction() as con:
@@ -57,17 +52,8 @@ def _formularios(html: str) -> set:
     return {e for e in re.findall(r'<form[^>]*\baction="([^"]+)"', corpo) if "/preferencias/" not in e}
 
 
-def test_o_layout_antigo_nao_tem_abas(app):
-    c = _entrar(app, "mat_b")
-    _layout(c, "antigo")
-    html = c.get(f"/registro-imoveis/{_matricula(app)}").get_data(as_text=True)
-    assert "data-cg-regua" not in html and "cg-ficha" not in html and "fases.js" not in html
-    assert "O que espera ação" not in html
-
-
-def test_o_layout_novo_abre_no_resumo(app):
+def test_a_ficha_abre_no_resumo(app):
     c = _entrar(app, "mat_c")
-    _layout(c, "novo")
     html = c.get(f"/registro-imoveis/{_matricula(app)}").get_data(as_text=True)
     assert 'data-inicial="resumo"' in html
     assert 'data-cg-fase="novo-ato"' in html
@@ -76,17 +62,11 @@ def test_o_layout_novo_abre_no_resumo(app):
 
 def test_quem_pede_para_lavrar_abre_em_novo_ato(app):
     c = _entrar(app, "mat_d")
-    _layout(c, "novo")
     html = c.get(f"/registro-imoveis/{_matricula(app)}?lavrar=1").get_data(as_text=True)
     assert 'data-inicial="novo-ato"' in html
 
 
-def test_as_duas_molduras_oferecem_o_mesmo(app):
+def test_a_ficha_manda_os_seus_formularios(app):
     c = _entrar(app, "mat_e")
-    endereco = f"/registro-imoveis/{_matricula(app)}"
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert _formularios(antigo) == _formularios(novo)
-    assert _formularios(novo), "o varredor deixou de achar os formulários"
+    html = c.get(f"/registro-imoveis/{_matricula(app)}").get_data(as_text=True)
+    assert _formularios(html), "o varredor deixou de achar os formulários"

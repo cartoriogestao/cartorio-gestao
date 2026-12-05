@@ -5,7 +5,7 @@
    grupo recolhido, com a contagem, e a busca abre o que achar. Editando um papel, só ele aparece:
    o editor ficava no fim da lista, a dezesseis mil pixels do alto. Sem script, os grupos abrem com
    um clique, como sempre. No layout antigo, nada muda. #}
-{% set so_o_editor = layout_novo and editando %}
+{% set so_o_editor = editando %}
 {% if not so_o_editor %}
 {# O FILTRO POR ATRIBUICAO — relato #32.
 
@@ -33,7 +33,6 @@
 
 <h1>Modelos dos documentos</h1>
 
-{% if layout_novo %}
 <p class="cg-procurar-papel">
   <label>Procurar papel
     <input type="search" data-cg-procurar-papel placeholder="certidão, recibo, cabeçalho…" autocomplete="off"></label>
@@ -41,7 +40,6 @@
 </p>
 <details class="panel cg-como-funciona">
   <summary>Como os modelos funcionam</summary>
-{% endif %}
 <p class="muted">
   Aqui está <strong>todo papel que esta casa emite</strong>, das seis
   atribuições. Cada um sai de um modelo escrito no sistema — o
@@ -83,16 +81,12 @@
     {% endif %}
   </p>
 </div>
-{% if layout_novo %}</details>{% endif %}
+</details>
 
 {% for g in grupos %}
-{% if layout_novo %}
 {% set com_ajuste = g.itens | selectattr('ajustado') | list %}
 <details class="panel cg-grupo-de-papeis" data-cg-grupo-de-papeis{% if atribuicao or grupos | length == 1 %} open{% endif %}>
   <summary>{{ g.atribuicao }} <small>{{ g.itens | length }} papéis{% if com_ajuste %} · {{ com_ajuste | length }} com ajuste desta casa{% endif %}</small></summary>
-{% else %}
-<h2>{{ g.atribuicao }}</h2>
-{% endif %}
 <table>
   <thead><tr><th>Papel</th><th>O que é</th><th>De onde sai hoje</th><th></th></tr></thead>
   <tbody>
@@ -109,7 +103,7 @@
   {% endfor %}
   </tbody>
 </table>
-{% if layout_novo %}</details>{% endif %}
+</details>
 {% endfor %}
 
 {# OS PAPÉIS QUE SÃO FORMULÁRIO, e não texto — pedido do oficial em
@@ -120,12 +114,8 @@
    não há caixa de texto para editar um `.odt` com tabelas e larguras em
    centímetros. Baixa, ajusta no LibreOffice, envia de volta. #}
 {% if moldes %}
-{% if layout_novo %}
 <details class="panel cg-grupo-de-papeis" data-cg-grupo-de-papeis>
   <summary>Papéis das certidões do Registro Civil <small>{{ moldes | length }} formulários, para baixar e enviar</small></summary>
-{% else %}
-<h2>Papéis das certidões do Registro Civil</h2>
-{% endif %}
 <div class="card">
   <p>
     Estes três são <strong>formulários</strong>, e não texto: são os do
@@ -201,11 +191,11 @@
   {% endfor %}
   </tbody>
 </table>
-{% if layout_novo %}</details>{% endif %}
+</details>
 {% endif %}
 {% endif %}{# so_o_editor #}
 
-{% if layout_novo and not editando %}
+{% if not editando %}
 <script>
 (function () {
   "use strict";
@@ -236,7 +226,7 @@
 {% endif %}
 
 {% if editando %}
-{% if layout_novo %}<p class="actions"><a class="button" href="{{ url_for('modelos', atribuicao=atribuicao) if atribuicao else url_for('modelos') }}">&larr; Todos os papéis</a></p>{% endif %}
+<p class="actions"><a class="button" href="{{ url_for('modelos', atribuicao=atribuicao) if atribuicao else url_for('modelos') }}">&larr; Todos os papéis</a></p>
 <link rel="stylesheet" href="{{ url_for('static', filename='modelos-editor.css') }}">
 <hr id="modelo-em-edicao">
 <section class="modelos-trabalho" data-modelo-editor

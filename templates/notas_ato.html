@@ -116,7 +116,7 @@
    antigo recebe esta mesma página, na mesma ordem. Os quadros não saem do lugar:
    cada um diz a que fase pertence, e `static/fases.js` mostra os da fase aberta. #}
 {% from '_fases.html' import abre_ficha, regua, lista_do_que_falta, travas_e_barras %}
-{% set f = fases_da_ficha() if layout_novo else none %}
+{% set f = fases_da_ficha() %}
 {% if f %}{{ abre_ficha(VERSION) }}{% endif %}
 {% from '_fraude.html' import alerta as alerta_fraude %}
 {# O ALERTA DE FRAUDE VEM NO ALTO, antes dos atos. #}

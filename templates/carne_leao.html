@@ -14,7 +14,6 @@
 {% set ja_marcadas = a.despesas | rejectattr('dedutivel', 'none') | list %}
 {% set avulsos = (a.receitas | selectattr('origem', 'equalto', 'Avulso') | list | length) + (a.despesas | selectattr('origem', 'equalto', 'Avulso') | list | length) %}
 {% set meses_sem_marcacao = ano | selectattr('a_classificar') | list | length %}
-{% if layout_novo %}
 <style>
   .cg-cl-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:10px}
   .cg-cl-topo>*{margin:0}
@@ -35,7 +34,6 @@
   #avulso form>button{justify-self:start}
 </style>
 <div class="cg-cl-topo">
-{% endif %}
 <div class="actions">
   <a class="button" href="{{ url_for('carne_leao_exportar', mes=mes) }}">Baixar o livro-caixa do mês (CSV)</a>
   <a class="button" href="{{ url_for('carne_leao_configuracao') }}">Configuração e tabela progressiva</a>
@@ -43,7 +41,7 @@
   <a class="button" href="{{ url_for('livro_diario', mes=mes) }}">Livro Diário do mês</a>
 </div>
 <form method="get" class="filters"><label>Mês <input type="month" name="mes" value="{{ mes }}"></label><button type="submit">Ver</button></form>
-{% if layout_novo %}</div>{% endif %}
+</div>
 
 {% set o_prazo %}
   {% if prazo %}<p>Próximo prazo cadastrado: <strong>{{ prazo[0].strftime('%d/%m/%Y') }}</strong> ({{ prazo[1] }}).</p>
@@ -52,24 +50,17 @@
 {% endset %}
 
 {% set q_conta %}
-{% if layout_novo %}{{ abre('cl-conta', 'O que esta conta é, e o que ela não é', 'lista de dedutíveis conferida' if cfg.get('carne_leao_lista_conferida') else 'a lista de dedutíveis ainda não foi conferida com o contador') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-{% endif %}
-  <p class="small">{% if not layout_novo %}<strong>O que esta conta é, e o que ela não é.</strong> {% endif %}A apuração é no regime de caixa — o que
+{{ abre('cl-conta', 'O que esta conta é, e o que ela não é', 'lista de dedutíveis conferida' if cfg.get('carne_leao_lista_conferida') else 'a lista de dedutíveis ainda não foi conferida com o contador') }}<div class="cg-quadro-corpo">
+  <p class="small">A apuração é no regime de caixa — o que
     entrou e o que foi pago no mês. {{ aviso_lista }} A tabela progressiva é a que o oficial cadastrou, com a fonte.
     {{ aviso_leiaute }}</p>
   {% if not cfg.carne_leao_lista_conferida %}<p class="small muted">A conferência da lista de dedutíveis com o contador ainda não foi registrada.</p>
   {% else %}<p class="small muted">Lista de dedutíveis: {{ cfg.carne_leao_lista_conferida }}</p>{% endif %}
-  {% if not layout_novo %}{{ o_prazo }}{% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% set q_numeros %}
-{% if layout_novo %}{{ abre('cl-numeros', 'O mês em números', 'base de R$ ' ~ reais(a.base) ~ ' · ' ~ ('imposto não calculado: falta a tabela' if a.imposto is none else 'imposto de R$ ' ~ reais(a.imposto)), aberto=not (a_classificar or a.outras_entradas)) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel"><h2>O mês em números</h2>
-{% endif %}
+{{ abre('cl-numeros', 'O mês em números', 'base de R$ ' ~ reais(a.base) ~ ' · ' ~ ('imposto não calculado: falta a tabela' if a.imposto is none else 'imposto de R$ ' ~ reais(a.imposto)), aberto=not (a_classificar or a.outras_entradas)) }}<div class="cg-quadro-corpo">
   <div class="table-wrap"><table>
     <tbody>
       <tr><td>{{ "Receita pelos selos" if a.pelos_selos else "Receita no regime de caixa" }}<br><span class="small muted">{{ a.criterio }}</span></td><td><strong>R$ {{ reais(a.receita) }}</strong>
@@ -94,16 +85,11 @@
   </table></div>
   <p class="small muted">Outras deduções (dependentes, pensão, previdência do titular) e o DARF ficam no Carnê-Leão Web:
     este número é só o do livro-caixa.</p>
-  {% if a.avisos and not layout_novo %}<ul>{% for x in a.avisos %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% set q_duas %}
-{% if layout_novo %}{{ abre('cl-duas', 'As duas receitas: pelo selo e pelo caixa', 'diferença de R$ ' ~ reais(a.receita - a.selo.receita)) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel"><h2>As duas receitas: pelo selo e pelo caixa</h2>
-{% endif %}
+{{ abre('cl-duas', 'As duas receitas: pelo selo e pelo caixa', 'diferença de R$ ' ~ reais(a.receita - a.selo.receita)) }}<div class="cg-quadro-corpo">
   <p class="small">O Livro Diário lança a receita pelo selo, no dia do ato (competência). O livro-caixa do imposto conta
     o que entrou no mês. As duas mudam de mês no depósito prévio (o dinheiro entra antes do ato) e no emolumento
     diferido (o ato sai no mês e o dinheiro entra depois).</p>
@@ -120,9 +106,7 @@
     </tbody>
   </table></div>
   <p class="small muted">O depósito prévio conta: {{ modos[a.modo_deposito] }}.</p>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% set as_outras %}
@@ -135,11 +119,9 @@
 {% endset %}
 
 {% set q_receitas %}
-{% if layout_novo %}{{ abre('receitas', 'Receitas do mês', ((a.receitas | length) ~ ' lançamento(s)' if a.receitas else 'nada recebido') ~ (' · ' ~ (a.outras_entradas | length) ~ ' entrada(s) sem resposta' if a.outras_entradas else ''), aberto=a.outras_entradas | length > 0) }}<div class="cg-quadro-corpo">{{ as_outras }}{% else %}
-<section class="panel" id="receitas"><h2>Receitas do mês</h2>
-{% endif %}
+{{ abre('receitas', 'Receitas do mês', ((a.receitas | length) ~ ' lançamento(s)' if a.receitas else 'nada recebido') ~ (' · ' ~ (a.outras_entradas | length) ~ ' entrada(s) sem resposta' if a.outras_entradas else ''), aberto=a.outras_entradas | length > 0) }}<div class="cg-quadro-corpo">{{ as_outras }}
   {% if a.receitas %}
-  {% if layout_novo and a.outras_entradas %}{{ abre('cl-as-receitas', 'As receitas do mês', (a.receitas | length) ~ ' lançamento(s)') }}<div class="cg-quadro-corpo">{% endif %}
+  {% if a.outras_entradas %}{{ abre('cl-as-receitas', 'As receitas do mês', (a.receitas | length) ~ ' lançamento(s)') }}<div class="cg-quadro-corpo">{% endif %}
   <div class="table-wrap"><table>
     <thead><tr><th>Dia</th><th>Origem</th><th>Descrição</th><th>Valor</th><th>Observação</th><th></th></tr></thead>
     <tbody>{% for r in a.receitas %}<tr><td>{{ r.dia }}</td><td>{{ r.origem }}</td><td>{{ r.descricao }}{% if r.documento %} — {{ r.documento }}{% endif %}</td>
@@ -148,12 +130,9 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="mes" value="{{ mes }}">
         <input name="motivo" placeholder="motivo da anulação" size="18" required><button type="submit">Anular</button></form>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
-  {% if layout_novo and a.outras_entradas %}</div></details>{% endif %}
+  {% if a.outras_entradas %}</div></details>{% endif %}
   {% else %}<p class="muted">Nada recebido neste mês.</p>{% endif %}
-  {% if not layout_novo %}{{ as_outras }}{% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% macro linha_de_despesa(d) %}<tr>
@@ -161,7 +140,7 @@
       <td class="small">{% if d.sugerida %}{{ categorias[d.sugerida][0] }} — {{ {True: 'dedutível', False: 'não dedutível', None: 'sem sugestão'}[d.sugere_dedutivel] }}{% else %}—{% endif %}</td>
       <td>{% if d.origem == 'Avulso' %}{{ categorias[d.categoria_fiscal][0] if d.categoria_fiscal in categorias else '—' }} — {{ 'dedutível' if d.dedutivel else 'não dedutível' }}
         {% else %}{% if d.dedutivel is not none %}<span class="small">{{ categorias[d.categoria_fiscal][0] if d.categoria_fiscal in categorias else d.categoria_fiscal }} — <strong>{{ 'dedutível' if d.dedutivel else 'não dedutível' }}</strong> ({{ d.marcado_por }})</span>{% else %}<span class="badge alta">a classificar</span>{% endif %}
-        {% if layout_novo and d.dedutivel is not none %}<details class="cg-cl-remarcar"><summary>Mudar a marcação</summary>{% endif %}
+        {% if d.dedutivel is not none %}<details class="cg-cl-remarcar"><summary>Mudar a marcação</summary>{% endif %}
         <form method="post" action="{{ url_for('carne_leao_marcar', ld_despesa_id=d.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="mes" value="{{ mes }}">
           {# SEM SUGESTÃO, NADA VEM ESCOLHIDO: sem isto, a despesa abria com a primeira categoria e «dedutível», e
@@ -169,33 +148,27 @@
           <select name="categoria_fiscal">{% if not (d.categoria_fiscal or d.sugerida) %}<option value="">— escolha —</option>{% endif %}{% for k, v in categorias.items() %}<option value="{{ k }}" {% if k == (d.categoria_fiscal or d.sugerida) %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select>
           <select name="dedutivel">{% if d.dedutivel is none and d.sugere_dedutivel is none %}<option value="">— escolha —</option>{% endif %}<option value="1" {% if d.dedutivel or (d.dedutivel is none and d.sugere_dedutivel) %}selected{% endif %}>dedutível</option>
             <option value="0" {% if d.dedutivel is sameas false or (d.dedutivel is none and d.sugere_dedutivel is sameas false) %}selected{% endif %}>não dedutível</option></select>
-          <button type="submit">Marcar</button></form>{% if layout_novo and d.dedutivel is not none %}</details>{% endif %}{% endif %}</td></tr>{% endmacro %}
+          <button type="submit">Marcar</button></form>{% if d.dedutivel is not none %}</details>{% endif %}{% endif %}</td></tr>{% endmacro %}
 
 {% set q_despesas %}
-{% if layout_novo %}{{ abre('despesas', 'Despesas pagas no mês', ((a.despesas | length) ~ ' despesa(s)' ~ (' · ' ~ (a_classificar | length) ~ ' a classificar' if a_classificar else ', todas marcadas')) if a.despesas else 'nenhuma neste mês', aberto=a_classificar | length > 0) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel" id="despesas"><h2>Despesas pagas no mês</h2>
-{% endif %}
+{{ abre('despesas', 'Despesas pagas no mês', ((a.despesas | length) ~ ' despesa(s)' ~ (' · ' ~ (a_classificar | length) ~ ' a classificar' if a_classificar else ', todas marcadas')) if a.despesas else 'nenhuma neste mês', aberto=a_classificar | length > 0) }}<div class="cg-quadro-corpo">
   <p class="small muted">As do Livro Diário (no dia do pagamento), que já incluem as despesas conferidas no extrato.
     Guia de fundo não chega aqui: fundo não é despesa. A sugestão vem da categoria da despesa e é só sugestão.</p>
   {% if a.despesas %}
   <div class="table-wrap"><table>
     <thead><tr><th>Dia</th><th>Descrição</th><th>Documento</th><th>Valor</th><th>Sugestão</th><th>Marcação</th></tr></thead>
-    <tbody>{% for d in (a_classificar if (layout_novo and a_classificar) else a.despesas) %}{{ linha_de_despesa(d) }}{% endfor %}</tbody>
+    <tbody>{% for d in (a_classificar if (a_classificar) else a.despesas) %}{{ linha_de_despesa(d) }}{% endfor %}</tbody>
   </table></div>
-  {% if layout_novo and a_classificar and ja_marcadas %}{{ abre('cl-marcadas', 'As já marcadas', (ja_marcadas | length) ~ ' despesa(s)') }}<div class="cg-quadro-corpo"><div class="table-wrap"><table>
+  {% if a_classificar and ja_marcadas %}{{ abre('cl-marcadas', 'As já marcadas', (ja_marcadas | length) ~ ' despesa(s)') }}<div class="cg-quadro-corpo"><div class="table-wrap"><table>
     <thead><tr><th>Dia</th><th>Descrição</th><th>Documento</th><th>Valor</th><th>Sugestão</th><th>Marcação</th></tr></thead>
     <tbody>{% for d in ja_marcadas %}{{ linha_de_despesa(d) }}{% endfor %}</tbody>
   </table></div></div></details>{% endif %}
   {% else %}<p class="muted">Nenhuma despesa paga neste mês.</p>{% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% set q_avulso %}
-{% if layout_novo %}{{ abre('avulso', 'Lançar no livro-caixa o que ficou fora do sistema', (avulsos ~ ' lançamento(s) avulso(s) no mês') if avulsos else 'nenhum lançamento avulso no mês') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel" id="avulso"><h2>Lançar no livro-caixa o que ficou fora do sistema</h2>
-{% endif %}
+{{ abre('avulso', 'Lançar no livro-caixa o que ficou fora do sistema', (avulsos ~ ' lançamento(s) avulso(s) no mês') if avulsos else 'nenhum lançamento avulso no mês') }}<div class="cg-quadro-corpo">
   <p class="small muted">Receita recebida fora do caixa (ressarcimento de gratuidade, por exemplo) ou despesa paga sem passar
     pelo Livro Diário. Não se edita nem se apaga: anula-se com o motivo.</p>
   <form method="post" action="{{ url_for('carne_leao_lancar') }}">
@@ -209,27 +182,20 @@
     <label>Dedutível (despesa) <select name="dedutivel"><option value="0">não</option><option value="1">sim</option></select></label>
     <button type="submit">Lançar</button>
   </form>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% set q_ano %}
-{% if layout_novo %}{{ abre('cl-ano', 'O ano de ' ~ mes[:4], (ano | length) ~ ' mês(es)' ~ (' · ' ~ meses_sem_marcacao ~ ' com despesa sem marcação' if meses_sem_marcacao else '')) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel"><h2>O ano de {{ mes[:4] }}</h2>
-{% endif %}
+{{ abre('cl-ano', 'O ano de ' ~ mes[:4], (ano | length) ~ ' mês(es)' ~ (' · ' ~ meses_sem_marcacao ~ ' com despesa sem marcação' if meses_sem_marcacao else '')) }}<div class="cg-quadro-corpo">
   <div class="table-wrap"><table>
     <thead><tr><th>Mês</th><th>Receita (caixa)</th><th title="Quanto a receita do caixa mudou com o critério de 03/11/2026 (reconhecida na emissão do selo), em relação ao de antes (o dia do pagamento)">Mudança do critério</th><th>Receita (selo)</th><th>Dedutíveis</th><th>Excesso trazido</th><th>Sem marcação</th><th>Base</th><th>Imposto</th></tr></thead>
     <tbody>{% for m in ano %}<tr><td><a href="{{ url_for('carne_leao', mes=m.competencia) }}">{{ m.competencia[5:7] }}/{{ m.competencia[:4] }}</a></td>
       <td>R$ {{ reais(m.receita) }}</td><td>{% if m.mudanca_do_criterio %}<strong>R$ {{ reais(m.mudanca_do_criterio) }}</strong>{% else %}—{% endif %}</td><td>R$ {{ reais(m.selo) }}</td><td>R$ {{ reais(m.dedutiveis) }}</td><td>R$ {{ reais(m.excesso_anterior) }}</td><td>R$ {{ reais(m.a_classificar) }}</td>
       <td>R$ {{ reais(m.base) }}</td><td>{% if m.imposto is none %}sem tabela{% else %}R$ {{ reais(m.imposto) }}{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
-{% if layout_novo %}
 <div class="cg-cl-prazo">{{ o_prazo }}</div>
 {% if a.avisos %}<div class="notice cg-cl-avisos"><ul>{% for x in a.avisos %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}
 {% if a_classificar %}{{ q_despesas }}{% endif %}
@@ -242,13 +208,4 @@
 {{ q_ano }}
 {{ q_conta }}
 {{ ferramentas() }}
-{% else %}
-{{ q_conta }}
-{{ q_numeros }}
-{{ q_duas }}
-{{ q_receitas }}
-{{ q_despesas }}
-{{ q_avulso }}
-{{ q_ano }}
-{% endif %}
 {% endblock %}

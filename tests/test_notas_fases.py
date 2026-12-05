@@ -263,23 +263,21 @@ def test_os_alvos_do_que_falta_existem():
         assert f'id="{alvo}"' in FICHA, alvo
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    """A moldura, a régua e as barras só saem com `f`, e `f` só nasce no layout novo."""
-    assert "{% set f = fases_da_ficha() if layout_novo else none %}" in FICHA
+def test_a_regua_e_as_barras_saem_com_as_fases():
+    """A moldura da ficha, a régua e as barras só saem com `f`."""
+    assert "{% set f = fases_da_ficha() %}" in FICHA
     for chamada in ("abre_ficha(VERSION)", "regua(f,", "travas_e_barras(f)"):
         linha = next(x for x in FICHA.splitlines() if chamada in x)
         assert "{% if f %}" in linha, linha
-    assert "no fim desta página" in FICHA, "o aviso do layout antigo mudou"
 
 
-def test_o_papel_na_doi_sai_da_procuracao_so_no_layout_novo():
+def test_o_papel_na_doi_sai_da_procuracao():
     trecho = FICHA[FICHA.index('name="doi_lado"') - 400:FICHA.index('name="doi_lado"')]
     assert "{% if a.tipo == 'ESCRITURA' or not f %}" in trecho
 
 
-def test_o_pdf_assinado_sai_uma_vez_em_cada_layout():
-    assert FICHA.count("{{ guardar_pdf_assinado(a, csrf_token) }}") == 2
-    assert "{% elif not f %}" in FICHA
+def test_o_pdf_assinado_tem_onde_ser_guardado():
+    assert "{{ guardar_pdf_assinado(a, csrf_token) }}" in FICHA
 
 
 def test_o_script_nao_monta_endereco_nem_html():

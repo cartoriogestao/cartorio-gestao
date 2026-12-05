@@ -1,6 +1,6 @@
 # Fixtures do anti-vazamento
 
-- `documentos_ficticios.txt` — allowlist de CPF/CNPJ/CNS **fictícios** (DV válido, bases zeradas).
+- `documentos_ficticios.txt` — allowlist de CPF/CNPJ/CNS **fictícios** (DV válido, bases zeradas; e, separados no fim, os números de exemplo público que os testes já usavam).
 - `limpo.txt` — texto sem nada sensível (deve passar).
 - `com_cpf_ficticio.txt` — só documentos da allowlist (deve passar).
 

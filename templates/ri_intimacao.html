@@ -7,7 +7,7 @@
 {% block content %}
 {% include '_serventia.html' %}
 {% from '_fases.html' import abre_ficha, regua, travas_e_barras %}
-{% set f = abas if layout_novo else none %}
+{% set f = abas %}
 {% set do_oficial = user.role in ['ADMIN','MANAGER'] %}
 {% set opera = user.role in ['ADMIN','MANAGER','USER'] %}
 {% set rota = url_for('ri_intimacao_acao', intimacao_id=i.id) %}

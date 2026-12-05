@@ -1065,10 +1065,6 @@ def _montar_app(test_config: dict | None = None) -> Flask:
             **ctx_modulo,
             "cores_dos_modulos": MOD.folha_de_estilo(),
             "MODULOS": MOD.MODULOS,
-            # A DERIVACAO DA SECAO vai como FUNCAO, e nao como lista pronta: as
-            # secoes estao escritas uma a uma no menu, e uma lista exigiria que
-            # alguem renumerasse tudo ao inserir uma no meio.
-            "cor_da_secao": MOD.cor_da_secao,
             "titulo_aba": TITULOABA.sugerir(
                 request.endpoint,
                 atribuicao=atrib,
@@ -3771,7 +3767,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     onr_conformidade_web.registrar_rotas(app, db, login_required, roles_required, audit,
                                          fmt_date)
 
-    # O LAYOUT NOVO (30/10/2026): a chave por pessoa e o contexto da casca. O registro
+    # A CASCA (30/10/2026; a única moldura desde 04/12/2026): o contexto e as preferências
+    # de aparência de cada pessoa. O registro
     # de tudo o que a barra, o Novo e a busca oferecem mora em `navegacao.py`.
     import navegacao_web
     navegacao_web.registrar_rotas(app, db, login_required, roles_required, audit)

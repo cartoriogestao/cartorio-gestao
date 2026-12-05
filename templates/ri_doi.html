@@ -6,7 +6,6 @@
    título diz quantos há, quantos venceram e quais ainda estão no prazo, e ele já vem aberto quando são
    até três, que não empurram o botão de gerar para fora da vista. A conferência continua antes do botão de gerar. Os atos do mês abrem quando há ato parado, e os
    parados vêm primeiro. As peças são as mesmas nas duas molduras, e no layout antigo nada muda de lugar. #}
-{% if layout_novo %}
 <style>
   .cg-doi-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:0 0 8px}
   .cg-doi-topo .actions{margin:0}
@@ -36,7 +35,6 @@
   #atos td:nth-child(-n+3){white-space:nowrap}
   #atos td li+li::before{content:" · "}
 </style>
-{% endif %}
 {% set as_acoes %}
 <div class="actions">
   <a class="button" href="{{ url_for('ri_matriculas') }}">&larr; Registro de Imóveis</a>
@@ -96,7 +94,7 @@
           {% if not c.tem_ato %}
           {# NO LAYOUT NOVO, O `#meses` faz a volta da gravação cair com o quadro aberto: quem registra um
              mês costuma registrar o seguinte. Ele não vai ao servidor. #}
-          <form method="post" action="{{ url_for('ri_doi', competencia=c.competencia) }}{% if layout_novo %}#meses{% endif %}"
+          <form method="post" action="{{ url_for('ri_doi', competencia=c.competencia) }}#meses"
                 style="display:inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="acao" value="negativa">
@@ -138,20 +136,20 @@
         <option value="{{ competencia }}" selected>{{ competencia }} &mdash; sem atos</option>
         {% endif %}
       </select></label>
-    <button{% if not layout_novo %} class="primary"{% endif %}>Ver a competência</button>
+    <button>Ver a competência</button>
   </form>
 </section>
 {% endset %}
 
 {% set a_competencia %}
-<section class="panel{% if layout_novo %} cg-doi-a-competencia{% endif %}">
+<section class="panel cg-doi-a-competencia">
   <div class="panel-head">
-    <span>{% if layout_novo %}<strong>A DOI de {{ competencia }}</strong>{% else %}{{ competencia }}{% endif %}</span>
+    <span><strong>A DOI de {{ competencia }}</strong></span>
     <span class="small {% if prazo < hoje and not (remessa and remessa.situacao == 'ENTREGUE') %}danger{% else %}muted{% endif %}">
       entregar até {{ prazo }}{% if prazo < hoje %} &mdash; <strong>prazo vencido</strong>{% endif %}
     </span>
   </div>
-  <div style="padding:14px"{% if layout_novo %} class="cg-doi-miolo"{% endif %}>
+  <div style="padding:14px" class="cg-doi-miolo">
     {% if remessa and remessa.negativa %}
       <p><strong>Mês registrado como sem ato imobiliário.</strong>
          <span class="small muted">Nada vai à Receita neste mês; a comprovação é para o AUDITUS.</span>
@@ -333,41 +331,6 @@
   </table></div>
 {% endmacro %}
 
-{% if not layout_novo %}
-{{ as_acoes }}
-
-{{ sobre_a_doi }}
-
-{{ esquema_sem_conferir }}
-
-{{ os_meses }}
-
-{{ o_seletor }}
-
-{{ a_competencia }}
-
-{% if linhas %}
-<section class="panel">
-  {# A DOI É DA SERVENTIA, e não do Registro de Imóveis.
-
-     «Com intercomunicabilidade para que o arquivo da DOI seja possível gerar
-      único, com tudo da serventia» — o oficial, 27/08/2026; decidido em 28/08.
-
-     É uma declaração por serventia por mês, e esta casa tem um CNS só, de
-     ofício único. Duas telas gerariam dois arquivos e alguém mandaria um só. #}
-  <div class="panel-head"><span>Atos da competência — Registro de Imóveis e
-    Tabelionato</span></div>
-{{ tabela_dos_atos(linhas) }}
-</section>
-{% endif %}
-
-{% if remessas %}
-<section class="panel">
-  <div class="panel-head"><span>Competências já resolvidas</span></div>
-{{ tabela_das_resolvidas() }}
-</section>
-{% endif %}
-{% else %}
 <div class="cg-doi-topo">
   {{ as_acoes }}
   {{ o_seletor }}
@@ -429,5 +392,4 @@
     if (meses && location.hash === "#meses") meses.open = true;
   })();
 </script>
-{% endif %}
 {% endblock %}

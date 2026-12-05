@@ -29,7 +29,6 @@
    o que está escondido vai junto, e `static/fases.js` mostra o passo aberto. Sem o script, ele sai inteiro.
    As peças são as mesmas nas duas molduras, e no layout antigo nada muda de lugar. O timbre fica, de
    propósito: `navegacao.TELAS_COM_TIMBRE`. #}
-{% if layout_novo %}
 <style>
   @media screen{
     .cg-pren-timbre .panel{padding:0;margin-bottom:8px!important;box-shadow:none}
@@ -89,9 +88,6 @@
   }
 </style>
 <div class="cg-pren-timbre">{% include '_serventia.html' %}</div>
-{% else %}
-{% include '_serventia.html' %}
-{% endif %}
 {% set as_acoes %}
 <div class="actions"><a class="button" href="{{ url_for('ri_matriculas') }}">&larr; Registro de Imóveis</a>
   <a class="button" href="{{ url_for('ri_cnib') }}">Consultar CNIB</a></div>
@@ -124,7 +120,7 @@
 <section class="cards">
   <div class="stat" title="Quantidade total de protocolos nesta lista"><strong>{{ resumo.total }}</strong><small>protocolos</small></div>
   <div class="stat" title="Ainda em análise — prazo de prenotação em curso"><strong>{{ resumo.abertos }}</strong><small>em aberto (ainda em análise)</small></div>
-  <div class="stat{% if layout_novo and resumo.vencidos %} danger{% endif %}" title="Prazo legal já passou e o protocolo continua aberto"><strong>{{ resumo.vencidos }}</strong><small>com prazo vencido</small></div>
+  <div class="stat{% if resumo.vencidos %} danger{% endif %}" title="Prazo legal já passou e o protocolo continua aberto"><strong>{{ resumo.vencidos }}</strong><small>com prazo vencido</small></div>
   <div class="stat" title="Vindos do sistema antigo sem apresentante — só histórico"><strong>{{ resumo.sem_apresentante }}</strong><small>sem apresentante (importados)</small></div>
 </section>
 {% endset %}
@@ -157,7 +153,7 @@
 {% endset %}
 
 {% set o_formulario %}
-  <form method="post" class="form-grid"{% if layout_novo %} id="form-prenotar"{% endif %}
+  <form method="post" class="form-grid" id="form-prenotar"
         onsubmit="if(!(this.telefone.value||'').trim()&&!(this.email.value||'').trim()){alert('Informe o telefone ou o e-mail do cliente — pelo menos um.');this.telefone.focus();return false;}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if de_cx %}
@@ -180,7 +176,7 @@
       «Livro 2 (matriculas) ou livro 3 (demais atos do RI)» — o oficial, em
       27/08/2026.
     #}
-    {% if layout_novo %}<div class="cg-passo-bloco cg-pren-campos" data-passo="quem">{% endif %}
+    <div class="cg-passo-bloco cg-pren-campos" data-passo="quem">
     <label>Livro de destino (depois do protocolo)
       <select name="livro_destino" required>
         <option value="">— escolha para onde o ato vai se for registrado —</option>
@@ -193,13 +189,12 @@
     <label>Matrícula<input name="matricula_numero" placeholder="número"{{ valor('matricula_numero') }}></label>
     <label class="span2">Apresentante<input name="apresentante" required value="{{ digitado.get('apresentante', (de_cx.interessado or '' if de_cx else '')) }}"></label>
     <label>CPF/CNPJ<input name="apresentante_documento" value="{{ digitado.get('apresentante_documento', (de_cx.interessado_documento or '' if de_cx else '')) }}"></label>
-    {% if not layout_novo %}{{ campo_natureza }}{% endif %}
     <label>Telefone *<input name="telefone" placeholder="(99) 99999-9999" value="{{ digitado.get('telefone', (de_cx.telefone or '' if de_cx else '')) }}"></label>
     <label>E-mail *<input name="email" type="email" placeholder="cliente@exemplo.com" value="{{ digitado.get('email', (de_cx.email or '' if de_cx else '')) }}"></label>
     <p class="span2 small muted" style="margin:0">* Telefone <strong>ou</strong> e-mail do cliente — pelo menos um é obrigatório: é por ele que se avisa da nota devolutiva e do prazo.</p>
-    {% if layout_novo %}</div>
+    </div>
     <div class="cg-passo-bloco cg-pren-campos" data-passo="titulo">
-    {{ campo_natureza }}{% endif %}
+    {{ campo_natureza }}
     <label class="span2">Documento apresentado
       <input name="documento_descricao"
              placeholder="ex.: escritura de compra e venda, 4 laudas, 2ª via"{{ valor('documento_descricao') }}></label>
@@ -251,15 +246,12 @@
       Em REURB-S são {{ prazo_reurb }} dias úteis. O sistema calcula a data limite pulando
       sábados, domingos, feriados nacionais, os móveis e os locais cadastrados em Configurações.
     </div>
-    {% if layout_novo %}</div>
+    </div>
     <div class="cg-passos-fim" style="grid-column:1/-1" data-cg-passos-fim>
       <button type="button" class="button" data-passo-voltar hidden>&larr; Voltar</button>
       <button type="button" class="button primary" data-passo-avancar hidden>Avançar</button>
       <button class="primary" data-passo="titulo">Prenotar</button>
     </div>
-    {% else %}
-    <div class="span2"><button class="primary">Prenotar</button></div>
-    {% endif %}
   </form>
 {% endset %}
 
@@ -276,7 +268,7 @@
       <option {% if situacao==s %}selected{% endif %}>{{ s }}</option>{% endfor %}
   </select>
   <button>Filtrar</button>
-  {% if layout_novo and (busca or situacao) %}<a class="button" href="{{ url_for('ri_protocolo') }}">Limpar</a>{% endif %}
+  {% if (busca or situacao) %}<a class="button" href="{{ url_for('ri_protocolo') }}">Limpar</a>{% endif %}
 </form>
 {% endset %}
 
@@ -326,30 +318,6 @@
   </div>
 {% endmacro %}
 
-{% if not layout_novo %}
-{{ as_acoes }}
-
-{{ sobre_a_pagina }}
-
-{{ os_cartoes }}
-
-{{ aviso_dos_importados }}
-
-<details class="panel" open>
-  <summary><strong>Prenotar novo título</strong> <span class="small muted">— use quando um título acaba de ser apresentado no balcão</span></summary>
-{{ como_preencher }}
-{{ o_formulario }}
-</details>
-
-{{ a_legenda }}
-{{ o_filtro }}
-
-<section class="panel">
-  <div class="panel-head"><span>Protocolos do livro</span>
-    <span class="small muted">Clique no número para abrir o protocolo e ver o que fazer com ele</span></div>
-  {{ tabela_de_protocolos(rows) }}
-</section>
-{% else %}
 {% set a_espera = espera_acao() %}
 {% set os_da_espera = a_espera|map(attribute='id')|list %}
 {% set grupos = namespace(no_prazo=[], historico=[]) %}
@@ -454,5 +422,4 @@
     }
   }, true);
 </script>
-{% endif %}
 {% endblock %}

@@ -15,7 +15,18 @@ O QUE ELE COBRE
     - Todo formulário em passos: cada porta mostra o bloco dela, e o campo obrigatório vazio em
       outro passo abre esse passo em vez de travar o botão.
     - Todo quadro recolhido: abre pelo endereço, e o campo inválido abre o quadro dele.
-    - A moldura: Ctrl+K, o Novo com N, P, Enter, o sino, as gavetas, F1, a troca de layout.
+    - A moldura: Ctrl+K, o Novo com N, P, Enter, o sino, as gavetas, F1.
+
+AS DUAS LARGURAS FICAM, E POR QUÊ (conferido em 04/12/2026, antes de tirar uma)
+    O titular mandou tirar uma largura se nenhuma suíte tivesse falhado em só uma delas. Falhou.
+    Nos comentários «A suíte falhou» da CI (711 PRs) há dois defeitos reais que só a varredura
+    em 1920 pegou, e a de 1366 não: o PR #542 (`/desenvolvimento/projetos/N`, campo de data
+    cortado: a partir de 1600 px a grade vai a 3 colunas; consertado em fc18098b) e o PR #541
+    (`/rcpn/cpf` com a letra a 150%, estouro de 47 px na tela larga; 76ca8636). A regra
+    `@media (min-width:1600px)` de `static/casca.css` não vale em 1366: só a varredura em 1920
+    passa por ela. E 1366 é a janela estreita, onde as tabelas estouravam na primeira rodada
+    (PR #206). As demais falhas de uma largura só foram de carga, sessão perdida ou tempo, e não
+    se reproduziram.
 
 SEM NAVEGADOR, ELE PULA, E DIZ POR QUÊ. `requirements-test.txt` traz o playwright, e ele usa o
 Chrome da máquina ou o Chromium do `playwright install chromium`.
@@ -72,17 +83,17 @@ def navegador(servidor):
         nav.close()
 
 
-def _contexto(casa, navegador, servidor, papel="ADMIN", layout="novo", largura=1920, altura=1080, script=True):  # noqa: F811
+def _contexto(casa, navegador, servidor, papel="ADMIN", largura=1920, altura=1080, script=True):  # noqa: F811
     ctx = navegador.new_context(viewport={"width": largura, "height": altura}, locale="pt-BR", java_script_enabled=script)
-    casa.preparar_sessao(papel, layout)
-    ctx.add_cookies([{"name": "session", "value": casa._sessoes[(papel, layout)], "url": servidor}])
+    casa.preparar_sessao(papel)
+    ctx.add_cookies([{"name": "session", "value": casa._sessoes[papel], "url": servidor}])
     return ctx
 
 
 @pytest.fixture(scope="module")
 def telas(casa):  # noqa: F811
     """As telas de verdade: resposta em HTML, com moldura, e o que cada uma tem de especial."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     saida = {"todas": [], "fases": [], "passos": [], "quadros": []}
     for _endpoint, endereco in casa.enderecos(areas_pedidas()):
         r = c.get(endereco)
@@ -541,20 +552,6 @@ def test_os_atalhos_de_teclado_abrem_as_gavetas(tela):
     if tela.locator(".cg-apoio .ajuda-chamar").count():
         tela.keyboard.press("F1")
         assert tela.locator("[data-ajuda-gaveta]").is_visible()
-
-
-def test_trocar_de_layout_e_voltar_mantem_a_tela(tela, servidor):
-    _abrir(tela, servidor, "/registro-imoveis")
-    tela.locator(".cg-eu > summary").click()
-    with tela.expect_navigation(wait_until="load"):
-        tela.locator(".cg-eu button", has_text="Voltar ao layout antigo").click()
-    assert "/registro-imoveis" in tela.url
-    assert tela.locator("#app-sidebar").count() == 1 and tela.locator(".cg-app").count() == 0
-    # Na moldura antiga, o quadro de avisos pode estar por cima do rodapé da barra.
-    with tela.expect_navigation(wait_until="load"):
-        tela.locator("form[action$='/preferencias/layout'] button").first.evaluate("b => b.click()")
-    assert "/registro-imoveis" in tela.url
-    assert tela.locator(".cg-app").count() == 1 and tela.locator("#app-sidebar").count() == 0
 
 
 def test_escolher_so_calculo_tira_o_que_e_do_servico(tela, servidor):

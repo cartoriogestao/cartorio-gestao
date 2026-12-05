@@ -208,11 +208,6 @@ def test_a_tabela_de_emolumentos_carregada_nao_mostra_o_nome(casa):
     assert not NOME.search(_visivel(_abrir(casa, "/caixa/emolumentos")))
 
 
-@pytest.mark.moldura_antiga
-def test_o_que_ficou_no_menu_diz_sistema_antigo(casa):
-    html = _abrir(casa, "/")
-    assert "Documentos avulsos (modelos do sistema antigo)" in html
-
 
 def test_as_telas_que_linkavam_nao_dizem_mais_trazer_do_eoficio(casa):
     for caminho in TELAS_QUE_LINKAVAM:

@@ -83,7 +83,7 @@ TITULO = {
 class _Semeador:
     def __init__(self, casa):
         self.casa = casa
-        self.c = casa.cliente("ADMIN", "novo")
+        self.c = casa.cliente("ADMIN")
         self.falhas: list[str] = []
         self._selos = itertools.count(1)
         self.pasta = casa.app.extensions["archive_root"]()

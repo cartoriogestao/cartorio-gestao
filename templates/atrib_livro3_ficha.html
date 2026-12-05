@@ -1,10 +1,9 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>Livro 3 — registro nº {{ registro.numero }}
-  {#- NO LAYOUT NOVO QUEM É E A SITUAÇÃO FICAM NO TÍTULO: não somem ao trocar de aba. #}
-  {%- if layout_novo %} <span class="small muted">{% if partes %}{{ partes[0].nome }} · {% endif %}{{ registro.situacao }}</span>{% endif %}</h1>{% endblock %}
+  {#- NO LAYOUT NOVO QUEM É E A SITUAÇÃO FICAM NO TÍTULO: não somem ao trocar de aba. #} <span class="small muted">{% if partes %}{{ partes[0].nome }} · {% endif %}{{ registro.situacao }}</span></h1>{% endblock %}
 {% block content %}
 {% from '_fases.html' import abre_ficha, regua, o_que_espera %}
-{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) if layout_novo else none %}
+{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) %}
 {% if abas %}{{ abre_ficha(VERSION) }}{{ regua(abas, 'livro3-' ~ registro.id, 'Partes deste registro') }}
 {# O formulário de selar mora numa célula da tabela: aberto, ele pede largura e um campo por linha.
    O teor longo do ato rola na própria célula, para os outros atos continuarem à vista. #}

@@ -275,8 +275,11 @@ def _acervo_com_dois_devedores(protocolo: str):
     ac.execute(
         "CREATE TABLE tbSDT (intChave REAL, intProtocolo REAL, "
         + ", ".join(f"{c} TEXT" for c in campos.values()) + ", Campo39 TEXT)")
-    linhas = [(1, "PRIMEIRA PESSOA", "2", "00000000000272"),
-              (2, "SEGUNDA PESSOA", "2", "00000000000191")]
+    # O tipo «2» é CPF: o campo tem 14 posições, e o CPF fictício vai com a
+    # máscara para o detector de vazamento não o ler como CNPJ de empresa real.
+    # A SEGUNDA linha é a do devedor gravado (`_devedor_gravado`).
+    linhas = [(1, "PRIMEIRA PESSOA", "2", "000.000.002-72"),
+              (2, "SEGUNDA PESSOA", "2", "000.000.001-91")]
     for chave, nome, tipo, doc in linhas:
         ac.execute(
             f"""INSERT INTO tbSDT (intChave, intProtocolo, {campos['devedor_nome']},

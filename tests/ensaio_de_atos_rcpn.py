@@ -135,7 +135,7 @@ def _folha_em_branco(casa) -> str:
 
 def _postar(casa, endereco: str, **campos):
     """POST como a tela, e o recado do balcão quando ela recusa."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = casa.postar(endereco, _cliente=c, **campos)
     local = r.headers.get("Location", "")
     html = c.get(local).get_data(as_text=True) if r.status_code == 302 else r.get_data(as_text=True)
@@ -492,7 +492,7 @@ def _lancar(casa, assento_id: int, tipo: str, teor: str, extra: dict, saida: Sai
 def _como_a_tela_manda(casa, tela: str, acao: str) -> dict:
     """O que o navegador mandaria daquele formulário sem ninguém mexer: o texto que a tela já põe
     na caixa (o teor do assento, no inteiro teor) vai junto, como no balcão."""
-    html = casa.cliente("ADMIN", "novo").get(tela).get_data(as_text=True)
+    html = casa.cliente("ADMIN").get(tela).get_data(as_text=True)
     form = next(f for f in E.ler_pagina(html).formularios if f["action"] == acao)
     campos = {}
     for nome, valor in E.como_o_navegador_manda(form):
@@ -528,7 +528,7 @@ def _emitir(casa, assento_id: int, tipo: str, saida: Saida, *, gratuita: bool = 
 
 
 def _papel(casa, certidao_id: int) -> str:
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = c.get(f"/rcpn/certidoes/{certidao_id}/odt?formato=odt")
     if r.status_code != 200:
         return f"[o papel não saiu: HTTP {r.status_code} {r.headers.get('Location', '')}]"
@@ -548,7 +548,7 @@ def praticar(casa, caso: Caso) -> Saida:
         _lancar(casa, assento_id, tipo, teor, extra, saida)
     a = casa.um("SELECT teor FROM rc_assentos WHERE id=%s", (assento_id,))
     saida.termo = _texto(a["teor"] or "")
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = c.get(f"/rcpn/{assento_id}/folha")
     saida.folha = _texto(r.get_data(as_text=True)) if r.status_code == 200 else f"[HTTP {r.status_code}]"
     cid = _emitir(casa, assento_id, "resumo", saida, gratuita=caso.gratuita)

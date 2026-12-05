@@ -1,13 +1,13 @@
-"""A chave do layout novo e o contexto da casca. O registro mora em `navegacao.py`.
+"""O contexto da casca e as preferências de aparência. O registro mora em `navegacao.py`.
 
-A TROCA É POR PESSOA, E VOLTA COM UM CLIQUE
-    Até a etapa de limpeza, cada um escolhe o layout, e o oficial escolhe o padrão da
-    casa. O padrão de fábrica é o novo, por decisão do oficial de 30/10/2026: quem ainda
-    não escolheu abre nele, com um aviso, e volta ao antigo com um clique. As telas
-    continuam as mesmas, nas mesmas rotas. O que muda é a moldura.
+UMA MOLDURA SÓ (04/12/2026). O layout antigo, com o menu lateral, saiu do código por ordem
+do titular: «tirar o menu antigo do codigo». Ele já tinha decidido em 02/11/2026 que ninguém
+o usava. A escolha por pessoa e o padrão da casa saíram com ele. Quem tinha gravado
+`layout_usuario_N = antigo` em `settings` vê a casca nova como todo mundo: a chave velha
+fica no banco e ninguém mais a lê.
 
-A ESCOLHA MORA EM `settings`, e não numa coluna nova: é preferência passageira, que
-some com a etapa de limpeza, e coluna nova ficaria para sempre.
+AS PREFERÊNCIAS QUE FICAM moram em `settings`, e não numa coluna nova: o tamanho da letra
+e as colunas da esquerda, de cada pessoa.
 """
 from __future__ import annotations
 
@@ -19,18 +19,9 @@ import papeis as PAP
 import titular_privado as TITULAR
 from seguranca_web import destino_interno
 
-LAYOUTS = ("antigo", "novo")
-PADRAO_DE_FABRICA = "novo"
-CHAVE_PADRAO = "layout_padrao"
-
-
-def chave_do_usuario(usuario_id) -> str:
-    return f"layout_usuario_{int(usuario_id)}"
-
-
 # O TAMANHO DA LETRA E AS COLUNAS DA ESQUERDA — pedidos do oficial, 02/11/2026: «alguém que não enxerga
 # tão bem poder aumentar as fontes e logos do sistema» e «recolher as colunas da esquerda para deixar mais
-# campo pra tela». São da pessoa, como o layout, e moram em `settings` pelo mesmo motivo. O tamanho é um
+# campo pra tela». São da pessoa, e moram em `settings` pelo mesmo motivo. O tamanho é um
 # `zoom` da página inteira — o CSS da casa é todo em pixels, e só o zoom aumenta letra, ícone e logo juntos.
 ESCALAS = {"100": "1", "115": "1.15", "130": "1.3", "150": "1.5"}
 COLUNAS = ("abertas", "recolhidas")
@@ -54,15 +45,6 @@ def colunas_recolhidas(db, usuario_id) -> bool:
     return db.get_setting(chave_das_colunas(usuario_id), "abertas") == "recolhidas"
 
 
-def layout_de(db, usuario_id) -> str:
-    """O layout daquela pessoa: a escolha dela, ou o padrão da casa. Só lê."""
-    escolha = db.get_setting(chave_do_usuario(usuario_id), "")
-    if escolha in LAYOUTS:
-        return escolha
-    padrao = db.get_setting(CHAVE_PADRAO, PADRAO_DE_FABRICA)
-    return padrao if padrao in LAYOUTS else PADRAO_DE_FABRICA
-
-
 def registrar_rotas(app, db, login_required, roles_required, audit):
     """Pendura a chave e o contexto da casca no app já construído."""
     usuario_nome = app.extensions["usuario_nome"]
@@ -71,38 +53,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         """Volta para a tela de onde veio. Só caminho interno: a régua é a da casa."""
         return destino_interno((request.form.get("next") or "").strip(), url_for("dashboard"))
 
-    @app.route("/preferencias/layout", methods=["POST"])
-    @login_required
-    def preferencia_layout():
-        """Cada pessoa escolhe o próprio layout, e pode voltar a qualquer momento."""
-        layout = (request.form.get("layout") or "").strip()
-        if layout not in LAYOUTS:
-            flash("Esse layout não existe.", "danger")
-            return redirect(_destino())
-        uid = session.get("user_id")
-        db.set_settings({chave_do_usuario(uid): layout})
-        audit("LAYOUT_ESCOLHIDO", "users", uid, {"layout": layout})
-        g.pop("cg_layout", None)
-        return redirect(_destino())
-
-    @app.route("/preferencias/layout/padrao", methods=["POST"])
-    @login_required
-    @roles_required("ADMIN")
-    def preferencia_layout_padrao():
-        """O padrão da casa, para quem ainda não escolheu. É do oficial."""
-        layout = (request.form.get("layout") or "").strip()
-        if layout not in LAYOUTS:
-            flash("Esse layout não existe.", "danger")
-            return redirect(_destino())
-        db.set_settings({CHAVE_PADRAO: layout})
-        audit("LAYOUT_PADRAO", "settings", 0, {"layout": layout})
-        flash(f"Quem não escolheu passa a ver o layout {layout}.", "success")
-        return redirect(_destino())
-
     @app.route("/preferencias/aparencia", methods=["POST"])
     @login_required
     def preferencia_aparencia():
-        """O tamanho da letra e as colunas da esquerda, da pessoa. Vale nas duas molduras.
+        """O tamanho da letra e as colunas da esquerda, da pessoa.
 
         O botão de recolher manda pelo `fetch` e não recarrega a tela: a resposta é vazia. Sem script, é
         um formulário como os outros, e volta para a tela de onde veio."""
@@ -163,16 +117,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
     def contexto_da_casca():
         uid = session.get("user_id")
         if not uid:
-            return {"layout_novo": False}
-        if "cg_layout" not in g:
-            g.cg_layout = layout_de(db, uid)
+            return {}
         escala = escala_de(db, uid)
-        return {"layout_novo": g.cg_layout == "novo",
-                "cg_escala": escala, "cg_zoom": ESCALAS[escala], "cg_escalas": tuple(ESCALAS),
+        return {"cg_escala": escala, "cg_zoom": ESCALAS[escala], "cg_escalas": tuple(ESCALAS),
                 "cg_colunas_recolhidas": colunas_recolhidas(db, uid),
-                "timbre_na_tela": g.cg_layout != "novo" or request.endpoint in NAV.TELAS_COM_TIMBRE,
-                "layout_padrao_da_casa": db.get_setting(CHAVE_PADRAO, PADRAO_DE_FABRICA),
-                "layout_sem_escolha": db.get_setting(chave_do_usuario(uid), "") not in LAYOUTS,
+                "timbre_na_tela": request.endpoint in NAV.TELAS_COM_TIMBRE,
                 "e_o_titular": _e_o_titular(),
                 "nav_da_tela": nav_da_tela, "portas_de_lavrar": portas_de_lavrar,
                 "protocolo_em_atendimento": _em_atendimento}

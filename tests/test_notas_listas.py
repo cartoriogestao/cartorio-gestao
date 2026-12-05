@@ -1,9 +1,9 @@
-"""As listas de Notas e o painel: lavrar direto, as vistas, e o layout antigo intacto.
+"""As listas de Notas e o painel: lavrar direto e as vistas.
 
 O QUE ELES DEFENDEM
     O pedido que abriu este trabalho: «ausencia de click facil para lavrar procuracoes
     publicas». Lavrar na lista abre o ato da espécie, sem tela de escolher no meio; e o que
-    está em lavratura vem primeiro. Quem continua no layout antigo vê a lista de sempre.
+    está em lavratura vem primeiro.
 
     A primeira parte lê arquivo. A segunda usa o sistema de pé, e roda na máquina do balcão.
 """
@@ -48,17 +48,19 @@ def test_a_lista_tem_o_nome_que_o_menu_da_a_ela():
     assert NAV.titulo_da_lista("") == ""
 
 
-def test_as_listas_novas_estao_declaradas():
-    """A paridade com o menu antigo aceita só o que foi declarado como novo."""
-    assert ("notas_atos", (("familia", "escrituras"),)) in NAV.ENTRADAS_NOVAS
-    assert ("notas_atos", (("familia", "atas"),)) in NAV.ENTRADAS_NOVAS
+def test_as_listas_das_familias_estao_no_menu():
+    """As escrituras e as atas são filtros da mesma lista, cada um com a sua entrada."""
+    filtros = {tuple(sorted(i["args"].items())) for m in NAV.MODULOS_DA_BARRA
+               for _n, itens in m["secoes"] for i in itens if i["endpoint"] == "notas_atos"}
+    assert (("familia", "escrituras"),) in filtros
+    assert (("familia", "atas"),) in filtros
 
 
-def test_o_layout_antigo_continua_com_a_fileira_de_botoes():
+def test_a_lista_lavra_no_alto_e_o_painel_tem_as_portas():
     corpo = LISTA[LISTA.index("{% block content %}"):]
-    assert corpo.index("{% if layout_novo %}") < corpo.index("{% else %}") < corpo.index("&larr;")
-    assert "{% if layout_novo %}" in PAINEL
-    assert "url_for('notas_reconhecimentos') }}\">Reconhecimentos</a>" in PAINEL
+    assert corpo.index('class="cg-vistas"') < corpo.index("{% for a in rows %}")
+    assert "{% from '_portas_de_lavrar.html' import portas %}" in PAINEL
+    assert "layout_novo" not in LISTA and "layout_novo" not in PAINEL
 
 
 def test_as_vistas_nao_se_perdem_ao_mudar_de_pagina_nem_ao_filtrar():
@@ -85,14 +87,8 @@ def _entrar(app, usuario: str, papel: str = "ADMIN"):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def test_na_lista_das_procuracoes_lavrar_abre_o_ato_direto(cg_app):
     c = _entrar(cg_app, "lista_a")
-    _layout(c, "novo")
     html = c.get("/notas/atos?tipo=PROCURACAO").get_data(as_text=True)
     assert 'name="modelo_codigo" value="NT-PROC-PUBLICA"' in html
     assert "Lavrar procuração" in html
@@ -103,7 +99,6 @@ def test_na_lista_das_procuracoes_lavrar_abre_o_ato_direto(cg_app):
 
 def test_o_que_esta_em_lavratura_abre_primeiro(cg_app):
     c = _entrar(cg_app, "lista_b")
-    _layout(c, "novo")
     html = c.get("/").get_data(as_text=True)
     c.post("/notas/atos/novo", data={"tipo": "RENUNCIA", "modelo_codigo": "NT-RENUNCIA-MANDATO",
                                      "csrf_token": _token(html)})
@@ -113,16 +108,8 @@ def test_o_que_esta_em_lavratura_abre_primeiro(cg_app):
     assert "Continuar" not in c.get("/notas/atos?tipo=RENUNCIA&vista=lavrados").get_data(as_text=True)
 
 
-def test_quem_continua_no_layout_antigo_ve_a_lista_de_sempre(cg_app):
-    c = _entrar(cg_app, "lista_c")
-    _layout(c, "antigo")
-    html = c.get("/notas/atos?tipo=PROCURACAO").get_data(as_text=True)
-    assert "cg-vistas" not in html and "Continuar" not in html
-
-
 def test_o_painel_tem_as_portas_e_o_que_espera(cg_app):
     c = _entrar(cg_app, "lista_d")
-    _layout(c, "novo")
     html = c.get("/notas").get_data(as_text=True)
     assert "Lavrar agora" in html and "O que espera você" in html
     assert 'value="NT-PROC-PUBLICA"' in html
@@ -130,6 +117,5 @@ def test_o_painel_tem_as_portas_e_o_que_espera(cg_app):
 
 def test_quem_so_confere_nao_recebe_porta_de_lavrar(cg_app):
     c = _entrar(cg_app, "lista_e", "AUDITOR")
-    _layout(c, "novo")
     assert 'value="NT-PROC-PUBLICA"' not in c.get("/notas").get_data(as_text=True)
     assert 'value="NT-PROC-PUBLICA"' not in c.get("/notas/atos?tipo=PROCURACAO").get_data(as_text=True)

@@ -696,7 +696,7 @@ def test_tela_percorre_o_caminho_inteiro(casa):
     assert r.status_code == 302 and _coluna(casa, mid, "logradouro") is None
 
 
-def test_fila_esta_no_menu_do_layout_novo(casa):
+def test_fila_esta_no_menu(casa):
     html = casa["c"].get("/ri/fila-fichas").get_data(as_text=True)
     assert 'href="/ri/fila-fichas"' in html
 

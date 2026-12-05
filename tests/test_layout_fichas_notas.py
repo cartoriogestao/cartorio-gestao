@@ -217,7 +217,7 @@ RECADO_DA_SITUACAO = {"EM_LAVRATURA": "EM LAVRATURA.", "SUSPENSO_SELO": "SUSPENS
 @pytest.fixture(scope="module")
 def ficha(casa):  # noqa: F811
     """A ficha de cada ato, aberta uma vez só: duas dezenas de páginas pesadas, e vários testes."""
-    cliente = casa.cliente("ADMIN", "novo")
+    cliente = casa.cliente("ADMIN")
     guardadas: dict[str, tuple] = {}
 
     def abrir(chave: str) -> tuple:

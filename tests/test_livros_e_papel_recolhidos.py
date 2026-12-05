@@ -1,7 +1,6 @@
 """Livros e termos, e folhas de segurança, no layout novo: o que espera vem aberto, e o resto fica recolhido.
 
-Estes testes montam o molde de verdade sobre uma moldura vazia, e por isso não dependem de banco. O layout antigo
-continua com a forma de sempre, e as duas molduras mandam os mesmos campos.
+Estes testes montam o molde de verdade sobre uma moldura vazia, e por isso não dependem de banco.
 """
 from __future__ import annotations
 
@@ -9,7 +8,6 @@ import re
 from pathlib import Path
 
 import jinja2
-import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 
@@ -21,19 +19,15 @@ def _montar(molde: str, **contexto) -> str:
     return env.get_template(molde).render(url_for=lambda rota, **_: f"/{rota}", csrf_token="t", **contexto)
 
 
-def _campos(html: str) -> list[str]:
-    return sorted(re.findall(r'<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"', html))
-
-
 def _quadro(html: str, ident: str) -> str:
     m = re.search(rf'<details class="panel cg-quadro" id="{ident}"[^>]*>', html)
     assert m, f"o quadro {ident} sumiu"
     return m.group(0)
 
 
-def _papel(novo=True, procurada="", busca="", pagina=1, acabou=False, papel="ADMIN"):
+def _papel(procurada="", busca="", pagina=1, acabou=False, papel="ADMIN"):
     return _montar(
-        "rcpn_papel.html", layout_novo=novo, user={"role": papel},
+        "rcpn_papel.html", user={"role": papel},
         quadro={"acabou": acabou, "acabando": False, "em_branco": 10, "usadas": 2, "inutilizadas": 1, "piso": 5,
                 "proxima": "7225136"},
         caixas=[{"id": 1, "recebida_em": "2026-10-01", "fornecedor": "F", "serie": "HA", "codigo_de": 1, "codigo_ate": 9,
@@ -43,25 +37,14 @@ def _papel(novo=True, procurada="", busca="", pagina=1, acabou=False, papel="ADM
         pagina_usadas={"total": 2, "busca": busca, "pagina": pagina, "paginas": 3}, usadas=[])
 
 
-def _livros(novo=True, sem_livro=True, papel="ADMIN"):
+def _livros(sem_livro=True, papel="ADMIN"):
     linha = {"atribuicao": 1, "nome": "Livro de Exemplo", "serie": "EX", "diario": False, "livro_id": None if sem_livro else 7,
              "livro_numero": 1, "dia": None, "folha_livre": 1, "folhas": 200, "proximo_numero": 1, "livros": 1, "atos": 0}
     outra = {**linha, "atribuicao": 2, "serie": "EY", "livro_id": 8}
     return _montar(
-        "nucleo_livros.html", layout_novo=novo, user={"role": papel}, atrasados={}, series={"EX": {"nome": "Exemplo"}},
+        "nucleo_livros.html", user={"role": papel}, atrasados={}, series={"EX": {"nome": "Exemplo"}},
         atribuicoes={1: {"nome": "Notas"}, 2: {"nome": "Registro Civil"}}, linhas=[linha, outra],
         exigencias={"EX": ["Termo de abertura"]}, fechados=[])
-
-
-@pytest.mark.parametrize("montar", [_papel, _livros])
-def test_as_duas_molduras_mandam_os_mesmos_campos(montar):
-    assert _campos(montar(novo=True)) == _campos(montar(novo=False))
-
-
-@pytest.mark.parametrize("montar", [_papel, _livros])
-def test_o_layout_antigo_nao_tem_quadro_nem_script(montar):
-    html = montar(novo=False)
-    assert "cg-quadro" not in html and "<script" not in html
 
 
 def test_a_folha_estragou_vem_aberta_e_o_resto_recolhido():

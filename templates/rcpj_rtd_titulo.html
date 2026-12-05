@@ -15,11 +15,10 @@
   mesma frase, e há arquivo que o navegador não desenha.
 #}
 {% block heading %}<h1>Título n. {{ t.numero or '—' }} — {{ nome_da_atribuicao }}
-  {#- NO LAYOUT NOVO A SITUAÇÃO FICA NO TÍTULO: não some ao trocar de fase. #}
-  {%- if layout_novo %} <span class="small muted">{% if t.apresentante %}{{ t.apresentante }} · {% endif %}{{ situacoes.get(t.situacao, t.situacao) }}</span>{% endif %}</h1>{% endblock %}
+  {#- NO LAYOUT NOVO A SITUAÇÃO FICA NO TÍTULO: não some ao trocar de fase. #} <span class="small muted">{% if t.apresentante %}{{ t.apresentante }} · {% endif %}{{ situacoes.get(t.situacao, t.situacao) }}</span></h1>{% endblock %}
 {% block content %}
 {% from '_fases.html' import abre_ficha, regua, travas_e_barras %}
-{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) if layout_novo else none %}
+{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) %}
 {% if abas %}{{ abre_ficha(VERSION) }}{{ regua(abas, 'titulo-rtd-' ~ t.id, 'Fases deste título') }}
 {# Ao lado da decisão, o documento cabe na tela: a lista de arquivos e o anexar ficam logo abaixo dele. #}
 <style>.cg-ficha [data-fase=qualificacao] iframe{height:calc(100vh - 460px)!important;min-height:420px}</style>{% endif %}

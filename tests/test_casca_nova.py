@@ -1,12 +1,12 @@
-"""A moldura nova, com o sistema de pé: a chave por pessoa e o que sai na página.
+"""A casca, com o sistema de pé: é a única moldura, e o que sai na página.
 
 O QUE ELES DEFENDEM
-    Que o layout novo é o padrão, que quem não escolheu recebe o aviso e volta com um
-    clique, e que a troca não desenha as duas molduras na mesma página. A suíte fica na
-    moldura antiga (`conftest`), e por isso estes testes pedem o padrão de verdade. Foi o
-    primeiro defeito desta casca: o
-    `include` de `base.html` não obedece ao `extends` dentro de `if`, e os avisos e os
-    botões do layout antigo saíam antes do <!doctype> da nova.
+    Que toda pessoa abre na casca, sem escolha e sem aviso de troca: o layout antigo
+    saiu do código em 04/12/2026, por ordem do titular («tirar o menu antigo do
+    codigo»). Quem tinha gravado a preferência pelo antigo, ou o padrão da casa no
+    antigo, vê a casca como todo mundo, sem erro. E que a página não desenha nada antes
+    do <!doctype>: foi o primeiro defeito desta casca, quando as duas molduras
+    conviviam e o `include` de `base.html` não obedecia ao `extends` dentro de `if`.
 """
 from __future__ import annotations
 
@@ -45,126 +45,60 @@ def _entrar(app, usuario: str, papel: str):
     return c
 
 
-def _trocar(c, layout: str, proximo: str = "/"):
-    pagina = c.get("/").get_data(as_text=True)
-    return c.post("/preferencias/layout",
-                  data={"layout": layout, "next": proximo, "csrf_token": _token(pagina)})
-
-
-@pytest.mark.moldura_antiga
-def test_quem_nao_escolheu_ve_a_moldura_antiga_e_o_convite(app):
-    c = _entrar(app, "casca_a", "ADMIN")
-    html = c.get("/").get_data(as_text=True)
-    assert 'id="app-sidebar"' in html
-    assert "cg-app" not in html
-    assert "/preferencias/layout" in html
-
-
-def test_a_escolha_troca_a_moldura_e_nao_desenha_as_duas(app):
+def test_a_pagina_e_a_casca_e_nao_desenha_nada_antes(app):
     c = _entrar(app, "casca_b", "ADMIN")
-    assert _trocar(c, "novo").status_code == 302
     html = c.get("/").get_data(as_text=True)
     assert html.lstrip().lower().startswith("<!doctype"), "algo saiu antes da moldura"
-    assert "cg-app" in html
+    assert 'class="cg-corpo"' in html and "cg-app" in html
     assert 'id="app-sidebar"' not in html
     assert html.count("data-prod-rapida") == 1
     assert html.count("data-ajuda-gaveta") <= 1
 
 
-def test_da_para_voltar_ao_layout_antigo(app):
-    c = _entrar(app, "casca_c", "ADMIN")
-    _trocar(c, "novo")
-    _trocar(c, "antigo")
-    assert 'id="app-sidebar"' in c.get("/").get_data(as_text=True)
-
-
-@pytest.mark.moldura_antiga
-def test_a_escolha_e_de_cada_pessoa(app):
-    um = _entrar(app, "casca_d", "ADMIN")
-    outro = _entrar(app, "casca_e", "USER")
-    _trocar(um, "novo")
-    assert 'id="app-sidebar"' in outro.get("/").get_data(as_text=True)
-
-
-@pytest.mark.moldura_antiga
-def test_layout_que_nao_existe_nao_grava(app):
-    c = _entrar(app, "casca_f", "ADMIN")
-    _trocar(c, "qualquer")
-    assert 'id="app-sidebar"' in c.get("/").get_data(as_text=True)
-
-
-def test_a_volta_nao_leva_para_outro_site(app):
-    c = _entrar(app, "casca_g", "ADMIN")
-    resposta = _trocar(c, "novo", "https://exemplo.invalid/fora")
-    assert "exemplo.invalid" not in resposta.headers.get("Location", "")
-
-
-def test_o_padrao_de_fabrica_e_o_layout_novo():
-    """Lido do código: o `conftest` troca o valor em memória para os outros testes."""
-    assert 'PADRAO_DE_FABRICA = "novo"' in (RAIZ / "navegacao_web.py").read_text(encoding="utf-8")
-
-
-def test_quem_nao_escolheu_abre_no_novo_com_o_aviso(app, monkeypatch):
-    import navegacao_web as NW
-    monkeypatch.setattr(NW, "PADRAO_DE_FABRICA", "novo")
+def test_nao_ha_mais_aviso_de_troca_nem_botao_de_voltar_ao_antigo(app):
     c = _entrar(app, "casca_padrao_a", "USER")
     html = c.get("/").get_data(as_text=True)
-    assert 'class="cg-corpo"' in html and "data-cg-troca" in html
-    assert "Ficar neste" in html and "Voltar ao antigo" in html
+    assert "data-cg-troca" not in html
+    assert "layout antigo" not in html.lower() and "Voltar ao antigo" not in html
+    assert "/preferencias/layout" not in html
 
 
-def test_ficar_neste_faz_o_aviso_sumir(app, monkeypatch):
-    import navegacao_web as NW
-    monkeypatch.setattr(NW, "PADRAO_DE_FABRICA", "novo")
-    c = _entrar(app, "casca_padrao_b", "USER")
-    _trocar(c, "novo")
-    html = c.get("/").get_data(as_text=True)
-    assert 'class="cg-corpo"' in html and "data-cg-troca" not in html
-
-
-def test_voltar_ao_antigo_vale_mesmo_com_o_padrao_novo(app, monkeypatch):
-    import navegacao_web as NW
-    monkeypatch.setattr(NW, "PADRAO_DE_FABRICA", "novo")
-    c = _entrar(app, "casca_padrao_c", "USER")
-    _trocar(c, "antigo")
-    html = c.get("/").get_data(as_text=True)
-    assert 'id="app-sidebar"' in html and "data-cg-troca" not in html
-
-
-def test_o_oficial_ainda_pode_devolver_a_casa_ao_antigo(app, monkeypatch):
-    import navegacao_web as NW
-    monkeypatch.setattr(NW, "PADRAO_DE_FABRICA", "novo")
+@pytest.mark.parametrize("chave", ["layout_usuario", "layout_padrao"])
+def test_a_preferencia_antiga_gravada_no_banco_nao_muda_nada(app, chave):
+    """Quem escolheu o antigo antes da limpeza abre na casca, sem erro."""
     d = app.extensions["db"]
-    d.set_settings({"layout_padrao": "antigo"})
+    c = _entrar(app, f"casca_gravou_{chave}", "USER")
+    uid = next(u["id"] for u in d.list_users() if u["username"] == f"casca_gravou_{chave}")
+    nome = f"layout_usuario_{uid}" if chave == "layout_usuario" else "layout_padrao"
+    d.set_settings({nome: "antigo"})
     try:
-        c = _entrar(app, "casca_padrao_d", "USER")
-        assert 'id="app-sidebar"' in c.get("/").get_data(as_text=True)
+        resposta = c.get("/")
+        html = resposta.get_data(as_text=True)
+        assert resposta.status_code == 200
+        assert 'class="cg-corpo"' in html and 'id="app-sidebar"' not in html
     finally:
-        d.set_settings({"layout_padrao": ""})
+        d.set_settings({nome: ""})
 
 
-def test_o_aviso_da_troca_so_sai_para_quem_nao_escolheu():
-    molde = (RAIZ / "templates" / "base_novo.html").read_text(encoding="utf-8")
-    assert "{% if layout_sem_escolha %}" in molde
-    assert molde.count("data-cg-troca") == 1
-
-
-def test_so_o_oficial_muda_o_padrao_da_casa(app):
-    c = _entrar(app, "casca_h", "USER")
+@pytest.mark.parametrize("rota", ["/preferencias/layout", "/preferencias/layout/padrao"])
+def test_a_rota_de_escolher_o_layout_nao_existe_mais(app, rota):
+    c = _entrar(app, "casca_h", "ADMIN")
     pagina = c.get("/").get_data(as_text=True)
-    # O padrão de fábrica é o novo desde o #167; o que se confere é que ele
-    # não muda pela mão de quem não é o oficial.
-    antes = app.extensions["db"].get_setting("layout_padrao", "")
-    resposta = c.post("/preferencias/layout/padrao",
-                      data={"layout": "antigo", "csrf_token": _token(pagina)})
-    assert resposta.status_code == 403
-    assert app.extensions["db"].get_setting("layout_padrao", "") == antes
+    resposta = c.post(rota, data={"layout": "antigo", "csrf_token": _token(pagina)})
+    assert resposta.status_code in (404, 405)
+
+
+def test_a_tela_de_entrar_e_o_cartao_sem_a_casca(app):
+    """Sem ninguém logado não há menu, e o `cg-corpo` (altura presa à janela) fica de fora."""
+    html = app.test_client().get("/login").get_data(as_text=True)
+    assert html.lstrip().lower().startswith("<!doctype")
+    assert "auth-card" in html and 'name="password"' in html
+    assert "cg-corpo" not in html and "cg-app" not in html
 
 
 def test_a_lista_das_procuracoes_marca_a_secao_e_a_subaba(app):
     """O filtro da lista diz onde a pessoa está: a barra não abre sem nada marcado."""
     c = _entrar(app, "casca_i", "ADMIN")
-    _trocar(c, "novo")
     html = c.get("/notas/atos?tipo=PROCURACAO").get_data(as_text=True)
     assert 'class="cg-sec atual"' in html
     assert ">Procurações</a>" in html
@@ -174,7 +108,6 @@ def test_a_lista_das_procuracoes_marca_a_secao_e_a_subaba(app):
 def test_o_botao_novo_abre_a_procuracao_direto(app):
     """O clique fácil do pedido do oficial: sem tela de escolher no meio."""
     c = _entrar(app, "casca_j", "ADMIN")
-    _trocar(c, "novo")
     html = c.get("/").get_data(as_text=True)
     assert 'name="modelo_codigo" value="NT-PROC-PUBLICA"' in html
     assert 'name="tipo" value="PROCURACAO"' in html
@@ -196,6 +129,5 @@ def test_a_lista_le_o_campo_que_a_busca_manda(app, onde):
 
 def test_o_auditor_nao_ve_o_que_nao_pode_fazer(app):
     c = _entrar(app, "casca_k", "AUDITOR")
-    _trocar(c, "novo")
     html = c.get("/").get_data(as_text=True)
     assert 'value="NT-PROC-PUBLICA"' not in html

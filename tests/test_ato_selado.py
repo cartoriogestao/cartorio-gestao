@@ -864,11 +864,10 @@ def _banco_inteiro() -> sqlite3.Connection:
     `create_app` numa pasta temporaria.
     """
     import glob
-    import tempfile
-
+    from banco_de_teste import pasta_temporaria
     from database import Database
 
-    pasta = tempfile.mkdtemp()
+    pasta = str(pasta_temporaria("cg_banco_inteiro_"))
     from app import create_app
     create_app({"DATA_DIR": pasta})
     caminho = glob.glob(f"{pasta}/*.sqlite3")[0]

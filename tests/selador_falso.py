@@ -170,7 +170,10 @@ class SeladorFalso:
         self.http.socket = contexto.wrap_socket(self.http.socket, server_side=True)
         self.porta = self.http.server_address[1]
         self.base = f"https://127.0.0.1:{self.porta}"
-        self._t = threading.Thread(target=self.http.serve_forever, daemon=True)
+        # O `shutdown()` do `__exit__` espera o laço notar o pedido: com o
+        # intervalo padrão (0,5 s) eram até meio segundo parado por teste.
+        self._t = threading.Thread(target=self.http.serve_forever,
+                                   kwargs={"poll_interval": 0.05}, daemon=True)
 
     def __enter__(self):
         self._t.start()

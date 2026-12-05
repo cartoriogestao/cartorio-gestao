@@ -79,7 +79,7 @@ def test_assina_com_o_driver_que_enxerga_o_certificado(dois_drivers):
 
 def _servidor():
     srv = SVC.ThreadingHTTPServer(("127.0.0.1", 0), SVC.Manipulador)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return srv, srv.server_address[1]
 
 

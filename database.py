@@ -134,6 +134,7 @@ from revisao_anexos import init_schema as init_revisao_anexos_schema
 from minuta_ia import init_schema as init_minuta_ia_schema
 from ri_qualificacao_ia import init_schema as init_ri_qualificacao_ia_schema
 from revisao_transcricao_lote import init_schema as init_revisao_transcricao_schema
+from auditus_controle import init_schema as init_auditus_controle_schema
 from bd_nativo import banco
 
 ISO_DT = "%Y-%m-%dT%H:%M:%S"
@@ -1065,6 +1066,9 @@ class Database:
         # A leitura por IA do balcão das Notas (26/10/2026) — a tabela do
         # registro de cada envio, com a retenção de 30 dias e o «sem máscara».
         init_nt_leitura_schema(con)
+        # O CONTROLE DO AUDITUS (A028, 04/12/2026) — o que se lançou no Auditus
+        # da COGEX, competência por competência, com o PDF de prova.
+        init_auditus_controle_schema(con)
         # FOLHA PRESA A ITEM JA CANCELADO VOLTA SOZINHA AO ESTOQUE. Esta
         # reconciliacao vem depois de TODOS os esquemas porque alcanca as
         # certidoes das quatro atribuicoes, os atos do RI e os assentos do

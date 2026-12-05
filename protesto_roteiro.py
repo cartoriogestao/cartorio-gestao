@@ -1435,15 +1435,19 @@ def _cobrar_instrumentos(con, ctx: dict) -> list[dict]:
     if not _existe(con, "pt_atos", "pt_titulos", "pt_instrumentos"):
         saida.append(_sem_tabela(chave, rotulo, regra, "pt_instrumentos"))
     else:
+        # O INSTRUMENTO É UM POR TÍTULO (T049): a cópia do protesto no devedor
+        # seguinte não o pede.
+        import protesto_grupo as PG
+        sem_copia = PG.sem_copia(banco(con))
         itens = []
         for a in banco(con).ler(
-                """SELECT a.id, a.data_ato, a.titulo_id, t.numero_titulo,
+                f"""SELECT a.id, a.data_ato, a.titulo_id, t.numero_titulo,
                           t.protocolo
                      FROM pt_atos a JOIN pt_titulos t ON t.id = a.titulo_id
                     WHERE a.tipo = 'PROTESTO' AND a.cancelado = 0
                       AND COALESCE(a.origem, '') <> 'EOFICIO'
                       AND NOT EXISTS (SELECT 1 FROM pt_instrumentos i
-                                       WHERE i.titulo_id = a.titulo_id)
+                                       WHERE i.titulo_id = a.titulo_id){sem_copia}
                     ORDER BY a.data_ato, a.id"""):
             a = dict(a)
             d = _dia(a.get("data_ato"))

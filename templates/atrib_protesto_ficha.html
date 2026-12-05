@@ -236,6 +236,25 @@
   </table>
 </section>
 
+{# O TÍTULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026) — `protesto_grupo`. Na ficha do
+   devedor seguinte, o caminho para o principal, onde se lança o ato do título. #}
+{% if grupo_do_titulo and grupo_do_titulo.e_acessorio %}
+<div class="notice warning" data-grupo-acessorio>
+  <strong>Devedor seguinte do título {{ grupo_do_titulo.numero_titulo or '—' }},
+  protocolo {{ grupo_do_titulo.protocolo or '—' }}.</strong>
+  Cada devedor tem o seu aviso e a sua intimação. O protesto, o pagamento (PIX e
+  boleto inclusive), a desistência e o cancelamento se lançam na
+  <a href="{{ url_for('protesto_titulo', titulo_id=grupo_do_titulo.principal_id) }}"
+     data-grupo-principal>ficha do título principal</a> e valem para todos os devedores.
+</div>
+{% elif grupo_do_titulo %}
+<div class="notice" data-grupo-principal-da-ficha>
+  Título com {{ grupo_do_titulo.membros|length }} devedores (um protocolo): o ato
+  lançado aqui vale para todos.
+  {% for acc in grupo_do_titulo.acessorios %}<a href="{{ url_for('protesto_titulo', titulo_id=acc) }}">devedor seguinte (id {{ acc }})</a>{% if not loop.last %}, {% endif %}{% endfor %}
+</div>
+{% endif %}
+
 {# OS TÍTULOS IRMÃOS E O CEDENTE DA ORIGEM (29/10/2026) — `protesto_titulos_irmaos`. #}
 {% if abas %}<div data-fase="apontamento">{% endif %}
 {{ IRM.quadro(irmaos) }}

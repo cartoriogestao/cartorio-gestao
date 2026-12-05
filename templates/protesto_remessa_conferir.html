@@ -124,6 +124,9 @@
               É outro devedor do mesmo título: fica com o protocolo, a chave e o
               lugar no livro da linha {{ t.principal }}.
             </small></div>
+            {% if t.aviso_devedor %}
+              <div><small class="danger">{{ t.aviso_devedor }}</small></div>
+            {% endif %}
           {% elif t.aviso_devedor %}
             <strong>entra separado, confira</strong>
             <div><small>{{ t.aviso_devedor }}</small></div>

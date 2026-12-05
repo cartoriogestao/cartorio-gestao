@@ -554,10 +554,12 @@ def fatos_da_qualificacao(bd: Any, titulo_id: int) -> dict | None:
         """SELECT data_ato FROM pt_atos
             WHERE titulo_id = %s AND tipo = 'APONTAMENTO' AND cancelado = 0
             ORDER BY id LIMIT 1""", (titulo_id,))
-    devedores = bd.ler(
-        """SELECT nome, documento_tipo, documento_numero, endereco, bairro,
-                  cep, cidade, uf
-             FROM pt_devedores WHERE titulo_id = %s ORDER BY id""", (titulo_id,))
+    # TODOS OS DEVEDORES DO TÍTULO (T049, 04/12/2026): no título com mais de
+    # um devedor, os do principal e os dos seguintes — Lei 9.492/1997, art. 21,
+    # § 4º. No título de um devedor, os dele, como sempre.
+    import protesto_grupo as PG
+    devedores = PG.devedores(bd, titulo_id, """nome, documento_tipo,
+        documento_numero, endereco, bairro, cep, cidade, uf""")
     # O ENDEREÇO DO APRESENTANTE (LD08) — Lei 9.492/1997, art. 22, II: «o
     # registro do protesto e seu instrumento» o contêm. A mesma leitura do
     # instrumento: o título, ou o cadastro dos apresentantes pelo código.

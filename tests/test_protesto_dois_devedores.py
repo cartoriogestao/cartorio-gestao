@@ -253,12 +253,18 @@ def test_a_confirmacao_leva_as_duas_linhas_com_o_mesmo_protocolo(con):
 
 
 def test_o_retorno_leva_uma_linha_so_e_os_dois_atos(con):
-    """O retorno tem de sair com um protocolo uma vez: a CRA recusa o repetido."""
+    """O retorno tem de sair com um protocolo uma vez: a CRA recusa o repetido.
+
+    DESDE O T049 (04/12/2026) o protesto do título com dois devedores é um só,
+    lavrado no principal; o devedor seguinte fica com a cópia do ato. Os dois
+    atos do retorno são o protesto e a cópia.
+    """
     receber(con)
-    for t in titulos(con):
+    a, b = titulos(con)
+    for t in (a, b):
         PT.lancar_intimacao(con, t["id"], modo="PESSOAL", agora=AGORA)
         juntar_prova(con, t["id"])
-        PT.lancar_protesto(con, t["id"], sv=SV, agora=AGORA, data_extenso=EXTENSO)
+    PT.lancar_protesto(con, a["id"], sv=SV, agora=AGORA, data_extenso=EXTENSO)
     montado = PR.montar(con, apresentante_codigo="001", dia=HOJE, marca="A")
     lido = PA.ler(montado["conteudo"])
     assert [str(t["protocolo"]) for t in lido.titulos] == ["2610300001"]

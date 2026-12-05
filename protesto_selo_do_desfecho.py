@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import protesto as PT
+import protesto_grupo as PG
 import selo_robo as SR
 from bd_nativo import banco
 
@@ -70,7 +71,8 @@ def _ler(bd, titulo_id: int | None) -> list[dict]:
              WHERE a.tipo IN ({lugares})
                AND COALESCE(a.cancelado, 0) = 0
                AND COALESCE(a.origem, '') <> %s
-               AND (a.selo IS NULL OR btrim(a.selo) = ''){filtro}
+               AND (a.selo IS NULL OR btrim(a.selo) = '')
+               {PG.sem_copia(bd)}{filtro}
              ORDER BY a.data_ato, a.id""",
         params)
 

@@ -897,9 +897,15 @@
             </td>
             <td>
               {% if d.lado in ('ALIENANTE', 'ADQUIRENTE') %}
+                {# «NÃO CONSTA» (04/12/2026): quando o título não diz a fração, marca-se,
+                   em vez de inventar o número. O lado inteiro vai assim, ou nenhum. #}
+                {% set nc = (d.p.participacao or '')|upper in ('NÃO CONSTA', 'NAO CONSTA') %}
                 <input name="participacao_{{ d.p.id }}" size="7"
-                       value="{{ d.p.participacao or d.sugerido }}"
+                       value="{{ '' if nc else (d.p.participacao or d.sugerido) }}"
                        {% if not d.p.participacao %}title="sugestão: partes iguais"{% endif %}> %
+                <label class="small" style="display:block;margin:2px 0 0">
+                  <input type="checkbox" name="participacao_nao_consta_{{ d.p.id }}" value="1"
+                         {% if nc %}checked{% endif %}> não consta no título</label>
               {% else %}&mdash;{% endif %}
             </td>
           </tr>

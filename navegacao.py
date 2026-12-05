@@ -569,6 +569,7 @@ PAI: dict[str, tuple[str, str]] = {
     "notas_importar": ("LIVROS", "Importar"),
     # Registro de Imóveis
     "ri_ficha": ("RI", "Matrículas"),
+    "ri_matriculas_doc_divergente": ("RI", "Acervo e modelos"),
     "ri_conferir_ficha": ("RI", "Matrículas"),
     "ri_editar_matricula": ("RI", "Matrículas"),
     "ri_nova_matricula": ("RI", "Matrículas"),

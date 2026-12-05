@@ -39,13 +39,15 @@ from pathlib import Path
 from typing import Any
 
 import ri_cnm
-from ri_ctp import _bool, _decimal, montar_registro, so_digitos
+from ri_ctp import _bool, _decimal, codigo_de_tabela, montar_registro, so_digitos
 
 LAYOUT = json.loads((Path(__file__).with_name("ri_doi_layout.json"))
                     .read_text(encoding="utf-8"))
 DEFS = LAYOUT["$defs"]
 
+TIPO_SERVICO_NOTARIAL = "1"
 TIPO_SERVICO_RI = "2"
+TIPO_SERVICO_RTD = "3"
 TIPO_ATO_REGISTRO = "4"
 TIPO_ATO_AVERBACAO = "3"
 TIPO_LIVRO_REGISTRO_GERAL = "1"
@@ -270,14 +272,87 @@ def no_layout_do_doiweb(reg: dict) -> dict:
     cônjuge de pessoa jurídica e a data da última parcela.
     """
     reg = dict(reg)
+    _codigos_como_texto(reg, DEFS["DeclaracaoDadosBasicosDTO"])
+    # O campo que o serviço não admite SAI — o DOI-Web recusa a declaração
+    # inteira por ele. Ver `SO_QUANDO`.
+    for campo, (vale, _motivo) in SO_QUANDO.items():
+        if campo in reg and not vale(reg):
+            reg.pop(campo)
     if "IndicadorNaoConstaValorBaseCalculoItbiItcmd" in reg:
         reg["indicadorNaoConstaValorBaseCalculoItbiItcmd"] = reg.pop(
             "IndicadorNaoConstaValorBaseCalculoItbiItcmd")
     if reg.get("mesAnoUltimaParcela"):
         reg["mesAnoUltimaParcela"] = _data_da_ultima_parcela(reg["mesAnoUltimaParcela"])
-    for lado in ("alienantes", "adquirentes"):
-        reg[lado] = [_parte_doi(p) for p in reg.get(lado) or []]
+    for lado, dto in (("alienantes", "AlienanteDTO"), ("adquirentes", "AdquirenteDTO")):
+        reg[lado] = [_codigos_como_texto(_parte_doi(p), DEFS[dto])
+                     for p in reg.get(lado) or []]
     return reg
+
+
+# ------------------------------------------------- o campo que depende do serviço
+
+def _servico(reg: dict) -> str:
+    return codigo_de_tabela(reg.get("tipoServico"))
+
+
+def _do_ri(reg: dict) -> bool:
+    return _servico(reg) == TIPO_SERVICO_RI
+
+
+def _do_ri_com_matricula(reg: dict) -> bool:
+    return _do_ri(reg) and codigo_de_tabela(reg.get("tipoLivro")) == TIPO_LIVRO_REGISTRO_GERAL
+
+
+#: O CAMPO QUE SÓ VALE EM UM SERVIÇO — 05/12/2026. O JSON Schema do DOI-Web
+#: não diz isso; diz o «Manual de Importação de Arquivos» da Receita (item
+#: 3.2.1, «Este campo somente deve ser incluído se…», e a «Relação de Avisos e
+#: Erros»). A DOI de 11/2026 foi a prova: as escrituras do mês
+#: foram recusadas como INAPTAS por levarem o CNM, que é do RI — «O campo
+#: codigoNacionalMatricula não deve estar preenchido, quando o campo
+#: tipoServico não for 2 - Registro de Imóveis, ou o tipoLivro não for 1 -
+#: Lv.2-Registro Geral(matrícula)». `no_layout_do_doiweb` tira o campo, e
+#: `conferir_layout` acusa quem o puser depois.
+#:
+#: Fica DE FORA, de propósito, o `numeroLivro` do RI com livro 2: o manual diz
+#: que só vai com «Transcrição das Transmissões», mas o DOI-Web aceitou as
+#: declarações do RI com ele em 09/2026 e gravou as de 11/2026. Tirar o que
+#: foi aceito, sem a Receita pedir, seria trocar o certo pelo provável.
+SO_QUANDO: dict[str, tuple[Any, str]] = {
+    "codigoNacionalMatricula": (_do_ri_com_matricula,
+                                "só no Registro de Imóveis, com o livro 2 (matrícula)"),
+    "numeroRegistroAverbacao": (_do_ri_com_matricula,
+                                "só no Registro de Imóveis, com o livro 2 (matrícula)"),
+    "tipoLivro": (_do_ri, "só no Registro de Imóveis"),
+    "naturezaTitulo": (_do_ri, "só no Registro de Imóveis"),
+    "existeDoiAnterior": (_do_ri, "só no Registro de Imóveis"),
+    "matriculaNotarialEletronica": (lambda r: _servico(r) == TIPO_SERVICO_NOTARIAL,
+                                    "só no Notarial"),
+    "numeroRegistro": (lambda r: _servico(r) == TIPO_SERVICO_RTD,
+                       "só no Registro de Títulos e Documentos"),
+}
+
+
+def _regra(schema: dict) -> dict:
+    """A regra do campo com o `$ref` resolvido (a tabela de domínio)."""
+    if "$ref" in schema:
+        return DEFS[schema["$ref"].split("/")[-1]]
+    return schema
+
+
+def _codigos_como_texto(obj: dict, schema: dict) -> dict:
+    """Todo campo que o layout declara TEXTO sai texto: o 69 do banco vira «69».
+
+    O validador do DOI-Web confere o TIPO antes da tabela: o `tipoImovel` 69
+    (inteiro, de `nt_ato_imoveis`) fez a escritura rural da DOI de 11/2026 sair
+    INAPTA, «/tipoImovel: integer encontrado, string esperado». Vale para toda
+    tabela (`formaPagamento`, `regimeBens`…), e não só para a que já falhou.
+    """
+    props = schema.get("properties", {})
+    for k, v in list(obj.items()):
+        if k in props and _regra(props[k]).get("type") == "string" \
+                and isinstance(v, (int, float)) and not isinstance(v, bool):
+            obj[k] = codigo_de_tabela(v)
+    return obj
 
 
 # ------------------------------------------------- conferências
@@ -325,7 +400,10 @@ def _conferir(obj: dict, schema: dict, onde: str, erros: list[str]) -> None:
             continue
         regra = props[k]
         if "$ref" in regra:
-            if str(v) not in _dominio(regra["$ref"]):
+            if _regra(regra).get("type") == "string" and not isinstance(v, str):
+                erros.append(f"{onde}: {k} tem de ser texto (código da tabela "
+                             f"entre aspas), veio {v!r}")
+            elif str(v) not in _dominio(regra["$ref"]):
                 erros.append(f"{onde}: {k} = {v!r} fora da tabela do DOI-Web")
             continue
         tipo = regra.get("type")
@@ -350,11 +428,147 @@ def _conferir(obj: dict, schema: dict, onde: str, erros: list[str]) -> None:
                     _conferir(el, DEFS[item.split("/")[-1]], f"{onde}.{k}[{i + 1}]", erros)
 
 
+def conferir_servico(reg: dict) -> list[str]:
+    """O campo que o tipo de serviço não admite (`SO_QUANDO`)."""
+    erros = []
+    for campo, (vale, motivo) in SO_QUANDO.items():
+        if campo in reg and not vale(reg):
+            erros.append(f"declaração: {campo} vai {motivo} — tipoServico "
+                         f"{reg.get('tipoServico')!r}, o DOI-Web recusa")
+    return erros
+
+
 def conferir_layout(reg: dict) -> list[str]:
-    """A declaração contra o layout oficial do DOI-Web. Lista vazia = passa."""
+    """A declaração contra o layout oficial do DOI-Web. Lista vazia = passa.
+
+    Três réguas, na ordem: a desta casa (mensagem para a tela), o campo que
+    depende do serviço, e o PRÓPRIO JSON Schema da Receita. A terceira é a
+    rede: o que a régua da casa deixar passar e o schema recusar, aparece —
+    foi assim que o `tipoImovel` inteiro chegou à Receita em 11/2026, porque a
+    régua da casa comparava `str(v)` com a tabela e achava o 69.
+    """
     erros: list[str] = []
     _conferir(reg, DEFS["DeclaracaoDadosBasicosDTO"], "declaração", erros)
     for p in reg.get("alienantes", []) + reg.get("adquirentes", []):
         if len(p.get("ni") or "") == 14 and "indicadorConjuge" in p:
             erros.append("pessoa jurídica com indicadorConjuge — o DOI-Web recusa")
+    erros += conferir_servico(reg)
+    if not erros:
+        erros += [f"schema do DOI-Web: {x}"
+                  for x in validar_no_schema(reg, DEFS["DeclaracaoDadosBasicosDTO"])]
+    return erros
+
+
+# ------------------------------------------------- o JSON Schema da Receita
+
+# As palavras do JSON Schema que `ri_doi_layout.json` usa. Palavra nova num
+# layout novo PARA a conferência com erro, em vez de ser ignorada calada.
+_ANOTACOES = {"description", "title", "$schema", "$defs"}
+_VALIDADORAS = {"type", "const", "enum", "oneOf", "$ref", "properties", "required",
+                "additionalProperties", "items", "minItems", "maxLength",
+                "minLength", "pattern", "format"}
+
+
+def _tipo_json(v: Any) -> str:
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "boolean"
+    if isinstance(v, int):
+        return "integer"
+    if isinstance(v, float):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, list):
+        return "array"
+    if isinstance(v, dict):
+        return "object"
+    return type(v).__name__
+
+
+def _e_do_tipo(v: Any, tipo: str) -> bool:
+    achado = _tipo_json(v)
+    if tipo == "number":
+        return achado in ("integer", "number")
+    if tipo == "integer":
+        return achado == "integer" or (achado == "number" and float(v).is_integer())
+    return achado == tipo
+
+
+def _data_valida(v: str) -> bool:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        return False
+    try:
+        date.fromisoformat(v)
+    except ValueError:
+        return False
+    return True
+
+
+def _valida(v: Any, schema: dict, onde: str, erros: list[str]) -> None:
+    desconhecidas = set(schema) - _ANOTACOES - _VALIDADORAS
+    if desconhecidas:
+        raise ValueError(f"layout do DOI-Web com palavra que a conferência não "
+                         f"conhece: {sorted(desconhecidas)} em {onde or '/'}")
+    if "$ref" in schema:
+        _valida(v, DEFS[schema["$ref"].split("/")[-1]], onde, erros)
+    lugar = onde or "/"
+    tipo = schema.get("type")
+    if tipo and not _e_do_tipo(v, tipo):
+        # A frase é a do validador do DOI-Web, para quem compara as duas.
+        erros.append(f"{lugar}: {_tipo_json(v)} encontrado, {tipo} esperado")
+        return
+    if "const" in schema and v != schema["const"]:
+        erros.append(f"{lugar}: {v!r} diferente de {schema['const']!r}")
+    if "enum" in schema and v not in schema["enum"]:
+        erros.append(f"{lugar}: {v!r} fora de {schema['enum']}")
+    if "oneOf" in schema:
+        casam = 0
+        for alternativa in schema["oneOf"]:
+            sub: list[str] = []
+            _valida(v, alternativa, onde, sub)
+            casam += not sub
+        if casam != 1:
+            erros.append(f"{lugar}: {v!r} fora da tabela do DOI-Web")
+    if isinstance(v, str):
+        if "maxLength" in schema and len(v) > schema["maxLength"]:
+            erros.append(f"{lugar}: passa de {schema['maxLength']} caracteres")
+        if "minLength" in schema and len(v) < schema["minLength"]:
+            erros.append(f"{lugar}: tem menos de {schema['minLength']} caracteres")
+        if "pattern" in schema and not re.search(schema["pattern"], v):
+            erros.append(f"{lugar}: fora do padrão {schema['pattern']}")
+        if schema.get("format") == "date" and not _data_valida(v):
+            erros.append(f"{lugar}: data inválida {v!r} (AAAA-MM-DD)")
+    if schema.get("format") == "int32" and isinstance(v, int) \
+            and not -2**31 <= v < 2**31:
+        erros.append(f"{lugar}: passa do int32")
+    if isinstance(v, dict):
+        props = schema.get("properties", {})
+        for k in schema.get("required", []):
+            if k not in v:
+                erros.append(f"{lugar}: falta {k}")
+        for k, valor in v.items():
+            if k in props:
+                _valida(valor, props[k], f"{onde}/{k}", erros)
+            elif schema.get("additionalProperties") is False:
+                erros.append(f"{onde}/{k}: campo que o layout não tem")
+    if isinstance(v, list):
+        if "minItems" in schema and len(v) < schema["minItems"]:
+            erros.append(f"{lugar}: precisa de {schema['minItems']} item(ns)")
+        if "items" in schema:
+            for i, el in enumerate(v):
+                _valida(el, schema["items"], f"{onde}/{i}", erros)
+
+
+def validar_no_schema(valor: Any, schema: dict | None = None) -> list[str]:
+    """`valor` contra o JSON Schema do DOI-Web (`ri_doi_layout.json`).
+
+    Sem `schema`, é o ARQUIVO inteiro (`{"declaracoes": [...]}`), como o
+    DOI-Web o recebe. A conferência é a do JSON Schema 2020-12 nas palavras
+    que o layout usa — tipo, tabela (`oneOf`/`const`), obrigatório, campo a
+    mais, tamanho, padrão e data —, e não a régua da casa. Lista vazia = passa.
+    """
+    erros: list[str] = []
+    _valida(valor, LAYOUT if schema is None else schema, "", erros)
     return erros

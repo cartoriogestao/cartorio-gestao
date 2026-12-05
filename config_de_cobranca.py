@@ -33,8 +33,17 @@ A REGRA, NUM LUGAR SÓ (`alterar`)
     - **MANAGER, USER, AUDITOR: recusa, «peça ao oficial»** — também gravada.
     - **O turno de um operador nunca é alterado por ele mesmo**, ainda que
       seja ADMIN.
-    - **Toda alteração vira tarefa do oficial** (painel e lista de tarefas).
-      Sem e-mail por evento: a casa manda o resumo do dia.
+    - **A alteração feita por OUTRA pessoa vira tarefa do oficial** (painel e
+      lista de tarefas), e a tentativa recusada também. Sem e-mail por
+      evento: a casa manda o resumo do dia.
+    - **A alteração que o próprio oficial fez NÃO vira tarefa dele** (S012,
+      ordem do titular de 04/12/2026: «avisos e possíveis falhas futuras
+      [...] não deveriam estar lá»). Na produção havia 4 tarefas abertas em
+      que quem alterou foi o próprio oficial — avisá-lo da mudança que ele
+      mesmo fez não é tarefa. A auditoria (`CONFIG_DE_COBRANCA_ALTERADA` e
+      `AFIRMACAO_EXPRESSA`) guarda tudo, e o histórico da tela a mostra. A
+      regra antifraude não muda: outro ADMIN, robô, MANAGER ou USER continuam
+      virando tarefa do oficial (`_quem_recebe_a_tarefa`).
 
 E A REGRA VALE NO BANCO (`instalar_gatilho`)
     O gatilho `settings_cobranca` recusa, dentro do PostgreSQL, toda mudança
@@ -469,6 +478,20 @@ def _avisar_o_oficial(bd, *, ref: str, titulo: str, descricao: str,
     return novo
 
 
+def _quem_recebe_a_tarefa(bd, quem: dict) -> bool:
+    """A alteração de `quem` vira tarefa do oficial? **SÓ DECIDE.**
+
+    Não, quando quem alterou é o próprio oficial — o dono da mesa
+    (`oficial_pauta.dono_da_mesa`), a pessoa que receberia a tarefa. S012,
+    ordem do titular de 04/12/2026: aviso da mudança que a pessoa mesma fez
+    não é tarefa; a auditoria guarda tudo. Qualquer outra pessoa (outro ADMIN,
+    o TI) continua virando tarefa do oficial — é a regra antifraude.
+    """
+    import oficial_pauta as OP
+    dono = OP.dono_da_mesa(bd)
+    return dono is None or int(dono) != int(quem["id"])
+
+
 def _mostrar(valor: Any, it: Chave) -> str:
     if valor is None:
         return f"o padrão ({it.padrao or 'vazio'})"
@@ -522,6 +545,10 @@ def alterar(con, *, chave: Any, valor: Any, usuario_id: Any, afirmo: Any,
                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""",
                 (chave, para))
     quem_nome = str(quem.get("full_name") or quem["username"])
+    if not _quem_recebe_a_tarefa(bd, quem):
+        # S012: o oficial mudou a própria regra — a auditoria acima basta.
+        return {"mudou": True, "chave": chave, "de": de, "para": para,
+                "afrouxa": solta, "tarefa_id": None}
     tarefa = _avisar_o_oficial(
         bd, ref=f"{ACAO_ALTERADA}:{chave}:{agora[:19]}",
         titulo=f"Configuração que cobra a equipe alterada: {it.nome}",

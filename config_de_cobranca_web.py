@@ -96,8 +96,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not feito["mudou"]:
             flash("Nada mudou: o valor informado já é o que está gravado.", "info")
         else:
+            # S012: a mudança do próprio oficial não vira tarefa dele.
+            tarefa = (" e o oficial recebeu a tarefa" if feito.get("tarefa_id")
+                      else "; não vira tarefa, porque foi o próprio oficial")
             flash(f"Gravado: {feito['chave']} passou de "
                   f"{feito['de'] if feito['de'] is not None else 'o padrão'} para "
-                  f"{feito['para'] or 'vazio'}. A afirmação ficou na auditoria e o "
-                  f"oficial recebeu a tarefa.", "success")
+                  f"{feito['para'] or 'vazio'}. A afirmação ficou na auditoria{tarefa}.",
+                  "success")
         return voltar

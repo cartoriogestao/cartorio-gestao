@@ -788,6 +788,7 @@ PAI: dict[str, tuple[str, str]] = {
     "painel_retrato_tela": ("GESTAO", "Configurações"),
     "robos_testar": ("GESTAO", "Rotinas e robôs"),
     "correcoes_de_oficio_nova": ("GESTAO", "Erros e correções"),
+    "correcoes_de_oficio_lote": ("GESTAO", "Erros e correções"),
     "lgpd_detail": ("GESTAO", "LGPD e auditoria"),
     "modelos_editor_editar": ("GESTAO", "Modelos da casa"),
     "modelos_editor_lista": ("GESTAO", "Modelos da casa"),

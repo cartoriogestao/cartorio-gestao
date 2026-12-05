@@ -42,6 +42,8 @@ import onr_ir_json as J
 from bd_nativo import banco
 
 PRONTA, TEOR, REGRA, PESSOA = "PRONTA", "TEOR", "REGRA", "PESSOA"
+#: A `origem` da matrícula que o próprio sistema abriu: ela só sai depois do selo da abertura.
+ABERTA_NO_SISTEMA = "MANUAL"
 CLASSES = (PRONTA, TEOR, REGRA, PESSOA)
 NOME_DA_CLASSE = {
     PRONTA: "Pronta", TEOR: "Completa pelo teor", REGRA: "Depende da regra da casa", PESSOA: "Precisa de pessoa",
@@ -203,6 +205,13 @@ def avaliar(m: Mapping[str, Any], casa: J.Serventia, settings: Mapping[str, Any]
     """
     if _texto(m.get("situacao")).upper() not in ("ATIVA", "ATIVO"):
         return _pessoa([f"A situação da ficha («{_texto(m.get('situacao'))}») não é de matrícula ativa. Confira."])
+    # SÓ VAI MATRÍCULA SELADA (ordem do titular, 04/12/2026). A aberta pelo sistema (origem MANUAL)
+    # espera o selo da abertura; o acervo antigo não tem selo eletrônico de abertura e segue como antes.
+    # A ficha de ACERVO digitada pela tela também fica com origem MANUAL, e nunca terá selo de
+    # abertura: ela é acervo antigo, e segue como antes (bloco local 05/12/2026).
+    if (_texto(m.get("origem")).upper() == ABERTA_NO_SISTEMA and not _texto(m.get("selo_abertura_texto"))
+            and _texto(m.get("tipo_ficha")).upper() != "ACERVO"):
+        return _pessoa(["A abertura da matrícula ainda não foi selada. Só vai ao ONR depois do selo."])
     if _CITA_ENCERRAMENTO.search(_MARCA_HTML.sub(" ", _texto(m.get("teor")))):
         return _pessoa(["O teor cita encerramento ou unificação da matrícula. Confira antes de enviar."])
 

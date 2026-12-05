@@ -55,6 +55,13 @@ def averbacoes_sem_selo(assento: Mapping[str, Any], blocos: Mapping[str, Sequenc
     return [a for a in blocos.get("AVERBACAO") or () if not a.get("selo") and _do_balcao(a)]
 
 
+def paternidade_sem_assinatura(paternidade: Mapping[str, Any] | None) -> bool:
+    """A via assinada do termo (alegação ou negativo) ainda não foi anexada. Vem antes da remessa:
+    sem ela, nem o ofício nem a remessa se fazem (`rc_paternidade.registrar_remessa`)."""
+    return bool(paternidade and paternidade.get("tipo") in ("ALEGACAO", "NEGATIVO")
+                and not paternidade.get("assinado"))
+
+
 def paternidade_a_remeter(paternidade: Mapping[str, Any] | None) -> bool:
     """O termo de alegação vai ao juiz em 30 dias (Lei 8.560/1992, art. 2º)."""
     return bool(paternidade and paternidade.get("tipo") == "ALEGACAO" and not paternidade.get("remetido_em"))
@@ -73,7 +80,10 @@ def o_que_espera(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence],
              for a in registros_sem_selo(assento, blocos)]
     itens += [{"texto": "Averbação lavrada e sem selo", "ir": f'selar-averbacao-{a["id"]}', "botao": "Selar"}
               for a in averbacoes_sem_selo(assento, blocos)]
-    if paternidade_a_remeter(paternidade):
+    if paternidade_sem_assinatura(paternidade):
+        itens.append({"texto": "Termo de paternidade sem a via assinada anexada",
+                      "ir": "paternidade", "botao": "Anexar"})
+    elif paternidade_a_remeter(paternidade):
         itens.append({"texto": "Termo de alegação de paternidade ainda não remetido ao juiz",
                       "ir": "paternidade", "botao": "Ver"})
     if termo_a_digitalizar(digi):
@@ -114,7 +124,8 @@ def abas_do_assento(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence
                   "alerta": 1 if termo_a_digitalizar(digi) else 0})
     if anexos or paternidade:
         apoio.append({"chave": DOCUMENTOS, "rotulo": "Documentos", "contagem": len(anexos),
-                      "alerta": 1 if paternidade_a_remeter(paternidade) else 0})
+                      "alerta": 1 if (paternidade_sem_assinatura(paternidade)
+                                      or paternidade_a_remeter(paternidade)) else 0})
     return {"fases": [], "apoio": apoio, "foco": "", "inicial": ASSENTO,
             "espera": o_que_espera(assento, blocos=blocos, paternidade=paternidade,
                                    habilitacao=habilitacao, digi=digi)}

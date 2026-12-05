@@ -73,7 +73,7 @@ def test_o_cpf_nao_entra_no_que_espera():
 
 
 def test_o_termo_de_paternidade_abre_documentos_mesmo_sem_anexo():
-    r = RA.abas_do_assento(_assento(), blocos=_blocos(), paternidade={"tipo": "NEGATIVO"})
+    r = RA.abas_do_assento(_assento(), blocos=_blocos(), paternidade={"tipo": "NEGATIVO", "assinado": True})
     assert RA.DOCUMENTOS in _chaves(r)
     assert _aba(r, RA.DOCUMENTOS)["alerta"] == 0
 
@@ -110,10 +110,20 @@ def test_a_averbacao_sem_selo_espera_e_marca_a_aba():
 
 
 def test_a_paternidade_so_espera_na_alegacao_nao_remetida():
-    assert "paternidade" in _textos(RA.o_que_espera(_assento(), blocos=_blocos(), paternidade={"tipo": "ALEGACAO"}))
-    for paternidade in ({"tipo": "ALEGACAO", "remetido_em": "2026-10-01"}, {"tipo": "NEGATIVO"},
+    alegacao = {"tipo": "ALEGACAO", "assinado": True}
+    assert "paternidade" in _textos(RA.o_que_espera(_assento(), blocos=_blocos(), paternidade=alegacao))
+    for paternidade in ({**alegacao, "remetido_em": "2026-10-01"}, {"tipo": "NEGATIVO", "assinado": True},
                         {"tipo": "MAE_AUSENTE"}, None):
         assert RA.o_que_espera(_assento(), blocos=_blocos(), paternidade=paternidade) == []
+
+
+def test_o_termo_sem_a_via_assinada_pede_o_anexo_antes_da_remessa():
+    """RC014: a remessa só se faz depois da via assinada. O quadro pede o anexo, e só ele."""
+    for tipo in ("ALEGACAO", "NEGATIVO"):
+        r = RA.abas_do_assento(_assento(), blocos=_blocos(), paternidade={"tipo": tipo})
+        assert [(i["texto"], i["botao"]) for i in r["espera"]] == [
+            ("Termo de paternidade sem a via assinada anexada", "Anexar")]
+        assert _aba(r, RA.DOCUMENTOS)["alerta"] == 1
 
 
 def test_a_digitalizacao_pendente_diz_se_venceu():

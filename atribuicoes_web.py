@@ -6585,7 +6585,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 cpf_pendentes=cpf_pendentes, anexos=anexos_registro,
                 paternidade=termo_paternidade,
                 habilitacao=dict(habilitacao_vinculo) if habilitacao_vinculo else None,
-                digi=digi)
+                digi=digi, fundamento=fundamento_paternidade)
         return render_template("atrib_rcpn_ficha.html", assento=dict(assento),
                                autoria_declarada=autoria_declarada,
                                livro_divergente=RCE.livro_divergente(

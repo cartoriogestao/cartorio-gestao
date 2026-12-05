@@ -1204,6 +1204,30 @@ def _arquivo_do_item(item: Any) -> str | None:
     return item.get("arquivo") if isinstance(item, dict) else None
 
 
+def _ensaio_do_recibo(recibo: dict, agora: datetime, dias: int) -> tuple[str | None, str | None, datetime | None]:
+    """O ensaio de restauração que o recibo traz em `ensaio` (`terminou`, `ok`).
+
+    Devolve (erro, aviso, quando). Reprovado é erro; sem registro, sem
+    resultado, com mais de `dias` ou com data adiante de agora é aviso: sem
+    ensaio medido, o backup não se dá por conferido.
+    """
+    item = recibo.get("ensaio")
+    quando = _quando_terminou(item)
+    if isinstance(item, dict) and item.get("ok") is False:
+        dia = f" de {quando:%d/%m/%Y}" if quando else ""
+        return f"O último ensaio de restauração{dia} REPROVOU.", None, quando
+    if quando is None:
+        return None, "não há ensaio de restauração registrado no recibo", None
+    if item.get("ok") is not True:
+        return None, f"o recibo não diz se o ensaio de restauração de {quando:%d/%m/%Y} passou", quando
+    if quando > agora + timedelta(hours=1):
+        return None, f"o recibo traz o ensaio de restauração com data adiante de agora ({quando:%d/%m/%Y})", quando
+    if (agora - quando).days > dias:
+        return None, (f"o último ensaio de restauração é de {quando:%d/%m/%Y} "
+                      f"(o limite é {dias} dias)"), quando
+    return None, None, quando
+
+
 def verificar_backup(ctx: Contexto) -> dict:
     """O backup que vale terminou bem? Lê o recibo que o Mac deixa no servidor.
 
@@ -1214,11 +1238,15 @@ def verificar_backup(ctx: Contexto) -> dict:
     que deixou de ser o principal, e saía em AVISO todo dia («cópia fora da
     casa pendente»). Agora quem julga é o recibo, pela mesma leitura do gestor
     (`gestor_conferencia.ler_recibos_do_backup`, nas mesmas pastas):
-      - sem recibo, ilegível, sem a hora do banco, com erro, ou com o banco
-        além de `horas` (26 h) → ERRO;
-      - recibo que traz aviso (réplica atrasada, por exemplo) ou completo
-        além do prazo da semana → AVISO;
-      - recibo em dia e limpo → OK.
+      - sem recibo, ilegível, sem a hora do banco, com erro, com o banco
+        além de `horas` (26 h) ou com o ensaio de restauração reprovado → ERRO;
+      - recibo que traz aviso (réplica atrasada, por exemplo), completo
+        além do prazo da semana, ou sem ensaio de restauração aprovado nos
+        últimos `dias_ensaio` (8) dias → AVISO;
+      - recibo em dia, limpo e com ensaio aprovado → OK.
+    O backup do Mac conta como a cópia fora da casa (decisão do oficial,
+    04/12/2026): não se cobra outra aqui. A cópia imutável é outro assunto
+    (docs/BACKUP.md, seção 8).
     O estado do backup do servidor vai junto, nos achados, só como informação:
     ele não muda a situação, nem para melhor nem para pior.
     """
@@ -1261,7 +1289,15 @@ def verificar_backup(ctx: Contexto) -> dict:
         return resultado(SCH.ERRO, f"O recibo do backup do Mac traz erro: {recibo['erro']}"[:600],
                          [achado, info_servidor])
 
+    erro_ensaio, aviso_ensaio, ensaiado_em = _ensaio_do_recibo(
+        recibo, ctx.agora, int(ctx.parametros.get("dias_ensaio", 8)))
+    achado["ensaio_terminou"] = ensaiado_em.isoformat(timespec="minutes") if ensaiado_em else None
+    if erro_ensaio:
+        return resultado(SCH.ERRO, erro_ensaio, [achado, info_servidor])
+
     avisos = _avisos_do_recibo(recibo)
+    if aviso_ensaio:
+        avisos.append(aviso_ensaio)
     if idade < -1:
         avisos.append(f"o recibo traz o banco com hora adiante de agora ({banco_terminou:%d/%m/%Y %H:%M})")
     if completo_terminou is None:
@@ -1275,7 +1311,8 @@ def verificar_backup(ctx: Contexto) -> dict:
         return resultado(SCH.AVISO, ("Backup do Mac em dia, com aviso(s): " + "; ".join(avisos) + ".")[:600],
                          [achado, info_servidor])
     completo = f"; completo de {completo_terminou:%d/%m/%Y}" if completo_terminou else ""
-    return resultado(SCH.OK, f"Backup do Mac OK (o banco terminou há {idade:.0f} h{completo}).",
+    return resultado(SCH.OK, f"Backup do Mac OK (o banco terminou há {idade:.0f} h{completo}; "
+                     f"ensaio de restauração de {ensaiado_em:%d/%m/%Y}).",
                      [achado, info_servidor])
 
 
@@ -1631,7 +1668,8 @@ SEMENTES: tuple[dict, ...] = (
      "parametros": {"horas": 26},
      "agenda": {"dias": _TODOS, "horarios": ["07:15"]},
      "descricao": "Lê o recibo que o Mac deixa no servidor (mac/RECIBO_DO_BACKUP.json, o backup que vale "
-                  "desde 15/11/2026) e diz se o backup do banco terminou bem e há quanto tempo. O "
+                  "desde 15/11/2026) e diz se o backup do banco terminou bem e há quanto tempo, e se houve "
+                  "ensaio de restauração aprovado nos últimos 8 dias. O "
                   "ESTADO_DO_BACKUP.json do servidor vai junto só como informação."},
     {"codigo": "CASA_DISCO", "nome": "Espaço livre no disco", "setor": "TI",
      "alvo": "automacao_processos:verificar_disco", "robo_oficial": "CASA", "timeout_s": 30,

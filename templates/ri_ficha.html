@@ -4,7 +4,8 @@
 {% block content %}
 {% from '_fraude.html' import alerta as alerta_fraude %}
 {% from '_cancelar_certidao.html' import formulario as cancelar_certidao,
-                                          motivo as motivo_do_cancelamento %}
+                                          motivo as motivo_do_cancelamento,
+                                          selo_no_portal %}
 {% from '_parte_do_ato.html' import parte_do_ato %}
 {% from '_selar_certidao_do_ri.html' import botao as selar_certidao %}
 {% from '_protocolo_do_selo.html' import protocolo_do_selo %}
@@ -1470,7 +1471,7 @@
         <td>{{ cancelar_certidao(c, csrf_token, user, 'ficha') }}</td>
       </tr>
       {% if c.cancelada and c.motivo_cancelamento %}
-      <tr><td colspan="7" class="small muted">{{ motivo_do_cancelamento(c) }}</td></tr>
+      <tr><td colspan="7" class="small muted">{{ motivo_do_cancelamento(c) }}{{ selo_no_portal(c, csrf_token, user, 'ficha') }}</td></tr>
       {% endif %}
       {% endfor %}
     </tbody>

@@ -92,9 +92,10 @@
       <label>Livro (volume, como na capa) <small>editável</small>
         <input name="livro_volume" value="{{ form.get('livro_volume','') }}"
                placeholder="A-1  ·  B-Auxiliar 1"></label>
-      <label>Número do termo <small>editável</small>
+      <label>Número do termo <small>editável — aceita letra (ex.: 1537-A)</small>
         <input name="numero" value="{{ form.get('numero','') }}"
-               inputmode="numeric"></label>
+               placeholder="1537  ·  1537-A"
+               autocomplete="off"></label>
       <label>Folha (ato de registro) <small>editável</small>
         <input name="folha" value="{{ form.get('folha','') }}"
                placeholder="102  ·  102V"></label>

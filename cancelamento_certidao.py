@@ -67,6 +67,32 @@ def _sem_tabela(erro: sqlite3.OperationalError) -> bool:
     return "no such table" in str(erro).lower()
 
 
+def espelhar_selos(con: Any, *, tabela: str, ato_id: int,
+                   motivo: str, agora: str, usuario: str | None = None) -> list[str]:
+    """Marca no razão local, como cancelados, os selos próprios do ato. ESCREVE.
+
+    Só espelha: quem cancela o selo no Tribunal é a pessoa, no Portal do Selo.
+    Devolve os números que ESTE update marcou (`RETURNING`), e não os que uma
+    leitura anterior viu: no clique duplo, a segunda transação recebe lista
+    vazia e não regrava declaração nem auditoria.
+    """
+    try:
+        linhas = banco(con).escrever(
+            """UPDATE sd_selos
+                  SET cancelado_em=%s, cancelado_por=%s,
+                      motivo_cancelamento=%s
+                WHERE tabela=%s AND ato_id=%s
+                  AND TRIM(COALESCE(cancelado_em,''))=''
+            RETURNING numero""",
+            (agora, str(usuario or "").strip() or None,
+             (motivo or "").strip(), str(tabela), int(ato_id)))
+    except sqlite3.OperationalError as erro:
+        if not _sem_tabela(erro):
+            raise
+        return []
+    return sorted(str(r["numero"]) for r in (linhas or []))
+
+
 def concluir(con: Any, *, tabela: str, ato_id: int,
              motivo: str, agora: str, usuario: str | None = None) -> dict:
     """Espelha selos cancelados e recupera folhas. ESCREVE, sem rede.
@@ -75,25 +101,8 @@ def concluir(con: Any, *, tabela: str, ato_id: int,
     ausencia do razao ou do estoque significa que nao ha suporte a recuperar;
     qualquer outro erro de banco continua subindo e desfaz a transacao.
     """
-    selos: list[str] = []
-    bd = banco(con)
-    try:
-        selos = [str(r["numero"]) for r in bd.ler(
-            """SELECT numero FROM sd_selos
-                 WHERE tabela=%s AND ato_id=%s AND cancelado_em IS NULL
-                 ORDER BY id""",
-            (str(tabela), int(ato_id)))]
-        if selos:
-            bd.escrever(
-                """UPDATE sd_selos
-                      SET cancelado_em=%s, cancelado_por=%s,
-                          motivo_cancelamento=%s
-                    WHERE tabela=%s AND ato_id=%s AND cancelado_em IS NULL""",
-                (agora, str(usuario or "").strip() or None,
-                 (motivo or "").strip(), str(tabela), int(ato_id)))
-    except sqlite3.OperationalError as erro:
-        if not _sem_tabela(erro):
-            raise
+    selos = espelhar_selos(con, tabela=tabela, ato_id=ato_id, motivo=motivo,
+                           agora=agora, usuario=usuario)
 
     folhas: list[str] = []
     try:

@@ -69,6 +69,33 @@
 {% endmacro %}
 
 
+{% macro selo_no_portal(c, csrf_token, user, voltar='certidoes') %}
+{# A CERTIDÃO JÁ CANCELADA CUJO SELO SAIU NO TRIBUNAL (04/12/2026). A emissão
+   cancela sozinha a certidão quando entende que o selo não saiu («Selo não
+   emitido: …»); se o selo saiu, ele fica vivo no razão e o Livro Diário conta a
+   receita. Depois de cancelar o selo no Portal, quem responde registra aqui. A
+   rota recusa quando não há selo vivo. #}
+{% if c.cancelada and not c.declaracao_selo_tjma_em and user.role in ['ADMIN','MANAGER'] %}
+<details>
+  <summary class="small" title="registrar que o selo desta certidão foi cancelado no Portal do Selo">selo cancelado no Portal?</summary>
+  <form method="post"
+        action="{{ url_for('ri_certidao_selo_cancelado_no_portal', certidao_id=c.id) }}"
+        class="stack" style="margin-top:6px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="voltar" value="{{ voltar }}">
+    <input name="motivo" required maxlength="300"
+           placeholder="o que foi feito no Portal do Selo, e quando">
+    <label class="small" style="display:flex; gap:6px; align-items:flex-start">
+      <input type="checkbox" name="selo_cancelado_tjma" value="1" required style="width:auto; margin-top:3px">
+      <span>Declaro que o selo desta certidão foi cancelado no portal do Selo Eletrônico do TJMA.</span>
+    </label>
+    <button class="button">Registrar o selo cancelado</button>
+  </form>
+</details>
+{% endif %}
+{% endmacro %}
+
+
 {% macro motivo(c) %}
 {# O MOTIVO, QUEM CANCELOU E A DECLARAÇÃO — a mesma frase nas duas telas.
    `cancelada_em` e `cancelada_por` são gravados pela rota desde 15/09, e

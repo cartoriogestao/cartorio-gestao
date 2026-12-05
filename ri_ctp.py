@@ -230,6 +230,21 @@ def _decimal(valor: Any) -> float | None:
         return None
 
 
+def codigo_de_tabela(valor: Any) -> str:
+    """O código de uma tabela de domínio SEMPRE como texto: 69 -> «69».
+
+    O layout do DOI-Web declara toda tabela (`tipoImovel`, `formaPagamento`…)
+    como string, e o validador da Receita recusa o número: «/tipoImovel:
+    integer encontrado, string esperado» (DOI de 11/2026, escritura de imóvel
+    rural). A coluna `nt_ato_imoveis.tipo_imovel` é INTEGER e devolve o número.
+    """
+    if valor is None or isinstance(valor, bool):
+        return ""
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    return str(valor).strip()
+
+
 def _area(valor: Any) -> float | None:
     v = _decimal(valor)
     return v if v and v > 0 else None
@@ -393,6 +408,10 @@ def montar_registro(ato: dict, m: dict, partes: list[dict], dados: dict,
         "folha": (m.get("folha") or ""),
         "matricula": numero.rjust(7, "0")[:15],
     }
+    # O CNM SÓ VALE NO RI COM O LIVRO 2 — e quem tira é o DOI-Web: ver
+    # `ri_doi.SO_QUANDO`. A escritura da DOI de 11/2026 saiu com ele, e o
+    # DOI-Web a recusou («não deve estar preenchido, quando o campo
+    # tipoServico não for 2»). Aqui fica, porque a CTP também usa este montador.
     cnm = so_digitos(m.get("cnm"))
     if len(cnm) == 16:
         reg["codigoNacionalMatricula"] = cnm
@@ -463,7 +482,8 @@ def montar_registro(ato: dict, m: dict, partes: list[dict], dados: dict,
         reg["localizacao"] = (dados.get("localizacao") or m.get("bairro") or
                               m.get("descricao_perimetro") or "")[:200]
         # DOI-Web / sample Livro 30 fls 184-192: rural leva tipoImovel (69 = fazenda/sitio/chacara).
-        reg["tipoImovel"] = dados.get("tipo_imovel") or TIPO_IMOVEL_PADRAO_RURAL
+        reg["tipoImovel"] = (codigo_de_tabela(dados.get("tipo_imovel"))
+                            or TIPO_IMOVEL_PADRAO_RURAL)
     else:
         if (m.get("inscricao_municipal") or "").strip():
             reg["inscricaoMunicipal"] = m["inscricao_municipal"][:45]
@@ -472,7 +492,8 @@ def montar_registro(ato: dict, m: dict, partes: list[dict], dados: dict,
         if construida is not None:
             reg["areaConstruida"] = construida
         reg["indicadorAreaConstruidaNaoConsta"] = construida is None
-        reg["tipoImovel"] = dados.get("tipo_imovel") or TIPO_IMOVEL_PADRAO_URBANO
+        reg["tipoImovel"] = (codigo_de_tabela(dados.get("tipo_imovel"))
+                            or TIPO_IMOVEL_PADRAO_URBANO)
         reg["tipoLogradouro"] = (dados.get("tipo_logradouro") or "Rua")[:30]
         reg["nomeLogradouro"] = (m.get("logradouro") or "n/c")[:255]
         reg["numeroImovel"] = (m.get("numero_predial") or "S/N")[:10]

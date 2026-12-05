@@ -173,3 +173,53 @@ def test_agendado_tem_orientacao_e_nao_oferece_correcao(cg_casa_logada):
     html = c.get(f'{BASE}/{i}').get_data(as_text=True)
     assert 'Pagamento agendado' in html and 'nao cadastre outra' in html
     assert 'Salvar correção' not in html
+
+
+# ---------------- a guia de repasse da CENPROT recebe o boleto depois (04/12)
+
+
+def _guia_da_cenprot(db):
+    """A despesa que a rotina do Protesto cadastra antes da liquidação: sem código."""
+    from tests.test_despesas import FAVORECIDO
+    with db.transaction() as con:
+        return DP.cadastrar(
+            con, agora=AGORA, por='automação (rotina da guia de repasse)',
+            origem='AUTOMACAO:PROTESTO_REPASSE_GUIA', chave_origem='CENPROT:GUIA:9/2026',
+            beneficiario_nome='IEPTB-MA — CENPROT (liquidação dos títulos pagos)',
+            beneficiario_documento='', valor_centavos=12345, vencimento=VENCIMENTO,
+            forma=DP.MANUAL, codigo='', descricao='Repasse ao apresentante — guia 9/2026',
+            categoria='REPASSE_APRESENTANTE', documento_especie='Guia de repasse ao IEPTB (CENPROT)',
+            documento_numero='9/2026', valor_esperado_centavos=12345)
+
+
+def test_a_guia_da_cenprot_recebe_o_boleto_e_vai_a_autorizacao(cg_casa_logada):
+    db = cg_casa_logada['db']
+    i = _guia_da_cenprot(db)
+    assert DF.pode_corrigir(_d(db, i))
+    novo = _corrigir(db, i, _dados(db, i, forma=DP.BOLETO, codigo=boleto(12345),
+                                   motivo='Boleto da liquidação emitido no portal da CENPROT'))
+    assert (novo['forma'], novo['situacao']) == (DP.BOLETO, DP.AGUARDANDO)
+    assert novo['codigo'] and novo['codigo_barras']
+    # A guia continua sendo a mesma: a rotina a acha pela origem e pela chave.
+    assert (novo['origem'], novo['chave_origem']) == (
+        'AUTOMACAO:PROTESTO_REPASSE_GUIA', 'CENPROT:GUIA:9/2026')
+    assert not novo['divergencia']
+    # E agora se autoriza, como qualquer boleto.
+    assert _autorizar(db, i)['situacao'] == DP.AUTORIZADA
+
+
+def test_a_despesa_manual_de_outra_origem_continua_sem_correcao(cg_casa_logada):
+    db = cg_casa_logada['db']
+    i = _cadastrar(db, forma=DP.MANUAL, codigo='')
+    assert not DF.pode_corrigir(_d(db, i))
+    with pytest.raises(DP.DespesaError, match='Nao e seguro'):
+        _corrigir(db, i, _dados(db, i, forma=DP.BOLETO, codigo=boleto(12345)))
+
+
+def test_a_guia_ja_paga_fora_nao_recebe_codigo(cg_casa_logada):
+    db = cg_casa_logada['db']
+    i = _guia_da_cenprot(db)
+    with db.transaction() as con:
+        DP.registrar_pago_fora(con, i, agora=AGORA, hoje='2026-10-26', por='mario',
+                               papel='ADMIN', data_pagamento='2026-10-26')
+    assert not DF.pode_corrigir(_d(db, i))

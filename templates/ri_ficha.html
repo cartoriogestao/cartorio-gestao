@@ -324,6 +324,9 @@
      cadastro — teor e atos não se editam; o motivo fica na auditoria. #}
   {% if user.role in ['ADMIN','MANAGER','USER'] and not m.encerrada %}
   <a class="button" href="{{ url_for('ri_editar_matricula', matricula_id=m.id) }}">Retificar dados cadastrais</a>{% endif %}
+  {# Teor só sem selo de abertura e sem atos — ADMIN/MANAGER; robô não entra. #}
+  {% if pode_editar_teor and user.role in ['ADMIN','MANAGER'] and not m.encerrada %}
+  <a class="button" href="{{ url_for('ri_editar_teor', matricula_id=m.id) }}">Editar teor</a>{% endif %}
 </div>
 
 {% if not m.conferido %}
@@ -2717,7 +2720,11 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
 
 {% if f %}<span class="cg-ancora" id="teor"></span>{% endif %}
 <section class="panel{% if m.digi_nome and f %} cg-lado cg-lado-rola{% endif %}" data-fase="teor">
-  <div class="panel-head"><span>Teor da ficha</span>{% if m.teor %}<span class="muted small">{{ m.teor|length }} caracteres</span>{% endif %}</div>
+  <div class="panel-head"><span>Teor da ficha</span>{% if m.teor %}<span class="muted small">{{ m.teor|length }} caracteres</span>{% endif %}
+    {% if pode_editar_teor and user.role in ['ADMIN','MANAGER'] and not m.encerrada %}
+    <a class="button small" href="{{ url_for('ri_editar_teor', matricula_id=m.id) }}">Editar teor</a>
+    {% endif %}
+  </div>
   {% if m.teor %}
   <div class="teor">{{ teor_seguro(m.teor, m.teor_formato)|safe }}</div>
   {% else %}

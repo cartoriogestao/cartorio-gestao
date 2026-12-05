@@ -4,7 +4,7 @@ O QUE ELES DEFENDEM
     Cada uma dessas telas era um formulário de dois a três monitores de altura, com o botão de gravar
     lá embaixo. No layout novo elas são passos, e continuam sendo UM formulário só. O risco de dividir é
     um campo ficar sem passo: ele sumiria da tela sem erro nenhum. O outro é o botão de gravar morar num
-    passo: quem está em outro não acharia. E quem continua no layout antigo tem de ver a tela de sempre.
+    passo: quem está em outro não acharia.
 
     A primeira parte monta os moldes de verdade sobre uma moldura vazia, e roda em qualquer máquina.
     A segunda usa o sistema de pé, e roda na máquina do balcão.
@@ -91,21 +91,21 @@ def _nomes(html: str) -> list[str]:
 
 # ------------------------------------------------------------------- os moldes, com o que a rota entrega
 
-def _protesto(novo=True, form=None):
+def _protesto(form=None):
     esp = [{"codigo": "DMI", "rotulo": "Duplicata", "vezes": 10, "desta_casa": True, "no_esquema": True},
            {"codigo": "NP", "rotulo": "Nota promissória", "vezes": 0, "desta_casa": False, "no_esquema": True}]
-    return _montar("atrib_protesto_novo.html", layout_novo=novo, especies=esp, tipos_protesto={"1": "Comum"},
+    return _montar("atrib_protesto_novo.html", especies=esp, tipos_protesto={"1": "Comum"},
                    motivos={"1": "Falta de pagamento"}, endossos={"1": "Mandato"}, moedas={"1": "Real"},
                    ufs=["MA", "PI"], cidade_da_casa="CIDADE EXEMPLO", uf_da_casa="MA", form=form or MultiDict())
 
 
-def _nova(novo=True, e_acervo=False, form=None, do_arquivo=None, rascunho_id=None):
-    return _montar("ri_nova.html", layout_novo=novo, livro="2", proximo=4100, e_acervo=e_acervo,
+def _nova(e_acervo=False, form=None, do_arquivo=None, rascunho_id=None):
+    return _montar("ri_nova.html", livro="2", proximo=4100, e_acervo=e_acervo,
                    do_arquivo=do_arquivo, rascunho_id=rascunho_id, form=form if form is not None else MultiDict())
 
 
-def _livro3(novo=True, form=None, partes=None, protocolos=None):
-    return _montar("atrib_livro3_novo.html", layout_novo=novo, naturezas={"CEDULA": "Cédula"}, form=form or MultiDict(),
+def _livro3(form=None, partes=None, protocolos=None):
+    return _montar("atrib_livro3_novo.html", naturezas={"CEDULA": "Cédula"}, form=form or MultiDict(),
                    itens_tabela=[("16.45", "Garantia")], papeis=[("EMITENTE", "Emitente"), ("CREDOR", "Credor")],
                    partes_digitadas=partes or [{}, {}], receita={"itens": [{"preco": 100, "servico": "X", "codigo_tj": "16.45",
                                                                          "descricao": "Garantia", "vezes": 1, "motivo": ""}],
@@ -114,19 +114,19 @@ def _livro3(novo=True, form=None, partes=None, protocolos=None):
                    protocolos=protocolos if protocolos is not None else [{"id": 1, "numero": "1", "interessado": "Ana Exemplo"}])
 
 
-def _editar(novo=True, tipo_ficha="ESTRUTURADA"):
+def _editar(tipo_ficha="ESTRUTURADA"):
     m = {"id": 3, "numero": "4100", "tipo_ficha": tipo_ficha, "aberta_nome": "Mario Exemplo", "rural_urbano": "U", "area_unidade": "m2"}
-    return _montar("ri_editar.html", layout_novo=novo, m=m, versao_edicao="abc", campos=[],
+    return _montar("ri_editar.html", m=m, versao_edicao="abc", campos=[],
                    delegatarios=[{"grupo": "Ofício", "nome": "Mario Exemplo", "titulo": "Oficial", "tratamento": "o"}])
 
 
 TELAS = {
     "protesto": _protesto,
     "matricula": _nova,
-    "matricula_de_acervo": lambda novo=True: _nova(novo, e_acervo=True),
+    "matricula_de_acervo": lambda: _nova(e_acervo=True),
     "livro3": _livro3,
     "editar": _editar,
-    "editar_acervo": lambda novo=True: _editar(novo, tipo_ficha="ACERVO"),
+    "editar_acervo": lambda: _editar(tipo_ficha="ACERVO"),
 }
 ULTIMO = {"protesto": "apresentante", "matricula": "abertura", "matricula_de_acervo": "abertura", "livro3": "selo"}
 
@@ -134,23 +134,20 @@ ULTIMO = {"protesto": "apresentante", "matricula": "abertura", "matricula_de_ace
 # ------------------------------------------------------------------- nenhum campo se perde
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
-def test_os_dois_layouts_mandam_os_mesmos_campos_na_mesma_ordem(tela):
-    novo, antigo = _nomes(TELAS[tela](True)), _nomes(TELAS[tela](False))
-    assert len(novo) > 15, "o leitor deixou de achar os campos"
-    assert novo == antigo
+def test_o_leitor_acha_os_campos(tela):
+    assert len(_nomes(TELAS[tela]())) > 15, "o leitor deixou de achar os campos"
 
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
-@pytest.mark.parametrize("novo", [True, False])
-def test_as_caixas_fecham_na_ordem(tela, novo):
-    leitor = _ler(TELAS[tela](novo))
+def test_as_caixas_fecham_na_ordem(tela):
+    leitor = _ler(TELAS[tela]())
     assert not leitor.tortas and not leitor.pilha
 
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
 def test_todo_campo_tem_passo_e_todo_passo_tem_porta(tela):
     """Campo sem passo fica à vista em todos, e bloco sem porta fica escondido para sempre."""
-    leitor = _ler(TELAS[tela](True))
+    leitor = _ler(TELAS[tela]())
     sem_passo = [c["nome"] for c in leitor.campos if c["tipo"] != "hidden" and c["passo"] is None and not c["barra"]]
     assert not sem_passo
     assert leitor.blocos == set(leitor.portas)
@@ -159,7 +156,7 @@ def test_todo_campo_tem_passo_e_todo_passo_tem_porta(tela):
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
 def test_o_botao_de_gravar_fica_fora_dos_passos_na_barra_presa(tela):
-    leitor = _ler(TELAS[tela](True))
+    leitor = _ler(TELAS[tela]())
     assert len(leitor.botoes) == 1
     assert leitor.botoes[0]["passo"] is None and leitor.botoes[0]["barra"]
     assert "primary" in leitor.botoes[0]["classe"]
@@ -167,7 +164,7 @@ def test_o_botao_de_gravar_fica_fora_dos_passos_na_barra_presa(tela):
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
 def test_sem_o_script_nao_aparece_botao_que_nao_faz_nada(tela):
-    html = TELAS[tela](True)
+    html = TELAS[tela]()
     if "data-passo-avancar>" in html:
         assert 'class="cg-passos-fim" hidden data-cg-passos-fim' in html
     assert "fases.js" in html
@@ -177,7 +174,7 @@ def test_sem_o_script_nao_aparece_botao_que_nao_faz_nada(tela):
 
 @pytest.mark.parametrize("tela", sorted(ULTIMO))
 def test_o_ultimo_passo_e_o_ultimo_da_regua(tela):
-    assert _ler(TELAS[tela](True)).portas[-1] == ULTIMO[tela]
+    assert _ler(TELAS[tela]()).portas[-1] == ULTIMO[tela]
 
 
 def test_o_selo_e_a_cobranca_do_livro3_ficam_no_ultimo_passo():
@@ -235,7 +232,7 @@ def test_a_correcao_nao_tem_numero_e_nao_tem_avancar():
 @pytest.mark.parametrize("tela", ["protesto", "matricula", "livro3", "editar"])
 def test_o_passo_guardado_e_o_desta_tela(tela):
     """`fases.js` guarda o passo por id e endereço do formulário: sem endereço, três telas dividiriam a guarda."""
-    assert re.search(r'<form method="post"[^>]* action="/[a-z0-9_]+"', TELAS[tela](True))
+    assert re.search(r'<form method="post"[^>]* action="/[a-z0-9_]+"', TELAS[tela]())
 
 
 # ------------------------------------------------------------------- o segundo devedor recolhido
@@ -250,7 +247,7 @@ def test_o_segundo_devedor_vem_recolhido_e_o_primeiro_nao():
 def test_nada_recolhido_pode_ser_recusado_pelo_navegador():
     """Campo inválido em quadro fechado: o navegador recusa e não tem onde pôr o foco."""
     for tela in TELAS:
-        for c in _ler(TELAS[tela](True)).campos:
+        for c in _ler(TELAS[tela]()).campos:
             if c["recolhido"]:
                 assert not c["obrigatorio"], (tela, c["nome"])
 
@@ -293,7 +290,7 @@ def test_a_barra_nao_se_passa_pelo_bloco_do_rascunho():
 @pytest.mark.parametrize("tela", ["protesto", "matricula", "livro3"])
 def test_o_rascunho_fica_fora_do_formulario_do_ato(tela):
     """Formulário dentro de formulário não existe, e o rascunho é um formulário à parte."""
-    html = TELAS[tela](True)
+    html = TELAS[tela]()
     assert html.count("data-rascunho data-do-ato") == 1
     assert html.index("data-rascunho data-do-ato") < html.index('id="form-do-ato"')
     assert "rascunho_salvar" in html and "Salvar rascunho e continuar depois" in html
@@ -303,32 +300,6 @@ def test_o_rascunho_que_reabre_continua_sabendo_de_onde_veio():
     html = _nova(rascunho_id=7)
     assert 'name="_rascunho_id_tela" value="7"' in html
     assert 'name="_rascunho_id" value="7"' in html
-
-
-# ------------------------------------------------------------------- o layout antigo
-
-@pytest.mark.parametrize("tela", sorted(TELAS))
-def test_no_antigo_nada_disso_aparece(tela):
-    html = TELAS[tela](False)
-    for marca in ("<style", "data-cg-passos", "cg-gravar", "cg-acao", "data-passo-ir", "fases.js", "<details class=\"cg-segundo"):
-        assert marca not in html, marca
-    assert ' action="/' not in re.search(r'<form method="post" class="[^"]+"[^>]*>', html).group(0)
-
-
-def test_no_antigo_o_rascunho_continua_depois_do_aviso():
-    assert _protesto(False).index("93% dos títulos") < _protesto(False).index("data-rascunho")
-    assert _livro3(False).index("art. 178") < _livro3(False).index("data-rascunho")
-    assert _nova(False).index('<section class="panel">') < _nova(False).index("data-rascunho")
-    assert "<br><br>" in _protesto(False)
-
-
-def test_no_antigo_os_botoes_continuam_como_eram():
-    assert '<button class="button">Cadastrar título</button>' in _protesto(False)
-    assert '<div class="actions" style="grid-column:1/-1">' in _protesto(False)
-    assert '<button class="button">Registrar no Livro 3</button>' in _livro3(False)
-    assert '<div class="span2"><button class="primary">Abrir matrícula</button></div>' in _nova(False)
-    assert '<div class="span2"><button class="primary">Salvar alterações</button></div>' in _editar(False)
-    assert "<strong>\n        Segundo devedor" in _protesto(False).replace("\r\n", "\n")
 
 
 # ------------------------------------------------------------------- com o sistema de pé
@@ -350,25 +321,14 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _campos_do_ato(html: str) -> list[str]:
     inicio = html.index('id="form-do-ato"')
     return re.findall(r'name="([^"]+)"', html[inicio:html.index("</form>", inicio)])
 
 
 @pytest.mark.parametrize("endereco", ["/protesto/novo", "/registro-imoveis/nova", "/livro3/novo"])
-def test_as_duas_molduras_mandam_os_mesmos_campos(cg_app, endereco):
+def test_a_tela_de_pe_vem_em_passos_com_os_campos(cg_app, endereco):
     c = _entrar(cg_app, "passos_a")
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-passos" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-passos" in novo and "cg-gravar" in novo
-    assert _campos_do_ato(antigo) == _campos_do_ato(novo)
-    assert len(_campos_do_ato(novo)) > 15, "o varredor deixou de achar os campos"
-    _layout(c, "antigo")
+    html = c.get(endereco).get_data(as_text=True)
+    assert "data-cg-passos" in html and "cg-gravar" in html
+    assert len(_campos_do_ato(html)) > 15, "o varredor deixou de achar os campos"

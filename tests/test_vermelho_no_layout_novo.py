@@ -1,4 +1,4 @@
-"""`.danger` nunca pintou o texto. No layout novo, o que avisa sai em vermelho, e o layout antigo fica como está.
+"""`.danger` nunca pintou o texto. Na casca, o que avisa sai em vermelho; o `app.css` de fábrica fica como está.
 
 Mais de duzentos lugares das telas marcam aviso, atraso e recusa com essa classe, e o `app.css` só a pinta no
 botão, no aviso do alto e no cartão de número. Estes testes leem o que a casca traz para os outros casos.
@@ -32,7 +32,7 @@ def test_so_vale_na_moldura_nova():
         assert ".cg-corpo" in regra.split("{")[0], regra
 
 
-def test_o_layout_antigo_nao_ganhou_a_regra_solta():
+def test_o_app_css_nao_ganhou_a_regra_solta():
     assert not re.search(r"(^|[},])\s*\.danger\s*[,{]", APP)
 
 
@@ -55,5 +55,5 @@ def test_a_caixa_de_marcar_nao_estica_e_fica_abaixo_de_quem_cuida_da_propria():
     assert ":where(.cg-corpo) label:has(>input:where([type=checkbox],[type=radio])){display:block}" in CASCA
 
 
-def test_o_app_css_continua_esticando_e_o_layout_antigo_nao_muda():
+def test_o_app_css_continua_esticando():
     assert "input,select,textarea{font:inherit;width:100%" in APP

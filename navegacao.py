@@ -1,15 +1,17 @@
 """O registro único da navegação do layout novo. Só calcula: não lê banco nem tela.
 
 POR QUE UM REGISTRO
-    O menu de `base.html` tem mais de mil linhas de condição, e dele não dá para
-    tirar o botão Novo, a busca, as migalhas nem as subabas: cada um seria uma
-    segunda lista, e lista escrita à mão noutro arquivo envelhece na tarde em que
+    O menu antigo, em `base.html`, tinha mais de mil linhas de condição, e dele não
+    dava para tirar o botão Novo, a busca, as migalhas nem as subabas: cada um seria
+    uma segunda lista, e lista escrita à mão noutro arquivo envelhece na tarde em que
     se escreve. Aqui cada entrada diz endereço, rótulo, módulo, seção e papéis, e
     tudo o que a tela mostra sai daqui.
 
     É A MESMA LÓGICA DE `modulos.py`: regra que serve a vários lugares não mora em
-    template. E `tests/test_navegacao_registro.py` compara, papel por papel, este
-    registro com o menu antigo: **nenhum destino pode se perder na troca**.
+    template. Na troca, `tests/test_navegacao_registro.py` comparou, papel por papel,
+    este registro com o menu antigo, e nenhum destino se perdeu. O menu antigo saiu do
+    código em 04/12/2026 (ordem do titular), e com ele a comparação: este registro é o
+    único menu.
 
 O QUE ELE NÃO FAZ
     Não recusa ninguém. Quem tranca a porta é o `roles_required` da rota; aqui só
@@ -63,7 +65,8 @@ ICONES: dict[str, str] = {
 def _i(rotulo: str, endpoint: str, papeis: tuple[str, ...] | None = TODOS, *,
        quando: str = "", antigo: str = "", termos: str = "", atalho: bool = False,
        **args: Any) -> dict:
-    """Uma entrada. `antigo` é o nome no menu de hoje: a busca acha pelos dois.
+    """Uma entrada. `antigo` é o nome que a tela tinha no menu antigo: quem o decorou
+    continua achando a tela pela busca, que procura pelos dois.
 
     `atalho=True` é a segunda porta DECLARADA para uma tela que mora noutra aba (veja
     `ATALHOS`): ela só abre a tela; o menu, as migalhas e a busca continuam com a dona.
@@ -511,25 +514,8 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
 # busca acha por ele, inclusive pelo nome de hoje.
 ENTRADA_DO_INICIO = _i("Início", "dashboard", antigo="Visão geral", termos="painel geral fila")
 
-# O QUE ENTROU NO MENU POR ESTE REGISTRO, e não estava no antigo: filtros de uma tela
-# que já existia. A lista é fechada, para o teste de paridade não aceitar qualquer coisa.
-ENTRADAS_NOVAS: frozenset[tuple[str, tuple]] = frozenset({
-    # O lançamento do livro físico do RCPJ/RTD nasceu no menu novo. A lista
-    # /rcpj-rtd também leva até ele; o menu antigo em HTML não o tinha.
-    ("rcpj_rtd_registro_acervo", ()),
-    ("notas_atos", (("tipo", "PROCURACAO"),)),
-    ("notas_atos", (("tipo", "PROCURACAO_PREVIDENCIARIA"),)),
-    ("notas_atos", (("tipo", "SUBSTABELECIMENTO"),)),
-    ("notas_atos", (("tipo", "REVOGACAO"),)),
-    ("notas_atos", (("tipo", "RENUNCIA"),)),
-    ("notas_atos", (("tipo", "TESTAMENTO"),)),
-    ("notas_atos", (("tipo", "TESTAMENTO_CERRADO"),)),
-    ("notas_atos", (("familia", "escrituras"),)),
-    ("notas_atos", (("familia", "atas"),)),
-})
-
 # AS SEGUNDAS PORTAS DE PROPÓSITO, E O MOTIVO DE CADA UMA. A regra da casa é uma porta por
-# sala (`tests/test_menu_sem_duas_portas.py`, relatos #12 e #32): duas entradas para o mesmo
+# sala (relatos #12 e #32): duas entradas para o mesmo
 # endereço fazem o operador escolher no escuro. Quando o oficial pede a mesma tela noutra aba,
 # a entrada leva `atalho=True` e o motivo fica escrito aqui — e o atalho não disputa o lugar
 # da tela: `localizar` prefere a dona, e a busca não o repete. Endereço repetido sem estar

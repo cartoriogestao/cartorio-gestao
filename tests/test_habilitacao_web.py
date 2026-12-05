@@ -423,22 +423,6 @@ def test_habilitacao_que_nao_existe_da_404(casa):
     assert casa["cliente"].get("/rcpn/habilitacoes/99999").status_code == 404
 
 
-@pytest.mark.moldura_antiga
-def test_a_tela_cai_no_modulo_do_registro_civil(casa):
-    """O módulo do menu sai do PREFIXO da rota, e não de uma lista."""
-    html = casa["cliente"].get("/rcpn/habilitacoes").get_data(as_text=True)
-    nav = html[html.find("<nav>"):html.find("</nav>")]
-    # O PADRAO E TOLERANTE A ATRIBUTOS — correcao de 30/08/2026. A primeira
-    # versao exigia `<details class="nav-modulo" open>`, com o `>` colado no
-    # `open`, e quebrou no dia em que cada grupo ganhou a cor do modulo
-    # (relato #32). O que este teste quer saber e se o grupo ABRE, e nao em que
-    # ordem os atributos foram escritos.
-    achado = re.search(
-        r'<details[^>]*class="nav-modulo"[^>]*\sopen[^>]*>\s*<summary>([^<\n]*)',
-        nav)
-    assert achado and "Registro Civil" in achado.group(1)
-
-
 # ---------------------------------------------------------------------------
 # O SELO DA HABILITAÇÃO E O e-PROCLAMAS
 #

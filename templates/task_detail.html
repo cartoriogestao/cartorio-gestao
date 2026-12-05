@@ -24,11 +24,8 @@
     <button class="primary">Concluir processo</button>
   </form>
   {% if row.evidence_required and not attachments %}
-  {% if layout_novo %}<span class="muted small">Esta tarefa exige evidência anexada antes de ser
-  concluída. Anexe em <a href="#evidencias">Evidências</a>.</span>{% else %}
   <span class="muted small">Esta tarefa exige evidência anexada antes de ser
-  concluída — o quadro «Evidências» está aqui ao lado.</span>
-  {% endif %}
+  concluída. Anexe em <a href="#evidencias">Evidências</a>.</span>
   {% endif %}
   {#
     A EVIDÊNCIA SE LIGA E DESLIGA COM UM CLIQUE — hotfix de 06/10/2026, ordem
@@ -206,11 +203,6 @@
     </form>
   </details>
 {% endset %}
-{% if not layout_novo %}
-<section class="panel" id="pasta"><h2>Pasta do processo</h2>
-  {{ a_pasta }}
-</section>
-{% endif %}
 {# O TIPO DO PROCESSO (12/10/2026). Era um roteiro com documentos, passos e
    marcação; o oficial: «não precisa de roteiro». Ficou o tipo, para classificar
    e filtrar — e nada aqui trava a conclusão. #}
@@ -225,11 +217,6 @@
     {% if e %}<small class="span2 muted">Exemplos deste tipo: {{ e.exemplos }}.</small>{% endif %}
   </form>
 {% endset %}
-{% if not layout_novo %}
-<section class="panel" id="tipo"><h2>Tipo do processo</h2>
-  {{ o_tipo }}
-</section>
-{% endif %}
 {% if row.source_type == 'GESTOR' and row.description %}
 <section class="panel"><h2>O que fazer</h2>
   <div style="white-space:pre-wrap;line-height:1.5">{{ row.description|com_links }}</div>
@@ -245,10 +232,6 @@
 <div class="span2"><button class="primary">Salvar alterações</button></div></form>
 {% if row.source_type=='INSPECAO' %}<p class="source-note">Origem: relatório de inspeção{% if row.source_page %}, página {{row.source_page}}{% endif %}.</p>{% endif %}{% endset %}
 {% set as_evidencias %}<form method="post" enctype="multipart/form-data" action="{{ url_for('task_evidence', task_id=row.id) }}" class="stack compact"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><input type="file" name="file" required multiple><input name="description" placeholder="Descrição"><button>Anexar evidência</button></form><ul class="file-list">{% for a in attachments %}<li><a href="{{url_for('attachment_download',attachment_id=a.id)}}">{{a.original_name}}</a><small>{{a.size_bytes|filesize}} · SHA-256 {{a.sha256[:16]}}… · {{fmt_dt(a.uploaded_at)}}</small></li>{% else %}<li>Sem evidências anexadas.</li>{% endfor %}</ul>{% endset %}
-{% if not layout_novo %}
-<div class="grid2"><section class="panel">{{ os_dados }}</section>
-<section class="panel"><h2>Evidências</h2>{{ as_evidencias }}</section></div>
-{% endif %}
 {% set o_andamento %}
   {#
     RELATO #107 — andamento sozinho nao tira a tarefa de «Comigo»: quem
@@ -307,7 +290,6 @@
 {% endset %}
 {% set o_historico %}
   <div class="timeline">{% for h in history %}<div><strong>{{fmt_dt(h.ts)}} · {{h.full_name or 'sistema'}}</strong><span>{{ rotulo_da_acao(h.action) }}{% if h.action == 'NOTA' %} — {{ rotulo_do_tipo_andamento(h.new_value) }}{% elif h.action == 'NOTIFICACAO' and h.old_value %} {{ h.old_value }}{% endif %}</span>{% if h.note %}<p>{{h.note}}</p>{% endif %}{% if h.action not in ('NOTIFICACAO', 'NOTA') and (h.old_value or h.new_value) %}<small>{{h.old_value or '—'}} → {{h.new_value or '—'}}</small>{% endif %}</div>{% endfor %}</div>{% endset %}
-{% if layout_novo %}
 <style>
   .cg-tarefa{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;align-items:start}
   .cg-tarefa>div{min-width:0}
@@ -341,9 +323,4 @@
   </div>
 </div>
 {{ ferramentas() }}
-{% else %}
-<section class="panel"><h2>Histórico e andamento</h2>
-  {{ o_andamento }}
-  {{ o_historico }}</section>
-{% endif %}
 {% endblock %}

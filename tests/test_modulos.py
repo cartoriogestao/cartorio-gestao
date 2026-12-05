@@ -5,10 +5,10 @@
 
 O QUE ESTES TESTES GUARDAM
 
-    **Que a regra nova e a MESMA do menu**, e nao uma parecida. Ela e comparada
-    com a do `base.html` em **todas** as rotas do sistema: se divergirem numa
-    so, o menu abriria um grupo e a tela se pintaria de outro — e quem estivesse
-    no balcao veria duas respostas para a mesma pergunta.
+    **Que toda rota do sistema cai em algum modulo.** Ate 04/12/2026 a regra era
+    comparada tambem com a transcricao da do menu lateral (`base.html`); o menu
+    antigo saiu do codigo, e com ele a comparacao e a cor derivada de cada secao
+    do menu (`cor_da_secao`), que so ele desenhava.
 
     **Que as cores se distinguem e se leem.** O contraste de cada uma contra o
     branco e medido pela conta da WCAG, e nao julgado a olho: cor bonita que
@@ -18,8 +18,6 @@ O QUE ESTES TESTES GUARDAM
     **Que a cor do Protesto nao e a do erro.** Vermelho ja quer dizer «erro»
     nesta casa, e um modulo inteiro pintado de erro faz ler alarme onde nao ha.
 
-    **Que a derivacao da secao e CALCULADA.** Escrita a mao, seria uma segunda
-    paleta a manter, e a secao que nascesse amanha sairia sem cor.
 """
 from __future__ import annotations
 
@@ -35,60 +33,6 @@ sys.path.insert(0, str(RAIZ))
 import modulos as M                                              # noqa: E402
 
 # ------------------------------------------------- a regra e a mesma
-
-
-def _modulo_pelo_template(endpoint: str, atribuicao: str = "") -> str:
-    """A regra do `base.html`, transcrita **do template de hoje**.
-
-    Transcrever parece duplicar, e e o contrario: e o unico jeito de PROVAR que
-    as duas concordam. Se alguem mudar o template sem mudar `modulos.py`, esta
-    transcricao continua igual ao template antigo e o teste seguinte — que le o
-    template de verdade — acusa.
-    """
-    aqui = endpoint or ""
-    if not aqui or aqui == "dashboard":
-        return ""
-    certidao_do_livro3 = (aqui.startswith("atribuicoes_certid")
-                          and atribuicao == "LIVRO3")
-    if (aqui.startswith("ri_") or aqui.startswith("usucapiao")
-            or aqui.startswith("livro3") or certidao_do_livro3):
-        return "RI"
-    if aqui.startswith("notas_"):
-        return "NOTAS"
-    if aqui.split("_")[0] in ("expediente", "expedientes", "task", "tasks",
-                              "inspection", "inspections", "processos", "processo"):
-        return "MALOTE"
-    if aqui.startswith("protesto"):
-        return "PROTESTO"
-    if aqui.startswith("rcpn"):
-        return "RCPN"
-    if aqui.startswith("rcpj_rtd") or aqui.startswith("atribuicoes_certid"):
-        return "RCPJ_RTD"
-    if (aqui.startswith("nucleo_") or aqui.startswith("implantacao")
-            or aqui in ("atribuicoes_importar", "importar_padrao_tela",
-                        "importar_padrao_manual", "importar_padrao_preencher")):
-        return "LIVROS"
-    return "ADM"
-
-
-def test_a_regra_concorda_com_a_do_menu_em_TODAS_as_rotas(tmp_path):
-    """**Se divergirem numa só**, o menu abre um grupo e a tela se pinta de
-    outro — duas respostas para a mesma pergunta, na cara de quem atende."""
-    from app import create_app
-
-    dados = tmp_path / "dados"
-    dados.mkdir()
-    app = create_app({"DATA_DIR": str(dados)})
-    divergem = []
-    for regra in app.url_map.iter_rules():
-        nome = regra.endpoint
-        for atrib in ("", "LIVRO3"):
-            a = M.modulo_da_tela(nome, atrib)
-            b = _modulo_pelo_template(nome, atrib)
-            if a != b:
-                divergem.append(f"{nome} (atribuição={atrib!r}): "
-                                f"módulo={a} menu={b}")
-    assert not divergem, "\n".join(divergem)
 
 
 def test_toda_rota_do_sistema_cai_em_algum_modulo(tmp_path):
@@ -232,25 +176,6 @@ def test_a_cor_nao_esta_escrita_a_mao_no_modulo():
         "`cor_do_matiz`")
 
 
-def test_a_derivacao_da_secao_e_calculada_e_anda_na_ordem():
-    """Escrita à mão seria uma segunda paleta; a terceira seção nasceria sem."""
-    cor = "#1f5e8c"
-    tons = [M.cor_da_secao(cor, i) for i in range(5)]
-    assert tons[0] == cor, "a primeira seção é a própria cor do módulo"
-    assert len(set(tons)) == len(tons), "duas seções saíram com a mesma cor"
-    # e ela clareia sempre, nunca escurece
-    lums = [M.luminancia(t) for t in tons]
-    assert lums == sorted(lums), "a derivação não anda numa direção só"
-
-
-def test_a_derivacao_nao_foge_do_modulo():
-    """**A seção é DO módulo.** Uma derivação muito distante faria parecer
-    outro."""
-    cor = "#15803d"
-    assert M.contraste(cor, M.cor_da_secao(cor, 9)) < 4.5, \
-        "a seção ficou tão clara que já não se lê como o mesmo módulo"
-
-
 # ------------------------------------------------- a folha de estilo
 
 
@@ -273,45 +198,3 @@ def test_a_folha_nao_tem_cor_escrita_a_mao_no_css():
     assert not escritas, (
         "há cor de módulo escrita à mão no app.css: " + ", ".join(escritas)
         + " — ela sai de `modulos.folha_de_estilo()`")
-
-
-def test_nenhuma_secao_repete_no_maior_grupo_do_menu():
-    """**O oficial pediu derivação DIFERENTE, e a primeira versão repetia.**
-
-    Com passo 0,12 e teto 0,45, a quinta seção em diante saía igual — e o maior
-    grupo do menu tem sete. O Registro Civil mostrava «Assento já lavrado» e
-    «Comunicações e remessas» com o mesmo tom.
-
-    Este teste mede **quantas seções o menu de verdade tem** e exige que todas
-    saiam distintas: se alguém acrescentar a oitava, ele avisa antes de ela
-    nascer igual à sétima.
-    """
-    import re
-
-    html = (RAIZ / "templates" / "base.html").read_text(encoding="utf-8")
-    nav = html[html.find("<nav>"):html.find("</nav>")]
-    maior = max(pedaco.count("nav-secao")
-                for pedaco in nav.split('<details class="nav-modulo"')[1:])
-    assert maior >= 5, "o varredor deixou de achar as seções do menu"
-
-    for m in M.MODULOS:
-        tons = [M.cor_da_secao(m["cor"], i) for i in range(maior)]
-        assert len(set(tons)) == maior, (
-            f"em {m['nome']}, {maior - len(set(tons))} das {maior} seções "
-            f"sairiam com o mesmo tom")
-
-
-def test_a_secao_mais_clara_ainda_pertence_ao_modulo():
-    """A outra metade da regra: **derivação muito distante faria parecer outro
-    módulo**."""
-    import re
-
-    html = (RAIZ / "templates" / "base.html").read_text(encoding="utf-8")
-    nav = html[html.find("<nav>"):html.find("</nav>")]
-    maior = max(pedaco.count("nav-secao")
-                for pedaco in nav.split('<details class="nav-modulo"')[1:])
-    for m in M.MODULOS:
-        ultima = M.cor_da_secao(m["cor"], maior - 1)
-        assert M.contraste(m["cor"], ultima) < 4.5, (
-            f"a última seção de {m['nome']} ficou tão clara que já não se lê "
-            f"como o mesmo módulo")

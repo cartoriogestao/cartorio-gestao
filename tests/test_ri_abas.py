@@ -139,8 +139,8 @@ def test_os_alvos_do_que_espera_existem():
     assert 'id="selar-ato-{{ a.id }}"' in FICHA
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% set f = abas_da_ficha() if layout_novo else none %}" in FICHA
+def test_a_ficha_monta_as_abas_e_fecha_o_que_abriu():
+    assert "{% set f = abas_da_ficha() %}" in FICHA
     assert FICHA.rstrip().endswith("{% if f %}</div>{% endif %}\n{% endblock %}".replace("\n", "\r\n")) or \
         FICHA.rstrip().endswith("{% if f %}</div>{% endif %}\n{% endblock %}")
     assert "{% if abrir_form or mn or f %} open{% endif %}" in FICHA
@@ -205,7 +205,7 @@ def test_o_campo_invalido_abre_o_passo_dele():
     assert "if (avisado) return;" in script, "com vários em branco, vale o primeiro: é onde fica o cursor"
 
 
-def test_os_passos_so_existem_no_layout_novo():
+def test_os_passos_so_saem_com_as_abas():
     linha = FICHA.index("data-cg-passos=")
     assert FICHA.rfind("{% if f %}", 0, linha) > FICHA.rfind("{% endif %}", 0, linha)
 

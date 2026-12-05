@@ -216,30 +216,6 @@ import database as _database  # noqa: E402
 
 _database.DEFAULT_SETTINGS.update(SERVENTIA_DE_TESTE)
 
-# A SUÍTE RODA NA MOLDURA NOVA (02/11/2026). O padrão de fábrica é o layout novo desde
-# 30/10/2026, e o oficial decidiu que ninguém volta ao antigo: «ninguém vai usar esse botão».
-# `CG_TESTE_MOLDURA=antigo` ainda passa a suíte pela moldura antiga, se um dia for preciso.
-import navegacao_web as _navegacao_web  # noqa: E402
-
-_navegacao_web.PADRAO_DE_FABRICA = os.environ.get("CG_TESTE_MOLDURA", "").strip() or "novo"
-
-# OS TESTES DA MOLDURA ANTIGA FICAM NO CÓDIGO, E NÃO RODAM MAIS (oficial, 02/11/2026: «deixe os
-# testes antigos no código, mas indique que são antigos e não rodam mais»). São os que conferem o
-# menu lateral, «a tela está no menu», a etiqueta do módulo e as faixas da moldura antiga: a marca
-# `moldura_antiga` os pula, com o motivo na saída. `CG_TESTE_MOLDURA_ANTIGA=1` os traz de volta, e
-# aí rodam na moldura antiga. O menu novo tem os testes dele (`test_layout_*`).
-_RODAR_OS_ANTIGOS = (os.environ.get("CG_TESTE_MOLDURA_ANTIGA") or "").strip() == "1"
-_PULAR_O_ANTIGO = pytest.mark.skip(
-    reason="moldura antiga: não roda mais (ninguém usa o layout antigo, decisão do oficial de "
-           "02/11/2026); CG_TESTE_MOLDURA_ANTIGA=1 roda")
-
-
-@pytest.fixture(autouse=True)
-def _moldura_do_teste(request, monkeypatch):
-    if request.node.get_closest_marker("moldura_antiga"):
-        monkeypatch.setattr(_navegacao_web, "PADRAO_DE_FABRICA", "antigo")
-
-
 # O LIBREOFFICE DA MÁQUINA NÃO ENTRA NO TESTE QUE NÃO O PEDIU — 10/11/2026.
 # A suíte inteira no servidor reserva (macOS, com LibreOffice) deu 15 falhas
 # que a CI (sem LibreOffice) não vê: a certidão saía em PDF em vez da tela, o
@@ -694,16 +670,6 @@ def cg_casa(cg_app, cg_db, _cg_boot) -> dict:
         "banco": _cg_boot["db_path"],
         "db": cg_db,
         "dados": _cg_boot["data_dir"],
-@pytest.fixture(autouse=True, scope="session")
-def _pastas_temporarias_do_pytest(tmp_path_factory):
-    """O ajudante sem `tmp_path` (`banco_de_teste.pasta_temporaria`, e por ele o
-    `conexao_de_teste`) cria a pasta dentro da do pytest, e não solta no `/tmp`."""
-    import banco_de_teste
-    banco_de_teste._FABRICA[:] = [tmp_path_factory]
-    yield
-    banco_de_teste._FABRICA.clear()
-
-
         "acervo": _cg_boot["data_dir"] / "arquivos",
     }
 
@@ -728,17 +694,20 @@ def cg_casa_logada(cg_casa):
     return cg_casa
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _pastas_temporarias_do_pytest(tmp_path_factory):
+    """O ajudante sem `tmp_path` (`banco_de_teste.pasta_temporaria`, e por ele o
+    `conexao_de_teste`) cria a pasta dentro da do pytest, e não solta no `/tmp`."""
+    import banco_de_teste
+    banco_de_teste._FABRICA[:] = [tmp_path_factory]
+    yield
+    banco_de_teste._FABRICA.clear()
+
+
 @pytest.fixture(autouse=True)
 def _cg_pg_apaga_schemas_do_teste():
     """No PostgreSQL, cada `Database(tmp_path)` cria um schema com centenas de
     tabelas; sem apagar, a suíte enche o disco. O que nasceu durante o teste
-
-
-def pytest_terminal_summary(terminalreporter, exitstatus, config):
-    """O que a trava de rede barrou (`tests/trava_de_rede.py`), mesmo quando o código engoliu o erro."""
-    resumo = _trava_de_rede.resumo()
-    if resumo:
-        terminalreporter.write_line(resumo, yellow=True)
     morre com ele (os de módulo morrem no fim da sessão)."""
     if not BACKEND_PG:
         yield
@@ -756,12 +725,10 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 def pytest_configure(config):
     # A marca existia só no pytest.ini da instalação (fora do GitHub).
     config.addinivalue_line("markers", "lento: teste demorado; o gate rápido usa -m 'not lento'")
-    config.addinivalue_line("markers", "moldura_antiga: teste da moldura antiga; não roda mais (CG_TESTE_MOLDURA_ANTIGA=1 roda)")
 
 
-def pytest_collection_modifyitems(config, items):
-    if _RODAR_OS_ANTIGOS:
-        return
-    for item in items:
-        if item.get_closest_marker("moldura_antiga"):
-            item.add_marker(_PULAR_O_ANTIGO)
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """O que a trava de rede barrou (`tests/trava_de_rede.py`), mesmo quando o código engoliu o erro."""
+    resumo = _trava_de_rede.resumo()
+    if resumo:
+        terminalreporter.write_line(resumo, yellow=True)

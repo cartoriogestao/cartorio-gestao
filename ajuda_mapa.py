@@ -12,7 +12,7 @@ POR QUE ELE EXISTE
 
 O MAPA NÃO SE ESCREVE: MEDE-SE
     Escrever à mão a lista das telas é o defeito que o menu deste sistema já
-    cometeu e pagou. Está escrito em `base.html`, com todas as letras:
+    cometeu e pagou. Estava escrito no menu antigo (`base.html`), com todas as letras:
 
         «A primeira versão listava as rotas de cada módulo à mão. Envelheceu na
         mesma tarde em que foi escrita: nove nomes que eu supus e não existiam,
@@ -23,8 +23,8 @@ O MAPA NÃO SE ESCREVE: MEDE-SE
     daqui vem de medição:
 
       - as telas e os endereços, de `app.url_map`;
-      - o NOME de cada tela, do próprio menu (`templates/base.html`) — é o
-        nome que a casa usa, e não um que eu inventasse agora;
+      - o NOME de cada tela, do próprio menu (o registro de `navegacao.py`) — é
+        o nome que a casa usa, e não um que eu inventasse agora;
       - o dono de cada tela, de `view_functions[...].__module__`, que é o
         arquivo de verdade e não o que eu suporia pelo prefixo;
       - as tabelas e as colunas, do catálogo do banco desta máquina;
@@ -109,60 +109,50 @@ def _endereco_de(app, endpoint: str) -> str:
     return melhor
 
 
-def _nomes_do_menu(raiz: Path) -> dict[str, str]:
+def _nomes_do_menu() -> dict[str, str]:
     """O nome de cada tela, tirado do MENU e não da minha cabeça.
 
-    `base.html` já traz o nome que a casa usa — «Reconhecer firma», «Trazer
-    notas do E-Ofício». Qualquer outro nome que eu escrevesse aqui seria um
-    segundo vocabulário para as mesmas telas, e o operador que perguntasse
-    «onde fica X» ouviria de volta uma palavra que não está na tela dele.
+    O menu já traz o nome que a casa usa — «Reconhecer firma», «Títulos». Qualquer
+    outro nome que eu escrevesse aqui seria um segundo vocabulário para as mesmas
+    telas, e o operador que perguntasse «onde fica X» ouviria de volta uma palavra
+    que não está na tela dele.
+
+    O MENU É O REGISTRO DE `navegacao.py` desde que o layout antigo saiu do código
+    (04/12/2026). Antes este mapa lia os links do menu lateral em `base.html`.
+
+    O NOME LEVA O CAMINHO QUE SE PERCORRE: módulo, seção e, quando a seção tem mais
+    de uma tela, o rótulo da tela. Há «Certidões» no Registro de Imóveis, no
+    Protesto e no Registro Civil; sem o módulo, a ajuda responderia «vá em
+    Certidões» a quem pergunta pela certidão de nascimento, e o operador acharia a
+    do Registro de Imóveis.
     """
-    try:
-        html = (raiz / "templates" / "base.html").read_text(encoding="utf-8")
-    except OSError:
-        return {}
+    import navegacao as NAV
 
-    def limpar(bruto: str) -> str:
-        # O rótulo vem com Jinja dentro ({% if %}, contadores) e às vezes com
-        # marcação. Fica o que uma pessoa leria na tela.
-        texto = re.sub(r"\{[%{].*?[%}]\}", " ", bruto, flags=re.DOTALL)
-        texto = re.sub(r"<[^>]+>", " ", texto)
-        return re.sub(r"\s+", " ", texto).strip()
-
-    # O GRUPO VAI JUNTO DO NOME, e passou a ir em 27/08/2026, quando cada
-    # atribuição ganhou o seu próprio grupo no menu. Antes o link dizia
-    # «Protesto — títulos» e o nome bastava sozinho; agora ele diz «Títulos»
-    # dentro do grupo «Protesto», e há três «Certidões» no menu — uma do RI,
-    # uma do Protesto e uma do Registro Civil.
-    #
-    # Sem o grupo, a ajuda responderia «vá em Certidões» a quem pergunta pela
-    # certidão de nascimento, e o operador acharia a do Registro de Imóveis.
-    # Com ele, a resposta sai como o caminho que se percorre: **Registro Civil
-    # → Certidões**.
     achados: dict[str, str] = {}
-    grupo = ""
-    # O `[^)]*` NO `url_for` NAO E DETALHE: desde 27/08 há link de menu com
-    # argumento — `url_for('rcpj_rtd_registros', atribuicao=3)`, que é como o
-    # RCPJ e o RTD ganharam cada um a sua lista dentro da mesma tela. A versão
-    # anterior exigia o parêntese logo depois do nome, e esses dois links
-    # sumiam do mapa **em silêncio**: a ajuda passaria a não saber que existem.
-    padrao = (r"<summary>(.*?)</summary>"
-              r"|<a href=\"\{\{ url_for\('([a-z0-9_]+)'[^)]*\)[^\"]*\"[^>]*>(.*?)</a>")
-    for titulo, endpoint, rotulo in re.findall(padrao, html, re.DOTALL):
-        if titulo:
-            grupo = limpar(titulo)
-            continue
-        texto = limpar(rotulo)
-        if not texto:
-            continue
-        nome = f"{grupo} → {texto}" if grupo else texto
+    rotulos: dict[str, set[str]] = {}
+
+    def guarda(endpoint: str, nome: str, rotulo: str) -> None:
         if endpoint not in achados:
             achados[endpoint] = nome
-        elif nome not in achados[endpoint]:
-            # A MESMA TELA COM DOIS NOMES é o caso do RCPJ e do RTD: uma tela
-            # só, dois lugares no menu, porque são duas atribuições. Guardar só
-            # o primeiro faria a ajuda dizer que o RTD não existe.
-            achados[endpoint] = f"{achados[endpoint]} · {texto}"
+            rotulos[endpoint] = {rotulo}
+        elif rotulo not in rotulos[endpoint]:
+            rotulos[endpoint].add(rotulo)
+            # A MESMA TELA COM DOIS NOMES é o caso do RCPJ e do RTD: uma tela só,
+            # dois lugares no menu, porque são duas atribuições. Guardar só o
+            # primeiro faria a ajuda dizer que o RTD não existe.
+            achados[endpoint] = f"{achados[endpoint]} · {rotulo}"
+
+    inicio = NAV.ENTRADA_DO_INICIO
+    guarda(inicio["endpoint"], inicio["rotulo"], inicio["rotulo"])
+    for modulo in NAV.MODULOS_DA_BARRA:
+        for secao, itens in modulo["secoes"]:
+            for item in itens:
+                if not item.get("endpoint") or item.get("atalho"):
+                    continue
+                partes = [modulo["nome"], secao]
+                if item["rotulo"] != secao:
+                    partes.append(item["rotulo"])
+                guarda(item["endpoint"], " → ".join(p for p in partes if p), item["rotulo"])
     return achados
 
 
@@ -261,7 +251,7 @@ def medir(app, con: Any, *, versao: str = "",
     raiz = Path(raiz or RAIZ_PADRAO)
     arquivos = _arquivos_do_sistema(raiz)
     tabelas = _tabelas(con)
-    nomes = _nomes_do_menu(raiz)
+    nomes = _nomes_do_menu()
 
     telas: dict[str, dict] = {}
     for regra in app.url_map.iter_rules():

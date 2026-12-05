@@ -4,8 +4,7 @@ O QUE ELES DEFENDEM
     Doze telas eram de rolar milhares de pixels: a CRA pela API, os avisos, os repasses, a certidão, a
     certidão eletrônica, o SIRC, a tarefa, o CPF, os modelos de atos, os livros obrigatórios, os selos e o
     Next Cloud SAS. No layout novo, o que espera a pessoa abre a tela e o resto fica em quadro recolhido,
-    com o estado no título. Nada disso pode mudar regra nem perder campo, e quem continua no layout
-    antigo tem de ver a tela de sempre.
+    com o estado no título. Nada disso pode mudar regra nem perder campo.
 
     A armadilha é o quadro recolhido: o título precisa dizer como ele está, e quem traz perigo (a rotina
     com erro, a evidência que falta, o que ficou retido) não pode ficar fechado. E a âncora que outra tela
@@ -99,9 +98,9 @@ def _antes(html: str, *trechos):
 
 # ---------------------------------------------------------------- /protesto/cra/api
 
-def _cra(novo=True, credencial=True):
+def _cra(credencial=True):
     return _montar(
-        "protesto_cra_api.html", layout_novo=novo, ambiente="PRODUCAO", fora_de_uso=False,
+        "protesto_cra_api.html", ambiente="PRODUCAO", fora_de_uso=False,
         tem_credencial=credencial, usuario="mario", endereco="https://exemplo.invalid/cra",
         o_que_se_traz=[("pendentes", "Todas as remessas", "não precisa de nome"), ("ac", "Autorizações", "AC ou AD")],
         operacoes=["BuscarApresentante", "Imagem"], sem_sentido_medido=["Imagem"], VERSION="1",
@@ -129,12 +128,6 @@ def test_cra_nenhum_dado_da_ligacao_se_perde():
     assert "https://exemplo.invalid/cra" in html and "HTTP Basic" in html and "Testar a ligação com a produção" in html
 
 
-def test_cra_no_antigo_a_ordem_e_a_de_sempre():
-    html = _cra(novo=False)
-    _antes(html, "Ligação e teste", "Todas as remessas disponíveis", "Outros downloads", "Consultar na CRA", "Referência")
-    assert "<td><strong>Endereço</strong>" not in html
-
-
 # ---------------------------------------------------------------- /protesto/avisos
 
 def _aviso(n, **extra):
@@ -143,14 +136,14 @@ def _aviso(n, **extra):
                  "endereco": "Rua da Demonstração, 100", "bairro": "Centro"}, **extra)
 
 
-def _avisos(novo=True, **ao):
+def _avisos(**ao):
     base = dict(
         para_edital=[], esperando=[], entregues=[], sem_aviso=[], antigos=[], antigo_dias=180,
         contas={"EMITIDO": 1, "ENTREGUE": 2, "NAO_ENTREGUE": 3, "EDITAL": 4}, do_dia=[], envios=[], sem_prova=[],
         motivos=[{"codigo": 1, "motivo": "Ausente"}], motivos_destaque=[{"codigo": 1, "motivo": "Ausente"}],
         motivos_outros=[{"codigo": 2, "motivo": "Mudou-se"}], cenprot_pago={}, entregadores=["Mario"], hoje="2026-10-30")
     base.update(ao)
-    return _montar("protesto_avisos.html", layout_novo=novo, **base)
+    return _montar("protesto_avisos.html", **base)
 
 
 SEM_PROVA = [{"titulo_id": 1, "numero_titulo": "T-1", "modo": "PESSOAL", "protocolo": "P1", "explicacao": "falta o canhoto",
@@ -213,13 +206,6 @@ def test_avisos_o_que_se_explica_nao_se_perde():
     assert "3 não entregues" in html and "4 em edital" in html
 
 
-def test_avisos_no_antigo_a_ordem_e_a_de_sempre():
-    html = _avisos(novo=False, **TUDO)
-    _antes(html, "<span>Como está</span>", "<span>Apontados sem aviso", "<span>Saíram e esperam desfecho", "<span>Não entregues —",
-           "<span>Intimados sem a prova", "<span>Entregues —", "<span>Editais publicados hoje", "<span>Envio do edital",
-           "O aviso desta casa era também o boleto", "<span>Apontados antigos")
-
-
 # ---------------------------------------------------------------- /protesto/repasses
 
 def _pagamento(n, canal):
@@ -233,9 +219,9 @@ def _rotina(ativo=True, situacao="OK"):
             "ultima": {"iniciada_em": "2026-10-29", "situacao": situacao, "relato": "ensaio"} if situacao else None}
 
 
-def _repasses(novo=True, pendentes=(), faltam=(), rotina=None, robo=None, guias=(), a_conciliar=()):
+def _repasses(pendentes=(), faltam=(), rotina=None, robo=None, guias=(), a_conciliar=()):
     return _montar(
-        "protesto_repasses.html", layout_novo=novo, user={"role": "ADMIN"}, pode_mexer=["ADMIN"], hoje="2026-10-30",
+        "protesto_repasses.html", user={"role": "ADMIN"}, pode_mexer=["ADMIN"], hoje="2026-10-30",
         rel={"pendentes": list(pendentes), "vencidos": 1, "a_conciliar": list(a_conciliar),
              "por_canal": {"IEPTB": {"titulos": 1, "total_centavos": 1000, "vencidos": 1}}},
         guias=list(guias), faltam=list(faltam), rotina=rotina or _rotina(), robo=robo or _rotina(),
@@ -289,17 +275,11 @@ def test_repasses_guia_paga_abre_o_quadro_das_guias():
     assert _ler(_repasses(a_conciliar=[{"id": 1}])).quadros["guias"]
 
 
-def test_repasses_no_antigo_a_ordem_e_a_de_sempre():
-    html = _repasses(novo=False, pendentes=PENDENTES, faltam=FALTAM)
-    _antes(html, "à disposição do apresentante", "O que falta para o repasse sair", "Onde a guia se emite", "Rotina automática",
-           "Robô do boleto", "Resumo", "Da Central —", "Do balcão —", "Guias ao IEPTB")
-
-
 # ---------------------------------------------------------------- a certidão do RCPN
 
-def _certidao(novo=True, cancelada=False, papel="ADMIN"):
+def _certidao(cancelada=False, papel="ADMIN"):
     return _montar(
-        "rc_certidao.html", layout_novo=novo, user={"role": papel},
+        "rc_certidao.html", user={"role": papel},
         certidao={"id": 1, "numero": 1, "ano": 2026, "assento_id": 1, "especie": "NASCIMENTO", "nome": "Ana Exemplo",
                   "emitida_em": "2026-10-30", "matricula": "0001", "selo": "SELO", "requerente": "Mario", "finalidade": "",
                   "modalidade": "RESUMO", "atos_no_assento": 1, "hash_teor": "abc", "teor": "CERTIDÃO DE NASCIMENTO",
@@ -322,16 +302,11 @@ def test_certidao_quem_nao_pode_cancelar_nao_ve_o_quadro():
     assert 'id="cancelar"' not in _certidao(papel="AUDITOR")
 
 
-def test_certidao_no_antigo_o_teor_vem_antes_do_cancelamento():
-    html = _certidao(novo=False)
-    _antes(html, "Matrícula", "O teor", "Cancelar esta certidão")
-
-
 # ---------------------------------------------------------------- a certidão eletrônica
 
-def _eletronica(novo=True, credencial=True, pronto=True, ja_saiu=(), avisos=("o CPF vai em branco",)):
+def _eletronica(credencial=True, pronto=True, ja_saiu=(), avisos=("o CPF vai em branco",)):
     return _montar(
-        "rcpn_certidao_eletronica_nova.html", layout_novo=novo, tem_credencial=credencial, arquivo_da_credencial="onrcpn.cred",
+        "rcpn_certidao_eletronica_nova.html", tem_credencial=credencial, arquivo_da_credencial="onrcpn.cred",
         assento={"id": 1, "especie": "NASCIMENTO", "numero": 1, "nome": "Ana Exemplo"},
         c={"impedem": [] if pronto else ["falta o CPF"], "avisos": list(avisos), "pronto": pronto, "tipo_registro": "nascimento",
            "registro": {"NOME_COMPLETO": "Ana Exemplo", "FILIACAO": [{"nome": "Beatriz"}]}},
@@ -364,11 +339,6 @@ def test_eletronica_nada_em_branco_nao_abre_quadro_vazio():
     assert "ce-em-branco" not in _ler(_eletronica(avisos=())).quadros
 
 
-def test_eletronica_no_antigo_a_ordem_e_a_de_sempre():
-    _antes(_eletronica(novo=False, ja_saiu=JA_SAIU), "Como a certidão vai", "O que vai em branco", "O registro, como ele vai",
-           "Emitir JSON (CRC)", "Criar a certidão eletrônica", "Já saíram deste registro")
-
-
 # ---------------------------------------------------------------- /rcpn/sirc
 
 NORMA_SIRC = SimpleNamespace(
@@ -380,10 +350,10 @@ RETIDO = {"nome": "Ana Exemplo", "tipo": "NASCIMENTO", "faltas": ["a matrícula"
 ESPERA = {"data_ato": "2026-10-01", "tipo": "NASCIMENTO", "nome": "João Modelo", "numero": 1, "atos": []}
 
 
-def _sirc(novo=True, devendo=(ESPERA,), retidos=(), carga=(), cancelamentos=(), do_acervo=0, lotes=(LOTE,)):
+def _sirc(devendo=(ESPERA,), retidos=(), carga=(), cancelamentos=(), do_acervo=0, lotes=(LOTE,)):
     montado = {"quantos": len(lotes), "lotes": list(lotes), "retidos": list(retidos)}
     return _montar(
-        "rcpn_sirc.html", layout_novo=novo, norma=NORMA_SIRC, devendo=list(devendo), montado=montado, do_acervo=do_acervo,
+        "rcpn_sirc.html", norma=NORMA_SIRC, devendo=list(devendo), montado=montado, do_acervo=do_acervo,
         carga=list(carga), montado_carga={"quantos": 1, "lotes": [LOTE], "retidos": list(retidos)},
         cancelamentos=list(cancelamentos), montado_cancelamento={"quantos": 1, "lotes": [LOTE], "retidos": []})
 
@@ -411,24 +381,19 @@ def test_sirc_sem_nada_esperando_diz_e_nao_quebra():
     assert "Nada esperando remessa." in html and "sirc-lista" not in _ler(html).quadros
 
 
-def test_sirc_no_antigo_a_ordem_e_a_de_sempre():
-    _antes(_sirc(novo=False, retidos=[RETIDO], carga=[ESPERA], do_acervo=3), "sete coisas", "ficam de fora desta", "Carga do acervo",
-           "Esperando remessa", "ficaram de fora", "Registro novo", "Mês sem movimento", "Cancelamento de termo", "Este sistema envia")
-
-
 # ---------------------------------------------------------------- /tarefas/<id>
 
 def _linha_do_historico(n):
     return {"ts": f"2026-10-{n + 10}T10:00:00", "full_name": "Beatriz", "action": "NOTA", "new_value": "OBSERVACAO", "old_value": None, "note": f"nota {n}"}
 
 
-def _tarefa(novo=True, historico=2, vinculos=(), docs=(), evidencia=False, anexos=(), origem="MANUAL", especie="", sugerida="ADM", **linha):
+def _tarefa(historico=2, vinculos=(), docs=(), evidencia=False, anexos=(), origem="MANUAL", especie="", sugerida="ADM", **linha):
     row = dict({"id": 7, "created_at": "2026-10-20", "status": "ABERTA", "evidence_required": evidencia, "backup_user_id": None, "created_by": None,
                 "source_type": origem, "description": "Faça isto.", "title": "Protocolo de exemplo", "sector": "", "system_name": "", "priority": "ALTA",
                 "start_date": "", "due_days": None, "due_date": "2026-11-05", "assigned_user_id": 1, "assigned_name": "Mario", "legal_ref": "",
                 "source_page": None, "linked_expediente_id": None, "backup_name": "", "creator_name": ""}, **linha)
     return _montar(
-        "task_detail.html", layout_novo=novo, row=row, attachments=list(anexos), history=[_linha_do_historico(n) for n in range(historico)],
+        "task_detail.html", row=row, attachments=list(anexos), history=[_linha_do_historico(n) for n in range(historico)],
         users=[{"id": 1, "full_name": "Mario"}], sectors=[], PRIORITIES=["ALTA"], TASK_STATUSES=["ABERTA"], pasta_vinculos=list(vinculos), pasta_docs=list(docs),
         pasta_retirados=[], pasta_tipos={"ASSENTO": {"nome": "Assento"}}, suspensao=None, MODOS_DE_SUSPENDER={"PRAZO": "Por prazo"}, amanha="2026-10-31",
         tipo={"especie": especie, "sugerida": sugerida, "catalogo": {"ADM": {"nome": "Tarefa administrativa", "exemplos": "LGPD"}}},
@@ -492,11 +457,6 @@ def test_tarefa_o_que_fazer_do_gestor_vem_antes_de_tudo():
     _antes(html, "O que fazer", "Registrar andamento")
 
 
-def test_tarefa_no_antigo_a_ordem_e_a_de_sempre():
-    html = _tarefa(novo=False, evidencia=True)
-    _antes(html, "aqui ao lado", "<h2>Pasta do processo", "<h2>Tipo do processo", 'name="title"', "<h2>Evidências", "<h2>Histórico e andamento", 'name="note"')
-
-
 # ---------------------------------------------------------------- /rcpn/cpf
 
 NORMA_CPF = SimpleNamespace(
@@ -513,8 +473,8 @@ def _assento_sem_cpf(n, falta=()):
             "copiar": [{"rotulo": "Nome da Criança", "valor": f"Ana Exemplo {n}"}, {"rotulo": "DNV", "valor": ""}]}
 
 
-def _cpf(novo=True, linhas=()):
-    return _montar("rcpn_cpf.html", layout_novo=novo, norma=NORMA_CPF, linhas=list(linhas))
+def _cpf(linhas=()):
+    return _montar("rcpn_cpf.html", norma=NORMA_CPF, linhas=list(linhas))
 
 
 def test_cpf_a_lista_vem_primeiro_e_a_norma_depois():
@@ -544,21 +504,14 @@ def test_cpf_lista_vazia_diz_que_nao_ha_ninguem():
     assert "Nenhum nascimento do balcão está sem CPF." in _cpf()
 
 
-def test_cpf_no_antigo_a_ordem_e_a_de_sempre():
-    html = _cpf(novo=False, linhas=[_assento_sem_cpf(1)])
-    _antes(html, "Quando se pode pedir", "O que falta para o sistema", "Os três caminhos", "Quando a Receita recusar", "Preencher a CRC",
-           "1\n    nascimento sem CPF", "Nascimento nº 9001", "Por que a CRC abre")
-    assert "Abrir todos" not in html and 'class="tabela cg-cpf-dados"' not in html
-
-
 # ---------------------------------------------------------------- modelos de atos
 
 def _modelo(n, tipo):
     return {"codigo": f"M{n}", "tipo": tipo, "nome": f"Modelo {n}", "fundamentacao": "Lei 6.015/73", "requisitos": ["confira"], "corpo": "Teor"}
 
 
-def _modelos(novo=True, modelos=(), matricula_id=None):
-    return _montar("ri_modelos_atos.html", layout_novo=novo, modelos=list(modelos), total=len(modelos), busca="", tipo="",
+def _modelos(modelos=(), matricula_id=None):
+    return _montar("ri_modelos_atos.html", modelos=list(modelos), total=len(modelos), busca="", tipo="",
                    matricula_id=matricula_id, matricula_numero=70001)
 
 
@@ -581,15 +534,8 @@ def test_modelos_vindo_da_ficha_oferece_usar_na_matricula():
     assert html.count("Usar este modelo na matrícula 70001") == 3
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_modelos_busca_vazia_diz_que_nao_achou(novo):
-    assert "Nenhum modelo encontrado." in _modelos(novo=novo)
-
-
-def test_modelos_no_antigo_a_lista_e_uma_so_na_ordem_do_catalogo():
-    html = _modelos(novo=False, modelos=TODOS_OS_MODELOS)
-    assert "Registros (2)" not in html
-    _antes(html, "Modelo 1", "Modelo 2", "Modelo 3")
+def test_modelos_busca_vazia_diz_que_nao_achou():
+    assert "Nenhum modelo encontrado." in _modelos()
 
 
 # ---------------------------------------------------------------- livros obrigatórios
@@ -604,10 +550,10 @@ GRUPOS_DE_LIVROS = [
 ]
 
 
-def _livros(novo=True, grupos=None):
+def _livros(grupos=None):
     grupos = GRUPOS_DE_LIVROS if grupos is None else grupos
     conta = Counter(x["situacao"] for g in grupos for x in g["livros"])
-    return _montar("livros_obrigatorios.html", layout_novo=novo, grupos=grupos, contagem=dict(conta), fonte="o Código",
+    return _montar("livros_obrigatorios.html", grupos=grupos, contagem=dict(conta), fonte="o Código",
                    situacoes={"TEM": "Tem", "PARCIAL": "Tem, com falta", "FALTA": "Falta", "FACULTATIVO": "Facultativo", "A_CONFERIR": "A conferir"})
 
 
@@ -635,18 +581,13 @@ def test_livros_nada_faltando_nao_abre_lista_vazia():
     assert "livros-a-olhar" not in _ler(_livros(grupos=grupos)).quadros
 
 
-def test_livros_no_antigo_e_a_tabela_de_sempre():
-    html = _livros(novo=False)
-    assert html.count("<h2>") == 2 and "<td>Visitas</td>" in html
-
-
 # ---------------------------------------------------------------- /selos
 
-def _selos(novo=True, orfaos=0, grupos=()):
+def _selos(orfaos=0, grupos=()):
     linha = {"numero": "SELO1", "tipo_do_ato": "REG", "obtido_em": "2026-10-30T10:00:00", "obtido_por": "Mario", "atribuicao_legivel": "Registro Civil",
              "caminho": "", "ato_id": 1, "tabela": "rc_atos", "situacao": "USADO"}
     return _montar(
-        "selos_emitidos.html", layout_novo=novo, f={"inicio": "", "fim": "", "atribuicao": "", "quem": "", "tipo": "", "caminho": "", "situacao": "", "numero": ""},
+        "selos_emitidos.html", f={"inicio": "", "fim": "", "atribuicao": "", "quem": "", "tipo": "", "caminho": "", "situacao": "", "numero": ""},
         lista={"linhas": [linha], "pagina": 1, "paginas": 1, "total": 1, "por_pagina": 50},
         escolhas={"atribuicoes": ["RC"], "usuarios": ["Mario"], "tipos": [{"codigo": "REG", "rotulo": "Registro", "quantos": 1}], "caminhos": [],
                   "situacoes": {"": "todas"}, "agrupamentos": {"usuario": "Por usuário"}},
@@ -670,18 +611,13 @@ def test_selos_a_contagem_por_grupo_continua_no_quadro():
     assert html.index('id="selos-alcance"') < html.index("Carla") < html.index("</details>")
 
 
-def test_selos_no_antigo_e_a_forma_de_sempre():
-    html = _selos(novo=False)
-    assert "<h2>O que este filtro alcança</h2>" in html and "<h2>Os selos</h2>" in html
-
-
 # ---------------------------------------------------------------- Next Cloud SAS
 
-def _next_cloud(novo=True, imagens=None, faltando=(), sem_imagem=None, erro=""):
+def _next_cloud(imagens=None, faltando=(), sem_imagem=None, erro=""):
     pessoal = {"com_documento": 1, "vinculos": 2, "sem_documento": 1, "pessoas": 2, "matriculas": 2, "sem_data": 0, "zerado_vai_assim": "00000000000",
                "precedente_da_casa": "já mandou zerado.", "quantos_nomes_estranhos": 0, "nomes_estranhos": []}
     return _montar(
-        "ri_onr_next_cloud.html", layout_novo=novo, raiz="pasta-de-exemplo", faltando=list(faltando), cns="000000",
+        "ri_onr_next_cloud.html", raiz="pasta-de-exemplo", faltando=list(faltando), cns="000000",
         q={"alcanca_1976": True, "mais_antiga": "1951", "ato_mais_antigo": "1948", "sem_imagem": sem_imagem, "matriculas": 10, "indicador_pessoal": pessoal,
            "erro_do_disco": erro, "imagens": imagens},
         formulario={"cns": "000000", "conta_google": "exemplo", "total_de_matriculas": 10, "ultima_matricula": {"numero": 10, "livro": "2"}, "espaco": {"gb": 1},
@@ -716,59 +652,42 @@ def test_next_cloud_o_que_a_amostra_achou_abre_o_quadro():
     assert _ler(_next_cloud(imagens=dict(IMAGENS, achados=["um arquivo errado"]))).quadros["nc-imagens"]
 
 
-def test_next_cloud_no_antigo_e_a_forma_de_sempre():
-    html = _next_cloud(novo=False, imagens=IMAGENS, faltando=SEM_IMAGEM, sem_imagem=1)
-    assert html.count('<section class="cartao">') == 7
-
-
 # ---------------------------------------------------------------- o que vale para as doze
 
 TELAS = {
-    "cra": lambda novo: _cra(novo=novo),
-    "cra_sem_credencial": lambda novo: _cra(novo=novo, credencial=False),
-    "avisos": lambda novo: _avisos(novo=novo, **TUDO),
-    "avisos_vazia": lambda novo: _avisos(novo=novo),
-    "repasses": lambda novo: _repasses(novo=novo, pendentes=PENDENTES, faltam=FALTAM, rotina=_rotina(situacao="ERRO"), a_conciliar=[{"id": 1}]),
-    "repasses_vazia": lambda novo: _repasses(novo=novo),
-    "certidao": lambda novo: _certidao(novo=novo),
-    "certidao_cancelada": lambda novo: _certidao(novo=novo, cancelada=True),
-    "eletronica": lambda novo: _eletronica(novo=novo, ja_saiu=JA_SAIU),
-    "eletronica_sem_token": lambda novo: _eletronica(novo=novo, credencial=False, pronto=False),
-    "sirc": lambda novo: _sirc(novo=novo, retidos=[RETIDO], carga=[ESPERA], cancelamentos=[{"nome": "Ana"}], do_acervo=2),
-    "sirc_vazia": lambda novo: _sirc(novo=novo, devendo=(), lotes=()),
-    "tarefa": lambda novo: _tarefa(novo=novo, historico=7, vinculos=[VINCULO], evidencia=True, origem="GESTOR"),
-    "tarefa_concluida": lambda novo: _tarefa(novo=novo, status="CONCLUIDA"),
-    "cpf": lambda novo: _cpf(novo=novo, linhas=[_assento_sem_cpf(1), _assento_sem_cpf(2)]),
-    "cpf_vazia": lambda novo: _cpf(novo=novo),
-    "modelos": lambda novo: _modelos(novo=novo, modelos=TODOS_OS_MODELOS, matricula_id=5),
-    "livros": lambda novo: _livros(novo=novo),
-    "selos": lambda novo: _selos(novo=novo, orfaos=3, grupos=[{"chave": "Mario", "quantos": 4, "cancelados": 0}, {"chave": "Carla", "quantos": 5, "cancelados": 1}]),
-    "next_cloud": lambda novo: _next_cloud(novo=novo, imagens=IMAGENS, faltando=SEM_IMAGEM, sem_imagem=1),
+    "cra": lambda: _cra(),
+    "cra_sem_credencial": lambda: _cra(credencial=False),
+    "avisos": lambda: _avisos(**TUDO),
+    "avisos_vazia": lambda: _avisos(),
+    "repasses": lambda: _repasses(pendentes=PENDENTES, faltam=FALTAM, rotina=_rotina(situacao="ERRO"), a_conciliar=[{"id": 1}]),
+    "repasses_vazia": lambda: _repasses(),
+    "certidao": lambda: _certidao(),
+    "certidao_cancelada": lambda: _certidao(cancelada=True),
+    "eletronica": lambda: _eletronica(ja_saiu=JA_SAIU),
+    "eletronica_sem_token": lambda: _eletronica(credencial=False, pronto=False),
+    "sirc": lambda: _sirc(retidos=[RETIDO], carga=[ESPERA], cancelamentos=[{"nome": "Ana"}], do_acervo=2),
+    "sirc_vazia": lambda: _sirc(devendo=(), lotes=()),
+    "tarefa": lambda: _tarefa(historico=7, vinculos=[VINCULO], evidencia=True, origem="GESTOR"),
+    "tarefa_concluida": lambda: _tarefa(status="CONCLUIDA"),
+    "cpf": lambda: _cpf(linhas=[_assento_sem_cpf(1), _assento_sem_cpf(2)]),
+    "cpf_vazia": lambda: _cpf(),
+    "modelos": lambda: _modelos(modelos=TODOS_OS_MODELOS, matricula_id=5),
+    "livros": lambda: _livros(),
+    "selos": lambda: _selos(orfaos=3, grupos=[{"chave": "Mario", "quantos": 4, "cancelados": 0}, {"chave": "Carla", "quantos": 5, "cancelados": 1}]),
+    "next_cloud": lambda: _next_cloud(imagens=IMAGENS, faltando=SEM_IMAGEM, sem_imagem=1),
 }
 SEM_QUADRO_NENHUM = {"modelos"}  # o catálogo é coluna, e os modelos continuam `<details>` como sempre
 
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
-def test_as_duas_molduras_mandam_os_mesmos_campos(tela):
-    assert _ler(TELAS[tela](True)).campos == _ler(TELAS[tela](False)).campos
-
-
-@pytest.mark.parametrize("novo", [True, False])
-@pytest.mark.parametrize("tela", sorted(TELAS))
-def test_as_caixas_fecham_na_ordem(tela, novo):
-    leitor = _ler(TELAS[tela](novo))
+def test_as_caixas_fecham_na_ordem(tela):
+    leitor = _ler(TELAS[tela]())
     assert leitor.tortas == [] and leitor.pilha == []
-
-
-@pytest.mark.parametrize("tela", sorted(TELAS))
-def test_no_antigo_nao_ha_quadro_nem_estilo_nem_o_script_do_novo(tela):
-    html = TELAS[tela](False)
-    assert "cg-quadro" not in html and "<style" not in html and "sessionStorage" not in html
 
 
 @pytest.mark.parametrize("tela", sorted(set(TELAS) - SEM_QUADRO_NENHUM))
 def test_no_novo_o_script_dos_quadros_vem_depois_de_todos_eles(tela):
-    html = TELAS[tela](True)
+    html = TELAS[tela]()
     if not _ler(html).quadros:
         return
     assert html.count('var guarda = "cg-quadros:"') == 1
@@ -777,16 +696,8 @@ def test_no_novo_o_script_dos_quadros_vem_depois_de_todos_eles(tela):
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
 def test_cada_quadro_tem_id_unico(tela):
-    html = TELAS[tela](True)
+    html = TELAS[tela]()
     ids = re.findall(r'<details class="panel cg-quadro" id="([^"]+)"', html)
     assert len(ids) == len(set(ids)) and all(ids)
 
 
-@pytest.mark.parametrize("molde", ["protesto_cra_api", "protesto_avisos", "protesto_repasses", "rc_certidao", "rcpn_certidao_eletronica_nova", "rcpn_sirc",
-                                   "task_detail", "rcpn_cpf", "ri_modelos_atos", "livros_obrigatorios", "selos_emitidos", "ri_onr_next_cloud"])
-def test_o_estilo_novo_so_entra_no_layout_novo(molde):
-    """O estilo mora no molde, dentro do `if layout_novo`: as outras telas e o layout antigo não o recebem."""
-    fonte = (RAIZ / "templates" / f"{molde}.html").read_text(encoding="utf-8")
-    for achado in re.finditer(r"<style", fonte):
-        antes = fonte[:achado.start()]
-        assert antes.rfind("{% if layout_novo %}") > antes.rfind("{% else %}") or antes.rstrip().endswith("{% if layout_novo %}")

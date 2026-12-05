@@ -3,8 +3,8 @@
 O QUE ELES DEFENDEM
     Carnê-leão e a configuração dele, NFS-e, as chaves que cobram a equipe, automação, selador e a ajuda
     eram telas de rolar milhares de pixels. No layout novo cada grupo é um quadro recolhido, com o título
-    dizendo como está, e o que espera ação abre a tela. Nada disso pode mudar regra nem perder campo, quem
-    continua no layout antigo tem de ver a tela de sempre, e **segredo não sobe para o título do quadro**.
+    dizendo como está, e o que espera ação abre a tela. Nada disso pode mudar regra nem perder campo, e
+    **segredo não sobe para o título do quadro**.
 
     A armadilha mais cara aqui é a das caixas «Afirmo» das chaves de cobrança: sem elas o servidor recusa.
     Elas têm de morar no mesmo quadro do botão, à vista de quem grava.
@@ -109,9 +109,6 @@ class _Leitor(HTMLParser):
     def ordem(self) -> list:
         return [q["id"] for q in self.quadros if q["id"]]
 
-    def formularios_em_ordem_fixa(self) -> list:
-        return sorted(repr(f) for f in self.formularios)
-
 
 def _ler(html: str) -> _Leitor:
     leitor = _Leitor()
@@ -174,10 +171,10 @@ def _apuracao(despesas=(), receitas=(), outras=(), avisos=(), imposto=23238):
             "imposto": imposto, "avisos": list(avisos)}
 
 
-def _carne(novo=True, despesas=(), receitas=(), outras=(), avisos=(), ano=(), imposto=23238, prazo=None, cfg=None):
+def _carne(despesas=(), receitas=(), outras=(), avisos=(), ano=(), imposto=23238, prazo=None, cfg=None):
     from datetime import date
     return _montar(
-        "carne_leao.html", layout_novo=novo, a=_apuracao(despesas, receitas, outras, avisos, imposto),
+        "carne_leao.html", a=_apuracao(despesas, receitas, outras, avisos, imposto),
         mes="2026-09", ano=list(ano), cfg=cfg if cfg is not None else {"carne_leao_lista_conferida": ""},
         prazo=prazo if prazo is not None else (date(2026, 10, 30), "referência 09/2026"),
         categorias=CATEGORIAS, modos={"NO_USO": "Quando o ato é praticado"}, aviso_lista="ENSAIO-aviso da lista",
@@ -198,16 +195,14 @@ def test_despesa_a_classificar_abre_o_quadro_dela_antes_dos_numeros():
     assert not leitor.quadro("cl-numeros")["aberto"]
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_despesa_sem_sugestao_nao_vem_marcada_com_a_primeira_opcao(novo):
+def test_despesa_sem_sugestao_nao_vem_marcada_com_a_primeira_opcao():
     sem_sugestao = {**_despesa(1), "sugerida": "", "sugere_dedutivel": None}
-    html = _carne(novo=novo, despesas=[sem_sugestao])
+    html = _carne(despesas=[sem_sugestao])
     assert html.count('<option value="">— escolha —</option>') == 2
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_despesa_com_sugestao_continua_vindo_com_a_sugestao(novo):
-    html = _carne(novo=novo, despesas=[_despesa(1)])
+def test_despesa_com_sugestao_continua_vindo_com_a_sugestao():
+    html = _carne(despesas=[_despesa(1)])
     assert '<option value="">— escolha —</option>' not in html
     assert re.search(r'<option value="1"\s+selected>dedutível</option>', html)
 
@@ -263,9 +258,8 @@ def test_o_aviso_do_mes_fica_a_vista_uma_vez_so():
     assert html.index("Próximo prazo cadastrado") < html.index("<details")
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_os_enderecos_para_onde_as_rotas_voltam_continuam(novo):
-    html = _carne(novo=novo, **CARNE_CHEIO)
+def test_os_enderecos_para_onde_as_rotas_voltam_continuam():
+    html = _carne(**CARNE_CHEIO)
     for ancora in ("despesas", "receitas", "avulso"):
         assert f'id="{ancora}"' in html, ancora
 
@@ -273,15 +267,6 @@ def test_os_enderecos_para_onde_as_rotas_voltam_continuam(novo):
 def test_sem_tabela_o_titulo_diz_que_o_imposto_nao_foi_calculado():
     leitor = _ler(_carne(imposto=None))
     assert "imposto não calculado" in leitor.quadro("cl-numeros")["titulo"]
-
-
-def test_no_antigo_a_ordem_do_carne_leao_continua_a_de_sempre():
-    html = _carne(novo=False, **CARNE_CHEIO)
-    ordem = ["O que esta conta é", "Próximo prazo cadastrado", "O mês em números", "2 despesa(s) do mês",
-             "As duas receitas", "Receitas do mês", "ENSAIO-receita 1", "É receita do titular",
-             "Despesas pagas no mês", "ENSAIO-despesa 1<", "ENSAIO-despesa 2", "Lançar no livro-caixa", "O ano de 2026"]
-    posicoes = [html.index(texto) for texto in ordem]
-    assert posicoes == sorted(posicoes), ordem
 
 
 # ---------------------------------------------------------------- configuração do carnê-leão
@@ -293,9 +278,9 @@ def _tabela(n, vigencia, anulada=False, reducao=None):
             "faixas": [{"ate": 242880, "aliquota_bp": 0, "deduzir": 0}, {"ate": None, "aliquota_bp": 2750, "deduzir": 90873}]}
 
 
-def _carne_cfg(novo=True, tabelas=(), cfg=None):
+def _carne_cfg(tabelas=(), cfg=None):
     return _montar(
-        "carne_leao_configuracao.html", layout_novo=novo, tabelas=list(tabelas),
+        "carne_leao_configuracao.html", tabelas=list(tabelas),
         cfg=cfg if cfg is not None else {"carne_leao_prazo_regra": "ULTIMO_DIA_UTIL", "carne_leao_prazo_dia": "", "carne_leao_prazo_fonte": "ENSAIO-fonte",
                                          "carne_leao_fundos_forma": "A", "carne_leao_fundos_percentual": "28,5", "carne_leao_lista_conferida": ""},
         modos={"NO_USO": "Quando o ato é praticado"}, regras={"": "Não cadastrado", "ULTIMO_DIA_UTIL": "Último dia útil do mês seguinte"},
@@ -331,15 +316,6 @@ def test_o_titulo_do_prazo_diz_quando_falta_a_fonte():
     assert "sem a fonte" in leitor.quadro("cl-prazo")["titulo"]
 
 
-def test_no_antigo_a_ordem_da_configuracao_continua_a_de_sempre():
-    html = _carne_cfg(novo=False, tabelas=[_tabela(1, "2026-01-01")])
-    ordem = ["Prazo e fundos", "Lista de categorias dedutíveis", "Tabelas progressivas mensais", "A tabela nacional", "Cadastrar uma tabela"]
-    posicoes = [html.index(texto) for texto in ordem]
-    assert posicoes == sorted(posicoes), ordem
-    assert "Nenhuma tabela ativa" not in _carne_cfg(novo=False)
-    assert "Nenhuma tabela cadastrada" in _carne_cfg(novo=False)
-
-
 # ---------------------------------------------------------------- NFS-e
 
 CFG_NFSE = {"nfse_ligada": "1", "nfse_provedor": "nacional", "nfse_ambiente": "homologacao", "nfse_municipio": "2100000",
@@ -352,9 +328,9 @@ FALTAS_NFSE = ["A emissão de NFS-e está desligada (Gestor → NFS-e).", "Falta
 CERTIFICADO_BOM = {"titular": ENSAIO_TITULAR, "valido_ate": "2027-01-01", "vencido": False}
 
 
-def _nfse(novo=True, cfg=None, faltas=(), avisos=(), certificado=None, parametros=None):
+def _nfse(cfg=None, faltas=(), avisos=(), certificado=None, parametros=None):
     return _montar(
-        "nfse_gestor.html", layout_novo=novo, cfg=cfg if cfg is not None else dict(CFG_NFSE),
+        "nfse_gestor.html", cfg=cfg if cfg is not None else dict(CFG_NFSE),
         rotulos={k: f"Rótulo {k}" for k in CFG_NFSE}, certificado=certificado, faltas=list(faltas),
         ambientes={"homologacao": "Homologação", "producao": "Produção"}, avisos=list(avisos),
         convenios={"": "Não conferido", "1": "Ativo", "0": "Não ativo"}, parametros=parametros,
@@ -410,13 +386,6 @@ def test_a_palavra_que_abre_o_quadro_esta_na_falta_de_verdade():
     assert "Percentual do FERJ ilegível" in custas and "O percentual do FERJ fica entre" in custas
 
 
-def test_no_antigo_a_ordem_da_nfse_continua_a_de_sempre():
-    html = _nfse(novo=False, faltas=FALTAS_NFSE, avisos=["ENSAIO-a conferir"])
-    ordem = ["emissor nacional", "O que falta", "A conferir", "Dados fiscais", "Reforma tributária", "Parâmetros do município", "Certificado A1"]
-    posicoes = [html.index(texto) for texto in ordem]
-    assert posicoes == sorted(posicoes), ordem
-
-
 # ---------------------------------------------------------------- as chaves que cobram a equipe
 
 def _chave(n, valor=None, padrao="14:00"):
@@ -435,8 +404,8 @@ HISTORICO = {"dias": 90, "desde": "2026-08-01", "cortado": False, "medido": True
      "de": "", "para": "99:99", "o_que": "RECUSADA", "acao": "X", "afrouxa": False, "motivo": "ENSAIO-motivo", "afirmacao": ""}]}
 
 
-def _cobranca(novo=True, admin=True, hist=HISTORICO):
-    return _montar("config_de_cobranca.html", layout_novo=novo, q=QUADRO_COBRANCA, hist=hist if admin else None, e_admin=admin)
+def _cobranca(admin=True, hist=HISTORICO):
+    return _montar("config_de_cobranca.html", q=QUADRO_COBRANCA, hist=hist if admin else None, e_admin=admin)
 
 
 def test_para_quem_altera_o_aviso_e_alterar_abrem_a_tela():
@@ -478,14 +447,6 @@ def test_o_filtro_do_historico_volta_para_o_quadro_dele():
     assert 'action="/configuracoes_cobranca#historico"' in html and 'id="historico"' in html
 
 
-def test_no_antigo_a_ordem_das_chaves_continua_a_de_sempre():
-    html = _cobranca(novo=False)
-    ordem = ["Estas configurações cobram a equipe", "ENSAIO-cobra", "Alterar uma configuração", "Turno por operador",
-             "Histórico", "O que tem o mesmo papel"]
-    posicoes = [html.index(texto) for texto in ordem]
-    assert posicoes == sorted(posicoes), ordem
-
-
 # ---------------------------------------------------------------- automação
 
 def _processo(**extra):
@@ -499,9 +460,9 @@ def _rodada(n, situacao="ok", classe="ok"):
     return {"id": n, "iniciada_em": "2026-10-29T08:00:00", "disparo": "AGENDA", "selo": {"classe": classe, "texto": situacao}, "relato": "ENSAIO-relato"}
 
 
-def _auto(novo=True, papel="ADMIN", p=None, historico=()):
+def _auto(papel="ADMIN", p=None, historico=()):
     return _montar(
-        "automacao_processo.html", layout_novo=novo, p=p or _processo(), historico=list(historico), batida={"parado": False},
+        "automacao_processo.html", p=p or _processo(), historico=list(historico), batida={"parado": False},
         agenda_texto="toda segunda às 08:00", catalogo=["x:y"], tipos=["FUNCAO"], nome_do_tipo={"FUNCAO": "Verificação"},
         canais=["PAINEL", "EMAIL"], nome_do_canal={"PAINEL": "painel e sino", "EMAIL": "e-mail"}, dias=["seg", "ter"],
         usuarios=[{"id": 1, "full_name": "Mario"}], credenciais=[{"nome": ENSAIO_CREDENCIAL, "nome_do_tipo": "Senha"}],
@@ -553,8 +514,8 @@ def _aviso(situacao="ENVIADO"):
     return {"criado_em": "2026-10-29T08:00:00", "canal": "EMAIL", "motivo": "ALERTA", "situacao": situacao, "destino": ENSAIO_DESTINO, "erro": None}
 
 
-def _auto_cfg(novo=True, cfg=None, ultimos=(), senha_guardada=True, batida=None):
-    return _montar("automacao_configuracao.html", layout_novo=novo, cfg=cfg if cfg is not None else dict(CFG_AUTO), batida=batida or {"hora": "10:00"},
+def _auto_cfg(cfg=None, ultimos=(), senha_guardada=True, batida=None):
+    return _montar("automacao_configuracao.html", cfg=cfg if cfg is not None else dict(CFG_AUTO), batida=batida or {"hora": "10:00"},
                    seguranca=["STARTTLS", "SSL"], ultimos=list(ultimos), senha_guardada=senha_guardada, nome_do_canal={"EMAIL": "e-mail"})
 
 
@@ -596,8 +557,8 @@ CERTIFICADO_FIXO = {"sha256": "abc", "legivel": ENSAIO_IMPRESSAO, "assunto": "EN
 SEM_CERTIFICADO = {"sha256": None, "legivel": "", "assunto": None, "fixado_em": None, "fixado_por": None}
 
 
-def _selador(novo=True, estado=ESTADO_PRONTO, certificado=CERTIFICADO_FIXO, orfaos=()):
-    return _montar("selador_config.html", layout_novo=novo, estado=estado, certificado=certificado, orfaos=list(orfaos), ambientes=["PRODUCAO", "HOMOLOGACAO"],
+def _selador(estado=ESTADO_PRONTO, certificado=CERTIFICADO_FIXO, orfaos=()):
+    return _montar("selador_config.html", estado=estado, certificado=certificado, orfaos=list(orfaos), ambientes=["PRODUCAO", "HOMOLOGACAO"],
                    tem_acervo=False, espacos=["selo"], endpoints=100, padrao_de_fabrica="https://exemplo.invalid", fmt_dt=str)
 
 
@@ -633,14 +594,6 @@ def test_apagar_a_credencial_continua_pedindo_confirmacao():
     assert 'id="sel-apagar"' not in _selador(estado=ESTADO_SEM_NADA, certificado=SEM_CERTIFICADO)
 
 
-def test_no_antigo_a_ordem_do_selador_continua_a_de_sempre():
-    html = _selador(novo=False, estado=ESTADO_SEM_NADA, certificado=SEM_CERTIFICADO)
-    ordem = ["não está na internet", "Como está agora", "Falta para o sistema poder selar", "Conferir o certificado", "Testar a conexão",
-             "Preencher à mão", "Selos obtidos e não usados"]
-    posicoes = [html.index(texto) for texto in ordem]
-    assert posicoes == sorted(posicoes), ordem
-
-
 # ---------------------------------------------------------------- ajuda
 
 def _provedor(ident, chave=True):
@@ -648,10 +601,10 @@ def _provedor(ident, chave=True):
             "tem_chave": chave, "mascarada": ENSAIO_CHAVE_MASCARADA if chave else "", "vem_da_ajuda": False}
 
 
-def _ajuda(novo=True, tem_chave=True, provedores=None, historicas=()):
+def _ajuda(tem_chave=True, provedores=None, historicas=()):
     provedores = provedores if provedores is not None else [_provedor("um"), _provedor("dois", chave=False)]
     return _montar(
-        "ajuda_configurar.html", layout_novo=novo, tem_chave=tem_chave, provedores=provedores, historicas=list(historicas),
+        "ajuda_configurar.html", tem_chave=tem_chave, provedores=provedores, historicas=list(historicas),
         acesso={"perfis_lista": ["ADMIN"], "todos_os_perfis": ["ADMIN", "USER"], "so_o_administrador": True, "alterada_em": None},
         quadro={"restam": 40, "teto": 50, "consultas": 10, "falhas": 0, "tokens": 5, "teto_de_tokens": 100, "restam_tokens": 95, "entrada": 3, "saida": 2,
                 "historicas_sem_protecao": 0, "sem_provedor": 0},
@@ -681,63 +634,43 @@ def test_o_titulo_nao_mostra_a_chave_nem_mascarada():
     assert ENSAIO_CHAVE_MASCARADA in _corpo_do_quadro(html, "aj-chaves")
 
 
-def test_no_antigo_o_timbre_continua_no_alto():
-    html = _ajuda(novo=False)
-    assert html.index("TIMBRE DA SERVENTIA") < html.index("Quem responde") < html.index("As chaves de API")
-    assert "A chave da API ainda não foi informada" not in _ajuda(novo=False, tem_chave=False)
-
-
 # ---------------------------------------------------------------- todas juntas
 
 TELAS = {
-    "carne_cheio": lambda novo: _carne(novo=novo, **CARNE_CHEIO),
-    "carne_vazio": lambda novo: _carne(novo=novo),
-    "carne_cfg_cheio": lambda novo: _carne_cfg(novo=novo, tabelas=[_tabela(1, "2026-01-01"), _tabela(3, "2024-02-01", anulada=True)]),
-    "carne_cfg_vazio": lambda novo: _carne_cfg(novo=novo),
-    "nfse_faltando": lambda novo: _nfse(novo=novo, faltas=FALTAS_NFSE, avisos=["ENSAIO-a conferir"]),
-    "nfse_pronta": lambda novo: _nfse(novo=novo, certificado=CERTIFICADO_BOM, parametros={"consultado_em": "2026-10-01T10:00:00", "ambiente": "homologacao", "municipio": "2100000"}),
-    "cobranca_admin": lambda novo: _cobranca(novo=novo),
-    "cobranca_gerente": lambda novo: _cobranca(novo=novo, admin=False),
-    "auto_admin": lambda novo: _auto(novo=novo, historico=[_rodada(9)]),
-    "auto_gerente": lambda novo: _auto(novo=novo, papel="MANAGER", historico=[_rodada(9)]),
-    "auto_cfg": lambda novo: _auto_cfg(novo=novo, ultimos=[_aviso()]),
-    "selador_pronto": lambda novo: _selador(novo=novo),
-    "selador_sem_nada": lambda novo: _selador(novo=novo, estado=ESTADO_SEM_NADA, certificado=SEM_CERTIFICADO),
-    "ajuda": lambda novo: _ajuda(novo=novo),
-    "ajuda_sem_chave": lambda novo: _ajuda(novo=novo, tem_chave=False, historicas=[{"id": 1, "perguntada_em": "2026-10-01T10:00:00", "perguntada_por": "Mario", "referencia": "x", "onde": ""}]),
+    "carne_cheio": lambda: _carne(**CARNE_CHEIO),
+    "carne_vazio": lambda: _carne(),
+    "carne_cfg_cheio": lambda: _carne_cfg(tabelas=[_tabela(1, "2026-01-01"), _tabela(3, "2024-02-01", anulada=True)]),
+    "carne_cfg_vazio": lambda: _carne_cfg(),
+    "nfse_faltando": lambda: _nfse(faltas=FALTAS_NFSE, avisos=["ENSAIO-a conferir"]),
+    "nfse_pronta": lambda: _nfse(certificado=CERTIFICADO_BOM, parametros={"consultado_em": "2026-10-01T10:00:00", "ambiente": "homologacao", "municipio": "2100000"}),
+    "cobranca_admin": lambda: _cobranca(),
+    "cobranca_gerente": lambda: _cobranca(admin=False),
+    "auto_admin": lambda: _auto(historico=[_rodada(9)]),
+    "auto_gerente": lambda: _auto(papel="MANAGER", historico=[_rodada(9)]),
+    "auto_cfg": lambda: _auto_cfg(ultimos=[_aviso()]),
+    "selador_pronto": lambda: _selador(),
+    "selador_sem_nada": lambda: _selador(estado=ESTADO_SEM_NADA, certificado=SEM_CERTIFICADO),
+    "ajuda": lambda: _ajuda(),
+    "ajuda_sem_chave": lambda: _ajuda(tem_chave=False, historicas=[{"id": 1, "perguntada_em": "2026-10-01T10:00:00", "perguntada_por": "Mario", "referencia": "x", "onde": ""}]),
 }
 
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
-def test_os_dois_layouts_mandam_os_mesmos_campos(tela):
-    """Formulário por formulário: o mesmo endereço, os mesmos campos, na mesma ordem, com os mesmos valores."""
-    novo, antigo = _ler(TELAS[tela](True)), _ler(TELAS[tela](False))
-    assert novo.formularios_em_ordem_fixa() == antigo.formularios_em_ordem_fixa()
-
-
-@pytest.mark.parametrize("tela", sorted(TELAS))
-@pytest.mark.parametrize("novo", [True, False])
-def test_as_caixas_fecham_na_ordem(tela, novo):
-    leitor = _ler(TELAS[tela](novo))
+def test_as_caixas_fecham_na_ordem(tela):
+    leitor = _ler(TELAS[tela]())
     assert not leitor.pilha and not leitor.tortas, (leitor.pilha, leitor.tortas)
 
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
-def test_no_antigo_nao_entra_quadro_estilo_nem_script(tela):
-    html = TELAS[tela](False)
-    assert "<details" not in html and "<style" not in html and "<script" not in html and "cg-" not in html
-
-
-@pytest.mark.parametrize("tela", sorted(TELAS))
 def test_no_novo_vem_o_script_que_abre_o_quadro_do_campo_recusado(tela):
-    html = TELAS[tela](True)
+    html = TELAS[tela]()
     assert 'addEventListener("invalid"' in html and "details.panel.cg-quadro" in html
 
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
 def test_todo_quadro_de_primeiro_nivel_tem_titulo_e_nota(tela):
     """O título do quadro diz como ele está, sem abrir."""
-    html = TELAS[tela](True)
+    html = TELAS[tela]()
     for resumo in re.findall(r'<details class="panel cg-quadro" id="[^"]+"[^>]*>\s*<summary>(.*?)</summary>', html, re.S):
         assert "<small>" in resumo, resumo
 
@@ -770,41 +703,24 @@ def _entrar(app, usuario: str, papel: str = "ADMIN"):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 CAMINHOS_ADMIN = ["/administrativo/carne-leao", "/administrativo/carne-leao?mes=2026-09", "/administrativo/carne-leao/configuracao",
                   "/administrativo/gestor/nfse", "/configuracoes/cobranca", "/automacao/1", "/automacao/configuracao", "/selador", "/ajuda/configurar"]
 CAMINHOS_GERENTE = ["/configuracoes/cobranca", "/automacao/1", "/selador"]
 
 
-def _campos_da_tela(html: str) -> list:
-    """Só o conteúdo da tela: na moldura antiga, as barras de aviso ficam no mesmo `<main>`, e têm campos."""
-    inicio = html.find('<div class="content">')
-    inicio = inicio if inicio >= 0 else html.index("<main")
-    return sorted(re.findall(r'\bname="(\w+)"', html[inicio:html.rindex("</main>")]))
-
-
 @pytest.mark.parametrize("papel,caminho", [("ADMIN", c) for c in CAMINHOS_ADMIN] + [("MANAGER", c) for c in CAMINHOS_GERENTE])
-def test_a_tela_abre_nos_dois_layouts_com_os_mesmos_campos(cg_app, papel, caminho):
+def test_a_tela_abre_com_os_quadros(cg_app, papel, caminho):
     c = _entrar(cg_app, f"fin_{papel.lower()}", papel)
-    _layout(c, "antigo")
-    antigo = c.get(caminho)
-    _layout(c, "novo")
-    novo = c.get(caminho)
-    assert antigo.status_code == novo.status_code == 200, (caminho, antigo.status_code, novo.status_code)
-    html_antigo, html_novo = antigo.get_data(as_text=True), novo.get_data(as_text=True)
-    assert "cg-quadro" not in html_antigo and "cg-quadro" in html_novo
-    assert html_novo.count("<details") == html_novo.count("</details>")
-    assert _campos_da_tela(html_antigo) == _campos_da_tela(html_novo)
+    r = c.get(caminho)
+    assert r.status_code == 200, (caminho, r.status_code)
+    html = r.get_data(as_text=True)
+    assert "cg-quadro" in html
+    assert html.count("<details") == html.count("</details>")
 
 
 def test_gravar_a_nfse_com_os_quadros_fechados_grava_todos_os_campos(cg_app):
     d = cg_app.extensions["db"]
     c = _entrar(cg_app, "fin_nfse")
-    _layout(c, "novo")
     html = c.get("/administrativo/gestor/nfse").get_data(as_text=True)
     assert not re.search(r'id="nfse-ibscbs"[^>]*\bopen\b', html)
     dados = {"csrf_token": _token(html), "acao": "configuracao", "nfse_provedor": "nacional", "nfse_ambiente": "homologacao",

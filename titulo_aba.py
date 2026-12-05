@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import functools
-from pathlib import Path
 
 import ajuda_mapa as _mapa
-
-_RAIZ = Path(__file__).resolve().parent
 
 
 @functools.lru_cache(maxsize=1)
 def _nomes_do_menu() -> dict[str, str]:
-    return _mapa._nomes_do_menu(_RAIZ)
+    return _mapa._nomes_do_menu()
 
 
 def _rotulo_atribuicao(atribuicao: str) -> str:
@@ -52,12 +49,11 @@ def sugerir(
         return (modulo_nome or "").strip()
 
     seta = "\u2192"
+    # O NOME É O CAMINHO DO MENU («Módulo → Seção → Tela»): a aba leva só a tela.
     if f" {seta} " in bruto:
-        _, rotulo = bruto.split(f" {seta} ", 1)
+        rotulo = bruto.rsplit(f" {seta} ", 1)[1]
     elif " \u00b7 " in bruto:
         rotulo = bruto.split(" \u00b7 ", 1)[0].strip()
-        if f" {seta} " in rotulo:
-            _, rotulo = rotulo.split(f" {seta} ", 1)
     else:
         rotulo = bruto
 

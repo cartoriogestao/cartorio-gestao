@@ -114,7 +114,7 @@ def test_todo_quadro_que_abre_fecha():
         texto = _sem_comentario(_ler(nome))
         abertos = len(re.findall(r"\babre\(", texto)) + len(re.findall(r"<details\b", texto))
         fechados = len(re.findall(r"</details>", texto)) + len(re.findall(r"\bfecha\(", texto))
-        if abertos != fechados and "{% if layout_novo %}</details>" not in texto:
+        if abertos != fechados:
             ruins.append(f"{nome}: {abertos} abrem, {fechados} fecham")
     assert not ruins, ruins
 
@@ -130,16 +130,6 @@ def test_formulario_em_passos_tem_os_pedacos():
             ruins.append(f"{nome}: sem o script")
         if 'data-passo="' not in texto:
             ruins.append(f"{nome}: régua sem bloco")
-    assert not ruins, ruins
-
-
-def test_a_regua_das_fichas_so_sai_no_layout_novo():
-    """Quem continua no antigo não recebe régua: o molde pergunta antes de chamar a conta."""
-    ruins = []
-    for nome in sorted(set(FICHAS) - {"_ri_conferencia.html", "_rc_digitalizacao.html"}):
-        texto = _sem_comentario(_ler(nome))
-        if "layout_novo" not in texto:
-            ruins.append(nome)
     assert not ruins, ruins
 
 
@@ -185,8 +175,6 @@ def test_o_link_para_as_configuracoes_olha_o_papel():
     não semeia, como a credencial que falta: por isso se lê o molde, além de abrir a tela."""
     ruins = []
     for nome in _moldes():
-        if nome == "base.html":        # o menu antigo, que já pergunta antes
-            continue
         linhas = _ler(nome).splitlines()
         for n, linha in enumerate(linhas, 1):
             if "url_for('settings')" in linha and "user.role" not in " ".join(linhas[max(0, n - 3):n]):
@@ -200,9 +188,3 @@ def test_os_scripts_do_layout_novo_nao_montam_endereco():
         texto = (ESTATICOS / arquivo).read_text(encoding="utf-8")
         assert not re.search(r"location\.(href|assign|replace)\s*[=(]", texto), arquivo
         assert "innerHTML" not in texto, arquivo
-
-
-def test_a_suite_tem_como_passar_pela_moldura_nova():
-    """`CG_TESTE_MOLDURA=novo` leva a suíte inteira para a casca: é a última conferência antes de limpar."""
-    conftest = (RAIZ / "tests" / "conftest.py").read_text(encoding="utf-8")
-    assert 'CG_TESTE_MOLDURA' in conftest and '_navegacao_web.PADRAO_DE_FABRICA = ' in conftest

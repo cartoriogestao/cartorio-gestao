@@ -393,10 +393,16 @@ def test_a_tela_so_tem_producao(s):
         assert "ambiente de PRODUÇÃO" in " ".join(html.split())
 
 
+def _no_menu(chave_do_modulo: str, endpoint: str) -> bool:
+    import navegacao as NAV
+    modulo = next(m for m in NAV.MODULOS_DA_BARRA if m["chave"] == chave_do_modulo)
+    return any(e["endpoint"] == endpoint for _secao, itens in modulo["secoes"] for e in itens)
+
+
 def test_a_tela_esta_no_menu_do_protesto():
-    """Tela sem porta no menu é o defeito que mais se repetiu neste projeto."""
-    base = (RAIZ / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "url_for('protesto_resolve')" in base
+    """Tela sem porta no menu é o defeito que mais se repetiu neste projeto. O
+    menu é o registro de `navegacao.py` desde que o de `base.html` saiu (04/12/2026)."""
+    assert _no_menu("PROTESTO", "protesto_resolve")
 
 
 def test_enviar_sem_credencial_volta_como_FRASE_e_nao_HTTP_500(s, sem_chave):

@@ -5,8 +5,8 @@ O QUE ELES DEFENDEM
     produção há devedor com 33; as anotações devidas davam uma tela inteira por pendência, e há 10 esperando. No
     layout novo, cada título ou pendência vira uma linha que já diz o que há, e só o mais urgente abre.
 
-    A armadilha é a mesma de toda tela recolhida: a linha fechada precisa dizer o que espera, e quem continua no
-    layout antigo tem de ver a tela de sempre, com os mesmos formulários.
+    A armadilha é a mesma de toda tela recolhida: a linha fechada precisa dizer o que espera, sem perder
+    formulário nenhum.
 
     Tudo aqui monta o molde de verdade sobre uma moldura vazia, sem banco e sem o sistema de pé.
 """
@@ -97,7 +97,7 @@ def _titulo(id_, **campos):
             "intimacoes": [], "avisos": [], "postagens": [], "pagamentos": [], "boletos": [], **campos}
 
 
-def _devedor(novo=True, titulos=None):
+def _devedor(titulos=None):
     if titulos is None:
         titulos = [
             _titulo(1, alertas=[{"codigo": "VENCE_HOJE", "rotulo": "Vence hoje", "frase": "É hoje.", "detalhe": "", "base": "art. 1"}]),
@@ -107,7 +107,7 @@ def _devedor(novo=True, titulos=None):
     p = {"nomes": ["Ana Exemplo"], "sem_documento": False, "documento_tipo": "CPF", "documento_formatado": "000.000.001-91",
          "resumo": {"titulos": len(titulos), "em_andamento": 2, "valor_em_aberto_centavos": 300000, "protestados": 0, "alertas": 1},
          "titulos": titulos}
-    return _montar("protesto_devedor.html", layout_novo=novo, p=p)
+    return _montar("protesto_devedor.html", p=p)
 
 
 def test_devedor_cada_titulo_e_uma_linha_e_so_o_mais_urgente_abre():
@@ -134,17 +134,8 @@ def test_devedor_o_que_estava_na_ficha_continua_dentro_de_cada_titulo():
     _antes(html, "titulo-3", "cg-quadros:")
 
 
-def test_devedor_no_antigo_nada_sai_do_lugar():
-    html = _devedor(novo=False)
-    assert "cg-quadro" not in html and "<details" not in html and "cg-quadros:" not in html
-    assert html.count('<section class="cartao">') == 3
-    assert "alerta(s)" not in html
-    assert not _ler(html).tortas
-
-
 def test_devedor_sem_titulo_nao_quebra():
-    for novo in (True, False):
-        assert "Nenhum título deste devedor." in _devedor(novo=novo, titulos=[])
+    assert "Nenhum título deste devedor." in _devedor(titulos=[])
 
 
 # ---------------------------------------------------------------- /rcpn/anotacoes
@@ -154,9 +145,9 @@ def _pendencia(id_, **campos):
             "nome": f"Pessoa Exemplo {id_}", "data_ato": "2026-10-20", **campos}
 
 
-def _anotacoes(novo=True, devendo=None, vencidas=()):
+def _anotacoes(devendo=None, vencidas=()):
     devendo = [_pendencia(1), _pendencia(2)] if devendo is None else devendo
-    return _montar("rcpn_anotacoes.html", layout_novo=novo, norma=ANOT, devendo=devendo,
+    return _montar("rcpn_anotacoes.html", norma=ANOT, devendo=devendo,
                    vencidas=[{"id": i} for i in vencidas], ids_vencidas=set(vencidas))
 
 
@@ -178,17 +169,10 @@ def test_anotacoes_sem_data_nao_inventa():
     assert "(sem data)" in _resumo_do_quadro(_anotacoes(devendo=[_pendencia(1, data_ato=None)]), "anotacao-1")
 
 
-def test_anotacoes_as_duas_molduras_mandam_os_mesmos_campos():
-    novo, antigo = _ler(_anotacoes()), _ler(_anotacoes(novo=False))
-    assert novo.campos == antigo.campos
-    assert novo.campos[("/rcpn_anotacao_resolver/pendencia_id=1", "input", "acao", "hidden", "COMUNICAR", False)] == 1
-    assert not novo.tortas and not novo.pilha and not antigo.tortas
-
-
-def test_anotacoes_no_antigo_nada_sai_do_lugar():
-    html = _anotacoes(novo=False)
-    assert "cg-quadro" not in html and "cg-quadros:" not in html
-    _antes(html, "Quando esta casa lavra", "Anotar o óbito", "O que a norma exige")
+def test_anotacoes_o_formulario_de_comunicar_esta_la():
+    leitor = _ler(_anotacoes())
+    assert leitor.campos[("/rcpn_anotacao_resolver/pendencia_id=1", "input", "acao", "hidden", "COMUNICAR", False)] == 1
+    assert not leitor.tortas and not leitor.pilha
 
 
 def test_anotacoes_sem_pendencia_diz_e_a_norma_continua_ao_alcance():
@@ -209,10 +193,10 @@ def test_anotacoes_o_ato_sai_escrito_como_se_le():
 
 # ---------------------------------------------------------------- /selo/conferencia
 
-def _conferencia(novo=True, trava=True, **listas):
+def _conferencia(trava=True, **listas):
     dados = {"liberados": [], "gratuitos": [], "aguardando": [], "pagos_sem_cobertura": [], "pagos_cortados": False,
              "pagos_limite": 500, **listas}
-    return _montar("selo_conferencia.html", layout_novo=novo, trava_ligada=trava, eh_admin=True, prazo=30,
+    return _montar("selo_conferencia.html", trava_ligada=trava, eh_admin=True, prazo=30,
                    desde="2026-10-01", **dados)
 
 
@@ -252,17 +236,13 @@ def test_conferencia_a_lista_cortada_avisa_no_titulo():
 
 
 def test_conferencia_a_ancora_de_configuracoes_continua_existindo():
-    assert 'id="trava"' in _conferencia(novo=True) and 'id="trava"' in _conferencia(novo=False)
+    assert 'id="trava"' in _conferencia()
 
 
-def test_conferencia_as_duas_molduras_mandam_os_mesmos_campos():
+def test_conferencia_as_caixas_fecham_na_ordem():
     for trava in (True, False):
-        novo, antigo = _ler(_conferencia(trava=trava)), _ler(_conferencia(novo=False, trava=trava))
-        assert novo.campos == antigo.campos
-        assert not antigo.tortas and not antigo.pilha
+        leitor = _ler(_conferencia(trava=trava))
+        assert leitor.campos
+        assert not leitor.tortas and not leitor.pilha
 
 
-def test_conferencia_no_antigo_nada_sai_do_lugar():
-    html = _conferencia(novo=False)
-    assert "cg-quadro" not in html and "cg-quadros:" not in html
-    assert html.count('<section class="card">') == 5

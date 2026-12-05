@@ -46,7 +46,7 @@ def _id(casa, chave: str) -> int:  # noqa: F811
 
 def _abrir(casa, endpoint: str, consulta=None, **args):  # noqa: F811
     endereco = casa.pagina(endpoint, consulta, **args)
-    r = casa.cliente("ADMIN", "novo").get(endereco)
+    r = casa.cliente("ADMIN").get(endereco)
     assert r.status_code == 200, f"{endereco}: HTTP {r.status_code} {r.headers.get('Location', '')}"
     html = r.get_data(as_text=True)
     return html, E.ler_pagina(html)
@@ -526,7 +526,7 @@ def test_toda_tela_semeada_abre_de_verdade(casa):  # noqa: F811
         if area_da_regra(endereco) != "ri":
             continue
         vistas.add(endpoint)
-        r = casa.cliente("ADMIN", "novo").get(endereco)
+        r = casa.cliente("ADMIN").get(endereco)
         if r.mimetype == "text/event-stream":
             continue
         corpo = r.get_data()

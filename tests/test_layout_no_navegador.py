@@ -15,7 +15,18 @@ O QUE ELE COBRE
     - Todo formulário em passos: cada porta mostra o bloco dela, e o campo obrigatório vazio em
       outro passo abre esse passo em vez de travar o botão.
     - Todo quadro recolhido: abre pelo endereço, e o campo inválido abre o quadro dele.
-    - A moldura: Ctrl+K, o Novo com N, P, Enter, o sino, as gavetas, F1, a troca de layout.
+    - A moldura: Ctrl+K, o Novo com N, P, Enter, o sino, as gavetas, F1.
+
+AS DUAS LARGURAS FICAM, E POR QUÊ (conferido em 04/12/2026, antes de tirar uma)
+    O titular mandou tirar uma largura se nenhuma suíte tivesse falhado em só uma delas. Falhou.
+    Nos comentários «A suíte falhou» da CI (711 PRs) há dois defeitos reais que só a varredura
+    em 1920 pegou, e a de 1366 não: o PR #542 (`/desenvolvimento/projetos/N`, campo de data
+    cortado: a partir de 1600 px a grade vai a 3 colunas; consertado em fc18098b) e o PR #541
+    (`/rcpn/cpf` com a letra a 150%, estouro de 47 px na tela larga; 76ca8636). A regra
+    `@media (min-width:1600px)` de `static/casca.css` não vale em 1366: só a varredura em 1920
+    passa por ela. E 1366 é a janela estreita, onde as tabelas estouravam na primeira rodada
+    (PR #206). As demais falhas de uma largura só foram de carga, sessão perdida ou tempo, e não
+    se reproduziram.
 
 SEM NAVEGADOR, ELE PULA, E DIZ POR QUÊ. `requirements-test.txt` traz o playwright, e ele usa o
 Chrome da máquina ou o Chromium do `playwright install chromium`.

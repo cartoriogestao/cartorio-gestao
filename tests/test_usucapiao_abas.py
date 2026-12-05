@@ -85,8 +85,8 @@ def test_toda_aba_tem_endereco_e_quadro():
         assert f'data-fase="{chave}"' in FICHA, chave
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% set abas = abas_da_ficha() if layout_novo else none %}" in FICHA
+def test_a_ficha_monta_as_abas():
+    assert "{% set abas = abas_da_ficha() %}" in FICHA
     assert "{% if abas %}</div>{% endif %}" in FICHA
 
 
@@ -109,12 +109,7 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
-def test_as_duas_molduras_oferecem_o_mesmo(cg_app):
+def test_a_ficha_vem_com_a_regua_e_os_formularios(cg_app):
     c = _entrar(cg_app, "usucapiao_a")
     html = c.get("/usucapiao").get_data(as_text=True)
     modalidade = re.search(r'name="modalidade"[^>]*>.*?<option value="([^"]+)"', html, flags=re.S).group(1)
@@ -123,11 +118,6 @@ def test_as_duas_molduras_oferecem_o_mesmo(cg_app):
     endereco = re.search(r"/usucapiao/\d+", r.headers["Location"]).group(0)
     corpo = lambda h: h[h.index('class="content"'):]        # noqa: E731
     formularios = lambda h: {e for e in re.findall(r'<form[^>]*\baction="([^"]+)"', corpo(h)) if "/usucapiao/" in e}  # noqa: E731
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" in novo
-    assert formularios(antigo) == formularios(novo)
-    assert len(formularios(novo)) >= 6, "o varredor deixou de achar os formulários"
+    html = c.get(endereco).get_data(as_text=True)
+    assert "data-cg-regua" in html
+    assert len(formularios(html)) >= 6, "o varredor deixou de achar os formulários"

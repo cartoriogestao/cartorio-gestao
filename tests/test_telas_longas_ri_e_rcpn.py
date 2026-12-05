@@ -3,8 +3,7 @@
 O QUE ELES DEFENDEM
     A prenotação, a DOI, a habilitação nova, as duas retificações novas e o manual da notificação eram
     telas de rolar. No layout novo o que espera ação e o botão principal ficam à vista, os formulários viram
-    passos, e o histórico fica recolhido. Nada disso pode mudar regra nem perder campo, e quem continua no
-    layout antigo tem de ver a tela de sempre.
+    passos, e o histórico fica recolhido. Nada disso pode mudar regra nem perder campo.
 
     A armadilha dos passos é o campo obrigatório num passo escondido: o navegador recusa o envio e não tem
     onde pôr o cursor. Quem cuida disso é `static/fases.js`, e aqui se cobra que todo campo more num passo.
@@ -14,10 +13,8 @@ O QUE ELES DEFENDEM
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
-from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -97,15 +94,6 @@ def _ler(html: str) -> _Leitor:
     return leitor
 
 
-def _formularios(html: str) -> Counter:
-    """Cada formulário, com o que ele manda. O `passo` não entra: ele só diz onde o campo mora na tela."""
-    fora = []
-    for f in _ler(html).forms:
-        campos = sorted(json.dumps({k: v for k, v in c.items() if k != "passo"}, sort_keys=True) for c in f["campos"])
-        fora.append(json.dumps({**f, "campos": campos}, sort_keys=True))
-    return Counter(fora)
-
-
 def _posicoes_em_ordem(html: str, *trechos) -> bool:
     posicoes = [html.index(t) for t in trechos]
     return posicoes == sorted(posicoes)
@@ -119,14 +107,10 @@ def _r(numero, situacao="ABERTO", limite="2026-12-20", apresentante="Mario", sus
             "matricula_numero": None, "situacao": situacao, "prazo_suspenso_desde": suspenso}
 
 
-def _nao_chame():
-    raise AssertionError("o layout antigo não pode pagar a consulta do que espera ação")
-
-
-def _protocolo(novo=True, rows=(), restam=None, espera=(), de_cx=None, busca="", situacao=""):
+def _protocolo(rows=(), restam=None, espera=(), de_cx=None, busca="", situacao=""):
     return _montar(
-        "ri_protocolo.html", layout_novo=novo, rows=list(rows), restam=restam or {},
-        espera_acao=(lambda: list(espera)) if novo else _nao_chame, de_cx=de_cx, busca=busca, situacao=situacao,
+        "ri_protocolo.html", rows=list(rows), restam=restam or {},
+        espera_acao=lambda: list(espera), de_cx=de_cx, busca=busca, situacao=situacao,
         hoje="2026-10-30", prazo=20, prazo_reurb=40, NATUREZAS_SAUIN=["Hipoteca"],
         MOTIVOS_DA_GRATUIDADE_DO_RI=[{"texto": "t", "rotulo": "r", "fundamento": "f"}],
         resumo={"total": 3, "abertos": 2, "vencidos": 1, "sem_apresentante": 1})
@@ -206,9 +190,8 @@ def test_sem_nada_esperando_a_tela_diz_isso():
     assert 'class="cg-pren-duas com-espera"' not in html
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_o_timbre_fica_nas_duas_molduras(novo):
-    assert "CNS" in _protocolo(novo=novo, **LISTA)
+def test_o_timbre_fica_na_tela():
+    assert "CNS" in _protocolo(**LISTA)
 
 
 def test_o_telefone_continua_conferido_e_abre_o_passo_dele():
@@ -216,20 +199,10 @@ def test_o_telefone_continua_conferido_e_abre_o_passo_dele():
     assert "Informe o telefone ou o e-mail" in html
     script = html[html.rindex("<script>"):]
     assert '"submit"' in script and '[data-passo-ir="quem"]' in script and "}, true);" in script
-    assert "data-passo-ir" not in _protocolo(novo=False, **LISTA)
 
 
-def test_o_vermelho_do_vencido_so_no_novo():
+def test_o_vermelho_do_vencido():
     assert 'class="stat danger"' in _protocolo(**LISTA)
-    assert 'class="stat danger"' not in _protocolo(novo=False, **LISTA)
-
-
-def test_no_antigo_a_ordem_continua_a_de_sempre():
-    html = _protocolo(novo=False, **LISTA)
-    assert _posicoes_em_ordem(html, "O que é esta página", "protocolos importados", "Prenotar novo título",
-                              "Situações:", 'name="busca"', "Protocolos do livro")
-    assert '<details class="panel" open>' in html
-    assert 'id="espera"' not in html and 'id="prenotar"' not in html and "<style" not in html
 
 
 # ---------------------------------------------------------------- a DOI
@@ -247,10 +220,10 @@ REMESSA = {"negativa": 0, "situacao": "GERADA", "arquivo_nome": "doi.json", "qua
            "arquivo_hash": "abc", "recibo": "", "protocolo": "", "observacao": "", "competencia": "2026-09"}
 
 
-def _doi(novo=True, em_aberto=(), linhas=(), remessa=None, remessas=(), prontas=0, resumo=(), entregue=False,
+def _doi(em_aberto=(), linhas=(), remessa=None, remessas=(), prontas=0, resumo=(), entregue=False,
          competencia="2026-09", esquema=True):
     return _montar(
-        "ri_doi.html", layout_novo=novo, em_aberto=list(em_aberto), linhas=list(linhas), remessa=remessa,
+        "ri_doi.html", em_aberto=list(em_aberto), linhas=list(linhas), remessa=remessa,
         remessas=list(remessas), prontas=prontas, resumo=list(resumo), entregue=entregue, competencia=competencia,
         esquema_conferido=esquema, prazo="2026-10-30", hoje="2026-10-30", cns="000000",
         meses=[{"c": "2026-09", "qtd": 2}], TIPO_OPERACAO={"11": "Compra e venda"})
@@ -285,17 +258,14 @@ def test_o_titulo_dos_meses_diz_quantos_venceram_e_quais_ainda_dao():
     assert "12 com prazo vencido" in titulo and "Ainda no prazo" in titulo and "2026-09" in titulo
 
 
-def test_no_novo_o_mes_mais_novo_vem_primeiro_e_no_antigo_o_mais_velho():
-    novo = _doi(em_aberto=MESES_MUITOS)
-    tabela = novo[novo.index("<thead><tr><th>Competência</th>"):]
+def test_o_mes_mais_novo_vem_primeiro():
+    html = _doi(em_aberto=MESES_MUITOS)
+    tabela = html[html.index("<thead><tr><th>Competência</th>"):]
     assert tabela.index(">2026-09<") < tabela.index(">2025-01<")
-    antigo = _doi(novo=False, em_aberto=MESES_MUITOS)
-    assert antigo.index(">2025-01<") < antigo.index(">2026-09<")
 
 
-def test_registrar_o_mes_volta_ao_quadro_so_no_novo():
+def test_registrar_o_mes_volta_ao_quadro():
     assert '#meses"' in _doi(em_aberto=[_mes("2025-01")])
-    assert "#meses" not in _doi(novo=False, em_aberto=[_mes("2025-01")])
 
 
 def test_o_ato_parado_abre_o_quadro_e_vem_primeiro():
@@ -320,40 +290,33 @@ def test_as_resolvidas_e_o_aviso_ficam_recolhidos():
     assert "Multa por Atraso" in html[html.index('id="sobre"'):]
 
 
-def test_no_antigo_a_doi_continua_a_de_sempre():
-    html = _doi(novo=False, em_aberto=[_mes("2025-01")], linhas=[_ato(1)], remessas=[REMESSA], resumo=CONFERENCIA)
-    assert _posicoes_em_ordem(html, "Multa por Atraso", "Meses que ainda devem satisfação", "Ver a competência",
-                              "falta o valor", "Atos da competência", "Competências já resolvidas")
-    assert "<details" not in html and "<style" not in html and '<button class="primary">Ver a competência' in html
-
-
 # ---------------------------------------------------------------- os três formulários
 
-def _habilitacao(novo=True, v=None, rascunho_id=None, leitura=None):
-    return _montar("rcpn_habilitacao_nova.html", layout_novo=novo, v=v or {}, rascunho_id=rascunho_id, hoje="2026-10-30",
+def _habilitacao(v=None, rascunho_id=None, leitura=None):
+    return _montar("rcpn_habilitacao_nova.html", v=v or {}, rascunho_id=rascunho_id, hoje="2026-10-30",
                    leitura_origem=leitura, TIPOS={"CIVIL": "Casamento civil", "RELIGIOSO": "Religioso"},
                    REGIMES={"COMUNHAO_PARCIAL": "Comunhão parcial"})
 
 
-def _retificacao_ri(novo=True):
-    return _montar("ri_retificacao_nova.html", layout_novo=novo, matriculas=[{"id": 1, "numero": "10", "livro": "2"}],
+def _retificacao_ri():
+    return _montar("ri_retificacao_nova.html", matriculas=[{"id": 1, "numero": "10", "livro": "2"}],
                    especies={"GEO": "Georreferenciada"}, fundamentos={"213_I": "De ofício", "213_II": "A requerimento"})
 
 
-def _retificacao_rcpn(novo=True):
+def _retificacao_rcpn():
     norma = SimpleNamespace(
         INSTITUTOS=[{"chave": "RETIFICACAO", "nome": "Retificação", "o_que": "corrigir", "artigo": "art. 1", "requisito": "r"},
                     {"chave": "SUPRIMENTO", "nome": "Suprimento", "o_que": "lançar", "artigo": "art. 2", "requisito": "r"}],
         FORMAS_DO_PEDIDO=[{"chave": "ESCRITO", "nome": "Escrito", "inciso": "I", "exige": ""},
                           {"chave": "VERBAL", "nome": "Verbal", "inciso": "III", "exige": "reduzir a termo"}],
         QUEM_ASSINA=("o próprio interessado", "procurador"), PRAZO_DECISAO_DIAS_UTEIS=10)
-    return _montar("rcpn_retificacao_nova.html", layout_novo=novo, norma=norma)
+    return _montar("rcpn_retificacao_nova.html", norma=norma)
 
 
 LEITURA = {"id": 5, "arquivos": [], "conferencia": [{"gravidade": "ATENÇÃO", "texto": "não fecha", "onde": "nome"}],
            "registro": {}}
 PASSOS = {
-    "prenotacao": (lambda novo=True: _protocolo(novo=novo, **LISTA), "form-prenotar", ["quem", "titulo"], "Prenotar"),
+    "prenotacao": (lambda: _protocolo(**LISTA), "form-prenotar", ["quem", "titulo"], "Prenotar"),
     "habilitacao": (_habilitacao, "form-do-ato", ["casamento", "nubentes"], "Abrir habilitação"),
     "retificacao_ri": (_retificacao_ri, "form-do-ato", ["processo", "pessoas", "area"], "Autuar o processo"),
     "retificacao_rcpn": (_retificacao_rcpn, "form-do-ato", ["qual", "como", "quem"], "Abrir o processo"),
@@ -404,10 +367,9 @@ def test_sem_o_script_a_barra_nao_esconde_o_botao_de_gravar(tela):
 
 
 @pytest.mark.parametrize("tela", sorted(PASSOS))
-def test_o_script_dos_passos_so_vem_no_novo(tela):
+def test_o_script_dos_passos_vem_na_tela(tela):
     montar, *_resto = PASSOS[tela]
     assert "fases.js" in montar() and "data-cg-passos=" in montar()
-    assert "fases.js" not in montar(False) and "data-cg-passos=" not in montar(False)
 
 
 @pytest.mark.parametrize("tela", ["habilitacao", "retificacao_ri", "retificacao_rcpn"])
@@ -431,7 +393,6 @@ def test_a_habilitacao_mantem_os_nubentes_lado_a_lado_no_mesmo_passo():
 
 def test_a_observacao_mora_em_um_lugar_so():
     assert _habilitacao().count('name="observacao"') == 1
-    assert _habilitacao(novo=False).count('name="observacao"') == 1
 
 
 def test_a_habilitacao_volta_com_o_rascunho_e_com_a_leitura():
@@ -452,19 +413,17 @@ def test_o_aviso_dos_fundamentos_mora_no_passo_em_que_se_escolhe():
     assert _posicoes_em_ordem(html, 'data-passo="processo"', "fundamentos do art. 213", 'name="fundamento"',
                               'data-passo="pessoas"')
     assert html.count("fundamentos do art. 213") == 1
-    assert _posicoes_em_ordem(_retificacao_ri(False), "fundamentos do art. 213", "Salvar rascunho", 'name="numero"')
 
 
-def test_cancelar_continua_nas_duas_molduras():
+def test_cancelar_continua_na_tela():
     assert '<a class="button secondary cg-ret-cancelar" href="/ri_retificacoes">Cancelar</a>' in _retificacao_ri()
-    assert '<a class="button secondary" href="/ri_retificacoes">Cancelar</a>' in _retificacao_ri(False)
 
 
 # ---------------------------------------------------------------- o manual
 
-def _manual(novo=True):
+def _manual():
     return _montar(
-        "usucapiao_manual.html", layout_novo=novo, base={"o_que": "a base", "artigo": "art. 754"},
+        "usucapiao_manual.html", base={"o_que": "a base", "artigo": "art. 754"},
         manual=[{"passo": n, "o_que": f"passo {n}", "como": f"como {n}", "base": "art. 1"} for n in range(1, 4)],
         formas=[{"forma": "PESSOAL", "o_que": "em mãos", "artigo": "art. 598"}, {"forma": "EDITAL", "o_que": "por edital", "artigo": "art. 598"}],
         onde={"o_que": "no endereço", "artigo": "art. 598"}, silencio={"o_que": "concordância", "base": "art. 216"},
@@ -473,41 +432,28 @@ def _manual(novo=True):
         medido="m", citado="c")
 
 
-def _texto(html: str) -> str:
-    sem_estilo = re.sub(r"<style>.*?</style>", "", html, flags=re.S)
-    sem_comentario = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sem_estilo))
-    return sem_comentario.strip()
-
-
-def test_o_manual_nao_recolhe_nada_e_diz_as_mesmas_palavras():
-    novo = _manual()
-    assert "<details" not in novo
-    assert _texto(novo) == _texto(_manual(False))
-
-
-def test_no_antigo_o_manual_nao_ganha_estilo_nem_colunas():
-    antigo = _manual(False)
-    assert "<style" not in antigo and "cg-man" not in antigo
+def test_o_manual_nao_recolhe_nada():
+    assert "<details" not in _manual()
 
 
 # ---------------------------------------------------------------- as telas juntas
 
 TELAS = {
-    "protocolo": lambda novo: _protocolo(novo=novo, **LISTA),
-    "protocolo_vazio": lambda novo: _protocolo(novo=novo),
-    "protocolo_busca": lambda novo: _protocolo(novo=novo, busca="10", **LISTA),
-    "protocolo_geral": lambda novo: _protocolo(novo=novo, de_cx=GERAL, **LISTA),
-    "doi_gerar": lambda novo: _doi(novo=novo, em_aberto=MESES_MUITOS, linhas=[_ato(1), _ato(2, entra=True)], prontas=1,
+    "protocolo": lambda: _protocolo(**LISTA),
+    "protocolo_vazio": lambda: _protocolo(),
+    "protocolo_busca": lambda: _protocolo(busca="10", **LISTA),
+    "protocolo_geral": lambda: _protocolo(de_cx=GERAL, **LISTA),
+    "doi_gerar": lambda: _doi(em_aberto=MESES_MUITOS, linhas=[_ato(1), _ato(2, entra=True)], prontas=1,
                                    resumo=CONFERENCIA, remessas=[REMESSA]),
-    "doi_recibo": lambda novo: _doi(novo=novo, em_aberto=[_mes("2025-01")], linhas=[_ato(1, entra=True)], prontas=1,
+    "doi_recibo": lambda: _doi(em_aberto=[_mes("2025-01")], linhas=[_ato(1, entra=True)], prontas=1,
                                     remessa=REMESSA, remessas=[REMESSA]),
-    "doi_sem_ato": lambda novo: _doi(novo=novo, em_aberto=[_mes("2025-01", tem_ato=True)]),
-    "doi_entregue": lambda novo: _doi(novo=novo, entregue=True, remessa=dict(REMESSA, situacao="ENTREGUE", recibo="R-1")),
-    "doi_negativa": lambda novo: _doi(novo=novo, entregue=True, remessa=dict(REMESSA, negativa=1, arquivo_nome="")),
-    "doi_sem_conferir": lambda novo: _doi(novo=novo, esquema=False),
-    "habilitacao": lambda novo: _habilitacao(novo=novo),
-    "habilitacao_rascunho": lambda novo: _habilitacao(novo=novo, v={"observacao": "x", "nubente1_sexo": "F"}, rascunho_id=9),
-    "habilitacao_leitura": lambda novo: _habilitacao(novo=novo, leitura=LEITURA, rascunho_id=9),
+    "doi_sem_ato": lambda: _doi(em_aberto=[_mes("2025-01", tem_ato=True)]),
+    "doi_entregue": lambda: _doi(entregue=True, remessa=dict(REMESSA, situacao="ENTREGUE", recibo="R-1")),
+    "doi_negativa": lambda: _doi(entregue=True, remessa=dict(REMESSA, negativa=1, arquivo_nome="")),
+    "doi_sem_conferir": lambda: _doi(esquema=False),
+    "habilitacao": lambda: _habilitacao(),
+    "habilitacao_rascunho": lambda: _habilitacao(v={"observacao": "x", "nubente1_sexo": "F"}, rascunho_id=9),
+    "habilitacao_leitura": lambda: _habilitacao(leitura=LEITURA, rascunho_id=9),
     "retificacao_ri": _retificacao_ri,
     "retificacao_rcpn": _retificacao_rcpn,
     "manual": _manual,
@@ -515,31 +461,16 @@ TELAS = {
 
 
 @pytest.mark.parametrize("tela", sorted(TELAS))
-def test_os_dois_layouts_mandam_os_mesmos_formularios(tela):
-    """Reordenar é só no novo. Campo que some de um layout é dado que deixa de chegar à rota."""
-    novo, antigo = _formularios(TELAS[tela](True)), _formularios(TELAS[tela](False))
-    assert novo == antigo, (sorted((novo - antigo).elements()), sorted((antigo - novo).elements()))
-
-
-@pytest.mark.parametrize("tela", sorted(TELAS))
-@pytest.mark.parametrize("novo", [True, False])
-def test_as_caixas_fecham_na_ordem(tela, novo):
-    leitor = _ler(TELAS[tela](novo))
+def test_as_caixas_fecham_na_ordem(tela):
+    leitor = _ler(TELAS[tela]())
     assert not leitor.pilha and not leitor.tortas, (leitor.pilha, leitor.tortas)
-
-
-@pytest.mark.parametrize("tela", sorted(TELAS))
-def test_no_antigo_nao_sobra_nada_do_novo(tela):
-    html = TELAS[tela](False)
-    assert "<style" not in html and "cg-" not in html and "data-passo-ir" not in html
 
 
 @pytest.mark.parametrize("molde", ["ri_protocolo.html", "ri_doi.html", "rcpn_habilitacao_nova.html",
                                    "ri_retificacao_nova.html", "rcpn_retificacao_nova.html", "usucapiao_manual.html"])
-def test_o_estilo_so_entra_no_novo(molde):
+def test_o_estilo_mora_no_molde_uma_vez(molde):
     fonte = (RAIZ / "templates" / molde).read_text(encoding="utf-8")
     assert fonte.count("<style>") == 1
-    assert "{% if layout_novo %}\n<style>" in fonte.replace("\r\n", "\n")
     # Uma contrabarra comida no caminho vira caractere de controle dentro do estilo, e a tela mostra lixo.
     assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", fonte)
 
@@ -570,11 +501,6 @@ def _entrar(app, usuario: str, papel: str = "ADMIN"):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 CAMINHOS_DO_BALCAO = ["/registro-imoveis/protocolo", "/registro-imoveis/protocolo?busca=1", "/rcpn/habilitacoes/nova",
                       "/registro-imoveis/retificacoes/nova", "/rcpn/retificacoes/nova", "/usucapiao/notificacao/manual"]
 CAMINHOS_DA_DOI = ["/registro-imoveis/doi", "/registro-imoveis/doi?competencia=2026-05"]
@@ -583,15 +509,13 @@ CAMINHOS_DA_DOI = ["/registro-imoveis/doi", "/registro-imoveis/doi?competencia=2
 @pytest.mark.parametrize("papel,caminho", [("ADMIN", c) for c in (*CAMINHOS_DO_BALCAO, *CAMINHOS_DA_DOI)]
                          + [("USER", c) for c in CAMINHOS_DO_BALCAO]
                          + [("AUDITOR", c) for c in (*CAMINHOS_DA_DOI, "/registro-imoveis/protocolo")])
-def test_a_tela_abre_nos_dois_layouts(cg_app, papel, caminho):
+def test_a_tela_abre(cg_app, papel, caminho):
     """Cada papel só nas telas que ele já abria: o balcão não abre a DOI, e o auditor não abre os formulários."""
     c = _entrar(cg_app, f"ri_rcpn_{papel.lower()}", papel)
-    for qual in ("novo", "antigo"):
-        _layout(c, qual)
-        assert c.get(caminho).status_code == 200, (caminho, papel, qual)
+    assert c.get(caminho).status_code == 200, (caminho, papel)
 
 
-def test_na_tela_de_pe_o_vencido_aparece_mesmo_com_o_filtro_so_no_novo(cg_app):
+def test_na_tela_de_pe_o_vencido_aparece_mesmo_com_o_filtro(cg_app):
     from bd_nativo import banco
 
     d = cg_app.extensions["db"]
@@ -600,12 +524,8 @@ def test_na_tela_de_pe_o_vencido_aparece_mesmo_com_o_filtro_so_no_novo(cg_app):
             """INSERT INTO ri_protocolos (numero, livro, data_prenotacao, apresentante, data_limite, situacao, criado_em)
                VALUES (88001, '1A', '2020-01-01', 'Beatriz', '2020-01-30', 'ABERTO', '2020-01-01T10:00:00')""")
     c = _entrar(cg_app, "ri_rcpn_espera")
-    _layout(c, "novo")
     html = c.get("/registro-imoveis/protocolo?busca=nada-acha-isto").get_data(as_text=True)
     assert "<strong>88001</strong>" in html[html.index('id="espera"'):html.index('id="prenotar"')]
-    _layout(c, "antigo")
-    html = c.get("/registro-imoveis/protocolo?busca=nada-acha-isto").get_data(as_text=True)
-    assert 'id="espera"' not in html and "<strong>88001</strong>" not in html
 
 
 def test_a_data_da_prenotacao_nao_se_digita():

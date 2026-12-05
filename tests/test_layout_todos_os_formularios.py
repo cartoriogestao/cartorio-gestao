@@ -44,8 +44,8 @@ pytestmark = pytest.mark.lento
 # Medido em 31/10/2026, com todas as áreas. Existe para pegar a semente que parou de semear.
 PISO_DE_FORMULARIOS = 600
 
-# Sair e trocar de layout mudam a sessão de quem está sendo testado, e têm testes próprios.
-NAO_MANDAR = {"logout", "preferencia_layout", "preferencia_layout_padrao"}
+# Sair muda a sessão de quem está sendo testado, e tem testes próprios.
+NAO_MANDAR = {"logout"}
 
 
 def _de_trava(excecao: BaseException) -> bool:
@@ -63,7 +63,7 @@ def _chave(formulario: dict, botao: dict | None, regra) -> tuple:
 @pytest.fixture(scope="module")
 def formularios(casa):  # noqa: F811
     """Os formulários diferentes da casa, cada um uma vez. A casca sai de uma tela só."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     vistos: dict[tuple, dict] = {}
     for _endpoint, endereco in casa.enderecos(areas_pedidas()):
         resposta = c.get(endereco)
@@ -103,7 +103,7 @@ def _valor_de_ensaio(c: dict, hoje: str) -> str:
     if tipo == "tel" or "telefone" in nome or "celular" in nome:
         return "(00) 90000-0000"
     if "cnpj" in nome:
-        return "00000000000191"
+        return "00000060000104"
     if "cpf" in nome or "documento" in nome:
         return "00000000191"
     if "cep" in nome:
@@ -165,7 +165,7 @@ def _mandar_todos(casa, formularios, montar) -> list[str]:  # noqa: F811
         for item in formularios:
             casa.restaurar()
             excecoes.clear()
-            c = casa.cliente("ADMIN", "novo")
+            c = casa.cliente("ADMIN")
             dados, multipart = montar(item)
             quem = f'{item["tela"]} -> {item["alvo"]} {[k for k in dados.keys() if k != "csrf_token"][:8]}'
             try:
@@ -199,7 +199,7 @@ def _mandar_todos(casa, formularios, montar) -> list[str]:  # noqa: F811
 
 def test_todo_filtro_de_lista_nao_da_erro(casa):  # noqa: F811
     """Formulário de consulta não grava: vai como a tela vem e preenchido, sem restaurar o banco."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     excecoes: list[BaseException] = []
 
     def anota(_remetente, exception, **_):

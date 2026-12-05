@@ -1,10 +1,13 @@
-"""TODAS AS TELAS, NAS DUAS MOLDURAS E COM OS QUATRO PAPÉIS.
+"""TODAS AS TELAS, COM OS QUATRO PAPÉIS.
 
 POR QUE ESTE TESTE EXISTE
     Ordem do oficial, 31/10/2026: «antes de terminar tudo, precisamos elaborar testes para
-    todas as telas e funcoes do novo layout». A suíte fica na moldura antiga (`conftest`), e o
-    que conferia as telas novas morava em scripts soltos. Aqui a lista não se escreve: sai da
-    tabela de rotas do próprio sistema, e tela nova entra sozinha.
+    todas as telas e funcoes do novo layout». Aqui a lista não se escreve: sai da tabela de
+    rotas do próprio sistema, e tela nova entra sozinha.
+
+A MOLDURA ANTIGA SAIU DA VARREDURA (04/12/2026), com o menu antigo, por ordem do titular
+    («tira moldura antiga da varredura»). Saíram com ela as comparações entre as duas molduras
+    (mesma resposta, mesmos formulários, mesma barra): cumpriram o papel na troca.
 
 COMO FUNCIONA
     A varredura abre tudo uma vez, olha cada página na hora (`E.conferir_pagina`) e guarda só o
@@ -31,8 +34,10 @@ from layout_casa import AREAS, area_da_regra, areas_pedidas, casa  # noqa: F401
 
 pytestmark = pytest.mark.lento
 
-COMBINACOES = (("ADMIN", "antigo"), ("ADMIN", "novo"), ("USER", "antigo"), ("USER", "novo"),
-               ("MANAGER", "novo"), ("AUDITOR", "novo"))
+PAPEIS_DA_VARREDURA = ("ADMIN", "USER", "MANAGER", "AUDITOR")
+
+# Os identificadores da própria casca: repetidos no conteúdo, o script acha o primeiro, e pode ser o dela.
+IDS_DA_CASCA = frozenset(re.findall(r'\bid="([\w-]+)"', (E.RAIZ / "templates" / "base_novo.html").read_text(encoding="utf-8")))
 
 # Medido em 31/10/2026, com todas as áreas. Fica abaixo do medido de propósito: existe para pegar a
 # semente que parou de semear e o leitor que parou de achar, e não para congelar o número.
@@ -47,7 +52,7 @@ _EM_PEDACOS = "text/event-stream"
 class Varredura:
     def __init__(self):
         self.achados: dict[str, list[str]] = {}
-        self.respostas: dict[tuple[str, str, str], dict] = {}
+        self.respostas: dict[tuple[str, str], dict] = {}
         self.contagem: Counter = Counter()
         self.links_da_tela: dict[str, dict[str, str]] = {}
 
@@ -94,13 +99,13 @@ def varredura(casa):  # noqa: F811
         vistas[endpoint] += 1
         if vistas[endpoint] <= POR_ROTA_NOS_OUTROS_PAPEIS:
             amostra.append((endpoint, endereco))
-    for papel, layout in COMBINACOES:
+    for papel in PAPEIS_DA_VARREDURA:
         if papeis and papel not in papeis:
             continue
-        c = casa.cliente(papel, layout)
+        c = casa.cliente(papel)
         for endpoint, endereco in (enderecos if papel == "ADMIN" else amostra):
             excecoes.clear()
-            quem = f"{papel}/{layout} {endereco}"
+            quem = f"{papel} {endereco}"
             resposta = c.get(endereco)
             corpo = "" if resposta.mimetype == _EM_PEDACOS else resposta.get_data(as_text=resposta.mimetype == "text/html")
             resumo = {"status": resposta.status_code, "local": resposta.headers.get("Location", ""),
@@ -110,26 +115,22 @@ def varredura(casa):  # noqa: F811
                 v.anota("erro", f"{quem}: {[f'{type(e).__name__}: {str(e)[:200]}' for e in defeitos]}")
             if resposta.status_code == 200 and resposta.mimetype == "text/html":
                 p = E.ler_pagina(corpo)
-                for guarda, oques in E.conferir_pagina(casa.app, p, corpo, layout, endereco, papel).items():
+                for guarda, oques in E.conferir_pagina(casa.app, p, corpo, endereco, papel).items():
                     for oque in oques:
                         v.anota(guarda, f"{quem}: {oque}")
                 resumo["assinatura"] = _assinatura(p, endereco)
                 resumo["repetidos"] = {k for k, n in p.ids.items() if n > 1}
-                resumo["casca"] = p.marcas["cg-app"] > 0
-                resumo["velha"] = p.marcas["app-sidebar"] > 0
                 resumo["cabecalho"] = bool(p.cabecalho)
                 resumo["menu"] = sorted({l["href"] for l in p.links if not l["no_conteudo"] and l["href"].startswith("/")})
-                if layout == "novo":
-                    for l in p.links:
-                        if l["no_conteudo"] and l["href"].startswith("/") and not l["href"].startswith("/static/"):
-                            v.links_da_tela.setdefault(papel, {}).setdefault(l["href"], endereco)
-                if layout == "novo":
-                    v.contagem["telas"] += papel == "ADMIN"
-                    v.contagem["reguas"] += (papel == "ADMIN" and bool(p.regua))
-                    v.contagem["passos"] += (papel == "ADMIN" and bool(p.passos_nav))
-                    v.contagem["quadros"] += (papel == "ADMIN" and bool(p.quadros))
-                    v.contagem["formularios"] += (papel == "ADMIN") * sum(1 for f in p.formularios if f["no_conteudo"])
-            v.respostas[(papel, layout, endereco)] = resumo
+                for l in p.links:
+                    if l["no_conteudo"] and l["href"].startswith("/") and not l["href"].startswith("/static/"):
+                        v.links_da_tela.setdefault(papel, {}).setdefault(l["href"], endereco)
+                v.contagem["telas"] += papel == "ADMIN"
+                v.contagem["reguas"] += (papel == "ADMIN" and bool(p.regua))
+                v.contagem["passos"] += (papel == "ADMIN" and bool(p.passos_nav))
+                v.contagem["quadros"] += (papel == "ADMIN" and bool(p.quadros))
+                v.contagem["formularios"] += (papel == "ADMIN") * sum(1 for f in p.formularios if f["no_conteudo"])
+            v.respostas[(papel, endereco)] = resumo
     flask.got_request_exception.disconnect(anota_excecao, casa.app)
     return v
 
@@ -143,29 +144,7 @@ def test_nenhuma_tela_da_erro(varredura):
     _cobrar(varredura, "erro", "Tela que estoura. Erro de regra é aviso ao balcão, e não HTTP 500.")
 
 
-def test_as_duas_molduras_respondem_o_mesmo(varredura):
-    """A moldura não pode decidir quem entra, nem para onde a tela manda."""
-    ruins = []
-    for (papel, layout, endereco), novo in varredura.respostas.items():
-        if layout != "novo" or (papel, "antigo", endereco) not in varredura.respostas:
-            continue
-        antigo = varredura.respostas[(papel, "antigo", endereco)]
-        if (antigo["status"], antigo["local"], antigo["tipo"]) != (novo["status"], novo["local"], novo["tipo"]):
-            ruins.append(f"{papel} {endereco}: antigo {antigo['status']} {antigo['local']} novo {novo['status']} {novo['local']}")
-    assert not ruins, "\n  ".join(ruins)
-
-
-def test_quem_tem_a_barra_antiga_tem_a_casca_na_nova(varredura):
-    """Tela que extende `base.html` tem moldura nas duas. Papel de imprimir não tem em nenhuma."""
-    ruins = []
-    for (papel, layout, endereco), novo in varredura.respostas.items():
-        antigo = varredura.respostas.get((papel, "antigo", endereco))
-        if layout == "novo" and antigo and "casca" in novo and "velha" in antigo and novo["casca"] != antigo["velha"]:
-            ruins.append(f"{papel} {endereco}: barra antiga {antigo['velha']}, casca {novo['casca']}")
-    assert not ruins, "\n  ".join(ruins)
-
-
-def test_a_moldura_e_a_que_a_pessoa_escolheu(varredura):
+def test_toda_pagina_sai_na_casca_e_inteira(varredura):
     _cobrar(varredura, "moldura")
 
 
@@ -213,41 +192,13 @@ def test_nao_sobra_texto_de_molde_nem_o_nada_do_python_na_tela(varredura):
     _cobrar(varredura, "texto_cru", "«None» num campo é o que o balcão vê, e o que vai no próximo envio.")
 
 
-# Diferença de propósito entre as molduras: endereço -> o formulário que só existe no novo, e por quê.
-SO_NO_NOVO = {
-    # O painel de Notas leva as portas de lavrar: é o «clique fácil» do pedido do oficial.
-    "/notas": {"/notas/atos/novo"},
-}
-# O contrário, pelo botão: fora da escritura, o layout novo tira o papel na DOI de propósito. É o exemplo do
-# pedido do oficial, «campo da DOI à vista onde não há DOI nenhuma», e `test_notas_fases` cobra.
-SO_NO_ANTIGO = {("acao", "papel_doi")}
-
-
-def test_as_duas_molduras_oferecem_os_mesmos_formularios(varredura):
-    """NENHUMA FUNÇÃO SE PERDE: o pedido do oficial, conferido no que o servidor recebe."""
-    ruins = []
-    for (papel, layout, endereco), novo in varredura.respostas.items():
-        antigo = varredura.respostas.get((papel, "antigo", endereco))
-        if layout != "novo" or not antigo or "assinatura" not in novo or "assinatura" not in antigo:
-            continue
-        perdidos = Counter({k: n for k, n in (antigo["assinatura"] - novo["assinatura"]).items()
-                            if not SO_NO_ANTIGO & set(k[3])})
-        sobrando = Counter({k: n for k, n in (novo["assinatura"] - antigo["assinatura"]).items()
-                            if k[0] not in SO_NO_NOVO.get(endereco.split("?")[0], ())})
-        if perdidos or sobrando:
-            ruins.append(f"{papel} {endereco}: só no antigo {[k[:2] for k in perdidos]} só no novo {[k[:2] for k in sobrando]}")
-    assert not ruins, "\n  ".join(ruins[:60])
-
-
-def test_a_moldura_nova_nao_repete_identificador(varredura):
+def test_o_conteudo_nao_repete_identificador_da_casca(varredura):
     """O script acha o quadro pelo id: repetido, ele acha o primeiro, e pode ser o da casca."""
     ruins = []
-    for (papel, layout, endereco), novo in varredura.respostas.items():
-        antigo = varredura.respostas.get((papel, "antigo", endereco))
-        if layout == "novo" and antigo and "repetidos" in novo:
-            so = novo["repetidos"] - antigo.get("repetidos", set())
-            if so:
-                ruins.append(f"{endereco}: {sorted(so)[:6]}")
+    for (papel, endereco), r in varredura.respostas.items():
+        so = r.get("repetidos", set()) & IDS_DA_CASCA
+        if so:
+            ruins.append(f"{papel} {endereco}: {sorted(so)[:6]}")
     assert not ruins, "\n  ".join(ruins[:60])
 
 
@@ -255,11 +206,11 @@ def test_o_menu_de_cada_papel_nao_leva_a_recusa(varredura, casa):  # noqa: F811
     """Opção que leva à recusa é clique perdido, e no layout novo o menu é o caminho."""
     ruins = []
     for papel in E.PAPEIS:
-        resumos = [r for (p, l, _), r in varredura.respostas.items() if p == papel and l == "novo" and "menu" in r]
+        resumos = [r for (p, _), r in varredura.respostas.items() if p == papel and "menu" in r]
         if not resumos:
             continue
-        c = casa.cliente(papel, "novo")
-        vistos = {e: r for (p, l, e), r in varredura.respostas.items() if p == papel and l == "novo"}
+        c = casa.cliente(papel)
+        vistos = {e: r for (p, e), r in varredura.respostas.items() if p == papel}
         for href in sorted({h for r in resumos for h in r["menu"]}):
             if re.match(r"/(logout|static)\b", href):
                 continue
@@ -280,10 +231,10 @@ def test_nenhum_link_da_tela_leva_a_recusa(varredura, casa):  # noqa: F811
     for papel, links in varredura.links_da_tela.items():
         if papel == "AUDITOR":
             continue
-        c = casa.cliente(papel, "novo")
+        c = casa.cliente(papel)
         por_rota: dict[str, int] = {}
-        for (p, l, endereco), r in varredura.respostas.items():
-            if p == papel and l == "novo" and r["status"] != 404:
+        for (p, endereco), r in varredura.respostas.items():
+            if p == papel and r["status"] != 404:
                 por_rota.setdefault(r["endpoint"], r["status"])
         for href, onde in sorted(links.items()):
             regra = E.casar(casa.app, href, "GET")
@@ -301,11 +252,11 @@ def test_nenhum_link_da_tela_leva_a_recusa(varredura, casa):  # noqa: F811
 
 def test_o_admin_que_nao_e_o_titular_nao_ve_o_que_e_do_titular(casa):  # noqa: F811
     """Ordem do oficial, 31/10/2026: a casa tem mais de uma conta de administrador."""
-    c = E.entrar(casa.app, "ensaio_outro_admin", "ADMIN", "novo", "Beatriz Exemplo de Souza")
+    c = E.entrar(casa.app, "ensaio_outro_admin", "ADMIN", "Beatriz Exemplo de Souza")
     p = E.ler_pagina(c.get("/").get_data(as_text=True))
     assert "/administrativo/carne-leao" not in {l["href"] for l in p.links}
     assert c.get("/administrativo/carne-leao").status_code == 403
-    titular = E.ler_pagina(casa.cliente("ADMIN", "novo").get("/").get_data(as_text=True))
+    titular = E.ler_pagina(casa.cliente("ADMIN").get("/").get_data(as_text=True))
     assert "/administrativo/carne-leao" in {l["href"] for l in titular.links}
 
 

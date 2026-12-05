@@ -121,10 +121,10 @@ def test_os_enderecos_antigos_continuam():
         assert ancora in FICHA, ancora
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% set abas = abas_da_ficha() if layout_novo else none %}" in FICHA
+def test_a_ficha_monta_as_abas_e_o_titulo_diz_quem_e():
+    assert "{% set abas = abas_da_ficha() %}" in FICHA
     assert "{% if abas %}</div>{% endif %}" in FICHA
-    assert "{%- if layout_novo %} <span class=\"small muted\">" in FICHA
+    assert '<span class="small muted">{% if p.interessado %}' in FICHA
 
 
 # ------------------------------------------------------------- com o sistema de pé
@@ -146,11 +146,6 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _protocolo(app) -> int:
     from bd_nativo import banco
     d = app.extensions["db"]
@@ -161,16 +156,11 @@ def _protocolo(app) -> int:
             (d.now(),))[0]["id"])
 
 
-def test_as_duas_molduras_oferecem_o_mesmo(cg_app):
+def test_a_ficha_vem_com_a_regua_e_as_acoes(cg_app):
     c = _entrar(cg_app, "protocolo_a")
     endereco = f"/caixa/protocolos/{_protocolo(cg_app)}"
     corpo = lambda html: html[html.index('class="content"'):]        # noqa: E731
     acoes = lambda html: sorted(re.findall(r'name="acao" value="([a-z_]+)"', corpo(html)))  # noqa: E731
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" in novo
-    assert acoes(antigo) == acoes(novo)
-    assert len(acoes(novo)) >= 3, "o varredor deixou de achar as ações"
+    html = c.get(endereco).get_data(as_text=True)
+    assert "data-cg-regua" in html
+    assert len(acoes(html)) >= 3, "o varredor deixou de achar as ações"

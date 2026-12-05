@@ -40,14 +40,12 @@
    e o motivo e o botão de salvar ficam fora delas, sempre à vista. As pessoas são a maior parte
    da página, e por isso cada espécie diz as suas. #}
 {% set cg_passos = none %}
-{% if layout_novo %}
   {% if assento.especie in ('NASCIMENTO', 'NATIMORTO') %}{% set cg_pessoas = [('pessoa', 'Registrado'), ('filiacao', 'Filiação'), ('declarante', 'Declarante e testemunhas')] %}
   {% elif assento.especie == 'OBITO' %}{% set cg_pessoas = [('pessoa', 'Falecido'), ('filiacao', 'Filiação'), ('declarante', 'Declarante e testemunhas')] %}
   {% elif assento.especie in ('CASAMENTO', 'CASAMENTO_RELIGIOSO') %}{% set cg_pessoas = [('pessoa', 'Nubentes'), ('filiacao', 'Filiação'), ('declarante', 'Testemunhas')] %}
   {% else %}{% set cg_pessoas = [('pessoa', 'Pessoas')] %}
   {% endif %}
   {% set cg_passos = [('assento', 'O assento'), ('termo', 'Campos do termo'), ('teor', 'Teor')] + cg_pessoas %}
-{% endif %}
 {% macro outra_parte(chave, titulo) %}</div></section>
   <section class="panel" style="grid-column:1/-1" data-passo="{{ chave }}">
     <div class="panel-head"><span>{{ titulo }}</span></div>

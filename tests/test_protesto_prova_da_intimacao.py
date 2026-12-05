@@ -34,7 +34,6 @@ import ast
 import json
 import sqlite3
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -42,7 +41,7 @@ import pytest
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from banco_de_teste import conexao_de_teste  # noqa: E402
+from banco_de_teste import conexao_de_teste, pasta_temporaria  # noqa: E402
 from prova_de_intimacao import (PDF_DE_TESTE, entregar_com_comprovante,  # noqa: E402
                                 garantir_anexos)
 
@@ -118,7 +117,7 @@ def protestos(con, tid) -> list[dict]:
 
 
 def pasta() -> str:
-    return tempfile.mkdtemp(prefix="cg_prova_")
+    return str(pasta_temporaria("cg_prova_"))
 
 
 # ------------------------------------------------- o contrato da afirmação

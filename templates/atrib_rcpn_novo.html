@@ -105,14 +105,12 @@
      está escondido vai junto, e `static/fases.js` mostra o passo aberto. Sem o script, o
      formulário sai inteiro. #}
   {% set cg_passos = none %}
-  {% if layout_novo %}
     {% set _passo_termo = 'Termo do papel' if do_acervo else 'Termo e selo' %}
     {% if nascimento %}{% set cg_passos = [('fato', 'Nascimento'), ('pessoa', 'Registrado'), ('filiacao', 'Filiação'), ('declarante', 'Declarante'), ('termo', _passo_termo)] %}
     {% elif natimorto %}{% set cg_passos = [('fato', 'Natimorto'), ('pessoa', 'Registrado'), ('filiacao', 'Filiação'), ('declarante', 'Declarante'), ('termo', _passo_termo)] %}
     {% elif obito %}{% set cg_passos = [('fato', 'Óbito'), ('pessoa', 'Falecido'), ('filiacao', 'Filiação'), ('perguntas', 'Perguntas'), ('declarante', 'Declarante'), ('termo', _passo_termo)] %}
     {% elif casamento %}{% set cg_passos = [('fato', 'Celebração'), ('pessoa', 'Primeiro cônjuge'), ('conjuge2', 'Segundo cônjuge'), ('declarante', 'Testemunhas'), ('termo', _passo_termo)] %}
     {% endif %}
-  {% endif %}
   {% if cg_passos %}
   <script defer src="{{ url_for('static', filename='fases.js') }}?v={{ VERSION }}"></script>
   <nav class="cg-passos" style="grid-column:1/-1" data-cg-passos="form-do-ato" data-inicial="fato" aria-label="Passos deste registro">

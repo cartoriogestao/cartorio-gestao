@@ -79,7 +79,7 @@ def test_o_nome_da_tela_vem_do_MENU_e_nao_da_minha_cabeca(sistema):
     """
     mapa = MAPA.medir(sistema["app"], sistema["con"])
     nomes = {m["nome"] for m in mapa["menu"]}
-    assert "Tabelionato de Notas → Reconhecer firma" in nomes
+    assert "Tabelionato de Notas → Balcão → Reconhecer firma" in nomes
     assert "Protesto → Títulos" in nomes
 
 
@@ -95,7 +95,7 @@ def test_o_nome_leva_o_CAMINHO_DO_MENU_e_nao_so_o_rotulo(sistema):
     mapa = MAPA.medir(sistema["app"], sistema["con"])
     por_endereco = {m["endereco"]: m["nome"] for m in mapa["menu"]}
     assert por_endereco["/rcpn/certidoes"] == "Registro Civil das Pessoas Naturais → Certidões"
-    assert por_endereco["/protesto/certidoes"] == "Protesto → Certidões"
+    assert por_endereco["/protesto/certidoes"] == "Protesto → Balcão → Certidões"
     assert por_endereco["/registro-imoveis/certidoes"]         == "Registro de Imóveis → Certidões"
 
 

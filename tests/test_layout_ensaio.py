@@ -224,9 +224,9 @@ PASSOS = ('<nav data-cg-passos="f" data-inicial="a"><button type="button" data-p
           '<button type="button" data-passo-ir="b">2</button></nav>')
 
 
-def _achados(app, conteudo, layout="novo"):
-    html = CASCA.format(conteudo) if layout == "novo" else conteudo
-    return E.conferir_pagina(app, E.ler_pagina(html), html, layout, "/tela")
+def _achados(app, conteudo):
+    html = CASCA.format(conteudo)
+    return E.conferir_pagina(app, E.ler_pagina(html), html, "/tela")
 
 
 def test_a_pagina_certa_nao_tem_achado(app):
@@ -277,16 +277,16 @@ def test_cada_guarda_acusa_o_defeito_dele(app, guarda, conteudo):
 
 
 def test_a_tela_que_ensina_modelo_pode_citar_as_chaves_mas_nao_o_nada(app):
-    html = '<!doctype html><html><body><div id="app-sidebar"></div><p>Use {{ serventia.cidade }}</p></body></html>'
-    assert "texto_cru" not in E.conferir_pagina(app, E.ler_pagina(html), html, "antigo", "/ri/modelos")
-    assert "texto_cru" in E.conferir_pagina(app, E.ler_pagina(html), html, "antigo", "/tela")
+    html = '<!doctype html><html><body><p>Use {{ serventia.cidade }}</p></body></html>'
+    assert "texto_cru" not in E.conferir_pagina(app, E.ler_pagina(html), html, "/ri/modelos")
+    assert "texto_cru" in E.conferir_pagina(app, E.ler_pagina(html), html, "/tela")
     html = html.replace("{{ serventia.cidade }}", '<input name="a" value="None">')
-    assert "texto_cru" in E.conferir_pagina(app, E.ler_pagina(html), html, "antigo", "/ri/modelos")
+    assert "texto_cru" in E.conferir_pagina(app, E.ler_pagina(html), html, "/ri/modelos")
 
 
 def test_a_marca_bom_de_um_molde_nao_conta_como_algo_antes_do_doctype(app):
     html = "\ufeff\n\n" + CASCA.format("")
-    assert E.conferir_pagina(app, E.ler_pagina(html), html, "novo", "/tela") == {}
+    assert E.conferir_pagina(app, E.ler_pagina(html), html, "/tela") == {}
 
 
 def test_o_campo_de_texto_livre_pode_conter_chaves(app):
@@ -294,26 +294,27 @@ def test_o_campo_de_texto_livre_pode_conter_chaves(app):
     assert "texto_cru" not in _achados(app, '<form action="/tela"><textarea name="t">{{ campo }}</textarea></form>')
 
 
-@pytest.mark.parametrize("html,layout", [
-    ('<!doctype html><html data-layout="novo"><body><div class="cg-app"><div id="app-sidebar"></div></div></body></html>', "novo"),
-    ('<!doctype html><html><body><div class="cg-app"></div></body></html>', "antigo"),
-    ('<!doctype html><html><body><div id="app-sidebar"></div></body></html>', "novo"),
-    ('sobra<!doctype html><html data-layout="novo"><body class="cg-corpo"><div class="cg-app"><aside class="cg-apoio"></aside></div></body></html>', "novo"),
-    ('<!doctype html><html><body class="cg-corpo"><div class="cg-app"><aside class="cg-apoio"></aside></div></body></html>', "novo"),
+@pytest.mark.parametrize("html", [
+    '<!doctype html><html data-layout="novo"><body><div class="cg-app"><div id="app-sidebar"></div></div></body></html>',
+    '<!doctype html><html><body><div id="app-sidebar"></div></body></html>',
+    'sobra<!doctype html><html data-layout="novo"><body class="cg-corpo"><div class="cg-app"><aside class="cg-apoio"></aside></div></body></html>',
+    '<!doctype html><html><body class="cg-corpo"><div class="cg-app"><aside class="cg-apoio"></aside></div></body></html>',
+    '<!doctype html><html data-layout="novo"><body><div class="cg-app"></div></body></html>',
 ])
-def test_a_moldura_errada_e_acusada(app, html, layout):
-    assert "moldura" in E.conferir_pagina(app, E.ler_pagina(html), html, layout, "/tela")
+def test_a_moldura_errada_e_acusada(app, html):
+    """O menu lateral que voltou, algo antes do doctype, a casca pela metade ou sem `data-layout`."""
+    assert "moldura" in E.conferir_pagina(app, E.ler_pagina(html), html, "/tela")
 
 
 def test_a_barra_sem_modulo_marcado_e_acusada(app):
     html = CASCA.format("").replace(' atual"', '"')
-    assert "lugar" in E.conferir_pagina(app, E.ler_pagina(html), html, "novo", "/tela")
+    assert "lugar" in E.conferir_pagina(app, E.ler_pagina(html), html, "/tela")
 
 
 def test_a_casca_sem_a_produtividade_e_acusada(app):
     html = CASCA.format("").replace("<button data-prod-rapida></button>", "")
-    assert "apoio" in E.conferir_pagina(app, E.ler_pagina(html), html, "novo", "/tela")
-    assert "apoio" not in E.conferir_pagina(app, E.ler_pagina(html), html, "novo", "/tela", "AUDITOR")
+    assert "apoio" in E.conferir_pagina(app, E.ler_pagina(html), html, "/tela")
+    assert "apoio" not in E.conferir_pagina(app, E.ler_pagina(html), html, "/tela", "AUDITOR")
 
 
 def test_o_botao_de_gravar_no_ultimo_passo_e_o_campo_obrigatorio_a_vista_passam(app):
@@ -323,12 +324,7 @@ def test_o_botao_de_gravar_no_ultimo_passo_e_o_campo_obrigatorio_a_vista_passam(
     assert "passos" not in _achados(app, conteudo)
 
 
-def test_as_marcas_do_layout_novo_nao_valem_no_antigo(app):
-    html = '<!doctype html><html><body><div id="app-sidebar"></div><div class="content"><section data-fase="um"></section><div data-passo="a"></div></div></body></html>'
-    assert E.conferir_pagina(app, E.ler_pagina(html), html, "antigo", "/tela") == {}
-
-
 def test_o_formulario_sem_endereco_manda_para_a_propria_tela(app):
-    html = '<!doctype html><html><body><div id="app-sidebar"></div><form method="post"><input name="csrf_token"></form></body></html>'
-    assert E.conferir_pagina(app, E.ler_pagina(html), html, "antigo", "/tela") == {}
-    assert "formularios" in E.conferir_pagina(app, E.ler_pagina(html), html, "antigo", "/nao-existe")
+    html = '<!doctype html><html><body><form method="post"><input name="csrf_token"></form></body></html>'
+    assert E.conferir_pagina(app, E.ler_pagina(html), html, "/tela") == {}
+    assert "formularios" in E.conferir_pagina(app, E.ler_pagina(html), html, "/nao-existe")

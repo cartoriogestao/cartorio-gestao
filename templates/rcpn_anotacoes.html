@@ -25,10 +25,8 @@
   </p>
 </div>
 {% endset %}
-{% if layout_novo %}
 <p class="muted">O prazo é de {{ norma.PRAZO_DIAS }} dias corridos, contados do ato
    <span class="small">({{ norma.ARTIGO_DO_PRAZO }})</span>.</p>
-{% else %}{{ por_que_existe }}{% endif %}
 
 {% if vencidas %}
 <div class="alerta danger">
@@ -42,19 +40,9 @@
    da mais antiga para a mais nova.</p>
 
 {% for x in devendo %}
-{% if layout_novo %}
 {% set nota %}Termo {{ x.numero }}, {{ x.nome }}, lavrado em {{ fmt_date(x.data_ato) if x.data_ato else '(sem data)' }}{% if x.id in ids_vencidas %} <span class="badge critica">fora do prazo</span>{% endif %}{% endset %}
 {{ abre('anotacao-' ~ x.id, 'Anotar ' ~ norma.o_ato_na_frase(x.especie) ~ ' no assento de ' ~ x.especie_alvo|lower, nota, aberto=loop.first) }}
 <div class="cg-quadro-corpo">
-{% else %}
-<div class="card{% if x.id in ids_vencidas %} danger{% endif %}">
-  <h2 style="margin-top:0">
-    Anotar {{ norma.o_ato_na_frase(x.especie) }} no assento de {{ x.especie_alvo|lower }}
-    {% if x.id in ids_vencidas %}<span class="badge">fora do prazo</span>{% endif %}
-  </h2>
-  <p>Termo {{ x.numero }} — <strong>{{ x.nome }}</strong>, lavrado em
-     {{ x.data_ato or '(sem data)' }}.</p>
-{% endif %}
 
   <p><a href="{{ url_for('rcpn_anotacao_oficio', pendencia_id=x.id) }}">Ver o texto da comunicação</a></p>
 
@@ -102,7 +90,7 @@
       <button class="button secondary">Dispensar com motivo</button>
     </form>
   </details>
-{% if layout_novo %}</div></details>{% else %}</div>{% endif %}
+</div></details>
 {% endfor %}
 
 {% else %}
@@ -133,13 +121,7 @@
      <span class="small muted">({{ norma.AVISAR_O_JUIZ.artigo }})</span></p>
 </div>
 {% endset %}
-{% if layout_novo %}
 {{ abre('anotacoes-por-que', 'Por que existe este prazo', 'o que se anota, e onde') }}<div class="cg-quadro-corpo">{{ por_que_existe }}</div></details>
 {{ abre('anotacoes-norma', 'O que a norma exige', 'o conteúdo da anotação e quem subscreve') }}<div class="cg-quadro-corpo">{{ a_norma }}</div></details>
 {{ ferramentas() }}
-{% else %}
-<hr>
-<h2>O que a norma exige</h2>
-{{ a_norma }}
-{% endif %}
 {% endblock %}

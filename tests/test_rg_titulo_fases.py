@@ -166,12 +166,12 @@ def test_o_documento_fica_ao_lado_da_decisao():
     assert _f(RF.APRESENTADO)["foco"] == RF.QUALIFICACAO
 
 
-def test_o_layout_antigo_nao_chama_as_fases():
-    assert "{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) if layout_novo else none %}" in TELA
+def test_a_ficha_chama_as_fases():
+    assert "{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) %}" in TELA
     assert "{% if abas %}{{ travas_e_barras(abas) }}</div>{% endif %}" in TELA
 
 
-def test_o_estilo_novo_so_vale_no_layout_novo():
+def test_o_estilo_da_ficha_so_vale_com_as_fases():
     assert TELA.count("<style>") == 1
     assert re.search(r"\{% if abas %\}\{\{ abre_ficha\(VERSION\) \}\}[^\n]*\n[^\n]*\n<style>[^\n]*</style>\{% endif %\}", TELA)
 
@@ -210,18 +210,9 @@ def _titulo(app, situacao: str) -> int:
             (situacao, d.now()))["id"]
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
-def test_a_regua_aparece_so_no_layout_novo(cg_app):
+def test_a_regua_aparece_na_ficha(cg_app):
     tid = _titulo(cg_app, RF.APRESENTADO)
     c = _entrar(cg_app, "fases_rtd_a")
-    _layout(c, "antigo")
-    antigo = c.get(f"/rcpj-rtd/titulo/{tid}").get_data(as_text=True)
-    assert "data-cg-regua" not in antigo and "Encerrar sem registro" in antigo
-    _layout(c, "novo")
     novo = c.get(f"/rcpj-rtd/titulo/{tid}").get_data(as_text=True)
     assert "data-cg-regua" in novo and 'data-inicial="qualificacao"' in novo
     assert "Antes, a qualificação positiva" in novo
@@ -230,7 +221,6 @@ def test_a_regua_aparece_so_no_layout_novo(cg_app):
 def test_para_o_balcao_a_regua_nao_oferece_encerrar(cg_app):
     tid = _titulo(cg_app, RF.QUALIFICADO)
     c = _entrar(cg_app, "fases_rtd_b", "USER")
-    _layout(c, "novo")
     novo = c.get(f"/rcpj-rtd/titulo/{tid}").get_data(as_text=True)
     assert 'data-inicial="qualificacao"' in novo
     assert "O registro é ato do oficial" in novo

@@ -5,12 +5,11 @@ O QUE ELES DEFENDEM
     quitação». O que muda de um estado para outro é quais abas existem, o que cada uma conta e
     avisa, o que espera ação e quais formulários estão na página. O risco é a ficha dizer uma coisa
     e o protocolo estar noutra: pendência que não aparece (ou aparece onde a ficha diz que não deve),
-    aba sem quadro, quadro sem aba, formulário que sumiu, ou a moldura antiga oferecendo o que a nova
-    não oferece.
+    aba sem quadro, quadro sem aba ou formulário que sumiu.
 
 COMO
     A semente (`layout_semente_gestao`) abre um protocolo em cada estado, pelas telas. Aqui cada um é
-    aberto com o sistema de pé, como o ADMIN no layout novo, e a ficha é lida pelo que o servidor
+    aberto com o sistema de pé, como o ADMIN, e a ficha é lida pelo que o servidor
     entrega. A tabela é o que cada estado promete escrito à mão, e não a saída de `abas_do_protocolo`:
     se a função e a tabela discordarem, o teste acusa.
 """
@@ -98,9 +97,9 @@ def _formulario(p, acao: str) -> dict:
     return next(f for f in p.formularios if any(b["nome"] == "acao" and b["valor"] == acao for b in f["botoes"]))
 
 
-def _ficha(casa, chave: str, layout: str = "novo"):
+def _ficha(casa, chave: str):
     pid = casa.ids[f"gestao_protocolo_{chave}"]
-    resposta = casa.cliente("ADMIN", layout).get(f"/caixa/protocolos/{pid}")
+    resposta = casa.cliente("ADMIN").get(f"/caixa/protocolos/{pid}")
     assert resposta.status_code == 200, resposta.status_code
     return pid, resposta.get_data(as_text=True)
 
@@ -161,15 +160,6 @@ def test_a_ficha_de_cada_estado(casa, chave):  # noqa: F811
         f = _formulario(p, acao)
         nomes = {c["nome"] for c in f["campos"]}
         assert f["method"] == "post" and "csrf_token" in nomes and CAMPOS[acao] <= nomes, (acao, nomes)
-
-
-@pytest.mark.parametrize("chave", list(TABELA))
-def test_a_moldura_antiga_oferece_o_mesmo(casa, chave):  # noqa: F811
-    """A régua só existe no layout novo, e nada se perde por causa dela."""
-    _, novo = _ficha(casa, chave, "novo")
-    _, antigo = _ficha(casa, chave, "antigo")
-    assert not E.ler_pagina(antigo).regua
-    assert _acoes(E.ler_pagina(antigo)) == _acoes(E.ler_pagina(novo))
 
 
 def test_o_encerrado_nao_oferece_item_nem_quitacao(casa):  # noqa: F811

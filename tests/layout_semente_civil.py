@@ -89,7 +89,7 @@ def _enviar(casa, endereco: str, destino: str, **campos) -> str:
     Recusa de regra volta com aviso e sem redirecionar para `destino`: aqui ela vira falha, com o
     aviso que o balcão leria.
     """
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = casa.postar(endereco, _cliente=c, **campos)
     local = r.headers.get("Location", "")
     if r.status_code == 302 and re.search(destino, local):
@@ -242,7 +242,7 @@ def _certidao(casa, assento_id: int) -> int:
 
 def _digitalizar(casa, assento_id: int) -> None:
     """O termo assinado, escaneado: quem o envia baixa a pendência de 7 dias."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = casa.postar(f"/rcpn/{assento_id}/digitalizacao", _cliente=c,
                     arquivo=(io.BytesIO(_png()), "termo-assinado.png"))
     assert r.status_code == 302 and "termo-digitalizado" in r.headers.get("Location", ""), (

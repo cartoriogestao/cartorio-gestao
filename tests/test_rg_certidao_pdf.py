@@ -276,10 +276,8 @@ def test_montar_teor_filtra_averbacoes_por_ato_ids():
     assert "TEOR DO REGISTRO AQUI" not in so_av_com_modelo
 
 
-def test_imagens_dos_atos_preferem_rg_ato_e_ordenam():
-    from pathlib import Path as P
-    import tempfile
-    tmp = P(tempfile.mkdtemp())
+def test_imagens_dos_atos_preferem_rg_ato_e_ordenam(tmp_path):
+    tmp = tmp_path
     f1 = tmp / "a.png"; f1.write_bytes(b"x")
     f2 = tmp / "b.png"; f2.write_bytes(b"y")
     f3 = tmp / "c.png"; f3.write_bytes(b"z")

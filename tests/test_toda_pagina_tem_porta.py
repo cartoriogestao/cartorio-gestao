@@ -17,9 +17,12 @@ POR QUE ESTE VARREDOR EXISTE
 
 COMO ELE PERGUNTA
     Só lê o código: não importa o sistema e não abre banco. Monta o grafo
-    «rota -> telas que ela desenha -> `url_for` dessas telas», parte do que o
-    `base.html` oferece em toda tela e anda. Rota citada num `.js` conta como
-    alcançada, porque é a tela que a chama.
+    «rota -> telas que ela desenha -> `url_for` dessas telas», parte do que toda
+    tela oferece — o menu (o registro de `navegacao.py`, que a barra, as seções,
+    o Novo e a busca desenham) e os `url_for` da casca (`base_novo.html`) — e
+    anda. Rota citada num `.js` conta como alcançada, porque é a tela que a chama.
+    Até 04/12/2026 o ponto de partida era o menu lateral de `base.html`, que saiu
+    do código com o layout antigo.
 
 O QUE ELE NÃO PROVA
     `url_for(variavel)` não aparece no grafo. Por isso a lista de baixo é de
@@ -200,8 +203,24 @@ def _casa(regra: str, caminho: str) -> bool:
     return re.fullmatch(padrao, caminho.rstrip("/") or "/") is not None
 
 
+def _menu() -> set[str]:
+    """O que toda tela oferece: as entradas do registro da navegação e os `url_for` da casca."""
+    import sys
+    if str(RAIZ) not in sys.path:
+        sys.path.insert(0, str(RAIZ))
+    import navegacao as NAV
+
+    entradas = [NAV.ENTRADA_DO_INICIO]
+    for modulo in NAV.MODULOS_DA_BARRA:
+        for _secao, itens in modulo["secoes"]:
+            entradas.extend(itens)
+    for grupo in NAV.NOVO:
+        entradas.extend(grupo["itens"])
+    return {e["endpoint"] for e in entradas if e.get("endpoint")} | _urls_da_tela("base_novo.html")
+
+
 def fora_de_alcance() -> dict[str, dict]:
-    """As rotas que nenhum clique alcança, saindo do que o `base.html` oferece."""
+    """As rotas que nenhum clique alcança, saindo do que toda tela oferece (`_menu`)."""
     rotas, telas_da_funcao, urls_da_funcao = _rotas_e_saidas()
     saidas: dict[str, set[str]] = defaultdict(set)
     for endpoint in rotas:
@@ -209,7 +228,7 @@ def fora_de_alcance() -> dict[str, dict]:
             saidas[endpoint] |= _urls_da_tela(tela)
         saidas[endpoint] |= urls_da_funcao.get(endpoint, set())
 
-    alcance = _urls_da_tela("base.html") | {"dashboard"}
+    alcance = _menu() | {"dashboard"}
     fila = list(alcance)
     while fila:
         for outra in saidas.get(fila.pop(), ()):
@@ -244,14 +263,14 @@ def test_o_varredor_continua_enxergando_as_rotas():
     """**Varredor que deixa de achar passa calado.**"""
     rotas, _, _ = _rotas_e_saidas()
     assert len(rotas) >= 1000, f"só {len(rotas)} rotas: o padrão parou de casar"
-    assert len(_urls_da_tela("base.html")) >= 190, "o menu encolheu ou o padrão parou de casar"
+    assert len(_menu()) >= 220, "o menu encolheu ou o registro parou de ser lido"
 
 
 def test_os_livros_e_os_repasses_do_protesto_estao_no_menu():
     """O Livro de Pagamentos é o que a inspeção marcou como inexistente, duas vezes."""
-    menu = _ler_tela("base.html")
+    menu = _menu()
     for endpoint in ("protesto_livro", "protesto_repasses", "protesto_relacao_diaria"):
-        assert f"url_for('{endpoint}'" in menu, endpoint
+        assert endpoint in menu, endpoint
 
 
 def test_o_edital_do_onr_tem_porta_na_ficha_do_usucapiao():

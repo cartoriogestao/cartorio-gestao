@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 
+from banco_de_teste import pasta_temporaria
 from bd_nativo import banco
 
 PDF_DE_TESTE = b"%PDF-1.4\n% comprovante de teste\n"
@@ -150,5 +150,5 @@ def entregar_com_comprovante(con, aviso_id: int, *, pasta=None,
         con, aviso_id, entregue=True, recebido_por=recebido_por,
         comprovante_nome=nome or f"canhoto-aviso-{aviso_id}.pdf",
         comprovante_conteudo=conteudo,
-        pasta_de_arquivos=pasta or tempfile.mkdtemp(prefix="cg_comprovante_"),
+        pasta_de_arquivos=pasta or str(pasta_temporaria("cg_comprovante_")),
         **kw)

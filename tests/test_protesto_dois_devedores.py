@@ -70,7 +70,7 @@ def _arquivo(*linhas: str) -> bytes:
     return "\r\n".join([CABECALHO, *numeradas, RODAPE]).encode("latin-1")
 
 
-DOIS_DEVEDORES = _arquivo(_linha("1"), _linha("2", documento="00000000000191"))
+DOIS_DEVEDORES = _arquivo(_linha("1"), _linha("2", documento="00000060000104"))
 
 
 @pytest.fixture()
@@ -154,7 +154,7 @@ def test_o_livro_de_apontamento_tem_um_lugar_so(con):
 
 
 def test_o_titulo_seguinte_toma_o_proximo_protocolo_a_chave_e_a_ordem(con):
-    receber(con, _arquivo(_linha("1"), _linha("2", documento="00000000000191"),
+    receber(con, _arquivo(_linha("1"), _linha("2", documento="00000060000104"),
                           _linha("1", numero="OUTRO", nosso="OUTRO")))
     a, b, c = titulos(con)
     assert c["protocolo"] == "2610300002"
@@ -166,8 +166,8 @@ def test_o_titulo_seguinte_toma_o_proximo_protocolo_a_chave_e_a_ordem(con):
 
 
 def test_tres_devedores_ficam_todos_no_primeiro(con):
-    receber(con, _arquivo(_linha("1"), _linha("2", documento="00000000000191"),
-                          _linha("3", documento="00000000000272")))
+    receber(con, _arquivo(_linha("1"), _linha("2", documento="00000060000104"),
+                          _linha("3", documento="00000061000159")))
     a, b, c = titulos(con)
     assert a["protocolo"] == b["protocolo"] == c["protocolo"]
     assert b["titulo_principal_id"] == c["titulo_principal_id"] == a["id"]
@@ -178,13 +178,13 @@ def test_tres_devedores_ficam_todos_no_primeiro(con):
 
 @pytest.mark.parametrize("arquivo", [
     # O número de controle diz que é o mesmo título, e os dados dizem que não.
-    _arquivo(_linha("1"), _linha("2", documento="00000000000191", numero="OUTRO")),
-    _arquivo(_linha("1"), _linha("2", documento="00000000000191", nosso="OUTRO")),
+    _arquivo(_linha("1"), _linha("2", documento="00000060000104", numero="OUTRO")),
+    _arquivo(_linha("1"), _linha("2", documento="00000060000104", nosso="OUTRO")),
     # Não há linha do primeiro devedor antes dela.
-    _arquivo(_linha("2", documento="00000000000191")),
+    _arquivo(_linha("2", documento="00000060000104")),
     # O mesmo número duas vezes no mesmo título.
-    _arquivo(_linha("1"), _linha("2", documento="00000000000191"),
-             _linha("2", documento="00000000000272")),
+    _arquivo(_linha("1"), _linha("2", documento="00000060000104"),
+             _linha("2", documento="00000061000159")),
 ])
 def test_sem_criterio_seguro_ficam_separados_e_a_conferencia_avisa(con, arquivo):
     lote = PRM.conferir(con, arquivo)["lotes"][0]
@@ -204,7 +204,7 @@ def test_sem_criterio_seguro_ficam_separados_e_a_conferencia_avisa(con, arquivo)
 def test_a_linha_anterior_recusada_nao_liga(con):
     recusada = _trocar(_linha("1"), "especie", "XXX")
     lote = PRM.conferir(con, _arquivo(recusada,
-                                      _linha("2", documento="00000000000191")))["lotes"][0]
+                                      _linha("2", documento="00000060000104")))["lotes"][0]
     assert not lote["titulos"][0]["aceito"]
     assert lote["titulos"][1]["principal"] is None
     assert "não entra" in lote["titulos"][1]["aviso_devedor"]

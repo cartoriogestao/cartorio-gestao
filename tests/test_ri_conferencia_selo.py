@@ -211,7 +211,7 @@ def test_a_etiqueta_sai_com_uma_tira_por_documento_e_conta_a_impressao(casa):
     assert "size: 100.0mm 30.0mm" in html or "size: 100mm 30mm" in html
     assert html.count('class="etiqueta"') == 2 and "Tira 2 de 2" in html
     assert c["selo"] in html and "16.42" in html
-    assert 'class="sidebar"' not in html        # a página não herda o layout
+    assert "cg-app" not in html                  # a página não herda a moldura
     [depois] = _linhas(s)
     assert depois["etiqueta_impressoes"] == 1
 

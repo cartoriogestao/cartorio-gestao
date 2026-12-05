@@ -1789,7 +1789,7 @@ def test_a_comunicacao_de_venda_de_veiculo_sela_pago_antes_de_comunicar(balcao):
     protocolo = abrir_protocolo_pago(b, [("13.22", 1)])
     r = _postar(b, "/notas/veiculos/nova",
                 {"documento": "ATPV_E", "placa": "ABC1D23",
-                 "renavam": "00639884962",
+                 "renavam": "00100000002",
                  "vendedor_nome": "MARIO EXEMPLO DOS SANTOS",
                  "vendedor_documento": PESSOAS["MARIO EXEMPLO DOS SANTOS"],
                  "comprador_nome": "JOANA EXEMPLO DA SILVA",

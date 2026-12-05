@@ -70,7 +70,7 @@ def test_o_campo_invalido_abre_o_quadro_e_o_endereco_tambem():
 
 def test_os_enderecos_que_outras_telas_usam_continuam():
     texto = _ler("settings.html")
-    assert "abre('cfg-centrais'" in texto and 'id="cfg-centrais"' in texto
+    assert "abre('cfg-centrais'" in texto  # o `abre` põe o id="cfg-centrais" no quadro
     for tela in ("centrais_status.html", "gestor_protesto_integracoes.html"):
         assert "#cfg-centrais" in _ler(tela), tela
 
@@ -80,9 +80,9 @@ def test_o_envio_a_cra_nao_fica_dentro_da_ajuda_recolhida():
     assert texto.index("{{ envio_a_cra }}<details") < texto.index("cfg-centrais-ajuda")
 
 
-def test_o_que_espera_acao_vem_antes_no_layout_novo():
+def test_o_que_espera_acao_vem_antes():
     ia = _ler("gestor_ia.html")
-    assert ia.index("{% if layout_novo and sem_dados %}{{ os_fornecedores }}") < ia.index("abre('ia-cautelas'")
+    assert ia.index("{% if sem_dados %}{{ os_fornecedores }}") < ia.index("abre('ia-cautelas'")
     assert ia.count("{{ os_fornecedores }}") == 2
     numeracao = _ler("nucleo_numeracao.html")
     assert numeracao.index("esperam o número que só você pode dizer") < numeracao.index("abre('num-' ~ numero")
@@ -98,13 +98,6 @@ def test_a_nota_das_rotinas_diz_o_que_a_rotina_faz():
     texto = _ler("settings.html")
     assert "s.get('censec_envio_automatico') == 'DESLIGADO'" in texto
     assert "s.get('rtdpj_corrigir_automatico') == 'DESLIGADO'" in texto
-
-
-def test_o_layout_antigo_continua_com_o_que_tinha():
-    texto = _ler("settings.html")
-    assert '<nav class="notice cfg-indice"' in texto
-    assert '<section class="panel" id="cfg-centrais">' in texto
-    assert "{{ 'cg-cfg-geral' if layout_novo else 'panel' }}" in texto
 
 
 # ------------------------------------------------------------- com o sistema de pé
@@ -127,36 +120,25 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _campos_da_tela(html: str) -> list:
-    """Só o conteúdo da tela: na moldura antiga, as barras de aviso ficam no mesmo `<main>`, e têm campos."""
+    """Só o conteúdo da tela, sem as barras de aviso do alto, que têm campos."""
     inicio = html.find('<div class="content">')
     inicio = inicio if inicio >= 0 else html.index("<main")
     return sorted(re.findall(r'\bname="(\w+)"', html[inicio:html.rindex("</main>")]))
 
 
 @pytest.mark.parametrize("caminho", ["/configuracoes", "/importar-padrao", "/administrativo/gestor/ia", "/nucleo/numeracao"])
-def test_os_quadros_so_saem_no_layout_novo(cg_app, caminho):
+def test_os_quadros_saem_na_tela(cg_app, caminho):
     c = _entrar(cg_app, "quadros_a")
-    _layout(c, "antigo")
-    antigo = c.get(caminho).get_data(as_text=True)
-    assert "cg-quadro" not in antigo
-    _layout(c, "novo")
-    novo = c.get(caminho).get_data(as_text=True)
-    assert "cg-quadro" in novo
-    assert novo.count("<details") == novo.count("</details>")
-    # O MESMO FORMULÁRIO NOS DOIS: nenhum campo some, nem no recolhido.
-    assert _campos_da_tela(antigo) == _campos_da_tela(novo)
+    html = c.get(caminho).get_data(as_text=True)
+    assert "cg-quadro" in html
+    assert html.count("<details") == html.count("</details>")
+    assert _campos_da_tela(html), "o varredor deixou de achar os campos"
 
 
 def test_salvar_com_tudo_recolhido_grava_o_mesmo(cg_app):
     d = cg_app.extensions["db"]
     c = _entrar(cg_app, "quadros_b")
-    _layout(c, "novo")
     html = c.get("/configuracoes").get_data(as_text=True)
     corpo = _formulario_geral(html)
     assert 'class="panel cg-quadro" id="cfg-senhas"' in corpo and "open" not in re.search(
@@ -174,7 +156,6 @@ def test_a_cifra_perdida_avisa_no_alto_e_abre_o_quadro(cg_app, monkeypatch):
 
     monkeypatch.setattr(BKP, "situacao_da_cifra", lambda _pasta: "perdida")
     c = _entrar(cg_app, "quadros_d")
-    _layout(c, "novo")
     html = c.get("/configuracoes").get_data(as_text=True)
     assert html.index("A senha da cifra do backup não abre") < html.index('id="cfg-unidade"')
     assert re.search(r'id="cfg-backup-protecao"[^>]*\bopen\b', html)

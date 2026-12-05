@@ -25,10 +25,8 @@ from __future__ import annotations
 
 import contextlib
 import glob
-import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -40,8 +38,9 @@ sys.path.insert(0, str(RAIZ))
 import modulos as MOD
 import modulos_ligados as MODLIG
 
-DADOS = str(Path(tempfile.gettempdir()) /
-            ("test_mod_alcance_" + os.environ.get("PYTEST_XDIST_WORKER", "solo")))
+# A pasta é do pytest, nova a cada rodada (04/12/2026): a fixa em `gettempdir()` dava, no
+# PostgreSQL, o mesmo schema em toda rodada (o schema é o hash do caminho).
+DADOS = ""  # preenchida pela fixture `app`
 
 SEM_CONFIG = lambda chave, padrao=None: padrao
 
@@ -52,9 +51,10 @@ def config(**linhas):
 
 
 @pytest.fixture(scope="module")
-def app():
+def app(tmp_path_factory):
+    global DADOS
+    DADOS = str(tmp_path_factory.mktemp("mod_alcance"))
     from app import create_app
-    Path(DADOS).mkdir(parents=True, exist_ok=True)
     return create_app({"DATA_DIR": DADOS})
 
 
@@ -191,14 +191,6 @@ def test_a_frase_muda_com_o_alcance():
 # ------------------------------------------------- e na tela
 
 
-@pytest.mark.moldura_antiga
-def test_o_oficial_entra_e_ve_o_grupo(oficial, de_fabrica):
-    assert oficial.get("/protesto").status_code == 200
-    html = oficial.get("/").get_data(as_text=True)
-    nav = html[html.find("<nav>"):html.find("</nav>")]
-    assert "<summary>Protesto</summary>" in nav
-
-
 def test_o_escrevente_nao_entra_e_nao_ve(escrevente, de_fabrica):
     """**A GUARDA É NO SERVIDOR.** Este é o teste que impede o favorito de
     entrar — o menu some por educação, a rota recusa por dever."""
@@ -210,22 +202,6 @@ def test_o_escrevente_nao_entra_e_nao_ve(escrevente, de_fabrica):
     corpo = r.get_data(as_text=True)
     assert "apenas para o oficial" in corpo
     assert "Títulos protestados" not in corpo
-
-
-@pytest.mark.moldura_antiga
-def test_liberar_para_todos_abre_para_o_escrevente(escrevente, banco):
-    """O botão que ele pediu, provado do lado de quem ele libera."""
-    banco.set_settings({"modulo_protesto_alcance": "TODOS"})
-    try:
-        assert escrevente.get("/protesto").status_code == 200
-        html = escrevente.get("/").get_data(as_text=True)
-        nav = html[html.find("<nav>"):html.find("</nav>")]
-        assert "<summary>Protesto</summary>" in nav
-    finally:
-        with banco.connect() as con:
-            con.execute("DELETE FROM settings "
-                        "WHERE key='modulo_protesto_alcance'")
-            con.commit()
 
 
 def test_a_tela_de_configuracoes_oferece_os_tres(oficial):

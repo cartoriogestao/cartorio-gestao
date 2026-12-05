@@ -22,13 +22,12 @@
   <p class="small">{{ norma.QUANDO_NAO_SE_PODE|forte }}</p>
   <p class="small">{{ norma.PENALIDADE|forte }}</p>
   <p class="small muted">
-    É por isso que <strong>o acervo não aparece na lista{% if not layout_novo %} abaixo{% endif %}</strong>: para
+    É por isso que <strong>o acervo não aparece na lista</strong>: para
     registro lavrado antes, pedir CPF não é apenas inútil — é proibido, com
     penalidade nomeada. O caminho daqueles é o mutirão do art. 347.
   </p>
 </div>
 {% endset %}
-{% if not layout_novo %}{{ quando_se_pode }}{% endif %}
 
 {% set o_que_falta %}
   <table class="tabela">
@@ -43,12 +42,6 @@
     {% endfor %}
   </table>
 {% endset %}
-{% if not layout_novo %}
-<div class="card">
-  <h2 style="margin-top:0">O que falta para o sistema pedir sozinho</h2>
-  {{ o_que_falta }}
-</div>
-{% endif %}
 
 {% set os_caminhos %}
   <table class="tabela">
@@ -67,12 +60,6 @@
     o oficial pediu, e é o que espera o manual de cargas com a parte do CPF.
   </p>
 {% endset %}
-{% if not layout_novo %}
-<div class="card">
-  <h2 style="margin-top:0">Os três caminhos</h2>
-  {{ os_caminhos }}
-</div>
-{% endif %}
 
 {% set se_recusar %}
 <div class="card">
@@ -91,7 +78,6 @@
   </p>
 </div>
 {% endset %}
-{% if not layout_novo %}{{ se_recusar }}{% endif %}
 
 {% set o_preenchedor %}
   <p class="small muted">{{ norma.COMO_USAR_O_PREENCHEDOR|forte }}</p>
@@ -113,14 +99,7 @@
     navegador e nos registros do servidor do outro lado.
   </p>
 {% endset %}
-{% if not layout_novo %}
-<div class="card">
-  <h2 style="margin-top:0">Preencher a CRC sem digitar de novo</h2>
-  {{ o_preenchedor }}
-</div>
-{% endif %}
 
-{% if layout_novo %}
 <style>
   .cg-cpf-lista-topo{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
   .cg-cpf-lista-topo>h2{margin:10px 0 4px}
@@ -135,13 +114,10 @@
   }
 </style>
 <div class="cg-cpf-lista-topo">
-{% endif %}
 <h2>{{ linhas|length }}
     {{ 'nascimento sem CPF' if linhas|length == 1 else 'nascimentos sem CPF' }}</h2>
-{% if layout_novo %}
 {% if linhas | length > 1 %}<button type="button" class="button small secondary" onclick="document.querySelectorAll('details[id^=cpf-assento-]').forEach(function(d){d.open=true})">Abrir todos</button>{% endif %}
 </div>
-{% endif %}
 
 <p class="small muted">
   Só os lavrados por esta casa. <strong>O acervo fica de fora</strong>: o CPF
@@ -155,14 +131,8 @@
 {% endif %}
 
 {% for a in linhas %}
-{% if layout_novo %}
 {% set nota_do_assento %}{{ (a.data_ato or '')[:10] }} · {% if a.falta %}<span class="danger">falta {{ a.falta | length }} dado(s)</span>{% else %}tem tudo o que a Receita exige{% endif %}{% endset %}
 {{ abre('cpf-assento-' ~ a.id, 'Nascimento nº ' ~ a.numero ~ ' — ' ~ a.nome, nota_do_assento, aberto=loop.first) }}<div class="cg-quadro-corpo">
-{% else %}
-<div class="card">
-  <p><strong>Nascimento nº {{ a.numero }}</strong> — {{ a.nome }}
-     <span class="small muted">({{ (a.data_ato or '')[:10] }})</span></p>
-{% endif %}
 
   {% if a.falta %}
     <p class="small danger">
@@ -177,7 +147,7 @@
      **Eles nao vao pela URL**: nome, filiacao e data de nascimento numa
      querystring ficariam no historico do navegador e nos registros do
      servidor do outro lado. Ficam aqui, para copiar. #}
-  <table class="tabela{% if layout_novo %} cg-cpf-dados{% endif %}">
+  <table class="tabela cg-cpf-dados">
     {% for d in a.copiar %}
     <tr>
       <td class="small muted" style="width:13rem">{{ d.rotulo }}</td>
@@ -216,9 +186,7 @@
       <button class="button">Gravar</button>
     </p>
   </form>
-{% if layout_novo %}</div></details>{% else %}
-</div>
-{% endif %}
+</div></details>
 {% endfor %}
 
 {% set por_que_janela %}
@@ -235,7 +203,6 @@
   </p>
 </div>
 {% endset %}
-{% if layout_novo %}
 {{ abre('cpf-quando', 'Quando se pode pedir', 'no registro, ou no primeiro dia útil depois; para registro antigo, é proibido') }}<div class="cg-quadro-corpo">{{ quando_se_pode }}</div></details>
 {{ abre('cpf-falta', 'O que falta para o sistema pedir sozinho', (norma.FALTA_PARA_INTEGRAR | length) ~ ' item(ns)') }}<div class="cg-quadro-corpo">{{ o_que_falta }}</div></details>
 {{ abre('cpf-caminhos', 'Os três caminhos', 'formulário na CRC, Unidade Interligada e integração') }}<div class="cg-quadro-corpo">{{ os_caminhos }}</div></details>
@@ -243,9 +210,6 @@
 {{ abre('cpf-preencher', 'Preencher a CRC sem digitar de novo', 'o botão para os favoritos') }}<div class="cg-quadro-corpo">{{ o_preenchedor }}</div></details>
 {{ abre('cpf-janela', 'Por que a CRC abre em janela separada', 'e como o número é conferido') }}<div class="cg-quadro-corpo">{{ por_que_janela }}</div></details>
 {{ ferramentas() }}
-{% else %}
-{{ por_que_janela }}
-{% endif %}
 {# UM CLIQUE POR CAMPO, em vez de selecionar com o mouse.
    **E paliativo, e esta dito na tela que e.** O que resolve de verdade e
    preencher o formulario da CRC de uma vez — e para isso preciso ver os nomes

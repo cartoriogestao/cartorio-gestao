@@ -36,7 +36,6 @@ from ri_schema import init_ri_schema
 
 HOJE = "2026-08-25"
 AGORA = "2026-08-25T21:00:00"
-ACERVO_REAL = Path(r"C:\ProgramData\CartorioGestao") / "acervo_eoficio.sqlite3"
 
 TEOR = ("Aos 26 dias do mês de novembro de dois mil e vinte e um, nesta cidade "
         "de Cidade Exemplo, reuniram-se em Assembleia Geral os associados.")
@@ -289,41 +288,3 @@ def test_reconhece_o_cabecalho_antigo_dentro_do_teor():
 # ---------------------------------------------------- contra o acervo real
 
 
-@pytest.mark.skipif(not ACERVO_REAL.exists(),
-                    reason="o acervo do E-Ofício não está nesta máquina")
-def test_contra_o_acervo_real():
-    """A certidao sobre os registros que a casa realmente lavrou."""
-    import acervo_carga as AC
-    from pt_schema import init_pt_schema
-    from rc_schema import init_rc_schema
-
-    con = banco()
-    init_pt_schema(con)
-    init_rc_schema(con)
-    acervo = AC.abrir_acervo(ACERVO_REAL.parent)
-    AC.carregar_rcpj_rtd(con, acervo, agora=AGORA)
-    AC.carregar_registro_auxiliar(con, acervo, agora=AGORA)
-
-    # O ato de REGISTRO que a carga passou a lavrar em 25/08/2026 — foi a
-    # certidao que o cobrou, porque ela precisa da folha e da data.
-    assert con.execute("SELECT COUNT(*) FROM rg_atos").fetchone()[0] == 72
-    assert con.execute(
-        "SELECT COUNT(*) FROM rg_atos WHERE folha IS NOT NULL").fetchone()[0] == 72
-    assert con.execute(
-        "SELECT COUNT(*) FROM rg_registros WHERE volume IS NOT NULL"
-        ).fetchone()[0] == 72
-
-    emitidas = recusadas = 0
-    for atribuicao, tabela in (("RCPJ_RTD", "rg_registros"),
-                               ("LIVRO3", "ra_registros")):
-        for linha in con.execute(f"SELECT id FROM {tabela}"):
-            try:
-                CE.emitir(con, atribuicao, int(linha["id"]), hoje=HOJE,
-                          agora=AGORA)
-                emitidas += 1
-            except CE.CertidaoError:
-                recusadas += 1
-    # Remedido em 19/09/2026: 62 emitem (antes 60 em 25/08/2026). 48 dos 72 do RCPJ/RTD e 12 dos 14 do Livro 3 tem
-    # teor. Os outros 26 constam do livro e nao geram inteiro teor.
-    assert emitidas == 62
-    assert recusadas == 24

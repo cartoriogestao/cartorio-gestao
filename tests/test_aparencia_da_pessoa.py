@@ -1,4 +1,4 @@
-"""O tamanho da letra e as colunas da esquerda são da pessoa, e valem nas duas molduras.
+"""O tamanho da letra e as colunas da esquerda são da pessoa.
 
 Pedidos do oficial, 02/11/2026: «não tem também como configurar a proporção manualmente? Alguém que não
 enxerga tão bem poder aumentar as fontes e logos do sistema?» e «precisa também ter uma opção de recolher
@@ -56,15 +56,6 @@ def test_as_colunas_recolhidas_pelo_botao_nao_recarregam_e_ficam(mario):
     assert 'name="colunas" value="abertas"' in html and 'aria-pressed="true"' in html
     _postar(c, colunas="abertas")
     assert not re.search(r'class="cg-app[^"]*cg-recolhido', c.get("/").get_data(as_text=True))
-
-
-def test_a_escala_vale_tambem_na_moldura_antiga(mario):
-    c = mario["c"]
-    _postar(c, escala="150")
-    c.post("/preferencias/layout", data={"csrf_token": _token(c), "layout": "antigo", "next": "/"})
-    html = c.get("/").get_data(as_text=True)
-    assert 'data-layout="novo"' not in html
-    assert 'data-escala="150"' in html and 'class="sidebar-escalas"' in html
 
 
 def test_a_escolha_e_de_cada_um(mario, cg_app):

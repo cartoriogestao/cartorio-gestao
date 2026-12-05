@@ -43,7 +43,6 @@ import impressao_pdf as IPDF
 import notas_livro as NL
 import notas_familias as NF
 import navegacao as NAV
-import navegacao_web as NAVWEB
 import notas_fases as NFASES
 import notas_modelos as NMOD
 import notas_naturezas as NNAT
@@ -3599,18 +3598,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                        f"%{NP.normalizar(busca)}%"]
         filtro = " AND ".join(onde)
         contagens = {"": 0, **{k: 0 for k in VISTAS_DA_LISTA}}
-        uid = session.get("user_id")
-        if uid and NAVWEB.layout_de(db, uid) == "novo":
-            for linha in q(f"""SELECT a.situacao, COUNT(*) n FROM nt_atos a WHERE {filtro}
-                                GROUP BY a.situacao""", params):
-                contagens[""] += linha["n"]
-                for chave, situacao in VISTAS_DA_LISTA.items():
-                    if linha["situacao"] == situacao:
-                        contagens[chave] += linha["n"]
-            pediu_algo = ("vista" in request.args or busca or livro_id or livro_q or termo_q
-                          or "pagina" in request.args)
-            if not pediu_algo and (familia or tipo in TIPOS_ATO) and contagens["em_lavratura"]:
-                vista = "em_lavratura"
+        for linha in q(f"""SELECT a.situacao, COUNT(*) n FROM nt_atos a WHERE {filtro}
+                            GROUP BY a.situacao""", params):
+            contagens[""] += linha["n"]
+            for chave, situacao in VISTAS_DA_LISTA.items():
+                if linha["situacao"] == situacao:
+                    contagens[chave] += linha["n"]
+        pediu_algo = ("vista" in request.args or busca or livro_id or livro_q or termo_q
+                      or "pagina" in request.args)
+        if not pediu_algo and (familia or tipo in TIPOS_ATO) and contagens["em_lavratura"]:
+            vista = "em_lavratura"
         ordem = """a.livro, COALESCE(a.folha_inicial_num, 0), a.termo, a.data DESC, a.id DESC"""
         if vista:
             filtro += " AND a.situacao=%s"

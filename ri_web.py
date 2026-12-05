@@ -46,7 +46,6 @@ import caixa_depositos as DEP
 from caixa_schema import ValorAmbiguo, centavos, centavos_estrito, reais
 import notas_doi as NDOI
 import rg_doi as RG_DOI
-import navegacao_web as NAVWEB
 import ri_abas as RIABAS
 import ri_fases_prenotacao as RIFASESP
 import ri_doi as RDOI
@@ -5811,12 +5810,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                             or consulta_cnib["resultado"] == CNIB.POSITIVO
                             or quadro["a_conferir"] or quadro_falhou)
               else "success")
-        # NO LAYOUT NOVO, O ATO LAVRADO ABRE A ABA ATOS, e não o formulário de onde saiu: é lá
-        # que ele aparece, com o selo. Lavrar outro é um clique na aba.
-        destino = url_for("ri_ficha", matricula_id=matricula_id)
-        if NAVWEB.layout_de(db, session.get("user_id")) == "novo":
-            destino += "#atos"
-        return redirect(destino)
+        # O ATO LAVRADO ABRE A ABA ATOS, e não o formulário de onde saiu: é lá que ele
+        # aparece, com o selo. Lavrar outro é um clique na aba.
+        return redirect(url_for("ri_ficha", matricula_id=matricula_id) + "#atos")
 
     @app.route("/registro-imoveis/<int:matricula_id>/minuta", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")

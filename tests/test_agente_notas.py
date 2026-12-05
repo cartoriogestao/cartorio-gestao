@@ -74,7 +74,7 @@ def _regra(achados, nome):
 # CPFs que fecham o dígito verificador.
 CPF_A = "52998224725"
 CPF_B = "11144477735"
-CPF_C = "39053344705"
+CPF_C = "00000006203"
 
 
 # ------------------------------------------------------------ banco vazio

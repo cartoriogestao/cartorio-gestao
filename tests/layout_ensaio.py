@@ -24,7 +24,7 @@ A TRAVA EXISTE PORQUE ESTES TESTES CLICAM EM TUDO
 O LEITOR LÊ O QUE O SERVIDOR RECEBE, E NÃO A APARÊNCIA
     `ler_pagina` guarda o que importa para os guardas: formulários com o que o navegador
     mandaria, links, identificadores, as marcas de fase e de passo, e as caixas tortas. Ela
-    não guarda o HTML: são centenas de páginas de centenas de KB, vezes papéis e molduras.
+    não guarda o HTML: são centenas de páginas de centenas de KB, vezes os papéis.
 """
 from __future__ import annotations
 
@@ -41,7 +41,6 @@ from urllib.parse import parse_qsl, urlsplit
 RAIZ = Path(__file__).resolve().parent.parent
 SENHA = "Senha#12345"
 PAPEIS = ("ADMIN", "MANAGER", "USER", "AUDITOR")
-LAYOUTS = ("antigo", "novo")
 
 
 # ------------------------------------------------------------------- a trava
@@ -224,8 +223,8 @@ def criar_usuario(app, usuario: str, papel: str, nome: str = "") -> None:
         pass
 
 
-def entrar(app, usuario: str, papel: str, layout: str | None = None, nome: str = ""):
-    """Um cliente de teste com a sessão da pessoa e, se pedido, o layout escolhido por ela."""
+def entrar(app, usuario: str, papel: str, nome: str = ""):
+    """Um cliente de teste com a sessão da pessoa."""
     # O `cg_login` confere que a sessão abriu (25/11/2026): o 200 sozinho também é o da tela
     # que recusou a senha, e o ensaio seguia com a pessoa de fora.
     from conftest import cg_login
@@ -234,15 +233,7 @@ def entrar(app, usuario: str, papel: str, layout: str | None = None, nome: str =
     c = app.test_client()
     r = cg_login(c, usuario, SENHA)
     assert r.status_code == 200, r.status_code
-    if layout:
-        escolher_layout(app, c, layout)
     return c
-
-
-def escolher_layout(app, c, layout: str) -> None:
-    pagina = c.get("/").get_data(as_text=True)
-    r = c.post("/preferencias/layout", data={"layout": layout, "next": "/", "csrf_token": token(pagina)})
-    assert r.status_code == 302, r.status_code
 
 
 # ------------------------------------------------------------------- o leitor
@@ -394,7 +385,7 @@ class Pagina(HTMLParser):
                 self.marcas[classe] += 1
         if a.get("id") == "app-sidebar":
             self.marcas["app-sidebar"] += 1
-        for marca in ("data-prod-rapida", "data-ajuda-gaveta", "data-agente-gaveta", "data-cg-troca"):
+        for marca in ("data-prod-rapida", "data-ajuda-gaveta", "data-agente-gaveta"):
             if marca in a:
                 self.marcas[marca] += 1
         if tag == "script" and a.get("src"):
@@ -568,7 +559,7 @@ def _sem_scripts(html: str) -> str:
     return re.sub(r"<(script|style|textarea)\b.*?</\1>", "", html, flags=re.S | re.I)
 
 
-def conferir_pagina(app, p: Pagina, html: str, layout: str, endereco: str, papel: str = "ADMIN") -> dict[str, list[str]]:
+def conferir_pagina(app, p: Pagina, html: str, endereco: str, papel: str = "ADMIN") -> dict[str, list[str]]:
     """O que uma página promete, olhada sozinha. Devolve {guarda: [o que está errado]}."""
     achados: dict[str, list[str]] = {}
 
@@ -576,17 +567,14 @@ def conferir_pagina(app, p: Pagina, html: str, layout: str, endereco: str, papel
         achados.setdefault(guarda, []).append(oque)
 
     casca, velha = p.marcas["cg-app"] > 0, p.marcas["app-sidebar"] > 0
-    if casca and velha:
-        anota("moldura", "as duas molduras na mesma página")
-    if layout == "antigo" and casca:
-        anota("moldura", "a moldura nova para quem escolheu a antiga")
-    if layout == "novo" and velha:
-        anota("moldura", "a moldura antiga para quem escolheu a nova")
+    # O MENU LATERAL SAIU DO CÓDIGO (04/12/2026): se ele voltar, alguém trouxe o molde velho.
+    if velha:
+        anota("moldura", "o menu lateral da moldura antiga voltou")
     if casca:
         if p.html_layout != "novo":
             anota("moldura", 'falta data-layout="novo"')
         if p.texto_antes_do_doctype or not p.tem_doctype:
-            anota("moldura", "algo saiu antes do doctype: o include de base.html escapou do if")
+            anota("moldura", "algo saiu antes do doctype")
         if p.marcas["cg-corpo"] != 1 or p.marcas["cg-apoio"] != 1:
             anota("moldura", "a casca saiu pela metade")
         if not p.atual["mod"]:
@@ -602,11 +590,9 @@ def conferir_pagina(app, p: Pagina, html: str, layout: str, endereco: str, papel
     if p.aninhados:
         anota("caixas", f"{p.aninhados} formulário(s) dentro de formulário: o navegador ignora o de dentro")
 
-    # No layout antigo as marcas ficam no HTML sem efeito: ninguém carrega o fases.js.
-    if layout == "novo":
-        _conferir_fases(p, anota)
-        _conferir_passos(p, anota)
-        _conferir_quadros(p, html, anota)
+    _conferir_fases(p, anota)
+    _conferir_passos(p, anota)
+    _conferir_quadros(p, html, anota)
     _conferir_formularios(app, p, endereco, anota)
     _conferir_links(app, p, anota)
 

@@ -361,9 +361,8 @@ def test_a_tela_de_configuracoes_oferece_as_cinco_linhas(tmp_path, monkeypatch):
     """Duas Centrais × dois ambientes, e cada uma com o seu formulário."""
     import glob
     import re
-    import tempfile
-    dados = str(Path(tempfile.gettempdir()) / "test_cred_tela")
-    Path(dados).mkdir(parents=True, exist_ok=True)
+    dados = str(tmp_path / "dados")
+    Path(dados).mkdir()
     from app import create_app
     from database import Database
     app = create_app({"DATA_DIR": dados})

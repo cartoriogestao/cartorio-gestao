@@ -85,9 +85,9 @@ def _casa():
     É o `conexao_de_teste`, guardando o arquivo registrado na ponte — o
     teste da concorrência abre uma segunda conexão ao MESMO banco.
     """
-    import tempfile
     import banco_pg
-    arquivo = Path(tempfile.mkdtemp(prefix="cg_teste_")) / "teste.sqlite3"
+    from banco_de_teste import pasta_temporaria
+    arquivo = pasta_temporaria("cg_teste_") / "teste.sqlite3"
     banco_pg.registrar_banco(arquivo)
     con = sqlite3.connect(str(arquivo))
     _ARQUIVOS[id(con)] = arquivo

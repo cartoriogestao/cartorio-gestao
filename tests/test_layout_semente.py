@@ -43,7 +43,7 @@ def test_nao_ha_motivo_para_rota_que_tem_semente_nem_para_rota_que_nao_existe(ca
 
 def test_o_que_a_semente_anotou_abre(casa):  # noqa: F811
     """404 aqui é semente que não achou a linha: a varredura passaria sem ver a tela."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     ruins = []
     for endpoint, endereco in casa.paginas:
         if area_da_regra(endereco) not in areas_pedidas():

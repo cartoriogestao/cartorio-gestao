@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import sqlite3
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -31,7 +30,7 @@ import pytest
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
-from banco_de_teste import conexao_de_teste  # noqa: E402
+from banco_de_teste import conexao_de_teste, pasta_temporaria  # noqa: E402
 
 import banco_pg                                    # noqa: E402
 import papel_seguranca as PP                       # noqa: E402
@@ -528,7 +527,7 @@ def _dois_balcoes(primeiro, segundo, *, antes=None):
     """`primeiro` numa conexao, sem confirmar; `segundo` noutra, ao mesmo
     tempo; so entao o primeiro confirma. Devolve o que o segundo devolveu
     (`valor`) ou levantou (`erro`), e uma conexao para conferir o banco."""
-    caminho = str(Path(tempfile.mkdtemp(prefix="cg_teste_")) / "teste.sqlite3")
+    caminho = str(pasta_temporaria("cg_teste_") / "teste.sqlite3")
     banco_pg.registrar_banco(caminho)
     base = sqlite3.connect(caminho)
     PP.init_papel_schema(base)

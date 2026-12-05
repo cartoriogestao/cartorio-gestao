@@ -44,17 +44,8 @@
     porque ela foi para o lixo.
   </small></p>
 {% endset %}
-{% if not layout_novo %}
-<section class="panel">
-  <div class="panel-head"><span>Como isto funciona</span></div>
-{{ como_funciona }}
-</section>
-{% endif %}
 
-{% if layout_novo %}{{ abre('papel-estragou', 'A folha estragou', 'a próxima da gaveta é a ' ~ quadro.proxima if quadro.proxima else 'não há folha na gaveta', aberto=true) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <div class="panel-head"><span>A folha estragou</span></div>
-{% endif %}
+{{ abre('papel-estragou', 'A folha estragou', 'a próxima da gaveta é a ' ~ quadro.proxima if quadro.proxima else 'não há folha na gaveta', aberto=true) }}<div class="cg-quadro-corpo">
   <p style="padding:0 0 8px"><small>
     Saiu borrada, rasgou, a impressora comeu. Escreva o que houve: é isso que
     responde pela numeração quando alguém perguntar, daqui a cinco anos.
@@ -69,18 +60,10 @@
       <button class="button">Inutilizar a folha</button>
     </div>
   </form>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 
 {% if user.role in ['ADMIN','MANAGER'] %}
-{% if layout_novo %}{{ abre('papel-caixa', 'Chegou uma caixa', 'de quem responde pela serventia', aberto=quadro.acabou) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <div class="panel-head">
-    <span>Chegou uma caixa</span>
-    <small>de quem responde pela serventia</small>
-  </div>
-{% endif %}
+{{ abre('papel-caixa', 'Chegou uma caixa', 'de quem responde pela serventia', aberto=quadro.acabou) }}<div class="cg-quadro-corpo">
   <p style="padding:0 0 8px"><small>
     A faixa é a que está impressa na caixa, do primeiro ao último número. Cada
     folha vira uma linha no estoque — é o que permite responder «onde está a
@@ -104,16 +87,11 @@
       <input name="observacao"></label>
     <div class="actions span2"><button class="button primary">Dar entrada na caixa</button></div>
   </form>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endif %}
 
 {% if caixas %}
-{% if layout_novo %}{{ abre('papel-caixas', 'As caixas que chegaram', (caixas | length) ~ ' caixa(s) · restam ' ~ (caixas | sum(attribute='restam')) ~ ' folha(s)') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <div class="panel-head"><span>As caixas que chegaram</span></div>
-{% endif %}
+{{ abre('papel-caixas', 'As caixas que chegaram', (caixas | length) ~ ' caixa(s) · restam ' ~ (caixas | sum(attribute='restam')) ~ ' folha(s)') }}<div class="cg-quadro-corpo">
   <table class="table">
     <thead><tr><th>Quando</th><th>Fornecedor</th><th>Série</th><th>Faixa</th>
                <th>Quantas</th><th>Restam</th><th>Nota</th>
@@ -151,19 +129,11 @@
     {% endfor %}
     </tbody>
   </table>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endif %}
 
 {% if inutilizadas %}
-{% if layout_novo %}{{ abre('papel-inutilizadas', 'As folhas inutilizadas', (inutilizadas | length) ~ ' folha(s)') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <div class="panel-head">
-    <span>As folhas inutilizadas</span>
-    <small>{{ inutilizadas|length }}</small>
-  </div>
-{% endif %}
+{{ abre('papel-inutilizadas', 'As folhas inutilizadas', (inutilizadas | length) ~ ' folha(s)') }}<div class="cg-quadro-corpo">
   <table class="table">
     <thead><tr><th>Folha</th><th>Quando</th><th>Quem</th><th>Por quê</th></tr></thead>
     <tbody>
@@ -177,21 +147,13 @@
     {% endfor %}
     </tbody>
   </table>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endif %}
 
 {# O CAMINHO DE UMA FOLHA (revisão de telas, 30/10/2026): em que atos ela esteve, e
    quem a devolveu. A situação de hoje vem junto porque a inutilização e o uso
    trazido do sistema antigo não deixam movimento, e a lista sozinha diria «nada». #}
-{% if layout_novo %}{{ abre('caminho', 'O caminho de uma folha', 'onde ela esteve, e quem a devolveu', aberto=procurada) }}{% else %}
-<section class="panel" id="caminho">
-  <div class="panel-head">
-    <span>O caminho de uma folha</span>
-    <small>onde ela esteve, e quem a devolveu</small>
-  </div>
-{% endif %}
+{{ abre('caminho', 'O caminho de uma folha', 'onde ela esteve, e quem a devolveu', aberto=procurada) }}
   <form method="get" action="{{ url_for('rcpn_papel') }}#caminho" class="actions" style="padding:8px 14px">
     <input name="folha" value="{{ procurada }}" maxlength="40" style="min-width:320px"
            placeholder="o número impresso na folha, com ou sem a série">
@@ -228,20 +190,12 @@
   <p style="padding:0 14px 14px"><small>{% if folha.situacao == 'USADA' %}Nenhum movimento registrado: o uso desta folha é anterior a este registro.{% else %}Esta folha não passou por nenhum ato.{% endif %}</small></p>
   {% endif %}
   {% endif %}
-{% if layout_novo %}</details>{% else %}
-</section>
-{% endif %}
+</details>
 
 {# FICHA_FOLHA_SEGURANCA_20261009: com o registrado e o assento (link para a
    ficha), da mais recente, com busca e paginas. #}
 {% set total_das_gastas %}{{ pagina_usadas.total }} {% if pagina_usadas.busca %}achada(s){% else %}no total{% endif %}, da mais recente{% endset %}
-{% if layout_novo %}{{ abre('usadas', 'As folhas gastas', total_das_gastas, aberto=pagina_usadas.busca or pagina_usadas.pagina > 1) }}{% else %}
-<section class="panel" id="usadas">
-  <div class="panel-head">
-    <span>As folhas gastas</span>
-    <small>{{ total_das_gastas }}</small>
-  </div>
-{% endif %}
+{{ abre('usadas', 'As folhas gastas', total_das_gastas, aberto=pagina_usadas.busca or pagina_usadas.pagina > 1) }}
   <form method="get" action="{{ url_for('rcpn_papel') }}#usadas" class="actions" style="padding:8px 14px">
     <input name="q" value="{{ pagina_usadas.busca }}" style="min-width:320px"
            placeholder="folha, nome do registrado, nº do assento, termo ou selo">
@@ -276,10 +230,7 @@
   {% else %}
   <p style="padding:14px"><small>{% if pagina_usadas.busca %}Nenhuma folha gasta com «{{ pagina_usadas.busca }}».{% else %}Nenhuma folha gasta ainda.{% endif %}</small></p>
   {% endif %}
-{% if layout_novo %}</details>
+</details>
 {{ abre('papel-como', 'Como isto funciona', 'quem gasta a folha é o ato') }}<div class="cg-quadro-corpo">{{ como_funciona }}</div></details>
 {{ ferramentas() }}
-{% else %}
-</section>
-{% endif %}
 {% endblock %}

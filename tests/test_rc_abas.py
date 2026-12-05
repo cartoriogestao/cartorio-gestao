@@ -168,13 +168,13 @@ def test_todo_endereco_do_que_espera_existe():
     assert 'id="termo-digitalizado"' in DIGITALIZACAO
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% set abas = abas_da_ficha(rc_digi_ficha) if layout_novo else none %}" in FICHA
+def test_a_ficha_monta_as_abas():
+    assert "{% set abas = abas_da_ficha(rc_digi_ficha) %}" in FICHA
     assert "{% if not abas %}{{ bloco_documentos }}{{ bloco_termo }}{% endif %}" in FICHA
     assert "{% if abas %}</div>{% endif %}" in FICHA
 
 
-def test_os_documentos_e_o_termo_saem_uma_vez_em_cada_moldura():
+def test_os_documentos_e_o_termo_saem_uma_vez_com_ou_sem_abas():
     assert FICHA.count("{{ bloco_documentos }}") == 2
     assert FICHA.count("{{ bloco_termo }}") == 2
     novo = FICHA[FICHA.index("{% if not abas %}{{ bloco_documentos }}"):]
@@ -200,11 +200,6 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _assento_de_ensaio(app) -> int:
     from bd_nativo import banco
     d = app.extensions["db"]
@@ -215,17 +210,12 @@ def _assento_de_ensaio(app) -> int:
             (d.now(),))[0]["id"])
 
 
-def test_as_duas_molduras_oferecem_o_mesmo(cg_app):
+def test_a_ficha_vem_com_a_regua_e_os_formularios(cg_app):
     c = _entrar(cg_app, "assento_a")
     endereco = f"/rcpn/{_assento_de_ensaio(cg_app)}"
     corpo = lambda html: html[html.index('class="content"'):]        # noqa: E731
     formularios = lambda html: {e for e in re.findall(r'<form[^>]*\baction="([^"]+)"', corpo(html))  # noqa: E731
                                 if "/rcpn/" in e}
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" in novo
-    assert formularios(antigo) == formularios(novo)
-    assert len(formularios(novo)) >= 2, "o varredor deixou de achar os formulários"
+    html = c.get(endereco).get_data(as_text=True)
+    assert "data-cg-regua" in html
+    assert len(formularios(html)) >= 2, "o varredor deixou de achar os formulários"

@@ -90,7 +90,8 @@ def abas_do_assento(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence
                     pessoas: Sequence = (), certidoes: Sequence = (), cpf_pendentes: Sequence = (),
                     anexos: Sequence = (), paternidade: Mapping[str, Any] | None = None,
                     habilitacao: Mapping[str, Any] | None = None,
-                    digi: Mapping[str, Any] | None = None) -> dict:
+                    digi: Mapping[str, Any] | None = None,
+                    fundamento: Mapping[str, Any] | None = None) -> dict:
     """A régua da ficha. Só calcula. A forma é a de `notas_fases`: `_fases.html` desenha as duas.
 
     Aba de lista vazia não aparece. Averbações fica também quando há CPF a averbar, porque o
@@ -112,7 +113,8 @@ def abas_do_assento(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence
                   "principal": True})
     apoio.append({"chave": TERMO, "rotulo": "Termo do livro", "contagem": 0,
                   "alerta": 1 if termo_a_digitalizar(digi) else 0})
-    if anexos or paternidade:
+    # O fundamento da paternidade (RC013) é quadro desta aba: sem ela, ficava escondido.
+    if anexos or paternidade or fundamento:
         apoio.append({"chave": DOCUMENTOS, "rotulo": "Documentos", "contagem": len(anexos),
                       "alerta": 1 if paternidade_a_remeter(paternidade) else 0})
     return {"fases": [], "apoio": apoio, "foco": "", "inicial": ASSENTO,

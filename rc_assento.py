@@ -336,7 +336,11 @@ CAMPOS_DA_LEI_POR_ESPECIE: dict[str, tuple[str, ...]] = {
                   "nubente2_conjuge_anterior", "nubente2_dissolucao_data",
                   "proclamas_data", "documentos_apresentados",
                   "pacto_data", "pacto_serventia"),
-    "NASCIMENTO": ("pais_casamento_lugar", "pais_casamento_cartorio",
+    # O LUGAR E O CARTÓRIO DO CASAMENTO DOS PAIS SAÍRAM DAQUI em 03/12/2026
+    # (RC013): a Lei 8.560/1992, art. 5º, veda o dado no registro, e ele virou
+    # parte da prova da presunção de paternidade (`rc_fundamento_paternidade`),
+    # que não vai ao termo, à certidão nem à CRC.
+    "NASCIMENTO": (
                    # O REGISTRO TARDIO (art. 249) — a marca e o número do
                    # requerimento autuado. 21/10/2026.
                    "registro_tardio", "tardio_requerimento",
@@ -1435,6 +1439,14 @@ def numero_sem_dono(con: Any, serie: str) -> None:
             f"falta informar (confira no livro de papel) e lavre em seguida.")
 
 
+def _data_de(agora: Any) -> date | None:
+    """O dia do instante «2026-12-03T10:00:00»; None se não for data."""
+    try:
+        return date.fromisoformat(str(agora or "").strip()[:10])
+    except ValueError:
+        return None
+
+
 def lavrar_assento(con: Any, *, especie: str, nome: str,
                    sv: dict, agora: str, data_extenso: str,
                    data_fato: str | None = None,
@@ -1453,13 +1465,20 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
                    pessoas: list[dict] | None = None,
                    forcar_motivo: str | None = None,
                    marcas_do_obito: dict | None = None,
-                   paternidade: dict | None = None) -> dict:
+                   paternidade: dict | None = None,
+                   fundamento_paternidade: dict | None = None) -> dict:
     """Lavra o assento e o ato de REGISTRO. ESCREVE.
 
     `paternidade` é o termo que o nascimento sem o pai exige — de alegação ou
     negativo (`rc_paternidade`, 23/10/2026). Ele é conferido ANTES de qualquer
     gravação e lavrado depois do lugar no livro, porque o texto cita o livro,
     a folha e o número.
+
+    `fundamento_paternidade` é em que se apoia o nome do pai quando quem
+    declara não é ele (`rc_fundamento_paternidade`, RC013, 03/12/2026): o pai
+    declara, instrumento, presunção do CC art. 1.597 com a certidão de
+    casamento, ou outro. Conferido antes de gravar, como o termo de
+    paternidade, e gravado na mesma transação. Não vai ao termo.
 
     `marcas_do_obito` são as respostas do balcão às perguntas do óbito (era
     eleitor, deixou bens...). Entram AQUI, antes da conferência das centrais,
@@ -1517,6 +1536,15 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
     try:
         pedido_paternidade = RP.conferir(especie, pessoas, origem, paternidade)
     except RP.PaternidadeError as erro:
+        raise RcError(str(erro)) from None
+    # O PAI COM NOME E O DECLARANTE QUE NÃO É ELE (RC013, 03/12/2026): em que
+    # se apoia o nome do pai. A DNV não basta (LRP art. 54, § 2º).
+    import rc_fundamento_paternidade as RFP
+    try:
+        fundamento, avisos_do_fundamento = RFP.conferir(
+            especie, pessoas, origem, fundamento_paternidade,
+            data_fato=data_fato, hoje=_data_de(agora))
+    except RFP.FundamentoError as erro:
         raise RcError(str(erro)) from None
     serie = SERIE_DA_ESPECIE[especie]
     bd = banco(con)
@@ -1708,6 +1736,15 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
                 sv=sv or {}),
             registrado=nome.strip(), mae=mae, agora=agora, usuario=usuario)
 
+    # O FUNDAMENTO DA PATERNIDADE NASCE COM O ASSENTO, na mesma transação, e a
+    # digitalização da certidão de casamento passa a ser documento dele.
+    if fundamento:
+        try:
+            RFP.gravar(con, assento_id, fundamento, avisos_do_fundamento,
+                       agora=agora, usuario=usuario)
+        except RFP.FundamentoError as erro:
+            raise RcError(str(erro)) from None
+
     # A CONFERÊNCIA DOS DADOS — termo × campos × pessoas (11/10/2026).
     #
     #   Roda AQUI, no fim e ainda dentro da transação de quem chama, porque é
@@ -1777,6 +1814,8 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
             lavratura_forcada = True
         avisos_da_conferencia = travas + CONF.avisos(problemas)
         avisos_da_conferencia += aviso_da_naturalidade(naturalidade_do_termo)
+    # AS JANELAS DO ART. 1.597 E A CERTIDÃO DO DIA DO NASCIMENTO: só avisam.
+    avisos_da_conferencia += avisos_do_fundamento
 
     return {"assento_id": assento_id, "ato_id": ato_id, "serie": serie,
            "reaproveitado": False, "matricula": matricula_composta,

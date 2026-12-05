@@ -3321,6 +3321,9 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         "RG_TITULO": ("rcpj_rtd_titulo",),
         "rc_termo": ("rcpn_assento",),
         "rc_assento": ("rcpn_assento",),
+        # A CERTIDÃO DE CASAMENTO DA PRESUNÇÃO (RC013) recebida na tela de lavrar, antes de o assento
+        # existir; lavrado, o mesmo arquivo vira `rc_assento`.
+        "RC_PROVA_PATERNIDADE": ("rcpn_assento_novo",),
         # O requerimento assinado do inteiro teor (RC011): abre pela ficha.
         "rc_requerimento_it": ("rcpn_assento",),
         "RC_LEITURA": ("rcpn_leitura_ficha",),

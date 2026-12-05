@@ -1,0 +1,88 @@
+{# O FUNDAMENTO DA PATERNIDADE — RC013, 03/12/2026. O mesmo bloco na tela de
+   lavrar e na de corrigir (`na_correcao`): duas cópias divergiriam no
+   primeiro conserto. Os nomes dos campos são os de
+   `rc_fundamento_paternidade.CAMPOS_DA_TELA`. NADA DAQUI SAI NO TERMO, NA
+   CERTIDÃO OU NA CRC (Lei 8.560/1992, arts. 5º e 6º). #}
+{% macro fundamento_paternidade(form, na_correcao=false) %}
+  <section class="panel" style="grid-column:1/-1" id="fundamento-paternidade">
+    <div class="panel-head"><span>Fundamento da paternidade</span>
+      <small>não sai no termo, na certidão nem na CRC (Lei 8.560/1992, arts. 5º e 6º)</small></div>
+    <div class="grid2" style="padding:14px">
+      {% if na_correcao %}
+      <p style="grid-column:1/-1"><small><strong>Só para o nascimento lavrado
+        com o fundamento</strong> (desde 03/12/2026), ou para completá-lo. O
+        assento antigo não precisa dele: em branco, nada muda. Corrigir aqui
+        não toca o termo.</small></p>
+      {% else %}
+      <p style="grid-column:1/-1"><small><strong>Obrigatório quando o pai tem
+        nome e quem declara não é ele.</strong> O nome do pai na DNV não basta
+        (Lei 6.015/1973, art. 54, § 2º). Se o pai declara, este bloco não se
+        preenche. O termo não menciona o fundamento nem documento arquivado.</small></p>
+      {% endif %}
+      <label>Em que se apoia o nome do pai
+        <select name="paternidade_fundamento">
+          <option value="" {% if not form.get('paternidade_fundamento') %}selected{% endif %}>{% if na_correcao %}— não mexer —{% else %}— o pai é o declarante —{% endif %}</option>
+          {% for valor, rotulo in [('PAI_DECLARA', '(a) O pai comparece e declara'),
+                                   ('INSTRUMENTO', '(b) Procuração ou declaração do pai por instrumento'),
+                                   ('PRESUNCAO', '(c) Presunção do CC, art. 1.597: pais casados entre si'),
+                                   ('OUTRO', '(d) Outro (descrever)')] %}
+          <option value="{{ valor }}" {% if form.get('paternidade_fundamento') == valor %}selected{% endif %}>{{ rotulo }}</option>
+          {% endfor %}
+        </select></label>
+      <label>Descrição <small>(obrigatória no instrumento e no «outro»)</small>
+        <input name="paternidade_fundamento_descricao" maxlength="500"
+               placeholder="ex.: procuração pública, Tabelionato Exemplo, 10/11/2026"
+               value="{{ form.get('paternidade_fundamento_descricao','') }}"></label>
+
+      <div class="grid2" style="grid-column:1/-1"
+           data-se-campo="paternidade_fundamento" data-se-valor="^PRESUNCAO$">
+        <p style="grid-column:1/-1"><small><strong>A certidão de casamento
+          apresentada</strong> — com data de expedição posterior ao nascimento
+          (CNN, art. 488, § 3º). Identifique-a pela matrícula, ou pelo cartório
+          com livro, folha e termo. As janelas do art. 1.597, I e II (180 dias
+          do casamento; 300 dias da dissolução), só geram aviso.</small></p>
+        <label style="grid-column:1/-1">Quem compareceu afirma que estava separado(a) de fato
+          do cônjuge ao tempo da concepção? <small>(CNN, art. 488, § 4º — «sim» afasta a presunção)</small>
+          <select name="presuncao_separacao_de_fato">
+            <option value="" {% if not form.get('presuncao_separacao_de_fato') %}selected{% endif %}>— pergunte —</option>
+            <option value="NAO" {% if form.get('presuncao_separacao_de_fato') == 'NAO' %}selected{% endif %}>não</option>
+            <option value="SIM" {% if form.get('presuncao_separacao_de_fato') == 'SIM' %}selected{% endif %}>sim</option>
+          </select></label>
+        <label style="grid-column:1/-1">Matrícula da certidão <small>(32 dígitos)</small>
+          <input name="presuncao_certidao_matricula" inputmode="numeric"
+                 value="{{ form.get('presuncao_certidao_matricula','') }}"></label>
+        <label>Cartório do registro do casamento <small>(sem matrícula)</small>
+          <input name="pais_casamento_cartorio"
+                 value="{{ form.get('pais_casamento_cartorio','') }}"></label>
+        <label>Lugar do casamento <small>(Município/UF)</small>
+          <input name="pais_casamento_lugar" placeholder="Município/UF"
+                 value="{{ form.get('pais_casamento_lugar','') }}"></label>
+        <label>Livro
+          <input name="presuncao_certidao_livro" value="{{ form.get('presuncao_certidao_livro','') }}"></label>
+        <label>Folha
+          <input name="presuncao_certidao_folha" value="{{ form.get('presuncao_certidao_folha','') }}"></label>
+        <label>Termo
+          <input name="presuncao_certidao_termo" value="{{ form.get('presuncao_certidao_termo','') }}"></label>
+        <label>Data do casamento
+          <input type="date" name="presuncao_casamento_data"
+                 value="{{ form.get('presuncao_casamento_data','') }}"></label>
+        <label>Data de expedição da certidão <small>(depois do nascimento)</small>
+          <input type="date" name="presuncao_certidao_expedicao"
+                 value="{{ form.get('presuncao_certidao_expedicao','') }}"></label>
+        <label>Data da dissolução <small>(só se a certidão traz divórcio, separação ou óbito averbado)</small>
+          <input type="date" name="presuncao_dissolucao_data"
+                 value="{{ form.get('presuncao_dissolucao_data','') }}"></label>
+        <label style="grid-column:1/-1">Digitalização da certidão de casamento
+          <small>(PDF ou imagem; fica entre os documentos do assento, não no termo)</small>
+          <input type="file" name="presuncao_certidao_arquivo"
+                 accept=".pdf,image/*,.png,.jpg,.jpeg,.tif,.tiff,.webp">
+          {% if form.get('presuncao_certidao_anexo_id') %}
+          <input type="hidden" name="presuncao_certidao_anexo_id" value="{{ form.get('presuncao_certidao_anexo_id') }}">
+          <input type="hidden" name="presuncao_certidao_arquivo_nome" value="{{ form.get('presuncao_certidao_arquivo_nome','') }}">
+          <small><strong>Já recebida:</strong> {{ form.get('presuncao_certidao_arquivo_nome') or ('anexo nº ' ~ form.get('presuncao_certidao_anexo_id')) }}.
+            Escolha outro arquivo só para trocar.</small>
+          {% endif %}</label>
+      </div>
+    </div>
+  </section>
+{% endmacro %}

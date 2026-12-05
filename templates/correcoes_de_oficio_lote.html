@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% block title %}Aprovar em lote{% endblock %}
+{% block heading %}<h1>Correções de ofício — aprovar em lote</h1>{% endblock %}
+{% block content %}
+{# O LOTE — decisão do titular de 05/12/2026: as propostas abertas de UM tipo
+   numa tela só, com o antes e o depois de cada uma. O oficial desmarca o que
+   não aprova e afirma uma vez; o servidor executa e confere cada proposta na
+   sua transação, como na ficha. A tela só LÊ; quem escreve é o POST. #}
+<section class="panel">
+  <p class="small" style="margin-top:0"><strong>{{ lote.rotulo }}</strong> · {{ lote.itens | length }} proposta(s) aberta(s).
+    · <a href="{{ url_for('correcoes_de_oficio_lista') }}">voltar à fila</a></p>
+  <p class="small">Todas vêm marcadas. Desmarque a que não quer aprovar (ela continua na fila, para a
+    ficha). Ao aprovar, cada proposta é conferida de novo contra o banco: se algo mudou desde a proposta,
+    ela não se executa e fica como <strong>FALHOU</strong>, sem desfazer as outras.</p>
+  {% if lote.cortado %}
+    <p class="notice">Há mais de {{ limite }} propostas deste tipo; a tela mostra as {{ limite }} mais antigas.
+      Aprove estas e abra de novo para as seguintes.</p>
+  {% endif %}
+</section>
+
+{% if lote.itens %}
+<form method="post" action="{{ url_for('correcoes_de_oficio_aprovar_em_lote') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="tipo" value="{{ lote.tipo }}">
+  <section class="panel">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Aprovar</th><th>Nº</th><th>Onde</th><th>Campo</th><th>Antes</th><th>Depois</th></tr></thead>
+        <tbody>
+        {% for c in lote.itens %}
+          {% set n = namespace(primeira=true) %}
+          {% for m in c.linhas if m.depois is mapping %}
+            {% for campo, novo in m.depois.items() %}
+            <tr>
+              <td>{% if n.primeira %}<label class="check"><input type="checkbox" name="ids" value="{{ c.id }}" checked style="width:auto"></label>{% endif %}</td>
+              <td>{% if n.primeira %}<a href="{{ url_for('correcoes_de_oficio_ficha', correcao_id=c.id) }}">{{ c.id }}</a>{% endif %}</td>
+              <td>{% if m.assento_id %}<a href="{{ url_for('rcpn_assento', assento_id=m.assento_id) }}">{{ m.rotulo }}</a>{% else %}{{ m.rotulo }}{% endif %}</td>
+              <td>{{ campo }}</td>
+              <td><small>{{ (m.antes.get(campo) if m.antes is mapping and m.antes.get(campo) is not none else '—') | string | truncate(300) }}</small></td>
+              <td><small><strong>{{ (novo if novo is not none else '(vazio)') | string | truncate(300) }}</strong></small></td>
+            </tr>
+            {% set n.primeira = false %}
+            {% endfor %}
+          {% endfor %}
+          {% if n.primeira %}
+            <tr>
+              <td><label class="check"><input type="checkbox" name="ids" value="{{ c.id }}" checked style="width:auto"></label></td>
+              <td><a href="{{ url_for('correcoes_de_oficio_ficha', correcao_id=c.id) }}">{{ c.id }}</a></td>
+              <td colspan="4"><small>{{ c.resumo }}</small></td>
+            </tr>
+          {% endif %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>A decisão do oficial</h2>
+    <div class="stack">
+      <label class="check"><input type="checkbox" name="afirmo" value="1" style="width:auto">
+        Afirmo — aprovo as correções de ofício marcadas acima e mando executá-las</label>
+      <label>Por quê <small class="muted" style="font-weight:400">(pelo menos {{ minimo_da_afirmacao }} letras;
+        fica na auditoria de cada uma, com o seu nome)</small>
+        <textarea name="afirmacao" rows="3" required placeholder="{{ modelo_da_afirmacao }}"></textarea></label>
+      <div class="actions"><button type="submit" class="primary">Aprovar e executar as marcadas</button></div>
+    </div>
+  </section>
+</form>
+{% else %}
+<section class="panel"><p class="muted">Nenhuma proposta aberta deste tipo.</p></section>
+{% endif %}
+{% endblock %}

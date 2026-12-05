@@ -28,6 +28,20 @@
   </div>
 </section>
 
+{% if lotes %}
+<section class="panel">
+  <div class="panel-head"><h2>Aprovar em lote</h2></div>
+  <p class="small" style="margin-top:0">Abre todas as propostas de um tipo numa tela só, com o antes e o
+    depois de cada uma. Você marca as que aprova e afirma uma vez; o sistema executa e confere cada uma
+    separadamente, como na ficha.</p>
+  <div class="actions" style="margin-bottom:0">
+    {% for l in lotes %}
+      <a class="button" href="{{ url_for('correcoes_de_oficio_lote', tipo=l.chave) }}">{{ l.rotulo }} ({{ l.n }})</a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 <section class="panel">
   <div class="panel-head"><h2>{{ abas[aba] }}</h2></div>
   {% if lista.cortado %}

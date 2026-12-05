@@ -185,6 +185,8 @@ def test_lancamento_excluido_ou_estornado_nao_serve(cg_casa_logada):
 def test_encerrada_nao_volta_por_consulta_nem_entra_na_rodada(cg_casa_logada):
     db = cg_casa_logada["db"]
     p, primeira, segunda = _repetida(db)
+    with db.connect() as con:
+        antes = _contas(con, p)   # a paga pode entrar como depósito + uso (#686): o que se prova é não criar entrada nova
     with db.transaction() as con:
         _encerrar(con, segunda, referencia_cobranca=primeira)
     with db.transaction() as con:
@@ -196,7 +198,7 @@ def test_encerrada_nao_volta_por_consulta_nem_entra_na_rodada(cg_casa_logada):
         assert segunda not in [c["id"] for c in CB.para_acompanhar(con, banco_codigo=CB.PARCELA, ambiente="sandbox",
                                                                      hoje=AGORA.date())]
         assert CB.contagem(con).get(CB.RECEBIDA, 0) == 0
-        assert _contas(con, p) == (1, 1)
+        assert _contas(con, p) == antes
 
 
 def test_aberta_da_maquininha_sem_link_se_encerra_e_a_de_link_ou_boleto_nao(cg_casa_logada):
@@ -275,6 +277,8 @@ def test_a_tabela_antiga_aceita_a_situacao_nova(cg_casa_logada):
 def test_a_ficha_oferece_e_encerra_pela_tela(cg_casa_logada):
     db, c = cg_casa_logada["db"], cg_casa_logada["c"]
     p, primeira, segunda = _repetida(db)
+    with db.connect() as con:
+        antes = _contas(con, p)
     html = c.get(f"/caixa/cobranca/{segunda}").get_data(as_text=True)
     assert 'id="cg-encerrar-sem-lancar"' in html
     assert re.findall(r'name="cobranca_ref" value="(\d+)"', html) == [str(primeira)]
@@ -292,7 +296,7 @@ def test_a_ficha_oferece_e_encerra_pela_tela(cg_casa_logada):
     assert r.status_code == 200 and "já estava encerrada" in r.get_data(as_text=True)
     with db.connect() as con:
         assert CB.cobranca(con, segunda)["situacao"] == CB.ENCERRADA
-        assert _contas(con, p) == (1, 1)
+        assert _contas(con, p) == antes
         assert banco(con).valor("SELECT count(*) FROM audit_logs WHERE action = 'COBRANCA_ENCERRADA_SEM_LANCAR'") == 1
 
 

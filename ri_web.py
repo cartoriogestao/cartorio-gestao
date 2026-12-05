@@ -239,6 +239,33 @@ def _mensagem_cib_obrigatorio() -> str:
     )
 
 
+# Correção do teor da ficha só enquanto ainda não há selo de abertura nem
+# ato lavrado (pedido 04/12/2026: matrícula aberta com teor errado por envio
+# duplicado). Com selo ou ato, a correção é por averbação — a mesma frase da
+# tela de retificação cadastral.
+MSG_TEOR_SO_POR_AVERBACAO = (
+    "Teor e atos lavrados não podem ser editados — corrigir ato se faz por "
+    "averbação."
+)
+
+
+def matricula_sem_selo_nem_ato(m, n_atos: int) -> bool:
+    """True só se a ficha ainda não tem selo de abertura e tem zero atos."""
+    # O selo de abertura pode estar gravado só pelo texto ou só pelo QR: qualquer
+    # um dos dois conta como selo.
+    selo = str((m or {}).get("selo_abertura_texto") or "").strip()
+    selo_qr = str((m or {}).get("selo_abertura_qr") or "").strip()
+    return not selo and not selo_qr and int(n_atos or 0) == 0
+
+
+def _contar_atos_da_matricula(q1_fn, matricula_id: int) -> int:
+    linha = q1_fn(
+        "SELECT COUNT(*) AS n FROM ri_atos WHERE matricula_id=%s",
+        (matricula_id,),
+    )
+    return int((linha or {}).get("n") or 0)
+
+
 def data_por_extenso(d) -> str:
     return f"{d.day} de {MESES[d.month - 1]} de {d.year}"
 
@@ -2345,6 +2372,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # depois do teor, e nao dentro dele: o teor gravado e o que o
             # registro diz, e o que se acrescenta desde entao se le ao lado.
             fora_do_teor=fora_do_teor,
+            # Sem selo de abertura e sem atos: ADMIN/MANAGER podem corrigir o
+            # teor (ri_editar_teor). Com selo ou ato, a correção é averbação.
+            pode_editar_teor=matricula_sem_selo_nem_ato(m, len(atos)),
             hoje=date.today().isoformat(),
             abrir_form=(request.args.get("lavrar") == "1"
                         or _pre_encerramento(m, piso, atos) is not None),
@@ -7045,6 +7075,97 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if _depois_ir.pendencias:
             flash(f"A ficha ainda não sobe ao Indicador Real — {_depois_ir.resumo()}.",
                   "warning")
+        return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+    @app.route("/registro-imoveis/<int:matricula_id>/editar-teor",
+               methods=["GET", "POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_editar_teor(matricula_id):
+        """Corrige o teor da ficha só sem selo de abertura e sem atos.
+
+        Conta de robô não entra (a rota fica fora de ROTAS_PERMITIDAS_AO_ROBO).
+        Número, livro, CNM, atos e selos não se tocam aqui.
+        """
+        import selo_robo as SR
+        if SR.usuario_e_robo():
+            abort(403)
+
+        m = q1("SELECT * FROM ri_matriculas WHERE id=%s", (matricula_id,))
+        if not m:
+            abort(404)
+        m = dict(m)
+        n_atos = _contar_atos_da_matricula(q1, matricula_id)
+
+        def tela(**extra):
+            return render_template(
+                "ri_editar_teor.html", m=m, n_atos=n_atos,
+                pode_editar=matricula_sem_selo_nem_ato(m, n_atos), **extra)
+
+        if not matricula_sem_selo_nem_ato(m, n_atos):
+            flash(MSG_TEOR_SO_POR_AVERBACAO, "danger")
+            if request.method == "POST":
+                return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+            return tela()
+
+        if request.method == "GET":
+            return tela()
+
+        if m.get("encerrada"):
+            flash("Matrícula encerrada não recebe alteração de teor.", "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+        motivo = (request.form.get("motivo") or "").strip()
+        if len(motivo) < 10:
+            flash("Escreva o motivo da correção do teor com pelo menos "
+                  "10 caracteres — ele fica na auditoria, ao lado do teor "
+                  "anterior e do novo.", "danger")
+            return tela(motivo_digitado=motivo,
+                        teor_digitado=request.form.get("teor") or "")
+
+        novo = request.form.get("teor")
+        if novo is None:
+            flash("Informe o teor.", "danger")
+            return tela(motivo_digitado=motivo)
+        # Preserva o formato já gravado; só o texto muda.
+        antigo = m.get("teor")
+        if (antigo or "") == (novo or ""):
+            flash("Nada foi alterado.", "warning")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+        recusado = False
+        with db.transaction() as con:
+            bd = banco(con)
+            bd._escrita()
+            agora = bd.um(
+                "SELECT * FROM ri_matriculas WHERE id=%s FOR UPDATE",
+                (matricula_id,),
+            )
+            if agora is None:
+                abort(404)
+            n_agora = int(bd.um(
+                "SELECT COUNT(*) AS n FROM ri_atos WHERE matricula_id=%s",
+                (matricula_id,),
+            )["n"] or 0)
+            if not matricula_sem_selo_nem_ato(dict(agora), n_agora):
+                recusado = True
+            else:
+                bd.escrever(
+                    """UPDATE ri_matriculas SET teor=%s, atualizado_em=%s
+                        WHERE id=%s""",
+                    (novo, db.now(), matricula_id),
+                )
+        if recusado:
+            flash(MSG_TEOR_SO_POR_AVERBACAO, "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+        audit("RI_TEOR_EDITADO", "RI_MATRICULA", matricula_id, {
+            "numero": m.get("numero"),
+            "motivo": motivo,
+            "teor_antes": antigo,
+            "teor_depois": novo,
+        })
+        flash("Teor corrigido. A mudança ficou na auditoria, com teor "
+              "anterior, novo e motivo.", "success")
         return redirect(url_for("ri_ficha", matricula_id=matricula_id))
 
     # ------------------------------------- cancelamento e encerramento

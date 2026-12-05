@@ -28,6 +28,7 @@ sys.path.insert(0, str(RAIZ))
 from bd_nativo import banco                                      # noqa: E402
 import gestor_caixa                                              # noqa: E402
 import gestor_conferencia as GC                                  # noqa: E402
+import gestor_destino as GDS                                     # noqa: E402
 import gestor_envios as GE                                       # noqa: E402
 import gestor_rotina as GR                                       # noqa: E402
 
@@ -66,8 +67,15 @@ def sirc_como_tarefa(monkeypatch):
     para toda regra que vira tarefa, e o SIRC é o achado mais fácil de montar.
     Desde 13/10/2026 o SIRC NÃO vira tarefa — as Centrais e as cargas saíram das
     tarefas por ordem do oficial (`test_gestor_essencial`) —, e por isso estes
-    testes o põem de volta só para exercitar a mecânica."""
+    testes o põem de volta só para exercitar a mecânica.
+
+    S012 (04/12/2026): regra de TI_ADMIN também não vira tarefa (fica na
+    Checklist do dia), salvo `GDS.REGRAS_TI_ADMIN_COM_TAREFA`; o SIRC entra
+    nesse conjunto aqui, pelo mesmo motivo. O achado do SIRC é VENCIDO, que
+    pede ato."""
     monkeypatch.setattr(GR, "REGRAS_SEM_TAREFA", GR.REGRAS_SEM_TAREFA - {"SIRC"})
+    monkeypatch.setattr(GDS, "REGRAS_TI_ADMIN_COM_TAREFA",
+                        GDS.REGRAS_TI_ADMIN_COM_TAREFA | {"SIRC"})
 
 
 # ------------------------------------------------------ nada vira zero
@@ -433,6 +441,9 @@ def test_o_despacho_so_fala_do_caixa_com_problema(con):
 
 
 def test_o_caixa_com_problema_vira_tarefa_e_o_que_fecha_nao(con):
+    """Decisão do titular de 30/11/2026: sem a revisão manual, a tarefa é o
+    aviso de problema que ele pediu. O S012 (04/12/2026) mantém: CAIXA_COM_PONTOS
+    está em `GDS.REGRAS_TI_ADMIN_COM_TAREFA`, e o ATENCAO dela pede ato."""
     _caixa(con)
     GR.rodar(con, HOJE)
     sql = "SELECT count(*) FROM tasks WHERE title LIKE '%Caixas fechados com ponto%'"
@@ -605,10 +616,12 @@ def test_rcpn_reveza_entre_elisa_e_debora(casa_inteira, sirc_como_tarefa):
     con = casa_inteira
     # 06/10/2026: a FUNAI deixou de virar tarefa (só o que pode gerar responsabilidade
     # civil), e era ela a segunda tarefa do RCPN aqui. A segunda agora é o CPF inválido.
+    # S012 (04/12/2026): grupo só com ATENCAO é aviso e não abre tarefa; o CPF
+    # inválido entra CRITICO para continuar sendo a segunda tarefa.
     GR.aplicar_distribuicao(con)
     resp = GR.inferir_responsaveis(con)
     achados = [GC._achado("SIRC:1", "SIRC", "VENCIDO", "RCPN", "SIRC"),
-               GC._achado("DOC:rc_pessoas:1", "DOCUMENTO_INVALIDO", "ATENCAO", "RCPN", "CPF")]
+               GC._achado("DOC:rc_pessoas:1", "DOCUMENTO_INVALIDO", "CRITICO", "RCPN", "CPF")]
     GR.sincronizar_tarefas(con, achados, resp, HOJE)
     donos = {r["source_ref"]: (r["assigned_user_id"], r["backup_user_id"])
              for r in con.execute(

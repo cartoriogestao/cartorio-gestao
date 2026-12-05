@@ -338,6 +338,7 @@ def _digitalizacoes(casa) -> None:
 def _paginas_da_matricula(casa) -> None:
     e1, e2 = _id(casa, "ri_mat_estruturada_aberta"), _id(casa, "ri_mat_estruturada_com_ato")
     casa.pagina("ri_editar_matricula", matricula_id=e1)
+    casa.pagina("ri_editar_teor", matricula_id=e1)      # sem selo de abertura e sem atos: a tela edita
     casa.pagina("ri_ficha_odt", matricula_id=e2)
     casa.pagina("ri_aplicar_modelo", matricula_id=e1, codigo="AV-CONSTRUCAO")
     casa.pagina("ri_preencher_modelo", matricula_id=e1, codigo="R-COMPRA-VENDA")

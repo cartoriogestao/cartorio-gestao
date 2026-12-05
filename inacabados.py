@@ -366,13 +366,19 @@ FONTES: tuple[dict, ...] = (
     #   dias. O painel avisa aos VINTE, para a remessa não sair no último dia.
     #   O termo NEGATIVO não entra: ele não se remete, fica arquivado. E a
     #   MÃE AUSENTE (27/10/2026) também não: sem suposto pai, não há remessa.
+    #
+    #   RC014 (05/12/2026): a remessa SÓ SE COBRA DEPOIS DA VIA ASSINADA.
+    #   Antes dela, o termo está na fonte de baixo (sem assinatura), e não
+    #   aqui: cobrar a remessa de um termo que ainda não vale é mandar o
+    #   balcão ao PJe com papel sem assinatura.
     {"chave": "RCPN_ALEGACAO_PATERNIDADE",
      "nome": "Termo de alegação de paternidade não remetido ao juiz",
      "atribuicao": "RCPN",
      "tabela": "rc_termos_paternidade",
      # O assento cancelado (o selo do nascimento falhou) não tem termo a
      # remeter: sem esta condição ele ficava no painel para sempre (27/10/2026).
-     "onde": "tipo = 'ALEGACAO' AND remetido_em IS NULL AND assento_id NOT IN "
+     "onde": "tipo = 'ALEGACAO' AND remetido_em IS NULL "
+             "AND assinado_anexo_id IS NOT NULL AND assento_id NOT IN "
              "(SELECT id FROM rc_assentos WHERE situacao = 'CANCELADO')",
      "quando": "criado_em",
      "rotulo": "registrado_nome",
@@ -381,6 +387,29 @@ FONTES: tuple[dict, ...] = (
      "o_acervo": "não entra: a tabela nasceu em 23/10/2026 e só recebe o termo "
                  "lavrado com o nascimento do balcão",
      "dias": 20,
+     "tela": "rcpn_assento", "parametro": "assento_id"},
+    # O TERMO DE PATERNIDADE SEM A VIA ASSINADA — RC014, 05/12/2026.
+    #
+    #   Imprimir o `.odt` não é assinar. O termo de alegação e o negativo ficam
+    #   aqui até a via assinada pela mãe e pelo oficial voltar digitalizada,
+    #   com quem conferiu e quando (`rc_paternidade.registrar_via_assinada`).
+    #   UM DIA: a mãe assina no balcão, no dia do registro. A mãe que não
+    #   compareceu não tem termo para assinar, e não entra.
+    {"chave": "RCPN_TERMO_PATERNIDADE_SEM_ASSINATURA",
+     "nome": "Termo de paternidade sem a via assinada anexada",
+     "atribuicao": "RCPN",
+     "tabela": "rc_termos_paternidade",
+     "onde": "tipo IN ('ALEGACAO', 'NEGATIVO') AND assinado_anexo_id IS NULL "
+             "AND assento_id NOT IN "
+             "(SELECT id FROM rc_assentos WHERE situacao = 'CANCELADO')",
+     "quando": "criado_em",
+     "rotulo": "registrado_nome",
+     "id": "assento_id",
+     "terminou": "quando a via assinada, digitalizada, é anexada na ficha do "
+                 "assento, com quem conferiu e quando",
+     "o_acervo": "não entra: a tabela só recebe o termo lavrado com o "
+                 "nascimento do balcão (vazia na produção em 05/12/2026)",
+     "dias": 1,
      "tela": "rcpn_assento", "parametro": "assento_id"},
     # O DIA DE PROTOCOLO DO RCPJ/RTD SEM TERMO DE ENCERRAMENTO — 23/10/2026.
     #

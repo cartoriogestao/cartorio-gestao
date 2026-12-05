@@ -3324,6 +3324,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         "RG_REGISTRO": ("rcpj_rtd_registro",),
         "RG_TITULO": ("rcpj_rtd_titulo",),
         "rc_termo": ("rcpn_assento",),
+        # A via assinada do termo de paternidade (RC014): abre pela ficha.
+        "rc_termo_paternidade": ("rcpn_assento",),
         "rc_assento": ("rcpn_assento",),
         # O requerimento assinado do inteiro teor (RC011): abre pela ficha.
         "rc_requerimento_it": ("rcpn_assento",),

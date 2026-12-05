@@ -142,7 +142,8 @@
 {% if abas %}<span class="cg-ancora" id="documentos"></span>{% endif %}
 {% if termo_paternidade %}
 {% set tp = termo_paternidade %}
-<section class="panel{% if tp.tipo == 'ALEGACAO' and not tp.remetido_em %} critical{% endif %}" id="paternidade" data-fase="documentos">
+{% set tp_pendente = tp.tem_termo and (not tp.assinado or (tp.tipo == 'ALEGACAO' and not tp.remetido_em)) %}
+<section class="panel{% if tp_pendente %} critical{% endif %}" id="paternidade" data-fase="documentos">
   <div class="panel-head"><span>{{ tp.nome_do_tipo }}</span>
     <small>Lei nº 8.560/1992, art. 2º</small></div>
   {% if tp.tipo == 'MAE_AUSENTE' %}
@@ -154,20 +155,70 @@
     remessa ao juiz: não houve suposto pai indicado.</small></p>
   {% else %}
   <p style="padding:14px 14px 0">{{ tp.teor }}</p>
-  <div class="actions" style="padding:0 14px 14px">
-    <a class="button" href="{{ url_for('rcpn_paternidade_termo', assento_id=assento.id) }}">Imprimir o termo (.odt)</a>
-  </div>
+  {# RC014 (05/12/2026): os passos da averiguação, na ordem — imprimir, colher
+     a assinatura e anexar a via assinada; na alegação, o ofício e a remessa. #}
+  <ol class="small" style="padding:0 14px 0 34px" id="paternidade-passos">
+    <li>Termo impresso para a mãe e o oficial assinarem
+      — <a href="{{ url_for('rcpn_paternidade_termo', assento_id=assento.id) }}">imprimir (.odt)</a></li>
+    <li>Via assinada anexada:
+      {% if tp.assinado %}<strong>sim</strong>, conferida por {{ tp.assinado_conferido_por }}
+        em {{ tp.assinado_conferido_em }} —
+        <a href="{{ url_for('attachment_view', attachment_id=tp.assinado_anexo_id) }}" target="_blank">ver a via</a>
+      {% else %}<strong>falta</strong> — o termo fica pendente no painel até o anexo{% endif %}</li>
+    {% if tp.tipo == 'ALEGACAO' %}
+    <li>Ofício ao juiz, com o termo e a certidão integral:
+      {% if tp.oficio_gerado_em %}gerado por {{ tp.oficio_gerado_por }} em {{ tp.oficio_gerado_em[:10] }}{% if tp.oficio_numero %} (n.º {{ tp.oficio_numero }}){% endif %}{% else %}ainda não gerado{% endif %}</li>
+    <li>Remessa pelo PJe:
+      {% if tp.remetido_em %}<strong>remetido</strong> em {{ tp.remetido_em }}, processo {{ tp.remessa_processo }}{% if tp.remetido_por %}, por {{ tp.remetido_por }}{% endif %}
+      {% else %}ainda não remetido (prazo de 30 dias){% endif %}</li>
+    {% endif %}
+  </ol>
+  {% if not tp.assinado and user.role in ['ADMIN','MANAGER','USER'] and assento.situacao != 'CANCELADO' %}
+  <form method="post" class="grid2" enctype="multipart/form-data" style="padding:0 14px 14px"
+        id="form-paternidade-assinado"
+        action="{{ url_for('rcpn_paternidade_assinado', assento_id=assento.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <p style="grid-column:1/-1;margin:0"><strong>Anexar a via assinada</strong>
+      <small>— digitalizada depois de assinada pela declarante e pelo oficial.
+      Imprimir não é assinar: até o anexo, o termo fica pendente{% if tp.tipo == 'ALEGACAO' %} e a remessa
+      ao juiz não se registra{% endif %}.</small></p>
+    <label>Via assinada <span class="danger">*</span>
+      <input type="file" name="termo_assinado" required
+             accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.tif,.tiff"></label>
+    <label>Data da conferência <input type="date" name="conferido_em"></label>
+    <label style="grid-column:1/-1"><input type="checkbox" name="conferi" value="1" required>
+      Conferi a via: está assinada pela declarante e pelo oficial, com o mesmo texto do termo
+      gravado. <small>(quem conferiu: {{ user.full_name or user.username }})</small></label>
+    <div class="actions"><button class="button primary">Anexar a via assinada</button></div>
+  </form>
+  {% endif %}
   {% if tp.tipo == 'ALEGACAO' %}
-    {% if tp.remetido_em %}
-      <p style="padding:0 14px 14px"><small>Remetido ao juiz em {{ tp.remetido_em }},
-        processo {{ tp.remessa_processo }}{% if tp.remetido_por %}, por {{ tp.remetido_por }}{% endif %}.</small></p>
-    {% elif user.role in ['ADMIN','MANAGER','USER'] %}
+    {% if tp.assinado and user.role in ['ADMIN','MANAGER','USER'] and assento.situacao != 'CANCELADO' %}
+      <form method="post" class="grid2" target="_blank" style="padding:0 14px 14px"
+            id="form-paternidade-oficio"
+            action="{{ url_for('rcpn_paternidade_oficio', assento_id=assento.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p style="grid-column:1/-1;margin:0"><strong>Ofício ao juiz</strong>
+          <small>— leva o termo de alegação e a certidão de inteiro teor do registro como
+          documento de remessa, <strong>sem selo</strong> (não é certidão emitida). A certidão passa
+          pela trava do inteiro teor como remessa ao juízo, com auditoria. O texto é o papel
+          «Ofício ao juiz — averiguação oficiosa de paternidade», editável em Modelos.</small></p>
+        <label>Número do ofício <input name="oficio_numero" value="{{ tp.oficio_numero or '' }}"
+               placeholder="em branco, sai uma linha para preencher"></label>
+        <label>Juízo <input name="oficio_juizo" value="{{ tp.oficio_juizo or '' }}"
+               placeholder="em branco, a comarca da serventia"></label>
+        <label>Formato <select name="formato"><option value="pdf">PDF</option>
+          <option value="odt">ODT (para editar)</option></select></label>
+        <div class="actions"><button class="button">Gerar o ofício</button></div>
+      </form>
+    {% endif %}
+    {% if not tp.remetido_em and tp.assinado and user.role in ['ADMIN','MANAGER','USER'] %}
       <form method="post" class="grid2" style="padding:0 14px 14px"
             action="{{ url_for('rcpn_paternidade_remessa', assento_id=assento.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <p style="grid-column:1/-1"><small><strong>Ainda não remetido ao juiz.</strong>
-          O prazo é de 30 dias. Remeta pelo PJe, com a certidão integral do registro,
-          e registre aqui.</small></p>
+          O prazo é de 30 dias. Remeta pelo PJe, com o ofício, o termo assinado e a certidão
+          integral do registro, e registre aqui.</small></p>
         <label>Número do processo no PJe <input name="remessa_processo"></label>
         <label>Data da remessa <input type="date" name="remessa_data"></label>
         <div class="actions"><button class="button">Registrar a remessa</button></div>
@@ -175,7 +226,7 @@
     {% endif %}
   {% else %}
     <p style="padding:0 14px 14px"><small>O termo negativo não se remete ao juiz:
-      fica arquivado em pasta própria da serventia.</small></p>
+      fica arquivado em pasta própria da serventia, com a via assinada.</small></p>
   {% endif %}
   {% endif %}
 </section>

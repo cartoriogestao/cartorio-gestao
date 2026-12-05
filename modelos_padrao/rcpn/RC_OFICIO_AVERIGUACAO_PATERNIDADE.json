@@ -1,0 +1,28 @@
+{
+  "chave": "RC_OFICIO_AVERIGUACAO_PATERNIDADE",
+  "atribuicao": "Registro Civil das Pessoas Naturais",
+  "nome": "Ofício ao juiz — averiguação oficiosa de paternidade",
+  "formato": "CHAVES",
+  "explica": "O ofício que remete ao juiz o termo de alegação de paternidade e a certidão integral do registro de nascimento só com a maternidade (Lei n.º 8.560/1992, art. 2º; RC014). Sai da ficha do assento depois de anexada a via assinada do termo, em PDF ou ODT, com a cópia do termo e a certidão de inteiro teor como documento de remessa, sem selo. Não congela: é montado a cada impressão, e o hash do último gerado fica no termo. {serventia}, {cns}, {oficial} e {cargo} vêm do cadastro da serventia; {numero} e {juizo}, do que o balcão digitou (o número em branco sai como linha); {local_e_data} é a cidade e a data de hoje; {registrado}, {data_nascimento}, {data_registro}, {onde} (livro, folha e termo), {matricula}, {mae} e os dados do suposto pai vêm do assento e do termo gravado (o que a mãe não informou sai «não informado pela declarante»); {data_termo} e {data_conferencia}, do termo e da conferência da via assinada. Linha que começa com «# » sai centrada e em negrito; com «## », em negrito. As peças «de ofício» (troca o «a pedido de parte interessada» da certidão), «documento de remessa» (o aviso no alto da certidão) e «cópia do termo» (o título da página do termo) são deste papel.",
+  "campos": [
+    "serventia",
+    "cns",
+    "numero",
+    "local_e_data",
+    "juizo",
+    "registrado",
+    "data_nascimento",
+    "onde",
+    "matricula",
+    "data_registro",
+    "mae",
+    "data_termo",
+    "suposto_pai_nome",
+    "suposto_pai_profissao",
+    "suposto_pai_documento",
+    "suposto_pai_residencia",
+    "data_conferencia",
+    "oficial",
+    "cargo"
+  ]
+}

@@ -828,6 +828,22 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     # já existia (o acervo trouxe 100 marcados); faltava o NÚMERO do
     # requerimento, que o art. 249, I manda autuar e numerar.
     ("rc_assentos", "tardio_requerimento", "TEXT"),
+    # A AVERIGUAÇÃO OFICIOSA ATÉ O FIM — RC014, 05/12/2026 (Lei nº 8.560/1992,
+    # art. 2º). O termo de alegação, ou o negativo, só se dá por feito com a
+    # VIA ASSINADA digitalizada (`attachments`, tipo `rc_termo_paternidade`),
+    # com quem a conferiu e quando. E o ofício ao juiz, que leva o termo e a
+    # certidão integral, deixa aqui o que se gerou: número, juízo, quem e
+    # quando, e a linha da remessa na trava do inteiro teor (RC011).
+    ("rc_termos_paternidade", "assinado_anexo_id", "INTEGER"),
+    ("rc_termos_paternidade", "assinado_conferido_em", "TEXT"),
+    ("rc_termos_paternidade", "assinado_conferido_por", "TEXT"),
+    ("rc_termos_paternidade", "assinado_registrado_em", "TEXT"),
+    ("rc_termos_paternidade", "oficio_numero", "TEXT"),
+    ("rc_termos_paternidade", "oficio_juizo", "TEXT"),
+    ("rc_termos_paternidade", "oficio_gerado_em", "TEXT"),
+    ("rc_termos_paternidade", "oficio_gerado_por", "TEXT"),
+    ("rc_termos_paternidade", "oficio_hash", "TEXT"),
+    ("rc_termos_paternidade", "remessa_requerimento_id", "INTEGER"),
     # A MÃE NÃO COMPARECEU — 27/10/2026, decisão do oficial: a terceira saída
     # do nascimento com o pai ignorado (`rc_paternidade.MAE_AUSENTE`), quando
     # quem declara é a avó, o hospital ou o próprio registrado. Guarda POR QUE

@@ -85,7 +85,14 @@ def exige_requerimento(especie: Any) -> bool:
 # como a ordem do juiz na matéria reservada: a norma ressalva «autorizações ou
 # requisições judiciais» (Lei 8.560/1992, art. 6º, § 2º; LRP, arts. 18 e 45:
 # «determinação judicial»).
-TIPOS = ("REQUERIMENTO", "REQUISICAO_JUDICIAL")
+#
+# A REMESSA AO JUÍZO DA AVERIGUAÇÃO OFICIOSA (RC014, 05/12/2026) é o terceiro
+# caminho: ninguém pede — a lei manda o oficial remeter ao juiz a certidão
+# integral do registro só com a maternidade (Lei 8.560/1992, art. 2º). Ela
+# passa pela mesma trava, como remessa ao juízo: fica uma linha aqui, com
+# auditoria, e o destinatário é o próprio juiz — por isso vale também na
+# matéria reservada a ele. Ver `registrar_remessa_judicial`.
+TIPOS = ("REQUERIMENTO", "REQUISICAO_JUDICIAL", "REMESSA_JUDICIAL")
 FUNDAMENTO_REQUISICAO = (
     "decisão do titular (02/12/2026): a requisição judicial substitui o "
     "requerimento e vale como a ordem do juiz — Lei 8.560/1992, art. 6º, § 2º "
@@ -98,10 +105,20 @@ def e_requisicao(requerimento: dict | None) -> bool:
         requerimento.get("tipo") or "").upper() == "REQUISICAO_JUDICIAL"
 
 
+def e_remessa(requerimento: dict | None) -> bool:
+    """Se a linha é a remessa de ofício ao juízo (averiguação, RC014)."""
+    return bool(requerimento) and str(
+        requerimento.get("tipo") or "").upper() == "REMESSA_JUDICIAL"
+
+
 def descrever(requerimento: dict | None) -> str:
     """Como o recebido entra na finalidade da certidão. «» se não há."""
     if not requerimento:
         return ""
+    if e_remessa(requerimento):
+        return (f"remessa ao juízo n. {requerimento['id']} "
+                f"({requerimento.get('requerente_nome') or 'juízo'}"
+                f"{', processo ' + requerimento['processo'] if requerimento.get('processo') else ''})")
     if e_requisicao(requerimento):
         return (f"requisição judicial n. {requerimento['id']} "
                 f"({requerimento.get('requerente_nome') or 'juízo'}, "
@@ -110,8 +127,10 @@ def descrever(requerimento: dict | None) -> str:
 
 
 def ordem_judicial(requerimento: dict | None) -> str:
-    """A requisição como autorização judicial na matéria reservada. «» se não é."""
-    return descrever(requerimento) if e_requisicao(requerimento) else ""
+    """A requisição — ou a remessa ao próprio juízo — como autorização
+    judicial na matéria reservada. «» se não é."""
+    return (descrever(requerimento)
+            if e_requisicao(requerimento) or e_remessa(requerimento) else "")
 
 
 class RequerimentoError(ValueError):
@@ -452,6 +471,12 @@ def registrar_recebimento(con: Any, assento_id: int, *, forma: str,
     if tipo not in TIPOS:
         raise RequerimentoError("Diga se é o requerimento da parte ou a "
                                 "requisição judicial.")
+    if tipo == "REMESSA_JUDICIAL":
+        # A remessa não se RECEBE: é a casa que remete, pelo ofício da
+        # averiguação (`registrar_remessa_judicial`, RC014).
+        raise RequerimentoError(
+            "A remessa ao juízo da averiguação de paternidade não se registra "
+            "aqui: ela nasce do ofício gerado no painel do termo de paternidade.")
     requisicao = tipo == "REQUISICAO_JUDICIAL"
     forma = _limpo(forma).upper()
     if forma not in FORMAS:
@@ -578,6 +603,54 @@ def cancelar(con: Any, requerimento_id: int, *, motivo: Any, agora: str,
         raise RequerimentoError(
             "Só se cancela requerimento que ainda não serviu a uma certidão.")
     return dict(linha[0])
+
+
+# -------------------------------- a remessa ao juízo (averiguação, RC014)
+
+#: O nome com que a remessa entra na coluna do requerente: quem «pede» a
+#: certidão é a lei, e quem a recebe é o juízo.
+FUNDAMENTO_REMESSA = (
+    "Lei nº 8.560/1992, art. 2º: no registro de nascimento só com a "
+    "maternidade estabelecida, o oficial remete ao juiz certidão integral do "
+    "registro e os dados do suposto pai, para a averiguação oficiosa")
+
+
+def registrar_remessa_judicial(con: Any, assento_id: int, *, juizo: Any,
+                               observacao: Any = None, agora: str,
+                               usuario: str | None) -> int:
+    """A linha da remessa ao juízo na trava do inteiro teor. ESCREVE.
+
+    Não há requerimento recebido: é a casa que remete. A linha fica com o
+    juízo no lugar do requerente, `forma` «REMESSA», quem gerou e quando, e
+    serve — como as outras — a UMA certidão, se o titular emitir a via
+    selada para o juízo pela ficha. A prévia que acompanha o ofício não a
+    consome: não é certidão emitida.
+    """
+    juizo = _limpo(juizo)
+    if not juizo:
+        raise RequerimentoError("Escreva o juízo a que a remessa se destina.")
+    bd = banco(con)
+    if not bd.valor("SELECT 1 FROM rc_assentos WHERE id = %s", (int(assento_id),)):
+        raise RequerimentoError("Assento não encontrado.")
+    linha = bd.escrever(
+        """INSERT INTO rc_requerimentos_inteiro_teor
+               (assento_id, requerente_nome, tipo, forma, recebido_por,
+                recebido_em, observacao, registrado_em, registrado_por)
+           VALUES (%s,%s,'REMESSA_JUDICIAL','REMESSA',%s,%s,%s,%s,%s)
+        RETURNING id""",
+        (int(assento_id), f"Remessa de ofício ao juízo — {juizo}",
+         _limpo(usuario) or "sistema", agora,
+         _limpo(observacao) or FUNDAMENTO_REMESSA, agora, usuario))
+    return int(linha[0]["id"])
+
+
+def anotar_processo_da_remessa(con: Any, requerimento_id: int, *,
+                               processo: Any) -> None:
+    """Põe o número do PJe na linha da remessa, se ela ainda não tem. ESCREVE."""
+    banco(con).escrever(
+        "UPDATE rc_requerimentos_inteiro_teor SET processo = %s "
+        "WHERE id = %s AND tipo = 'REMESSA_JUDICIAL' AND processo IS NULL",
+        (_limpo(processo) or None, int(requerimento_id)))
 
 
 def __getattr__(nome: str):

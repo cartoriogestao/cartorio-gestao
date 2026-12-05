@@ -45,7 +45,9 @@
 <form method="post" action="{{ url_de_selar }}" class="protocolo-do-selo">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {% endif %}
-<fieldset class="protocolo-do-selo">
+{# min-width:0 — o fieldset, por padrão, não encolhe abaixo do conteúdo e passava da coluna da
+   grade com a letra a 150% (test_layout_no_navegador, bloco local 05/12/2026); a tabela rola. #}
+<fieldset class="protocolo-do-selo" style="min-width:0">
   <legend>Protocolo que paga o selo</legend>
   {# O SINAL VERDE/VERMELHO (P008, 24/11/2026): com `tabela`, a conta do selo
      com o protocolo marcado e o item EXATO que o formulário pede — a coluna
@@ -64,7 +66,7 @@
   <p>Você está atendendo o protocolo <strong>{{ atendendo.numero }}</strong>.</p>
   {% endif %}
   {% if candidatos %}
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th></th><th>Protocolo</th><th>Interessado</th><th>Itens com saldo</th><th>Cobre?</th></tr></thead>
     <tbody>
     {% for c in candidatos %}
@@ -95,7 +97,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% if escolhiveis %}
   <p class="muted">Confira se o protocolo é de quem está no balcão: o selo gasta o pagamento dele.</p>
   {% endif %}

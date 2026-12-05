@@ -111,11 +111,16 @@ CONSULTAS: tuple[dict, ...] = (
 OPERACAO_DO_TIPO = {c["tipo"]: c["operacao"] for c in CONSULTAS}
 
 # O «NADA VEIO» DE CADA OPERAÇÃO, do manual da P21 (página «Mensagens»). A
-# autorização não tem código lá: fica vazia de propósito.
+# autorização não tem código lá: o dela é o medido na produção (abaixo).
 NADA_VEIO: dict[str, frozenset[str]] = {
     "DP": frozenset({"0006"}),
     "CP": frozenset({"0007"}),
-    "AC": frozenset(),
+    # A AUTORIZAÇÃO TEM O SEU «NADA» — medido em 04/12/2026 na produção (PR012,
+    # PR6): 45 das 56 consultas de AC desde 30/10 voltaram com o relatório
+    # código 0008, «NÃO EXISTEM AUTORIZAÇÕES PARA OS PARÂMETROS INFORMADOS», e
+    # eram contadas como AVISO («código não medido»). As outras 11 trouxeram
+    # arquivo. Nenhuma voltou com outro código.
+    "AC": frozenset({"0008"}),
 }
 # OS CÓDIGOS QUE DIZEM QUE O PEDIDO ESTAVA ERRADO — medidos na homologação em
 # 12/09/2026 (`cra21_api.CODIGOS_MEDIDOS`): nome inválido e XML corrompido.
@@ -858,6 +863,25 @@ def trazer_desistencias(transacao: Callable[[], AbstractContextManager],
     dp = next(c for c in CONSULTAS if c["tipo"] == "DP")
     return _uma(transacao, trazer, dp, dia=dia, agora=agora, usuario=usuario,
                 pasta_reserva=pasta_reserva, vez=vez)
+
+
+def trazer_pedidos(transacao: Callable[[], AbstractContextManager],
+                   trazer: Callable[[str, str, bool], str], tipo: str, *,
+                   dia: Any, agora: str, usuario: str | None = None,
+                   pasta_reserva: Any = None, vez: dict | None = None) -> dict:
+    """SÓ a consulta `tipo` (CP ou AC), pelo MESMO caminho do clique. NUNCA
+    estoura. É a rotina dos cancelamentos (`protesto_pedidos_rotina`, PR012,
+    PR6): a mesma linha de `CONSULTAS` e o mesmo `_uma` de
+    `trazer_desistencias`."""
+    c = next(c for c in CONSULTAS if c["tipo"] == tipo)
+    return _uma(transacao, trazer, c, dia=dia, agora=agora, usuario=usuario,
+                pasta_reserva=pasta_reserva, vez=vez)
+
+
+def consultas_que_pedem_acao(con, tipo: str) -> list[dict]:
+    """As consultas do `tipo` que pedem ação (ver `consultas_dp_que_pedem_acao`).
+    Só LÊ."""
+    return [c for c in _consultas_abertas(con) if c.get("tipo") == tipo]
 
 
 def consultas_dp_que_pedem_acao(con) -> list[dict]:

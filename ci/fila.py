@@ -1,14 +1,14 @@
 """A FILA DE MERGE — um PR por vez, testado exatamente como vai entrar (10/11/2026).
 
-Decisão do proprietário: todo PR aberto pela conta proprietária, pronto (não
-rascunho), com a suíte e o anti-leak verdes **e atualizado com o main** entra
-sozinho, em squash. O repositório é de conta pessoal e não tem a «merge queue»
+Decisão do proprietário: o PR do bloco do dia (ver «SÓ O BLOCO DO DIA»), aberto
+pela conta proprietária, pronto (não rascunho), com a suíte e o anti-leak verdes
+**e atualizado com o main** entra sozinho. O repositório é de conta pessoal e não tem a «merge queue»
 do GitHub; esta é a versão dela que cabe aqui.
 
 COMO ANDA (cada rodada faz no máximo UM passo e sai — a próxima rodada vem do
 fim da suíte, do horário de 10 em 10 minutos, ou de um PR novo):
 
-  1. PR elegível e verde, cujo teste ainda vale → merge em squash (e repete o 1)
+  1. PR elegível e verde, cujo teste ainda vale → merge commit (e repete o 1)
   2. alguma suíte ainda correndo, ou na fila do executor → espera
   3. o mais antigo elegível ainda não testado:
        teste vencido  → pede a suíte de novo, sem mexer na branch
@@ -40,6 +40,24 @@ job em `suite.yml`): a vermelha antiga fica no PR para sempre, o GitHub responde
 (19/11/2026). Agora `unstable` entra quando a única pendência fora da regra do main
 é essa verificação velha e o status `suite` mais novo é verde — ver `mesclavel`.
 
+SÓ O BLOCO DO DIA (02/12/2026, ordem do titular: «as suítes só rodem em um bloco
+único uma vez por dia às 20h, com autofix ligado e auto merge»). Às 20h a tarefa
+agendada do Mac roda ci/bloco.py (pelo ci/bloco_mac.sh), que junta os PRs num ramo
+`bloco-AAAAMMDD`, com merge commit de cada um, e abre o PR do bloco com a conta. O
+«auto merge» do bloco é esta fila, e não o do GitHub: ela respeita o teste vencido
+e o `unstable`. A fila só cuida desse PR — o ramo com esse nome EXATO; um
+`bloco-x` de sessão não anda aqui (revisão do 07, S1). Ela pede a suíte quando ele
+ainda não tem resultado (inclusive depois de um conserto empurrado no bloco) e o
+mescla por merge commit — assim cada PR de dentro fecha como mesclado. PR comum
+não ganha suíte própria nem entra sozinho: espera o bloco das 20h.
+
+A FILA NUNCA MESCLA CI (03/12/2026, revisão do 07, S1/S2). Se a diferença do bloco
+com a main toca na CI ou nas dependências (ci/sensiveis.py) — por exemplo, um
+conserto do Auto-fix que afrouxa o anti-vazamento —, a fila não o mescla: põe o
+`nao-mesclar` e comenta. PR de CI vai à main à mão, com o `ci-revisado` e a
+palavra do titular. O rótulo `ci-revisado` não conta para a fila: ele não se
+prende ao código que o titular viu.
+
 O QUE O TOKEN DESTA RODADA FAZ NÃO DISPARA OUTRO WORKFLOW (regra do GitHub):
 por isso a suíte e o anti-leak são pedidos por `workflow_dispatch`, que é a
 exceção permitida.
@@ -51,13 +69,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sensiveis import algum_sensivel  # noqa: E402
+
 ROTULO_FORA_DA_FILA = "nao-mesclar"
+# O ramo do bloco do dia (ci/bloco.py). Só PR de ramo com este nome EXATO anda na
+# fila; o prefixo marca todo bloco, inclusive os montados à mão, que o bloco do dia
+# não junta.
+PREFIXO_DO_BLOCO = "bloco-"
+RX_BLOCO_DO_DIA = re.compile(r"^bloco-[0-9]{8}$")   # [0-9]: o \d aceita dígito Unicode
 ROTULO_CONFLITO = "conflito"
 CONTEXTO_DA_SUITE = "suite"
 CONTEXTO_DO_MAIN_TESTADO = "suite-main"
@@ -92,6 +119,7 @@ class Pr:
     head: str = ""
     branch: str = ""
     suite_na_fila: bool = False        # rodada da suíte na fila do executor ou correndo
+    toca_ci: bool = False              # a diferença com a main toca em ci/sensiveis.py
     teste_vencido: bool = False        # o main mudou, depois do teste, no que o PR toca
     # Verificações e status do head que não estão verdes, fora `suite`, `suite-main` e
     # o anti-leak. Só se apura com `unstable`; `None` é «não se apurou».
@@ -110,6 +138,7 @@ def sobrepoe(do_main: list[str] | None, do_pr: list[str] | None) -> bool:
 
 def elegivel(pr: Pr, dono: str) -> bool:
     return (not pr.rascunho and pr.autor == dono and pr.mesmo_repositorio
+            and RX_BLOCO_DO_DIA.match(pr.branch) is not None
             and ROTULO_FORA_DA_FILA not in pr.rotulos)
 
 
@@ -150,10 +179,14 @@ def correndo(pr: Pr) -> bool:
 def decidir(prs: list[Pr], dono: str) -> list[tuple]:
     """O próximo passo da fila. Só calcula — quem age é `executar`.
 
-    Devolve uma lista de ações: ("mesclar", n), ("atualizar", n), ("disparar", n),
-    ("marcar_conflito", n). Vazia: nada a fazer agora.
+    Devolve uma lista de ações: ("recusar_ci", n), ("mesclar", n), ("atualizar", n),
+    ("disparar", n), ("marcar_conflito", n). Vazia: nada a fazer agora.
     """
     fila = sorted((p for p in prs if elegivel(p, dono)), key=lambda p: (p.criado_em, p.numero))
+    # O bloco que toca na CI sai da fila antes de tudo, com o `nao-mesclar` (S1).
+    for pr in fila:
+        if pr.toca_ci:
+            return [("recusar_ci", pr.numero)]
     for pr in fila:
         if verde(pr) and mesclavel(pr) and not pr.teste_vencido and not pr.suite_na_fila:
             return [("mesclar", pr.numero)]
@@ -217,10 +250,13 @@ class GitHub:
         return rodadas
 
     def arquivos_do_pr(self, pr: Pr) -> list[str] | None:
+        """Os caminhos que o PR muda contra a main, com a origem de cada renome.
+        `None`: a lista não veio inteira."""
         arquivos: list[str] = []
         for pagina in range(1, 31):
             lote = self.pedir("GET", f"/pulls/{pr.numero}/files?per_page=100&page={pagina}")
             arquivos += [a["filename"] for a in lote]
+            arquivos += [a["previous_filename"] for a in lote if a.get("previous_filename")]
             if len(lote) < 100:
                 return arquivos
         return None
@@ -263,6 +299,9 @@ class GitHub:
             pr.pendencias = self.pendencias(pr, estados)
         if pr.suite == "success" and mesclavel(pr):
             self.julgar_o_teste(pr, main_testado if len(main_testado) == 40 else None)
+        # Do head já lido: um push depois disto muda o head, e o merge (que leva o
+        # `sha`) é recusado.
+        pr.toca_ci = algum_sensivel(self.arquivos_do_pr(pr))
 
     def pendencias(self, pr: Pr, estados: list[dict]) -> set[str]:
         """O que não está verde no head, fora o que a regra do main exige (que a fila já
@@ -287,7 +326,7 @@ class GitHub:
 
     def mesclar(self, pr: Pr) -> None:
         self.pedir("PUT", f"/pulls/{pr.numero}/merge",
-                   {"merge_method": "squash", "sha": pr.head})
+                   {"merge_method": "merge", "sha": pr.head})
 
     def atualizar(self, pr: Pr) -> None:
         self.pedir("PUT", f"/pulls/{pr.numero}/update-branch", {"expected_head_sha": pr.head})
@@ -303,6 +342,14 @@ class GitHub:
         self.pedir("POST", "/actions/workflows/suite.yml/dispatches",
                    {"ref": "main", "inputs": {"pr": str(pr.numero)}})
         self.pedir("POST", "/actions/workflows/anti-leak.yml/dispatches", {"ref": pr.branch})
+
+    def recusar_ci(self, pr: Pr) -> None:
+        self.pedir("POST", f"/issues/{pr.numero}/labels", {"labels": [ROTULO_FORA_DA_FILA]})
+        self.pedir("POST", f"/issues/{pr.numero}/comments", {"body": (
+            "A fila não mescla este bloco: a diferença dele com a `main` **toca na CI ou nas "
+            "dependências** (ci/sensiveis.py), e isso não entra pelo caminho automático. "
+            "Tire o commit de CI do bloco (o bloco de amanhã se monta de novo sem ele), ou "
+            "o titular revisa e mescla à mão.")})
 
     def marcar_conflito(self, pr: Pr) -> None:
         self.pedir("POST", f"/issues/{pr.numero}/labels", {"labels": [ROTULO_CONFLITO]})

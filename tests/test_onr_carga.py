@@ -249,6 +249,29 @@ def test_o_documento_zerado_e_PRECEDENTE_DA_CASA_e_fica_DECLARADO(s):
     assert "decisão sua, não do sistema" in html
 
 
+def test_documento_com_digito_errado_vai_zerado(s):
+    """RI022 (04/12/2026): o ONR recusou 27 de 594 vínculos, todos com CPF ou CNPJ
+    de dígito verificador errado. Recusado, o vínculo some da pesquisa; zerado,
+    a pessoa entra pelo nome e pela matrícula, como as sem documento."""
+    assert ONR.documento_para_onr("000.000.001-91") == "00000000191"
+    assert ONR.documento_para_onr("00.000.001/0000-55") == "00000001000055"
+    assert ONR.documento_para_onr("00000000192") == ONR.DOC_DESCONHECIDO
+    assert ONR.documento_para_onr("00000001000056") == ONR.DOC_DESCONHECIDO
+    assert ONR.documento_para_onr("123") == ONR.DOC_DESCONHECIDO
+    assert ONR.documento_para_onr(None) == ONR.DOC_DESCONHECIDO
+    m = _matricula(s, "1")
+    _parte(s, m, "CPF QUE FECHA", "00000000191", "CPF")
+    _parte(s, m, "CPF COM DIGITO ERRADO", "00000000192", "CPF")
+    _parte(s, m, "CNPJ COM DIGITO ERRADO", "00000001000056", "CNPJ")
+    with _con(s) as con:
+        r = OCG.conferir_indicador_pessoal(con)
+        xml = OCG.gerar_indicador_pessoal(con, "000000")
+    assert r["com_documento"] == 1 and r["sem_documento"] == 2
+    assert "<CNPJCPF>00000000191</CNPJCPF>" in xml
+    assert "00000000192" not in xml and "00000001000056" not in xml
+    assert xml.count(f"<CNPJCPF>{ONR.DOC_DESCONHECIDO}</CNPJCPF>") == 2
+
+
 # ============================================ as imagens
 
 

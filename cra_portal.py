@@ -36,6 +36,17 @@ A TELA «BOLETOS DE REPASSE», COMO ELA É (vista em 01/12/2026)
     - Com mensagem do IEPTB por ler, o portal mostra «Receber mensagens» no
       lugar dos boletos: é `MensagemPorLer`, e quem lê e confirma é gente.
 
+A TELA «GERAR BOLETO» (vista em 04/12/2026, só aberta, sem enviar)
+    O «GERAR BOLETO» do alto da lista é um link simples (GET) para a tela
+    `CraCadastroBoleto`, sem conta nem movimento no endereço. A tela é um
+    formulário POST com UM campo, «Retorno» (`data`, dd/mm/aaaa, obrigatório),
+    os ocultos `NTISPOSTBACK` e `NTSUPERIORREF` e os botões «OK»
+    (`confirmar`) e «CANCELAR». Não há conta: o boleto se gera pela DATA DO
+    RETORNO. `abrir_tela_de_geracao` só lê e confere que a tela é essa —
+    campo a mais, a menos ou outro botão é recusa antes de qualquer envio;
+    `enviar_geracao` manda a data e o OK, uma vez. O que o OK devolve não
+    foi visto: quem confirma é a lista relida, pelo boleto novo.
+
 AS TRÊS RECUSAS
     - CAPTCHA ou segundo fator no login: `DesafioNoLogin`. O robô PARA, e a
       guia vira pendência «emita à mão». Nunca se contorna.
@@ -95,6 +106,10 @@ CAMPOS_DA_CONSULTA = {CAMPO_DESDE, CAMPO_ATE, "NTISPOSTBACK", "NTSUPERIORREF",
                       "filtroContacra"}
 #: O que cerca a tabela dos boletos (é o que o script da página recarrega).
 ID_DOS_BOLETOS = "tabela_boletos_repasse"
+#: A tela «Gerar boleto»: o campo da data do retorno e os únicos campos que
+#: ela pode ter (vista em 04/12/2026). Outro campo é tela que mudou.
+CAMPO_DO_RETORNO = "data"
+CAMPOS_DA_GERACAO = {CAMPO_DO_RETORNO, "NTISPOSTBACK", "NTSUPERIORREF"}
 
 #: O que, na página, quer dizer «o portal está pedindo mais que usuário e
 #: senha». Comparado sem acento e sem caixa. Frases inteiras, e não «token»
@@ -725,57 +740,98 @@ def pago(boleto: dict) -> bool:
 # ------------------------------------------------------------------ gerar
 
 
-def gerar_boleto(nav: Navegador, pagina: Pagina, *, conta: str) -> Pagina:
-    """Clica em «GERAR BOLETO» para a conta. ESCREVE NO PORTAL. Não repete.
+@dataclass
+class TelaDeGeracao:
+    """O formulário «Gerar boleto», lido e conferido. Nada foi enviado ainda."""
+    url: str
+    metodo: str
+    campos: list[tuple[str, str]]
 
-    O botão se acha pelo texto. Se há um por linha, vale o da linha da conta;
-    se há um só, vale ele; mais de um sem a conta na linha é recusa — clicar
-    no errado geraria o boleto de outra conta. O formulário vai com os campos
-    que a página traz e, se houver um seletor com a conta entre as opções, ela
-    escolhida.
-    """
-    doc = _documento(pagina)
-    alvo = normalizar(conta)
-    controles = [el for el in doc.iter("button", "input", "a")
-                 if "gerar boleto" in _texto_do_controle(el)]
-    if not controles:
-        raise PaginaDesconhecida("Não achei o botão «GERAR BOLETO» na página dos "
-                                 "boletos de repasse.")
-    na_linha = [c for c in controles
-                if any(alvo and alvo in normalizar(tr.text_content())
-                       for tr in c.iterancestors("tr"))]
-    if na_linha:
-        escolhido = na_linha[0]
-    elif len(controles) == 1:
-        escolhido = controles[0]
-    else:
-        raise PaginaDesconhecida(f"Há mais de um «GERAR BOLETO» e nenhum na linha da "
-                                 f"conta «{conta}»: o robô não escolhe.")
-    if escolhido.tag == "a" and not na_linha:
-        raise PaginaDesconhecida("O «GERAR BOLETO» do alto da página leva a outra tela, "
-                                 "que o robô não conhece: gere à mão no portal.")
-    if escolhido.tag == "a":
-        href = (escolhido.get("href") or "").strip()
+
+def _link_de_gerar(doc) -> str:
+    hrefs = []
+    for a in doc.iter("a"):
+        href = (a.get("href") or "").strip()
+        if "gerar boleto" not in _texto_do_controle(a):
+            continue
         if not href or href.startswith("javascript:") or href.endswith("#"):
             raise PaginaDesconhecida("O «GERAR BOLETO» do portal depende de script; o "
                                      "robô não o aciona.")
-        return nav.abrir(href)
-    form = next(escolhido.iterancestors("form"), None)
+        if href not in hrefs:
+            hrefs.append(href)
+    if not hrefs:
+        raise PaginaDesconhecida("Não achei o «GERAR BOLETO» na página dos boletos de "
+                                 "repasse.")
+    if len(hrefs) > 1:
+        raise PaginaDesconhecida("Há mais de um «GERAR BOLETO» na página: o robô não "
+                                 "escolhe.")
+    return hrefs[0]
+
+
+def _formulario_de_geracao(doc):
+    for form in doc.iter("form"):
+        if any(c.get("name") == CAMPO_DO_RETORNO for c in form.iter("input")):
+            return form
+    return None
+
+
+def abrir_tela_de_geracao(nav: Navegador, pagina: Pagina) -> TelaDeGeracao:
+    """Segue o «GERAR BOLETO» da lista e confere a tela. SÓ LÊ (um GET).
+
+    A tela tem de ser a vista em 04/12/2026: o campo «Retorno» e os dois
+    ocultos, nenhum seletor, nenhuma caixa de texto, e o «OK» (`confirmar`)
+    como único envio. Qualquer outra coisa é `PaginaDesconhecida` — e nada se
+    envia.
+    """
+    tela = nav.abrir(_link_de_gerar(_documento(pagina)))
+    if tela.status >= 400:
+        raise PaginaDesconhecida(f"A tela «Gerar boleto» respondeu HTTP {tela.status}.")
+    doc = _documento(tela)
+    form = _formulario_de_geracao(doc)
     if form is None:
-        raise PaginaDesconhecida("O «GERAR BOLETO» não está num formulário.")
-    campos = _valores_do_formulario(form)
-    for sel in form.iter("select"):
-        nome = sel.get("name")
-        opcoes = [o for o in sel.iter("option")
-                  if alvo and alvo in normalizar(o.text_content())]
-        if nome and len(opcoes) == 1:
-            valor = opcoes[0].get("value")
-            valor = opcoes[0].text_content() if valor is None else valor
-            campos = [(n, v) for n, v in campos if n != nome] + [(nome, str(valor))]
-    if escolhido.get("name"):
-        campos.append((escolhido.get("name"), escolhido.get("value") or ""))
-    return nav.enviar(form.get("action") or pagina.url, campos,
-                      metodo=(form.get("method") or "POST"))
+        raise PaginaDesconhecida("A tela «Gerar boleto» não tem o campo «Retorno» que "
+                                 "se esperava: o robô não preenche tela que não conhece.")
+    nomes = {el.get("name") for el in form.iter("input", "select", "textarea")
+             if el.get("name") and (el.get("type") or "").lower()
+             not in ("submit", "button", "reset")}
+    caixas = [el for el in form.iter("select", "textarea")]
+    envios = [el for el in form.iter("button", "input")
+              if (el.get("type") or ("submit" if el.tag == "button" else "")).lower()
+              in ("submit", "image")]
+    if nomes != CAMPOS_DA_GERACAO or caixas or \
+            [el.get("name") for el in envios] != ["confirmar"] or \
+            (form.get("method") or "").upper() != "POST":
+        raise PaginaDesconhecida(
+            "A tela «Gerar boleto» mudou (campos: "
+            f"{', '.join(sorted(n for n in nomes if n))}): o robô não preenche tela "
+            "que não conhece. Gere à mão.")
+    return TelaDeGeracao(url=form.get("action") or tela.url,
+                         metodo="POST",
+                         campos=_valores_do_formulario(form))
+
+
+def enviar_geracao(nav: Navegador, tela: TelaDeGeracao, *, retorno: date) -> Pagina:
+    """Preenche «Retorno» e clica «OK». ESCREVE NO PORTAL. Uma vez, e não repete.
+
+    Quem chama grava a marca da geração ANTES e confere DEPOIS, relendo a
+    lista: o que esta resposta diz não basta para dizer que o boleto saiu.
+    """
+    campos = [(n, retorno.strftime("%d/%m/%Y") if n == CAMPO_DO_RETORNO else v)
+              for n, v in tela.campos]
+    resposta = nav.enviar(tela.url, campos + [("confirmar", "")])
+    if resposta.status >= 400:
+        raise PortalError(f"O portal respondeu HTTP {resposta.status} ao «OK» da "
+                          f"geração. Confira no portal se o boleto saiu.")
+    return resposta
+
+
+def tela_de_geracao_voltou(resposta: Pagina) -> bool:
+    """A resposta do «OK» é a mesma tela, de novo: o portal recusou a data ou
+    pede mais um passo. Só lê."""
+    try:
+        return _formulario_de_geracao(_documento(resposta)) is not None
+    except Exception:  # noqa: BLE001 — resposta que nem se lê não é a tela
+        return False
 
 
 def link_do_pdf(boleto: dict) -> str | None:

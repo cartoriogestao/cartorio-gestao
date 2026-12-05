@@ -67,6 +67,9 @@ from typing import Any
 LOGIN = "superusuario"
 NOME = "Superusuário (operador de IA)"
 AGENTE = "superusuario (operador de IA)"
+#: A mando de quem o operador age: só o oficial fala com ele (a ponte recusa
+#: qualquer outro), e é ele quem responde pelo pedido.
+A_MANDO_DE = "o oficial (pedido ao superusuário)"
 
 #: Por quanto tempo vale o «CONFIRMO» do oficial, em segundos.
 VALIDADE_DA_CONFIRMACAO = 600
@@ -501,6 +504,20 @@ def _dsn_e_schema() -> tuple[str, str]:
     return dsn, schema
 
 
+def opcoes_do_banco(base: str = "") -> str:
+    """O `PGOPTIONS` dos processos que o operador abre (`op sql`, `op rodar`):
+    toda conexão deles sai declarando `cg.agente` e `cg.a_mando_de`, e a linha
+    de auditoria que um script gravar por fora da função da casa já diz quem
+    agiu (`identidade_do_robo.opcoes_do_processo`, G023). A cópia aqui é
+    porque o operador sobe sem a pasta do sistema no caminho."""
+    def escapar(texto: str) -> str:
+        return texto.replace("\\", "\\\\").replace(" ", "\\ ")
+    partes = [base.strip()] if base.strip() else []
+    partes.append(f"-c cg.agente={escapar(AGENTE)}")
+    partes.append(f"-c cg.a_mando_de={escapar(A_MANDO_DE)}")
+    return " ".join(partes)
+
+
 def consultar(sql: str = "", *, arquivo: Any = None, limite: int = 30000,
               rodar=subprocess.run) -> tuple[int, str]:
     """Um SELECT, em transação SÓ DE LEITURA, no schema da casa. Devolve
@@ -589,7 +606,7 @@ def executar_sql(arquivo: Any, tabelas: list[str], motivo: str, *,
                          f"nada: {(feito.stderr or '').strip()[-400:]}")
         registro["copia"] = f"banco/{numero:02d}-antes.dump"
     ambiente = dict(os.environ)
-    ambiente["PGOPTIONS"] = f"-c search_path={schema},public"
+    ambiente["PGOPTIONS"] = opcoes_do_banco(f"-c search_path={schema},public")
     feito = rodar([_binario("psql"), "-d", dsn, "-X", "-1",
                    "-v", "ON_ERROR_STOP=1", "-f", str(origem)],
                   capture_output=True, text=True, env=ambiente)

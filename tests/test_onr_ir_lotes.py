@@ -101,6 +101,17 @@ def test_numero_zero_e_cep_geral_gravados_na_ficha_so_saem_com_a_regra(casa):
     assert (com["NUMERO_LOGRADOURO"], com["CEP"]) == ("000", "01234567")
 
 
+def test_matricula_aberta_no_sistema_so_vai_depois_de_selada(casa):
+    db = casa["db"]
+    _semear(db, 21, origem=L.ABERTA_NO_SISTEMA)
+    _semear(db, 22, origem=L.ABERTA_NO_SISTEMA, selo_abertura_texto="SELO DE TESTE 0001")
+    _semear(db, 23)                                   # acervo antigo: não tem selo eletrônico de abertura
+    r = _conferir(db)
+    assert sorted(x["numero"] for x in r["vao"]) == ["22", "23"]
+    assert [x["numero"] for x in r["recusadas"]] == ["21"]
+    assert "não foi selada" in r["recusadas"][0]["motivos"][0]
+
+
 def test_logradouro_que_o_teor_nao_confirma_vai_para_pessoa(casa):
     db = casa["db"]
     _semear(db, 17, teor="Um terreno situado na Praça da Matriz, nesta cidade.")

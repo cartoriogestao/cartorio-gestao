@@ -72,7 +72,7 @@ APP_NAME = "Gestão Integrada da Serventia"
 # servidor avisou «quem respondeu está na versão 3.6.137, e a instalada é
 # 3.6.138» sobre uma atualização que tinha funcionado (504 de 505 arquivos
 # batendo byte a byte). `tests/test_os_dois_carimbos_da_versao.py` guarda isso.
-VERSION = "3.7.23"
+VERSION = "3.7.24"
 # 3.6.286 - 06/10/2026 Release do sandbox para o oficial: centrais (fila/log/trava), A3, editor/motor de modelos, produtividade, selo robo, F10-F12 do RI, SIRC (cancelados)
 # 3.6.285 - CENPROT: POST /token com form usuario/senha (x-www-form-urlencoded)
 # 3.6.284 - Projetos lista: coluna Atualizado (DD/MM/AA - HH:MM, fuso local)
@@ -1065,10 +1065,6 @@ def _montar_app(test_config: dict | None = None) -> Flask:
             **ctx_modulo,
             "cores_dos_modulos": MOD.folha_de_estilo(),
             "MODULOS": MOD.MODULOS,
-            # A DERIVACAO DA SECAO vai como FUNCAO, e nao como lista pronta: as
-            # secoes estao escritas uma a uma no menu, e uma lista exigiria que
-            # alguem renumerasse tudo ao inserir uma no meio.
-            "cor_da_secao": MOD.cor_da_secao,
             "titulo_aba": TITULOABA.sugerir(
                 request.endpoint,
                 atribuicao=atrib,
@@ -3325,6 +3321,9 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         "RG_TITULO": ("rcpj_rtd_titulo",),
         "rc_termo": ("rcpn_assento",),
         "rc_assento": ("rcpn_assento",),
+        # A CERTIDÃO DE CASAMENTO DA PRESUNÇÃO (RC013) recebida na tela de lavrar, antes de o assento
+        # existir; lavrado, o mesmo arquivo vira `rc_assento`.
+        "RC_PROVA_PATERNIDADE": ("rcpn_assento_novo",),
         # O requerimento assinado do inteiro teor (RC011): abre pela ficha.
         "rc_requerimento_it": ("rcpn_assento",),
         "RC_LEITURA": ("rcpn_leitura_ficha",),
@@ -3771,7 +3770,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     onr_conformidade_web.registrar_rotas(app, db, login_required, roles_required, audit,
                                          fmt_date)
 
-    # O LAYOUT NOVO (30/10/2026): a chave por pessoa e o contexto da casca. O registro
+    # A CASCA (30/10/2026; a única moldura desde 04/12/2026): o contexto e as preferências
+    # de aparência de cada pessoa. O registro
     # de tudo o que a barra, o Novo e a busca oferecem mora em `navegacao.py`.
     import navegacao_web
     navegacao_web.registrar_rotas(app, db, login_required, roles_required, audit)
@@ -4101,6 +4101,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     # quem entra no malote é o despachante, fora do servidor.
     import malote_robo_web
     malote_robo_web.registrar_rotas(app, db, login_required, roles_required, audit)
+
+    # O CONTROLE DO AUDITUS DA COGEX (A028, 04/12/2026) — o que foi lançado e
+    # o que falta em cada cadastro. A tela não entra no Auditus: registra o
+    # que a pessoa lançou lá, com o mesmo PDF, ou lê a lista copiada de lá.
+    import auditus_controle_web
+    auditus_controle_web.registrar_rotas(app, db, login_required, roles_required, audit)
 
     # OS AVISOS DE ANDAMENTO AO CLIENTE (26/10/2026) — o consentimento por
     # canal, o «pronto para retirar» e a fila. A tela não manda nada; quem

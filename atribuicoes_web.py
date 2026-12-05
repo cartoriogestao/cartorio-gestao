@@ -3927,9 +3927,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # antes do desfecho sela e fica DEVENDO; o desfecho cobra o
                 # que se marcou e o que ficou devido, pela tabela que o CN-MA
                 # art. 925, § 11 manda. Título antecipado: como sempre.
+                # A INTIMAÇÃO DO DEVEDOR SEGUINTE (T049, 04/12/2026): o 17.2 é
+                # por título e já está no primeiro ato de intimação do grupo.
+                # Esta não cobra, não difere e não sela.
+                sem_selo_proprio = bool(r.get("sem_selo_proprio"))
                 cobranca = (POST.cobranca_do_ato(con, titulo_id, ato,
                                                  hoje=hoje())
-                            if ato in POST.MOMENTO_DO_ATO else None)
+                            if ato in POST.MOMENTO_DO_ATO
+                            and not sem_selo_proprio else None)
                 # O ITEM DA TABELA NO TÍTULO DA CENTRAL — relato de 03/11/2026:
                 # «entrada de protocolo que vem pela CRA e CENPROT não tem
                 # protocolo, e os emolumentos são diferidos». A trava do selo
@@ -3958,12 +3963,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # depois de lavrar: o ato era desfeito, e o 9614 ficou PAGO sem
                 # pagamento. Depois das regras do domínio (que dizem se o ato
                 # cabe) e antes de cobrar: a recusa desfaz a transação inteira.
-                afirmacao_aceita = PSELO.conferir_antes_de_lavrar(
-                    ato, lambda: _itens_do_selo_do_protesto(con, "pt_atos", ato),
-                    con=con, titulo=depois, data_da_tabela=data_da_tabela,
-                    selo_automatico=SR.pode_selar_automatico(),
-                    **_o_que_o_selo_vai_conferir(con, cobranca=cobranca,
-                                                 titulo_id=titulo_id))
+                afirmacao_aceita = None if sem_selo_proprio else \
+                    PSELO.conferir_antes_de_lavrar(
+                        ato, lambda: _itens_do_selo_do_protesto(con, "pt_atos", ato),
+                        con=con, titulo=depois, data_da_tabela=data_da_tabela,
+                        selo_automatico=SR.pode_selar_automatico(),
+                        **_o_que_o_selo_vai_conferir(con, cobranca=cobranca,
+                                                     titulo_id=titulo_id))
                 # CADA ERRO SE AFIRMA POR SI (decisão do oficial, integração
                 # de 29/10/2026). Até aqui a caixa comum vencia ao mesmo tempo
                 # a CENPROT, a prova, os irmãos e o selo, e cada trava gravava
@@ -3987,10 +3993,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # automatico. Perguntar por `aviso` faria a cobranca —
                 # que tambem escreve nele — cancelar o selo automatico
                 # justamente quando ela e o que o dispara.
+                # O SELO DIGITADO NA INTIMAÇÃO DO DEVEDOR SEGUINTE (T049) seria
+                # um 2º 17.2: o selo do grupo é o do ato que leva o item.
+                if sem_selo_proprio and _campo("selo"):
+                    raise PT.ProtestoError(
+                        f"Esta intimação é do devedor seguinte de um título com "
+                        f"mais de um devedor: o 17.2 e o selo são do título, e "
+                        f"estão no ato {r.get('item_no_ato')}. Não digite selo "
+                        f"aqui. Nada foi lançado.")
                 selo_a_mao = _selar_se_pedido(con, "pt_atos", r["ato_id"],
                                               "PROTESTO")
                 aviso = selo_a_mao
-                if cobranca and cobranca["diferir"]:
+                if sem_selo_proprio:
+                    aviso += (f" Intimação do devedor seguinte: o 17.2 é por "
+                              f"título e está no ato {r.get('item_no_ato')}; "
+                              f"esta não cobra nem sela.")
+                elif cobranca and cobranca["diferir"]:
                     aviso += _diferir_se_pedido(con, titulo_id, r["ato_id"], ato)
                 else:
                     # A DESISTÊNCIA «A RECEBER PELA CRA» (T041) lança a custa do
@@ -4105,7 +4123,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # A LISTA MORA EM `protesto_selo_previo` desde 29/10/2026: é a mesma que
         # decide se o ato é conferido ANTES de lavrar.
         atos_sem_selo_proprio = PSELO.ATOS_SEM_SELO_PROPRIO
-        if not selo_a_mao and ato not in atos_sem_selo_proprio:
+        if (not selo_a_mao and ato not in atos_sem_selo_proprio
+                and not r.get("sem_selo_proprio")):
             recado_do_selo = _selar_o_protesto("pt_atos", r["ato_id"], ato)
             aviso += recado_do_selo
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
@@ -4130,6 +4149,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     con, r["ato_id"],
                     motivo=f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}",
                     agora=agora(), usuario=usuario_nome())
+                # AS CÓPIAS NO DEVEDOR SEGUINTE VÃO JUNTO (T049): o ato do
+                # título não existiu, e o acessório volta à situação de antes.
+                import protesto_grupo as PG
+                PG.desfazer_copias(
+                    con, r["ato_id"],
+                    motivo=f"{PSELO.PREFIXO_DO_DESFEITO}: {motivo_selo}")
                 # O TÍTULO VOLTA À SITUAÇÃO DE ANTES (LT04, 20/10/2026). Até
                 # aqui só o ato se anulava, e o título ficava PROTESTADO, PAGO
                 # ou CANCELADO por um ato que não existiu: o «tente de novo» do
@@ -4615,6 +4640,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # lado — número, vencimento, valor, situação e último ato. É deles
             # que a trava do pagamento, da desistência e do cancelamento fala.
             irmaos = IRM.quadro_da_ficha(con, titulo_id)
+            # O TÍTULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026): a ficha do
+            # devedor seguinte leva ao principal, onde se lançam o protesto, o
+            # pagamento (PIX e boleto inclusive) e a desistência.
+            import protesto_grupo as PG
+            grupo_do_titulo = PG.grupo(con, titulo_id)
             # O FALIMENTAR POR EDITAL (03/11/2026, «k»): a ficha pede a afirmação antes do clique.
             falimentar_por_edital = PT.falimentar_por_edital(con, titulo_id)
             # O MESMO TÍTULO JÁ EM PÉ (03/11/2026, «g1»): a ficha o mostra antes de apontar.
@@ -4860,6 +4890,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                triduo_situacao=(triduo or {}).get(
                                    "triduo_situacao"),
                                irmaos=irmaos, cedente_origem=cedente_origem,
+                               grupo_do_titulo=grupo_do_titulo,
                                falimentar_por_edital=falimentar_por_edital,
                                dobrados=dobrados,
                                prova=prova, pedidos_cra=pedidos_cra,
@@ -5145,6 +5176,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if request.method == "GET" and guardado:
             do_arquivo = session.pop(IMPP.NA_SESSAO, None)
 
+        # A DIGITALIZAÇÃO DA CERTIDÃO DE CASAMENTO DA PRESUNÇÃO (RC013): o
+        # arquivo chega num POST e o assento só existe no último. Ela fica
+        # guardada já no primeiro, e o número dela segue nos campos da tela
+        # (a conferência os repassa escondidos), para a lavratura a ligar.
+        _anexo_da_tela: dict[str, str] = {}
+
         def tela(habilitacao_origem=None):
             with db.connect() as con:
                 contexto = _para_cobrar(con, "rc_atos", "REGISTRO")
@@ -5152,6 +5189,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 do_arquivo["valores"] if do_arquivo
                 else rascunho["dados"] if rascunho
                 else request.form)
+            valores.update(_anexo_da_tela)
             if (habilitacao_origem and not do_arquivo and not rascunho
                     and request.method == "GET"):
                 pre = HAB.valores_para_lavrar_casamento(habilitacao_origem)
@@ -5288,6 +5326,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # CPF — SEM lavrar. Lavrar so sai dessa tela, com a folha escolhida.
         acao = (_campo("acao") or "").strip().lower()
 
+        import rc_fundamento_paternidade as RFP
+        arquivo_da_presuncao = (request.files.get("presuncao_certidao_arquivo")
+                                if especie == "NASCIMENTO" else None)
+        if arquivo_da_presuncao and arquivo_da_presuncao.filename:
+            from storage import save_upload
+            info = save_upload(arquivo_da_presuncao,
+                               pasta_dos_arquivos() / "RegistroCivil" / "Provas")
+            with db.transaction() as con:
+                anexo_presuncao = RFP.receber_digitalizacao(
+                    con, info, agora=agora(), por_id=usuario_id_do_sistema())
+            _anexo_da_tela["presuncao_certidao_anexo_id"] = str(anexo_presuncao)
+            _anexo_da_tela["presuncao_certidao_arquivo_nome"] = info["original_name"]
+            audit("RCPN_PROVA_PATERNIDADE_RECEBIDA", "attachments",
+                  anexo_presuncao, {"sha256": info["sha256"]})
+
         def _garantir_rascunho_da_revisao(valores: dict) -> int | None:
             """O rascunho em que a revisão grava. Sem acervo e com a IA ligada,
             o assento ganha um se ainda não tinha.
@@ -5340,7 +5393,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             Com a revisão ligada, grava o rascunho que o botão usa. O assento
             em si só nasce no botão Lavrar.
             """
+            valores_form = {**valores_form, **_anexo_da_tela}
             _garantir_rascunho_da_revisao(valores_form)
+            # O FUNDAMENTO DA PATERNIDADE (RC013): a mesma conferência da
+            # lavratura, mostrada antes. A trava não se força: é a do
+            # `lavrar_assento`, como a do termo de paternidade.
+            fundamento_conf = {"exige": False}
+            if especie == "NASCIMENTO":
+                pessoas_conf = _pessoas_do_formulario(especie)
+                fundamento_conf = {
+                    "exige": RFP.exige_fundamento(especie, pessoas_conf, "MANUAL"),
+                    "pedido": RFP.do_formulario(valores_form),
+                    "rotulos": RFP.FUNDAMENTOS, "erro": "", "avisos": []}
+                try:
+                    _f, fundamento_conf["avisos"] = RFP.conferir(
+                        especie, pessoas_conf, "MANUAL",
+                        fundamento_conf["pedido"],
+                        data_fato=valores_form.get("data_fato"),
+                        hoje=date.fromisoformat(hoje()))
+                except RFP.FundamentoError as erro_f:
+                    fundamento_conf["erro"] = str(erro_f)
             with db.connect() as con:
                 folhas = PP.listar(con, situacao="EM BRANCO", limite=None)
                 sug = PP.proxima_folha(con)
@@ -5469,6 +5541,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return render_template(
                 "rcpn_conferencia.html",
                 tardio_regra=tardio_regra,
+                fundamento_paternidade=fundamento_conf,
                 hoje_br=data_br,
                 conferencia_dos_dados=conferencia_dos_dados,
                 para_corrigir=para_corrigir,
@@ -5502,6 +5575,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if acao in ("conferir", "voltar_editar"):
             valores = {k: v for k, v in request.form.items()
                        if k not in ("csrf_token",)}
+            valores.update(_anexo_da_tela)
             if acao == "voltar_editar":
                 with db.connect() as con:
                     contexto = _para_cobrar(con, "rc_atos", "REGISTRO")
@@ -5698,6 +5772,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         "suposto_pai_residencia",
                         # a terceira saída (27/10/2026): por que a mãe não está
                         "motivo_ausencia_mae")}
+                        if especie == "NASCIMENTO" else None),
+                    # EM QUE SE APOIA O NOME DO PAI (RC013, 03/12/2026): a
+                    # lavratura recusa sem ele quando quem declara não é o pai.
+                    fundamento_paternidade=(
+                        {**RFP.do_formulario(request.form), **_anexo_da_tela}
                         if especie == "NASCIMENTO" else None))
                 # O TERMO VAZIO SE ESCREVE PELO MODELO DA CASA (11/10/2026). É
                 # o caminho da importação sem robô: o arquivo traz os CAMPOS, e
@@ -6511,10 +6590,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 con, assento_id)
             import rc_paternidade as RP
             termo_paternidade = RP.do_assento(con, assento_id)
+            # EM QUE SE APOIA O NOME DO PAI (RC013): dado interno da serventia.
+            import rc_fundamento_paternidade as RFP
+            fundamento_paternidade = RFP.do_assento(con, assento_id)
             # O REQUERIMENTO DO INTEIRO TEOR E A MATÉRIA RESERVADA AO JUIZ
             # (RC011): a ficha mostra antes de o escrevente tentar emitir.
             requerimentos_it = RCRIT.do_assento(con, assento_id)
             reservas_it = RCRIT.reservas_do_assento(con, assento_id)
+            # O estado civil dos pais escrito no termo de nascimento: elemento
+            # restrito (RC012, opção B; decisão do titular de 03/12/2026).
+            restritos_it = RCRIT.elementos_restritos(con, assento_id)
             requerimento_exigido_it = RCRIT.exige_requerimento(
                 assento["especie"])
         # Os tres blocos que a inspecao cobra, cada um no seu lugar.
@@ -6534,7 +6619,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 cpf_pendentes=cpf_pendentes, anexos=anexos_registro,
                 paternidade=termo_paternidade,
                 habilitacao=dict(habilitacao_vinculo) if habilitacao_vinculo else None,
-                digi=digi)
+                digi=digi, fundamento=fundamento_paternidade)
         return render_template("atrib_rcpn_ficha.html", assento=dict(assento),
                                autoria_declarada=autoria_declarada,
                                livro_divergente=RCE.livro_divergente(
@@ -6542,6 +6627,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                abas_da_ficha=abas_da_ficha,
                                habilitacao_vinculo=habilitacao_vinculo,
                                termo_paternidade=termo_paternidade,
+                               fundamento_paternidade=fundamento_paternidade,
+                               nao_sai_no_papel=RFP.NAO_SAI_NO_PAPEL,
                                SITUACOES=HC.SITUACOES,
                                selagem=selagem,
                                blocos=blocos, dados=dados, receitas=receitas,
@@ -6564,6 +6651,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                folha_da_1a_via=folha_da_1a_via,
                                requerimentos_it=requerimentos_it,
                                reservas_it=reservas_it,
+                               restritos_it=restritos_it,
                                fundamento_requerimento_it=RCRIT.FUNDAMENTO_CURTO,
                                requerimento_exigido_it=requerimento_exigido_it,
                                fundamento_obito_it=RCRIT.FUNDAMENTO_OBITO,
@@ -6610,7 +6698,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             "data_fato": (assento["data_fato"] or "")[:10],
             "matricula": assento["matricula"] or "",
             "livro_volume": assento["livro_volume"] or "",
-            "numero": "" if assento["numero"] is None else str(assento["numero"]),
+            # «1537-A» quando há sufixo — a correção parseia de volta.
+            "numero": RC.termo_para_exibir(assento),
             "folha": "" if folha is None else str(folha),
             "teor": assento["teor"] or "",
             "cor_raca": assento["cor_raca"] or "",
@@ -6727,6 +6816,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
         especie = assento["especie"]
         campos_termo = RC.CAMPOS_DO_TERMO_POR_ESPECIE.get(especie, ())
+        # O FUNDAMENTO DA PATERNIDADE (RC013): o gravado na lavratura, para
+        # conferir e completar. O assento antigo não tem, e não precisa ter.
+        import rc_fundamento_paternidade as RFP
+        with db.connect() as con_f:
+            fundamento_gravado = (RFP.do_assento(con_f, assento_id)
+                                  if especie == "NASCIMENTO" else None)
+
+        def _form_da_ficha() -> dict:
+            base = dict(_rcpn_form_da_ficha(assento, pessoas, folha))
+            if especie == "NASCIMENTO":
+                # As colunas antigas do casamento dos pais não voltam à tela:
+                # o dado é prova da presunção, e mora no fundamento.
+                base.pop("pais_casamento_lugar", None)
+                base.pop("pais_casamento_cartorio", None)
+                base.update(RFP.para_o_formulario(fundamento_gravado))
+            return base
 
         def tela(form=None):
             # O QUE AINDA FALTA PARA A CRC E O SIRC (relato #130, 14/10/2026):
@@ -6740,7 +6845,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 assento=assento,
                 faltas_centrais=faltas_centrais,
                 nome_da_central=CENT.NOME_DA_CENTRAL,
-                form=form or _rcpn_form_da_ficha(assento, pessoas, folha),
+                form=form or _form_da_ficha(),
                 cores=RC.CORES_E_RACAS,
                 campos_termo=campos_termo,
                 locais=(IBGE.LOCAL_DO_NASCIMENTO
@@ -6783,6 +6888,37 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             MARCA.normalizar(v)
             and MARCA.normalizar(v) != MARCA.normalizar(assento.get(c))
             for c, v in marcas_novas.items())
+        # O FUNDAMENTO DA PATERNIDADE (RC013): em branco é «não mexer» — o
+        # assento antigo continua sem ele. Mandado, passa pela mesma
+        # conferência da lavratura, e a digitalização nova vira documento dele.
+        fundamento_novo, avisos_fundamento = None, []
+        if especie == "NASCIMENTO":
+            pedido_f = RFP.do_formulario(request.form)
+            arquivo_f = request.files.get("presuncao_certidao_arquivo")
+            if arquivo_f and arquivo_f.filename:
+                from storage import save_upload
+                info_f = save_upload(
+                    arquivo_f, pasta_dos_arquivos() / "RegistroCivil" / "Provas")
+                with db.transaction() as con_f:
+                    pedido_f["presuncao_certidao_anexo_id"] = str(
+                        RFP.receber_digitalizacao(
+                            con_f, info_f, agora=agora(),
+                            por_id=usuario_id_do_sistema()))
+                form_post["presuncao_certidao_anexo_id"] = pedido_f[
+                    "presuncao_certidao_anexo_id"]
+            if (pedido_f.get("paternidade_fundamento")
+                    and RFP.mudou(fundamento_gravado, pedido_f)):
+                try:
+                    fundamento_novo, avisos_fundamento = RFP.conferir(
+                        especie, _pessoas_do_formulario(especie),
+                        assento.get("origem"), pedido_f,
+                        data_fato=_campo("data_fato") or assento.get("data_fato"),
+                        hoje=date.fromisoformat(hoje()))
+                except RFP.FundamentoError as erro_f:
+                    flash(str(erro_f), "danger")
+                    form_post["motivo"] = _campo("motivo")
+                    return tela(form_post)
+        mudou_fundamento = fundamento_novo is not None
         try:
             with db.transaction() as con:
               try:
@@ -6813,7 +6949,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               except RC.RcError as erro:
                 # Só o local ou as marcas mudaram: «Nada foi alterado» é dos
                 # outros campos.
-                if not ((mudou_local or mudou_marcas or ibge_do_obito)
+                if not ((mudou_local or mudou_marcas or ibge_do_obito
+                         or mudou_fundamento)
                         and str(erro).startswith("Nada foi alterado")):
                     raise
                 if not _campo("motivo").strip():
@@ -6835,6 +6972,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 rm = MARCA.responder(con, assento_id, marcas_novas)
                 r["campos"] = [*r["campos"],
                                *(MARCA.marca(c)["rotulo"] for c in rm["mudou"])]
+              if mudou_fundamento:
+                try:
+                    RFP.gravar(con, assento_id, fundamento_novo,
+                               avisos_fundamento, agora=agora(),
+                               usuario=usuario_nome())
+                except RFP.FundamentoError as erro_f:
+                    raise RC.RcError(str(erro_f)) from None
+                r["campos"] = [*r["campos"], "fundamento da paternidade"]
         except RC.RcError as erro:
             flash(str(erro), "danger")
             form_post["motivo"] = _campo("motivo")
@@ -8609,7 +8754,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             for n in notas
         ]
         faces = [{
-            "numero": assento.get("numero"),
+            "numero": RC.termo_para_exibir(assento) or None,
             "termo": teor,
             "carimbo": carimbo_html,
             "notas_coluna": notas_coluna,
@@ -8628,7 +8773,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             erro_termo=visto["erro"], especie=visto["especie"],
             # O CABEÇALHO DA FOLHA: termo, LIVRO e folha no topo compacto.
             cabecalho=CAB.montar(sv(), especie=assento.get("especie"),
-                                 termo=assento.get("numero")
+                                 termo=RC.termo_para_exibir(assento)
                                  or lugar_da_folha.get("termo"),
                                  livro=livro_cab,
                                  folha=folha_cab or lugar_da_folha.get("folha")),
@@ -8687,7 +8832,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             for n in notas
         ]
         faces = [{
-            "numero": assento.get("numero"),
+            "numero": RC.termo_para_exibir(assento) or None,
             "termo": teor,
             "carimbo": carimbo_html,
             "notas_coluna": notas_coluna,
@@ -9988,17 +10133,24 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # A REQUISIÇÃO JUDICIAL SUBSTITUI O REQUERIMENTO (decisão do titular de 02/12/2026): o ofício do juízo
         # se registra no mesmo painel e, escolhido aqui, vale também como a ordem do juiz na matéria reservada
         # («autorizações ou requisições judiciais», Lei 8.560/1992, art. 6º, § 2º). Ver `RCRIT.ordem_judicial`.
+        #
+        # O ESTADO CIVIL DOS PAIS NO TERMO DE NASCIMENTO (RC012, opção B; decisão do titular de 03/12/2026): o
+        # termo não se averba, e o inteiro teor é elemento restrito (Lei 8.560/1992, art. 6º; CNN, art. 116,
+        # § 2º) — só com requerimento ou requisição judicial, e com aviso ao balcão. Ver `RCRIT.elementos_restritos`.
         autorizacao = (_campo("autorizacao_judicial") or "").strip()
         requerimento = None
+        restritos: list[dict] = []
         if modo != RCIT.RESUMO:
             por_que = ""
             erro_do_requerimento = ""
             with db.connect() as con:
                 reservas = RCRIT.reservas_do_assento(con, assento_id)
+                restritos = RCRIT.elementos_restritos(con, assento_id)
                 try:
                     requerimento = RCRIT.escolher_para_emitir(
                         con, assento_id, _campo("requerimento_id"),
-                        especie=_especie_do_assento(assento_id))
+                        especie=_especie_do_assento(assento_id),
+                        restritos=restritos)
                 except RCRIT.RequerimentoError as erro:
                     erro_do_requerimento = str(erro)
             recusa = RCRIT.recusa_por_reserva(
@@ -10012,7 +10164,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             if recusa:
                 audit("RCPN_INTEIRO_TEOR_RECUSADO", "rc_assentos", assento_id,
                       {"por_que": por_que,
-                       "reservas": [r["chave"] for r in reservas]})
+                       "reservas": [r["chave"] for r in reservas],
+                       "elementos_restritos": [e["chave"] for e in restritos]})
                 flash(recusa, "danger")
                 return redirect(volta)
         img_path = None
@@ -10274,11 +10427,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                   if requerimento else {}),
                **({"autorizacao_judicial": autorizacao}
                   if autorizacao and modo != RCIT.RESUMO else {}),
+               **({"elementos_restritos": [e["chave"] for e in restritos]}
+                  if restritos else {}),
                **({"pedido_da_pessoa": True}
                   if modo != RCIT.RESUMO and _campo("pedido_da_pessoa") == "1"
                   else {})})
         flash(f"Certidão n. {r['numero']}/{r['ano']} emitida.{aviso}",
               "success")
+        for e in restritos:
+            flash(f"Atenção: {e['aviso']} — o inteiro teor saiu com "
+                  f"{RCRIT.descrever(requerimento) or 'o requerimento'}. "
+                  "Entregue só a quem requereu.", "warning")
         return redirect(url_for("rcpn_certidao",
                                 certidao_id=r["certidao_id"]))
 
@@ -12399,12 +12558,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return redirect(volta)
 
     def _cobranca_vai_com_o_aviso(con) -> bool:
-        """As duas chaves da cobrança do aviso estão ligadas? Só LÊ."""
-        import protesto_boleto as PBOL
-        import protesto_integracoes as PINTEG
-        return (PBOL.ligada_no_aviso(con)
-                and PINTEG.configuracao(con, PINTEG.BOLETO)["modo"]
-                != PINTEG.DESLIGADO)
+        """As duas chaves da cobrança do aviso estão ligadas? Só LÊ. A régua
+        mora no lote, que a automação dos avisos também lê."""
+        return PELOTE.cobranca_vai_com_o_aviso(con)
 
     def _cobranca_do_aviso(r: dict) -> None:
         """A COBRANÇA QUE VAI COM O AVISO (PR007, 24/11/2026). ESCREVE NO PROVEDOR.
@@ -15339,6 +15495,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # pergunta de quem tem ato amarrado: a confirmação não tem nenhum.
             for arquivo in gerados:
                 arquivo["envio_manual"] = PRMAN.dados_do_envio(arquivo)
+                # O RASCUNHO DA AUTOMAÇÃO (PR012, 04/12/2026): não enviado, o
+                # balcão pode devolver os atos e gerar à mão.
+                arquivo["rascunho_da_automacao"] = PRE.e_rascunho_da_automacao(arquivo)
                 arquivo["atos_do_arquivo"] = (
                     PRE.atos_do_retorno(con, arquivo["id"])
                     if arquivo["atos_presos"] else [])
@@ -15485,8 +15644,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         voltaram = len(r["atos"]) - len(fora)
         if voltaram:
             flash(f"{voltaram} ato(s) de «{r['nome_arquivo']}» voltaram a "
-                  f"«Esperando retorno». O arquivo recusado fica gravado como foi; "
-                  f"gere um retorno novo para informá-los.", "success")
+                  f"«Esperando retorno». O arquivo fica gravado como foi e não "
+                  f"vai mais à CRA; gere um retorno novo para informá-los.",
+                  "success")
         if fora:
             flash(PRE.frase_dos_pulados(
                 fora, intro=("Estes atos não voltam à fila: a CRA já aceitou "
@@ -17246,28 +17406,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     # encerramento mensal). O PIN não vai a banco, auditoria nem log. Só o
     # administrador; sem PIN, nada muda.
     #
-    # DUAS TRAVAS (02/12/2026, leitura do 07 no bloco F):
-    #   1. O sistema atende sem TLS (waitress na 8765). O PIN do A3 do titular
-    #      só se aceita por HTTPS ou vindo do próprio servidor (loopback); fora
-    #      disso, quem estiver na rede o leria. A tela nem mostra o campo.
-    #   2. PIN errado repetido bloqueia o token (e a CENPROT para). Depois de
+    # O PIN VALE DE QUALQUER MÁQUINA, por http:// (03/12/2026, o titular: «o
+    # sistema não funciona no https; é importante funcionar o PIN em outras
+    # máquinas logadas pelo admin»). A trava de HTTPS ou loopback (df0e6630)
+    # saiu por isso: o sistema atende sem TLS (waitress na 8765), e o PIN anda
+    # na rede da casa como as senhas de login. Decisão do titular.
+    #
+    # A TRAVA QUE FICA (02/12/2026, leitura do 07 no bloco F):
+    #   PIN errado repetido bloqueia o token (e a CENPROT para). Depois de
     #      PIN_DA_TELA_MAXIMO_DE_ERROS seguidos, a tela não manda mais PIN: o
     #      titular confere e assina um pela janela do token no servidor, que
     #      zera a conta do token e a daqui. A conta fica em `settings`, para
     #      não se zerar quando o serviço reinicia.
     PIN_DA_TELA_MAXIMO_DE_ERROS = 2
     CHAVE_ERROS_DO_PIN_DA_TELA = "protesto_a3_pin_da_tela_erros"
-
-    def _conexao_aceita_pin() -> bool:
-        """HTTPS, ou o pedido nasceu no próprio servidor. Só LÊ."""
-        if request.is_secure:
-            return True
-        origem = (request.remote_addr or "").strip().lower()
-        if origem.startswith("::ffff:"):
-            origem = origem[len("::ffff:"):]
-        return origem == "::1" or origem.startswith("127.")
-
-    app.add_template_global(_conexao_aceita_pin, "conexao_aceita_pin")
 
     def _erros_do_pin_da_tela() -> int:
         try:
@@ -17291,19 +17443,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
     def _pin_da_tela() -> dict | None:
         """`{"pin", "thumbprint"}` se veio PIN da tela; None se não veio. Recusa
-        (`InstrumentoError`) a conexão sem HTTPS de fora do servidor, quem não
-        é administrador, a tela já parada por PIN errado e o certificado que
-        não é o do titular, antes de qualquer coisa ir ao token."""
+        (`InstrumentoError`) quem não é administrador, a tela já parada por PIN
+        errado e o certificado que não é o do titular, antes de qualquer coisa
+        ir ao token."""
         import assinar_com_a3 as A3
         pin = request.form.get("pin") or ""
         if not pin.strip():
             return None
-        if not _conexao_aceita_pin():
-            raise PI.InstrumentoError(
-                "O PIN só é aceito por conexão segura (endereço que começa com "
-                "https://) ou no próprio servidor. Esta conexão não é segura, e "
-                "o PIN não foi enviado ao token. Assine pela janela do token no "
-                "servidor, ou abra o sistema pelo endereço https://.")
         if _papel_atual() != "ADMIN":
             raise PI.InstrumentoError(
                 "Só o administrador assina com o PIN digitado na tela. O PIN não "

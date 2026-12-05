@@ -160,7 +160,6 @@ def test_sem_pagamento_o_selo_nao_sai_fica_cancelada_e_as_unidades_voltam(casa):
 @pytest.mark.parametrize("documentos,atribuicao,frase", [
     ("", "RI", "um por linha"),
     ("a\nb\nc\nd", "RI", "unidade(s) sobrando"),
-    (DOIS, "NOTAS", "não é do Registro de Imóveis"),
 ])
 def test_o_que_falta_se_recusa_antes_sem_gravar_nem_gastar(casa, documentos,
                                                             atribuicao, frase):
@@ -170,6 +169,25 @@ def test_o_que_falta_se_recusa_antes_sem_gravar_nem_gastar(casa, documentos,
     assert any(frase in a for a in _avisos(html)), _avisos(html)
     assert _linhas(s) == [] and not _selos(aparelho)
     assert _usadas(s, p["itens"][0]) == 0
+
+
+def test_protocolo_de_notas_com_o_16_42_pago_emite_e_diz_a_atribuicao(casa):
+    """O protocolo da casa reúne o serviço inteiro (T046, decisão do titular
+    de 03/12/2026): o de NOTAS com o 16.42 pago emite o selo da conferência,
+    e o quadro diz «Protocolo de NOTAS» só como informação."""
+    s, aparelho = casa["s"], casa["aparelho"]
+    p = _protocolo(s, atribuicao="NOTAS")
+    html = s["c"].get(f"/caixa/protocolos/{p['protocolo_id']}").get_data(as_text=True)
+    assert 'id="conferencia-outra-atribuicao"' in html and "Protocolo de NOTAS" in html
+    assert "Emitir o selo da conferência" in html
+    assert "não é do Registro de Imóveis" not in html
+    html = _emitir(s, p["protocolo_id"]).get_data(as_text=True)
+    assert any("Selo da conferência:" in a for a in _avisos(html)), _avisos(html)
+    [pedido] = _selos(aparelho)
+    assert json.loads(pedido["corpo"])["ato"]["codigo"] == "16.42"
+    [linha] = _linhas(s)
+    assert linha["selo"] and not linha["cancelada_em"]
+    assert _usadas(s, p["itens"][0]) == 2
 
 
 # ------------------------------------------------------------- o papel
@@ -193,7 +211,7 @@ def test_a_etiqueta_sai_com_uma_tira_por_documento_e_conta_a_impressao(casa):
     assert "size: 100.0mm 30.0mm" in html or "size: 100mm 30mm" in html
     assert html.count('class="etiqueta"') == 2 and "Tira 2 de 2" in html
     assert c["selo"] in html and "16.42" in html
-    assert 'class="sidebar"' not in html        # a página não herda o layout
+    assert "cg-app" not in html                  # a página não herda a moldura
     [depois] = _linhas(s)
     assert depois["etiqueta_impressoes"] == 1
 

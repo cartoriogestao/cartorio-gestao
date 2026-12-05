@@ -39,6 +39,9 @@ import layout_ensaio as E
 
 #: Rota com número que não tem como abrir aqui: endpoint -> o motivo.
 SEM_SEMENTE: dict[str, str] = {
+    "ri_matriculas_doc_divergente": ("só abre com uma matrícula DIVERGENTE do lote de Word (`ri_doc`), que nasce "
+                                     "da leitura de um .doc/.docx pelo conversor; a semente do RI não carrega Word. "
+                                     "A lista `ri_matriculas_doc`, sem número, entra na varredura"),
     "onr_saec_ficha": ("a ficha é montada com a resposta ao vivo da API do ONR (SAEC), que a trava barra e para a qual "
                        "esta casa nem tem credencial: não existe linha local que a sustente"),
     "ri_qualificacao_ia_nota": ("a nota devolutiva (#365) só abre com o pedido PRONTO, e pronto só fica com a "

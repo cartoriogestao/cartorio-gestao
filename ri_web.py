@@ -43,13 +43,13 @@ from ri_modelos_atos import (pendencias as pendencias_modelo,
                              por_codigo as modelo_por_codigo, preencher as preencher_modelo,
                              por_preencher as por_preencher_do_modelo)
 import caixa_depositos as DEP
-from caixa_schema import centavos, reais
+from caixa_schema import ValorAmbiguo, centavos, centavos_estrito, reais
 import notas_doi as NDOI
 import rg_doi as RG_DOI
-import navegacao_web as NAVWEB
 import ri_abas as RIABAS
 import ri_fases_prenotacao as RIFASESP
 import ri_doi as RDOI
+import doi_controle as DCTL
 import onr_carga as OCG
 import onr_indicador_xml as ONRXML
 import ri_onr_central as ONRC
@@ -61,15 +61,27 @@ from ri_ctp import (codigo_ibge_da_casa,
                     FORMA_PAGAMENTO, MOTIVO_SEM_NI,
                     TIPO_IMOVEL as TIPO_IMOVEL_CTP, TIPO_OPERACAO,
                     TIPO_PARTE_TRANSACIONADA, conferir, gerar_carga, montar_registro,
-                    nome_arquivo as nome_ctp, operacao_sugerida)
-from ri_doc import (conferir as conferir_doc, resumo as resumo_doc,
-                    teor_html as teor_html_doc)
+                    nome_arquivo as nome_ctp, operacao_sugerida,
+                    NAO_CONSTA, _papel as _papel_ctp, participacao_da_parte,
+                    participacao_nao_consta)
+from ri_doc import (achar_divergente as achar_divergente_doc,
+                    aplicar_teor_divergente as aplicar_teor_divergente_doc,
+                    conferir as conferir_doc,
+                    DivergenteError as DivergenteDocError,
+                    exigir_motivo as exigir_motivo_doc,
+                    gravar_backup_teor_anterior as backup_teor_anterior_doc,
+                    MINIMO_MOTIVO_LETRAS as MINIMO_MOTIVO_DOC,
+                    REGRA_DIVERGENTE as REGRA_DOC_DIVERGENTE,
+                    resumo as resumo_doc,
+                    teor_html as teor_html_doc,
+                    teor_para_comparar as teor_para_comparar_doc)
 from ri_doc_extrair import extrair as extrair_doc
+import afirmacoes_expressas as AFX
 from ri_naturezas import nomes as nomes_natureza
 from serventia import (dados as dados_serventia, mascarar_documento,
                        mascarar_email, mascarar_telefone, mascarar_texto)
-from ri_onr import (TIPO_IMOVEL_ONR, gerar_indicador_pessoal,
-                    nome_arquivo)
+from ri_onr import (DOC_DESCONHECIDO, TIPO_IMOVEL_ONR, documento_para_onr,
+                    gerar_indicador_pessoal, nome_arquivo)
 from ri_odt import (MIOLO_DA_CERTIDAO,
                     bloco_selo_html, bloco_selo_odf,
                     carimbo_da_certidao_odf, png_do_qr_do_selo,
@@ -237,6 +249,33 @@ def _mensagem_cib_obrigatorio() -> str:
         "Matricula de imovel rural exige o CIB (Cadastro Imobiliario "
         "Brasileiro) — oito digitos. Informe na ficha antes de gravar."
     )
+
+
+# Correção do teor da ficha só enquanto ainda não há selo de abertura nem
+# ato lavrado (pedido 04/12/2026: matrícula aberta com teor errado por envio
+# duplicado). Com selo ou ato, a correção é por averbação — a mesma frase da
+# tela de retificação cadastral.
+MSG_TEOR_SO_POR_AVERBACAO = (
+    "Teor e atos lavrados não podem ser editados — corrigir ato se faz por "
+    "averbação."
+)
+
+
+def matricula_sem_selo_nem_ato(m, n_atos: int) -> bool:
+    """True só se a ficha ainda não tem selo de abertura e tem zero atos."""
+    # O selo de abertura pode estar gravado só pelo texto ou só pelo QR: qualquer
+    # um dos dois conta como selo.
+    selo = str((m or {}).get("selo_abertura_texto") or "").strip()
+    selo_qr = str((m or {}).get("selo_abertura_qr") or "").strip()
+    return not selo and not selo_qr and int(n_atos or 0) == 0
+
+
+def _contar_atos_da_matricula(q1_fn, matricula_id: int) -> int:
+    linha = q1_fn(
+        "SELECT COUNT(*) AS n FROM ri_atos WHERE matricula_id=%s",
+        (matricula_id,),
+    )
+    return int((linha or {}).get("n") or 0)
 
 
 def data_por_extenso(d) -> str:
@@ -1799,11 +1838,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # — ele já sai no carimbo próprio de arquivamento.
             _arq_do_ato = {int(x["id"]): str(x["selo_arquivamento"] or "").strip()
                            for x in atos}
-            for r in q(f"""SELECT ato_id, numero, texto FROM sd_selos
+            _vivos = q(f"""SELECT ato_id, numero, texto FROM sd_selos
                             WHERE tabela='ri_atos' AND ato_id IN ({lugares})
                               AND cancelado_em IS NULL
                             ORDER BY id""",
-                       [int(x["id"]) for x in atos]):
+                       [int(x["id"]) for x in atos])
+            # O SELO RETIFICADOR (03/12/2026): o antigo que espera a retificação
+            # no portal ainda está vivo no razão, mas o carimbo é o do novo —
+            # sem isto a certidão saía com os dois selos.
+            with db.connect() as _cr:
+                _trocados = AS.selos_trocados_pelo_retificador(
+                    banco(_cr), [str(r["numero"] or "").strip() for r in _vivos])
+            for r in _vivos:
+                if str(r["numero"] or "").strip() in _trocados:
+                    continue
                 _arq = _arq_do_ato.get(int(r["ato_id"]))
                 if _arq and str(r["numero"] or "").strip() == _arq:
                     continue
@@ -1914,8 +1962,58 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                               AND ato_id IN ({",".join(["%s"] * len(atos))})
                             GROUP BY ato_id""", [int(x["id"]) for x in atos]):
                 _n_razao[int(r["ato_id"])] = int(r["n"])
+        # O SELO RETIFICADOR (03/12/2026): a retificação aberta de cada ato e o
+        # item que paga o selo dele — a base do item é a que o retificador
+        # oferece, e a prévia vista fica na sessão.
+        _retif: dict[int, dict] = {}
+        _item_do_selo: dict[int, dict] = {}
+        _alerta_total: dict[int, dict] = {}
+        from selo_retificador import pedido_parado as SRET_parado
+        if atos:
+            _ids = [int(x["id"]) for x in atos]
+            with db.connect() as _cr:
+                _bd = banco(_cr)
+                if _bd.tem_tabela("sd_selos_retificacoes"):
+                    for r in _bd.ler(
+                            """SELECT * FROM sd_selos_retificacoes
+                                WHERE tabela = 'ri_atos' AND ato_id = ANY(%s)
+                                  AND situacao = ANY(%s) ORDER BY id""",
+                            (_ids, list(AS.RETIFICACAO_ABERTA))):
+                        _retif[int(r["ato_id"])] = dict(r)
+                if _bd.tem_tabela("cx_selo_coberturas"):
+                    for r in _bd.ler(
+                            """SELECT c.ato_id, i.id, i.protocolo_id, i.codigo_ato,
+                                      i.base_calculo, i.valor_total, i.quantidade
+                                 FROM cx_selo_coberturas c
+                                 JOIN cx_protocolo_atos i ON i.id = c.item_id
+                                WHERE c.tabela = 'ri_atos' AND c.ato_id = ANY(%s)
+                                ORDER BY c.id""", (_ids,)):
+                        _item_do_selo.setdefault(int(r["ato_id"]), dict(r))
+                # O MESMO ALARME DA CONFERÊNCIA (SELO_TOTAL_DIVERGE_DO_COBRADO,
+                # G020 no uso real de 03/12/2026): o quadro do retificador só
+                # abre, destacado, no selo cujo Total não bate com o item que o
+                # pagou. Ligação trocada (o Total bate com outro item do
+                # protocolo) não abre: retificador não resolve.
+                if _item_do_selo and _bd.tem_tabela("sd_selos"):
+                    for r in _bd.ler(
+                            """SELECT ato_id, numero, texto FROM sd_selos
+                                WHERE tabela = 'ri_atos' AND ato_id = ANY(%s)
+                                  AND cancelado_em IS NULL AND caminho LIKE %s
+                                ORDER BY id""",
+                            (list(_item_do_selo), "%com-valor%")):
+                        _d = AS.total_do_selo_contra_o_item(
+                            _cr, r["texto"], _item_do_selo.get(int(r["ato_id"])))
+                        if _d and not _d["trocado"]:
+                            _alerta_total.setdefault(
+                                int(r["ato_id"]), _d | {"numero": r["numero"]})
         atos = [dict(a) | {"carimbo": carimbo_da_tela(a),
-                           "ja_selado": motivo_ja_selado(a, _n_razao.get(int(a["id"]), 0))}
+                           "ja_selado": motivo_ja_selado(a, _n_razao.get(int(a["id"]), 0)),
+                           "retificacao": _retif.get(int(a["id"])),
+                           "retificacao_parada": SRET_parado(_retif.get(int(a["id"]))),
+                           "item_do_selo": _item_do_selo.get(int(a["id"])),
+                           "alerta_total": _alerta_total.get(int(a["id"])),
+                           "previa_retificador": session.get(
+                               f"ri_selo_retificador:{int(a['id'])}")}
                 for a in atos]
         quebras = {x["id"] for x in verifica_cadeia(cadeia)}
 
@@ -2345,6 +2443,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # depois do teor, e nao dentro dele: o teor gravado e o que o
             # registro diz, e o que se acrescenta desde entao se le ao lado.
             fora_do_teor=fora_do_teor,
+            # Sem selo de abertura e sem atos: ADMIN/MANAGER podem corrigir o
+            # teor (ri_editar_teor). Com selo ou ato, a correção é averbação.
+            pode_editar_teor=matricula_sem_selo_nem_ato(m, len(atos)),
             hoje=date.today().isoformat(),
             abrir_form=(request.args.get("lavrar") == "1"
                         or _pre_encerramento(m, piso, atos) is not None),
@@ -2918,6 +3019,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return {"recado": f" O ato foi lavrado SEM SELO: {r['motivo']}",
                     "suspende": True}
         recado = f" Selo {r['numero']}."
+        numero_do_selo = r["numero"]
         if isento:
             # ATO ISENTO COM ITEM COBRADO NO PROTOCOLO EM ATENDIMENTO: não
             # recusa — o mesmo protocolo pode ter atos pagos —, mas avisa
@@ -2928,7 +3030,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     con, usuario=app.extensions["usuario_nome"](), codigo=codigo_tj)
             if avisos:
                 recado += " ATENÇÃO: " + " ".join(avisos)
-        return {"recado": recado, "suspende": False}
+        return {"recado": recado, "suspende": False, "numero": numero_do_selo}
 
     
 
@@ -3718,7 +3820,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                         f"{p['numero']}/{p['livro']}"),
                             forma_pagamento=request.form.get("forma_pagamento"),
                             caixa_id=aberto["id"] if aberto else None,
-                            ri_protocolo_id=protocolo_id)
+                            ri_protocolo_id=protocolo_id,
+                            # O depósito com o valor da cobrança do protocolo
+                            # (G020) só entra com o «é outro pagamento».
+                            outro_pagamento_motivo=(
+                                (request.form.get("outro_pagamento_motivo") or "").strip()
+                                or None) if request.form.get("outro_pagamento") == "1"
+                            else None)
                     except ValueError as erro:
                         flash(str(erro), "danger")
                         return redirect(url_for("ri_protocolo_ver",
@@ -4370,9 +4478,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         a averbação, ver como a matrícula vai ler com ela dentro, e só então
         lavrar.
         """
+        acao = request.form.get("acao")
+        # «Jogar fora» é decisão de gente (04/12/2026): a rota entra na lista
+        # do robô para GUARDAR, e a ação de apagar recusa por dentro — o
+        # registro nem precisa existir, como o cancelamento das outras fichas.
+        if acao == "apagar_rascunho":
+            import selo_robo as SR
+            if SR.usuario_e_robo():
+                abort(403)
         if not q1("SELECT id FROM ri_matriculas WHERE id=%s", (matricula_id,)):
             abort(404)
-        acao = request.form.get("acao")
         try:
             with db.transaction() as con:
                 if acao == "apagar_rascunho":
@@ -4874,7 +4989,18 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         #   AS COLUNAS FICAM: `selo_qr`/`selo_qr_2` continuam no esquema e a
         #   ficha continua mostrando o que houver nelas. Apagar coluna e apagar
         #   o que o acervo trouxer amanha; o que saiu foi o CAMPO DE ENTRADA.
-        base_calculo = centavos(request.form.get("base_calculo"))
+        # A BASE SE LÊ SEM ADIVINHAR (selo 27717, 03/12/2026): «553.298.87» e
+        # «55329887» eram lidos como R$ 55 milhões. O formato de duas leituras
+        # se recusa aqui, antes do ato nascer, dizendo o que se entendeu.
+        try:
+            base_calculo = centavos_estrito(request.form.get("base_calculo"))
+        except ValorAmbiguo as erro:
+            _minuta_da_volta = (request.form.get("minuta_id") or "").strip() or None
+            flash(f"{erro} O ato NÃO foi lavrado — corrija e lavre de novo; "
+                  "nada se perdeu.", "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id,
+                                    **({"minuta": _minuta_da_volta}
+                                       if _minuta_da_volta else {})))
         codigo_tj = (request.form.get("codigo_tj") or "").strip() or None
 
         # ARQUIVAMENTO OPCIONAL (16.39) — Beatriz 23/09/2026. RI_ARQUIV_FORM
@@ -5030,6 +5156,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # correcao do aviso da digitalizacao, de 07/09.
             e_acervo=e_acervo,
             base_calculo=base_calculo)
+        if not impedimento and not str(request.form.get("selo_texto") or "").strip() \
+                and not isento and not e_acervo:
+            # A BASE CONTRA O ITEM QUE PAGA O SELO (selo 27717, 03/12/2026):
+            # o selo vai ao Tribunal com a base digitada; o item do protocolo
+            # foi cobrado pela base dele. Se não batem, um dos dois está
+            # errado — e isso se vê aqui, com o cliente na frente.
+            with db.connect() as _cxb:
+                impedimento = AS.base_diverge_dos_itens(
+                    base_calculo,
+                    AS.itens_que_pagam_o_selo(
+                        _cxb, ids=ids_protocolo_item,
+                        usuario=app.extensions["usuario_nome"](),
+                        codigos=codigos_escolhidos or [codigo_tj]),
+                    codigos_escolhidos or [codigo_tj])
         if impedimento:
             flash(impedimento + " O ato NÃO foi lavrado — corrija e lavre de "
                   "novo; nada se perdeu.", "danger")
@@ -5670,12 +5810,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                             or consulta_cnib["resultado"] == CNIB.POSITIVO
                             or quadro["a_conferir"] or quadro_falhou)
               else "success")
-        # NO LAYOUT NOVO, O ATO LAVRADO ABRE A ABA ATOS, e não o formulário de onde saiu: é lá
-        # que ele aparece, com o selo. Lavrar outro é um clique na aba.
-        destino = url_for("ri_ficha", matricula_id=matricula_id)
-        if NAVWEB.layout_de(db, session.get("user_id")) == "novo":
-            destino += "#atos"
-        return redirect(destino)
+        # O ATO LAVRADO ABRE A ABA ATOS, e não o formulário de onde saiu: é lá que ele
+        # aparece, com o selo. Lavrar outro é um clique na aba.
+        return redirect(url_for("ri_ficha", matricula_id=matricula_id) + "#atos")
 
     @app.route("/registro-imoveis/<int:matricula_id>/minuta", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
@@ -6087,6 +6224,230 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
               "cancelado não volta.", "success")
         return volta
 
+    @app.route("/registro-imoveis/ato/<int:ato_id>/selo-retificador", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_selo_retificador(ato_id):
+        """Emite o SELO RETIFICADOR do ato, sem dar o selo antigo por cancelado.
+
+        03/12/2026, o titular, sobre o selo 27717 (base ×100): retificar no
+        Portal do Selo. O Portal pede o número do selo retificador já emitido,
+        e até aqui o sistema só emitia selo novo depois de o antigo constar
+        cancelado — as duas ordens se travavam. O fluxo está em
+        `selo_retificador.py`. FALA COM A REDE. Só ADMIN e MANAGER.
+
+        EM DOIS CLIQUES: «Calcular o Total previsto» mostra a faixa e o Total
+        da base digitada ao lado do valor do item que paga o selo; «Emitir»
+        só vale para a base cuja prévia foi vista. A base é a do item do
+        protocolo, e o Total previsto tem de bater com ele — as mesmas travas
+        do «Selar este ato».
+        """
+        import selo_retificador as SRET
+        import selo_robo as SR
+        if SR.exige_humano_para_selar():
+            abort(403)
+        a = q1("SELECT * FROM ri_atos WHERE id=%s", (ato_id,))
+        if not a:
+            abort(404)
+        m = q1("SELECT * FROM ri_matriculas WHERE id=%s", (a["matricula_id"],))
+        if not m:
+            abort(404)
+        volta = redirect(url_for("ri_ficha", matricula_id=a["matricula_id"])
+                         + f"#retificar-selo-{ato_id}")
+        rotulo = f"{a['tipo']}-{a['numero']:02d}"
+        antigo_numero = str(a["selo_texto"] or "").strip()
+        if not antigo_numero or a["cancelado"]:
+            flash("Só se emite selo retificador para ato de pé que já tem selo.", "danger")
+            return volta
+        motivo = " ".join((request.form.get("motivo") or "").split())
+        natureza = (request.form.get("natureza_titulo") or a["natureza_titulo"] or "").strip()
+        codigo = (request.form.get("codigo_tj") or a["codigo_tj"] or "").strip()
+        try:
+            base = centavos_estrito(request.form.get("base_calculo"))
+        except ValorAmbiguo as erro:
+            flash(f"{erro} Nada foi pedido.", "danger")
+            return volta
+        if len(motivo) < 10:
+            flash("Escreva o motivo da retificação (pelo menos dez letras).", "danger")
+            return volta
+        if not natureza or not codigo:
+            flash("O selo retificador pede a natureza do título e o item da tabela "
+                  "de custas.", "danger")
+            return volta
+        if base <= 0:
+            flash("Informe a base de cálculo certa (ex.: 553.298,87): é ela que o "
+                  "selo retificador corrige.", "danger")
+            return volta
+        with db.connect() as con:
+            diverge = AS.base_diverge_dos_itens(
+                base, AS.itens_que_pagam_o_selo(con, tabela="ri_atos", ato_id=ato_id),
+                [codigo])
+            previsto = SRET.previa(con, codigo_tj=codigo, base_centavos=base)
+        if diverge:
+            flash(diverge + " Nada foi pedido.", "danger")
+            return volta
+        chave = f"ri_selo_retificador:{int(ato_id)}"
+        visto = {"base": int(base), "codigo": codigo,
+                 "total": (previsto or {}).get("total"),
+                 "faixa": (previsto or {}).get("faixa")}
+        guardado = session.get(chave) or {}
+        if (request.form.get("acao") != "emitir"
+                or any(guardado.get(k) != v for k, v in visto.items())
+                or request.form.get("total_visto") != str(visto["total"])):
+            # A PRÉVIA: o Total que o selo vai declarar, antes de pedir. O
+            # motivo vai junto só para a tela não pedi-lo de novo.
+            session[chave] = visto | {"motivo": motivo}
+            if visto["total"] is None:
+                flash(f"Base R$ {reais(base)} entendida, mas não achei a faixa do item "
+                      f"{codigo} na tabela de custas em vigor: confira o item. O "
+                      "selo só sai com o Total conferido.", "warning")
+            else:
+                flash(f"Base entendida: R$ {reais(base)}. Total previsto do selo "
+                      f"retificador: R$ {reais(visto['total'])} (faixa "
+                      f"{visto['faixa'] or '?'}). Confira com o item pago e, se "
+                      "estiver certo, marque a conferência e clique em «Emitir "
+                      "selo retificador».", "info")
+            return volta
+        if visto["total"] is None:
+            flash("Sem a faixa do item, o Total não se confere: nada foi pedido.", "danger")
+            return volta
+        if request.form.get("confirmo_previa") != "1":
+            flash("Marque que conferiu o Total previsto antes de emitir.", "danger")
+            return volta
+        usuario = app.extensions["usuario_nome"]()
+        agora = datetime.now().isoformat(timespec="seconds")
+        try:
+            with db.transaction() as con:
+                pedido = SRET.preparar(
+                    con, tabela="ri_atos", ato_id=ato_id, motivo=motivo,
+                    usuario=usuario, agora=agora, codigo_tj=codigo,
+                    base_nova_centavos=base, total_previsto=previsto)
+                # A BASE CERTA FICA NO ATO, como em «Selar este ato»: fora da
+                # corrente de hash (`ri_schema.hash_ato`).
+                banco(con).escrever(
+                    """UPDATE ri_atos SET natureza_titulo=%s, codigo_tj=%s,
+                           base_calculo_centavos=%s WHERE id=%s""",
+                    (natureza, codigo, base, ato_id))
+        except AS.AtoError as erro:
+            flash(str(erro), "danger")
+            return volta
+        audit("RI_SELO_RETIFICADOR_PEDIDO", "RI_ATO", ato_id,
+              {"ato": rotulo, "matricula": m["numero"], "selo_antigo": antigo_numero,
+               "motivo": motivo, "codigo_tj": codigo,
+               "base_antiga_centavos": pedido.get("base_antiga_centavos"),
+               "base_nova_centavos": base, "total_previsto_centavos": visto["total"],
+               "item_id": pedido.get("item_id"),
+               "cobertura": pedido.get("forma_da_cobertura")})
+        partes = [(r["nome"], r["documento_numero"]) for r in q(
+            "SELECT nome, documento_numero FROM ri_partes WHERE ato_id=%s ORDER BY id",
+            (ato_id,))]
+        saiu = _selar_o_ato_do_ri(
+            ato_id=ato_id, tipo=a["tipo"], numero=a["numero"], matricula=m,
+            base_calculo=base, codigo_tj=codigo, descricao_natureza=natureza,
+            protocolo=a["protocolo"], partes=partes, selo_a_mao=None,
+            referencia=pedido.get("referencia") or f"ri_atos:{int(ato_id)}")
+        novo = saiu.get("numero")
+        if not novo:
+            with db.transaction() as con:
+                SRET.falhou(con, retificacao_id=pedido["id"], agora=agora,
+                            erro=saiu.get("recado"))
+                # O ATO VOLTA AO QUE ERA: a base, a natureza e o item gravados
+                # antes do pedido são do selo que não saiu.
+                banco(con).escrever(
+                    """UPDATE ri_atos SET natureza_titulo=%s, codigo_tj=%s,
+                           base_calculo_centavos=%s WHERE id=%s""",
+                    (a["natureza_titulo"], a["codigo_tj"], a["base_calculo_centavos"],
+                     ato_id))
+            audit("RI_SELO_RETIFICADOR_NAO_SAIU", "RI_ATO", ato_id,
+                  {"ato": rotulo, "selo_antigo": antigo_numero,
+                   "motivo": str(saiu.get("recado") or "")[:400]})
+            flash("O selo retificador NÃO saiu: "
+                  + str(saiu.get("recado") or "").split("SEM SELO:", 1)[-1].strip()
+                  + f" O selo {antigo_numero} continua sendo o selo do ato.", "warning")
+            return volta
+        with db.transaction() as con:
+            feito = SRET.concluir(con, retificacao_id=pedido["id"], selo_novo=novo,
+                                  agora=datetime.now().isoformat(timespec="seconds"))
+        session.pop(chave, None)
+        audit("RI_SELO_RETIFICADOR_EMITIDO", "RI_ATO", ato_id,
+              {"ato": rotulo, "matricula": m["numero"], "selo_antigo": antigo_numero,
+               "selo_novo": novo, "total_novo_centavos": feito.get("total_novo_centavos"),
+               "total_antigo_centavos": feito.get("total_antigo_centavos")})
+        total = feito.get("total_novo_centavos")
+        flash(f"Selo retificador {novo} emitido"
+              + (f" (Total R$ {reais(total)})" if total is not None else "")
+              + f". Agora, no Portal do Selo, retifique o selo {antigo_numero} "
+              f"informando {novo} como retificador, e depois confirme aqui em "
+              f"«Retificação confirmada no portal». Até lá o selo {antigo_numero} "
+              "continua nas contas.", "success")
+        return volta
+
+    @app.route("/registro-imoveis/ato/<int:ato_id>/selo-retificador/liberar",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_selo_retificador_liberar(ato_id):
+        """O pedido do retificador ficou parado (o processo caiu no meio). ESCREVE.
+
+        Passado o prazo da reserva, confere se o selo saiu pela referência: se
+        saiu, conclui; se não, dá o pedido por falho e o selo antigo continua
+        sendo o do ato. Antes do prazo, não mexe (o pedido pode estar no ar).
+        """
+        import selo_retificador as SRET
+        a = q1("SELECT * FROM ri_atos WHERE id=%s", (ato_id,))
+        if not a:
+            abort(404)
+        volta = redirect(url_for("ri_ficha", matricula_id=a["matricula_id"])
+                         + f"#retificar-selo-{ato_id}")
+        with db.transaction() as con:
+            feito = SRET.liberar_pedido_parado(
+                con, tabela="ri_atos", ato_id=ato_id,
+                agora=datetime.now().isoformat(timespec="seconds"))
+        if not feito:
+            flash("O pedido ainda está dentro do prazo (ou já terminou): espere "
+                  "alguns minutos e abra a ficha de novo.", "warning")
+            return volta
+        audit("RI_SELO_RETIFICADOR_LIBERADO", "RI_ATO", ato_id,
+              {"selo_antigo": feito["selo_antigo"], "selo_novo": feito.get("selo_novo"),
+               "situacao": feito["situacao"]})
+        if feito["situacao"] == AS.RETIFICACAO_A_RETIFICAR:
+            flash(f"O selo retificador {feito['selo_novo']} tinha saído: retifique o "
+                  f"selo {feito['selo_antigo']} no Portal e confirme aqui.", "success")
+        else:
+            flash(f"O pedido parado foi encerrado sem selo novo: o selo "
+                  f"{feito['selo_antigo']} continua sendo o do ato, e o retificador "
+                  "pode ser pedido de novo.", "info")
+        return volta
+
+    @app.route("/registro-imoveis/ato/<int:ato_id>/selo-retificado", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_selo_retificacao_confirmada(ato_id):
+        """A retificação foi feita no Portal do Selo: o selo antigo fecha. ESCREVE."""
+        import selo_retificador as SRET
+        a = q1("SELECT * FROM ri_atos WHERE id=%s", (ato_id,))
+        if not a:
+            abort(404)
+        volta = redirect(url_for("ri_ficha", matricula_id=a["matricula_id"])
+                         + f"#retificar-selo-{ato_id}")
+        if request.form.get("confirmo_portal") != "1":
+            flash("Retifique o selo no Portal do Selo do TJMA primeiro e marque a "
+                  "confirmação: o sistema não retifica selo no Tribunal.", "danger")
+            return volta
+        try:
+            with db.transaction() as con:
+                feito = SRET.confirmar_no_portal(
+                    con, tabela="ri_atos", ato_id=ato_id,
+                    usuario=app.extensions["usuario_nome"](),
+                    agora=datetime.now().isoformat(timespec="seconds"),
+                    nota=request.form.get("nota"))
+        except AS.AtoError as erro:
+            flash(str(erro), "danger")
+            return volta
+        audit("RI_SELO_RETIFICADO_NO_PORTAL", "RI_ATO", ato_id,
+              {"selo_antigo": feito["selo_antigo"], "selo_novo": feito["selo_novo"],
+               "nota": feito.get("nota_confirmacao")})
+        flash(f"Retificação registrada: o selo {feito['selo_antigo']} saiu das contas, "
+              f"e o selo do ato é {feito['selo_novo']}.", "success")
+        return volta
+
     @app.route("/registro-imoveis/ato/<int:ato_id>/selar", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def ri_selar_ato(ato_id):
@@ -6182,7 +6543,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if selo_texto_antes and codigos_tj:
             codigos_tj = _fila_de_selos_faltando(int(ato_id), codigos_tj)
         codigo_tj = codigos_tj[0] if codigos_tj else None
-        base_calculo = centavos(request.form.get("base_calculo"))
+        try:
+            base_calculo = centavos_estrito(request.form.get("base_calculo"))
+        except ValorAmbiguo as erro:
+            flash(f"{erro} Nada foi selado nem gravado.", "danger")
+            return voltar
         isento, motivo_isencao = ler_isencao_do_form(request.form)
         motivo_isencao = motivo_isencao or ""
         selo_a_mao = (request.form.get("selo_texto") or "").strip()
@@ -6204,6 +6569,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                   "sai do tipo do ato, e por isso a tela pergunta. Pode "
                   "informar vários itens (ex.: 16.22.8.1 + 16.5 × 2).", "danger")
             return voltar
+        if not selo_a_mao and not isento:
+            # A base contra o item que vai pagar o selo — ver a rota que lavra.
+            with db.connect() as con:
+                diverge = AS.base_diverge_dos_itens(
+                    base_calculo,
+                    AS.itens_que_pagam_o_selo(
+                        con, tabela="ri_atos", ato_id=ato_id,
+                        usuario=app.extensions["usuario_nome"](),
+                        codigos=codigos_tj),
+                    codigos_tj)
+            if diverge:
+                flash(diverge + " Nada foi selado nem gravado.", "danger")
+                return voltar
 
         # O QUE FOI INFORMADO FICA NO ATO, e antes de falar com a rede: se o
         # aparelho nao responder, a qualificacao digitada nao se perde e a
@@ -7045,6 +7423,97 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if _depois_ir.pendencias:
             flash(f"A ficha ainda não sobe ao Indicador Real — {_depois_ir.resumo()}.",
                   "warning")
+        return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+    @app.route("/registro-imoveis/<int:matricula_id>/editar-teor",
+               methods=["GET", "POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_editar_teor(matricula_id):
+        """Corrige o teor da ficha só sem selo de abertura e sem atos.
+
+        Conta de robô não entra (a rota fica fora de ROTAS_PERMITIDAS_AO_ROBO).
+        Número, livro, CNM, atos e selos não se tocam aqui.
+        """
+        import selo_robo as SR
+        if SR.usuario_e_robo():
+            abort(403)
+
+        m = q1("SELECT * FROM ri_matriculas WHERE id=%s", (matricula_id,))
+        if not m:
+            abort(404)
+        m = dict(m)
+        n_atos = _contar_atos_da_matricula(q1, matricula_id)
+
+        def tela(**extra):
+            return render_template(
+                "ri_editar_teor.html", m=m, n_atos=n_atos,
+                pode_editar=matricula_sem_selo_nem_ato(m, n_atos), **extra)
+
+        if not matricula_sem_selo_nem_ato(m, n_atos):
+            flash(MSG_TEOR_SO_POR_AVERBACAO, "danger")
+            if request.method == "POST":
+                return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+            return tela()
+
+        if request.method == "GET":
+            return tela()
+
+        if m.get("encerrada"):
+            flash("Matrícula encerrada não recebe alteração de teor.", "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+        motivo = (request.form.get("motivo") or "").strip()
+        if len(motivo) < 10:
+            flash("Escreva o motivo da correção do teor com pelo menos "
+                  "10 caracteres — ele fica na auditoria, ao lado do teor "
+                  "anterior e do novo.", "danger")
+            return tela(motivo_digitado=motivo,
+                        teor_digitado=request.form.get("teor") or "")
+
+        novo = request.form.get("teor")
+        if novo is None:
+            flash("Informe o teor.", "danger")
+            return tela(motivo_digitado=motivo)
+        # Preserva o formato já gravado; só o texto muda.
+        antigo = m.get("teor")
+        if (antigo or "") == (novo or ""):
+            flash("Nada foi alterado.", "warning")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+        recusado = False
+        with db.transaction() as con:
+            bd = banco(con)
+            bd._escrita()
+            agora = bd.um(
+                "SELECT * FROM ri_matriculas WHERE id=%s FOR UPDATE",
+                (matricula_id,),
+            )
+            if agora is None:
+                abort(404)
+            n_agora = int(bd.um(
+                "SELECT COUNT(*) AS n FROM ri_atos WHERE matricula_id=%s",
+                (matricula_id,),
+            )["n"] or 0)
+            if not matricula_sem_selo_nem_ato(dict(agora), n_agora):
+                recusado = True
+            else:
+                bd.escrever(
+                    """UPDATE ri_matriculas SET teor=%s, atualizado_em=%s
+                        WHERE id=%s""",
+                    (novo, db.now(), matricula_id),
+                )
+        if recusado:
+            flash(MSG_TEOR_SO_POR_AVERBACAO, "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+        audit("RI_TEOR_EDITADO", "RI_MATRICULA", matricula_id, {
+            "numero": m.get("numero"),
+            "motivo": motivo,
+            "teor_antes": antigo,
+            "teor_depois": novo,
+        })
+        flash("Teor corrigido. A mudança ficou na auditoria, com teor "
+              "anterior, novo e motivo.", "success")
         return redirect(url_for("ri_ficha", matricula_id=matricula_id))
 
     # ------------------------------------- cancelamento e encerramento
@@ -8095,6 +8564,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                        e_acervo=False, do_arquivo=None, form=request.form,
                                        rascunho_id=request.form.get("_rascunho_id_tela", type=int))
             donos = []
+        import selo_robo as _SR_ABERTURA
+        _abertura_por_robo = _SR_ABERTURA.usuario_e_robo()
         with db.transaction() as con:
             # O numero vem da SERIE, nao do volume. Contar por volume abriu a
             # matricula 4011 em 18/08/2026 quando a serventia ja tinha a 4013 no
@@ -8204,7 +8675,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  # A abertura de acervo nao ganha selo do sistema. Mesmo que
                  # um cliente antigo ainda envie o campo escondido, ele e
                  # ignorado abaixo de 4.015.
-                 "selo_texto": (None if e_acervo else
+                 # ROBÔ NÃO ABRE MATRÍCULA SELADA (oficial, 04/12/2026 17h16:
+                 # «abrir matrícula nova, sem selar»). Nenhuma tela oferece o
+                 # campo, mas um POST montado poderia trazê-lo: para conta de
+                 # robô ele é ignorado, e o selo fica com o escrevente.
+                 "selo_texto": (None if (e_acervo or _abertura_por_robo) else
                                  (request.form.get("selo_abertura_texto") or "").strip()
                                  or None),
                  "qr1": None, "mime1": None, "qr2": None, "mime2": None,
@@ -8428,11 +8903,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # — ele já sai no carimbo próprio de arquivamento.
             _arq_do_ato = {int(a["id"]): str(a["selo_arquivamento"] or "").strip()
                            for a in atos}
-            for r in q(f"""SELECT ato_id, numero, texto FROM sd_selos
+            _vivos = q(f"""SELECT ato_id, numero, texto FROM sd_selos
                             WHERE tabela='ri_atos' AND ato_id IN ({lugares})
                               AND cancelado_em IS NULL
                             ORDER BY id""",
-                       [int(a["id"]) for a in atos]):
+                       [int(a["id"]) for a in atos])
+            # O SELO RETIFICADOR (03/12/2026): o antigo que espera a retificação
+            # no portal ainda está vivo no razão, mas o carimbo é o do novo —
+            # sem isto a certidão saía com os dois selos.
+            with db.connect() as _cr:
+                _trocados = AS.selos_trocados_pelo_retificador(
+                    banco(_cr), [str(r["numero"] or "").strip() for r in _vivos])
+            for r in _vivos:
+                if str(r["numero"] or "").strip() in _trocados:
+                    continue
                 _arq = _arq_do_ato.get(int(r["ato_id"]))
                 if _arq and str(r["numero"] or "").strip() == _arq:
                     continue
@@ -9540,7 +10024,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
         # Conferência antes de gerar: o que sairia com documento desconhecido.
         sem_doc = sum(1 for v in vinculos
-                      if len(so_digitos(v["documento"])) not in (11, 14))
+                      if documento_para_onr(v["documento"]) == DOC_DESCONHECIDO)
         # O QUE O XML LEVARIA, antes do clique, e a digitalização nova que o ONR
         # ainda não tem (revisão de telas, 30/10/2026). Da lista, um a mais que o
         # limite: é assim que a tela sabe que ficou matrícula de fora, e diz.
@@ -12562,6 +13046,139 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                pagina=pagina, paginas=paginas, total=total,
                                pasta=pasta)
 
+    def _arquivo_das_matriculas_doc():
+        """O JSONL da última leitura — o mesmo que a lista usa."""
+        raiz = Path(db.get_setting("archive_root", "").strip()
+                    or (Path(db.db_path).parent / "arquivos")) / "ri"
+        raiz.mkdir(parents=True, exist_ok=True)
+        destino = raiz / "matriculas_doc.jsonl"
+        arquivo = destino if destino.exists() else None
+        if not arquivo:
+            achados = procurar_arquivos("matriculas_doc.jsonl")
+            arquivo = achados[0] if achados else None
+        informado = (request.values.get("arquivo") or "").strip()
+        if informado:
+            arquivo = app.extensions["pasta_da_casa"](informado)
+        return raiz, arquivo
+
+    def _linhas_das_matriculas_doc(arquivo):
+        acervo = q("SELECT id, numero, teor, tipo_ficha, conferido, livro "
+                   "FROM ri_matriculas ORDER BY id")
+        no_sistema, vistos, ambiguos = {}, set(), set()
+        for r in acervo:
+            n = str(r["numero"])
+            if n in vistos:
+                ambiguos.add(n)
+            vistos.add(n)
+            no_sistema[n] = dict(r)
+        return conferir_doc(arquivo, no_sistema, ambiguos), no_sistema
+
+    @app.route("/registro-imoveis/matriculas-doc/divergente/<numero>",
+               methods=["GET", "POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def ri_matriculas_doc_divergente(numero):
+        """Trazer um DIVERGENTE de forma consciente (só registrador).
+
+        Compara lado a lado, exige motivo e declaração de responsabilidade,
+        faz backup em `teor_anterior`, grava auditoria com os sha e deixa
+        `conferido=0`. Não mexe em `ri_atos` nem na cadeia de hash. O lote
+        de NOVA / SO_NO_DOC / AMPLIADA continua como estava.
+        """
+        import selo_robo as SR
+        if SR.usuario_e_robo():
+            abort(403)
+        numero = str(numero or "").strip()
+        voltar = redirect(url_for("ri_matriculas_doc", situacao="DIVERGENTE"))
+        try:
+            raiz, arquivo = _arquivo_das_matriculas_doc()
+        except PDC.ForaDaCasa as recusa:
+            flash(str(recusa), "danger")
+            return voltar
+        if not arquivo or not Path(arquivo).exists():
+            flash("Ainda não há leitura das matrículas digitadas em Word.",
+                  "warning")
+            return voltar
+        linhas, no_sistema = _linhas_das_matriculas_doc(arquivo)
+        try:
+            linha = achar_divergente_doc(linhas, numero)
+        except DivergenteDocError as erro:
+            flash(str(erro), "danger")
+            return voltar
+        ficha = no_sistema.get(numero) or q1(
+            "SELECT id, numero, teor, conferido FROM ri_matriculas WHERE id=%s",
+            (linha["matricula_id"],))
+        if not ficha:
+            flash("Ficha não encontrada.", "danger")
+            return voltar
+
+        if request.method == "POST":
+            try:
+                motivo = exigir_motivo_doc(request.form.get("motivo"))
+                afirmacao = AFX.validar(
+                    request.form.get("afirmo") == "1",
+                    request.form.get("afirmacao"),
+                    por_que="Trazer um teor divergente exige declaração "
+                            "expressa de responsabilidade.",
+                    robo=SR.usuario_e_robo())
+            except (DivergenteDocError, AFX.AfirmacaoError) as erro:
+                flash(str(erro), "danger")
+                return redirect(url_for("ri_matriculas_doc_divergente",
+                                        numero=numero))
+
+            corpo = teor_html_doc(linha["texto"])
+            agora = db.now()
+            quem = app.extensions["usuario_nome"]()
+            # Backup ANTES da troca: se a gravação falhar, o arquivo fica;
+            # se o disco falhar, o banco ainda tem o teor antigo.
+            backup = backup_teor_anterior_doc(
+                raiz, matricula_id=int(linha["matricula_id"]),
+                numero=str(ficha.get("numero") or numero),
+                teor=ficha.get("teor") or "",
+                agora=agora,
+                meta={"motivo": motivo, "usuario": quem,
+                      "arquivo_word": linha.get("arquivo")})
+            with db.transaction() as con:
+                aplicado = aplicar_teor_divergente_doc(
+                    con, matricula_id=int(linha["matricula_id"]),
+                    teor_novo=corpo, agora=agora)
+            # Auditoria FORA da transação: `audit` abre a sua.
+            detalhes = {
+                "numero": aplicado["numero"],
+                "motivo": motivo,
+                "afirmacao": afirmacao,
+                "usuario": quem,
+                "sha_antigo": aplicado["sha_antigo"],
+                "sha_novo": aplicado["sha_novo"],
+                "arquivo": linha.get("arquivo"),
+                "backup": backup["caminho"],
+                "semelhanca": linha.get("semelhanca"),
+                "contido": linha.get("contido"),
+            }
+            audit("RI_DOC_DIVERGENTE_IMPORTADO", "RI_MATRICULA",
+                  aplicado["matricula_id"], detalhes)
+            audit("AFIRMACAO_EXPRESSA", "RI_MATRICULA",
+                  aplicado["matricula_id"],
+                  {"regra": REGRA_DOC_DIVERGENTE, "afirmacao": afirmacao,
+                   "o_que_faltava": (
+                       "teor do sistema e do Word se contradizem "
+                       f"(semelhança {linha.get('semelhanca')})")})
+            flash(
+                f"Matrícula {aplicado['numero']}: teor do Word entrou no lugar "
+                f"do anterior. Backup em teor_anterior; conferido=0. "
+                f"ri_atos e a cadeia de hash não foram alterados. "
+                f"A conferência contra o livro continua obrigatória.",
+                "success")
+            return redirect(url_for("ri_ficha",
+                                    matricula_id=aplicado["matricula_id"]))
+
+        return render_template(
+            "ri_matriculas_doc_divergente.html",
+            linha=linha,
+            teor_sistema=teor_para_comparar_doc(ficha.get("teor")),
+            teor_word=linha.get("texto") or "",
+            modelo_afirmacao=AFX.MODELO,
+            minimo_motivo=MINIMO_MOTIVO_DOC)
+
     # --------------------------------------------------------- delegatarios
 
     SUGESTAO_DELEGATARIOS = (
@@ -12752,6 +13369,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         continue
                     dados = {k[len(pref):]: (request.form.get(k) or "").strip()
                              for k in request.form if k.startswith(pref)}
+                    # A PARTICIPAÇÃO DE CADA PARTE, AGORA À VISTA — 04/12/2026.
+                    # A caixa «não consta» vira o valor do próprio campo
+                    # (`ri_ctp.NAO_CONSTA`): é o que a conferência e o
+                    # montador leem, e quem abre a tela vê o que se decidiu.
+                    for k in [k for k in dados if k.startswith("participacao_nao_consta_")]:
+                        marcado = dados.pop(k)
+                        if marcado:
+                            dados["participacao_" + k[len("participacao_nao_consta_"):]] = NAO_CONSTA
                     operacao = dados.get("operacao") or ""
                     incluir = 1 if request.form.get(f"incluir_{a['id']}") else 0
                     bd.escrever(
@@ -12802,6 +13427,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
             linhas.append({
                 "ato": ato, "m": m, "partes": partes, "dados": dados,
+                # Quem aliena e quem adquire, com a participação de cada um. A
+                # tela não a mostrava, e a gravação a apagava (roteiro da DOI,
+                # armadilha 1a); o «não consta» precisa de um lugar para ser
+                # marcado.
+                "partes_doi": [
+                    {"p": p, "lado": _papel_ctp(p),
+                     "nao_consta": participacao_nao_consta(participacao_da_parte(p, dados)),
+                     "valor": ("" if participacao_nao_consta(participacao_da_parte(p, dados))
+                               else (participacao_da_parte(p, dados) or ""))}
+                    for p in partes if _papel_ctp(p) in ("ALIENANTE", "ADQUIRENTE")],
                 "incluir": incluir, "pendencias": pendencias, "entra": entra,
                 "origem_sugestao": origem_sugestao,
                 # O QUE A DOI PEDE E A CTP NÃO — a folha do ato, a natureza do
@@ -12890,11 +13525,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         remessa = q1("SELECT * FROM ri_doi_remessas WHERE competencia=%s", (competencia,))
         entregue = bool(remessa and remessa["situacao"] == "ENTREGUE")
 
-        if request.method == "POST" and not entregue:
-            acao = request.form.get("acao") or ""
-            agora = db.now()
+        acao = (request.form.get("acao") or "") if request.method == "POST" else ""
+        agora = db.now()
+        uid = session.get("user_id")
+        if request.method == "POST":
 
-            if acao == "negativa":
+            if acao == "negativa" and not entregue:
                 with db.transaction() as con:
                     banco(con).escrever(
                         """INSERT INTO ri_doi_remessas
@@ -12924,197 +13560,292 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             if acao == "recibo":
                 # O RECIBO É A PROVA DA ENTREGA, e prova sem o que provar não é
                 # prova — débito do backlog do balcão: «recibo DOI diz sucesso
-                # sem remessa».
+                # sem remessa». O `UPDATE` sem remessa mudava zero linhas e a
+                # tela dizia «registrado» do mesmo jeito.
                 #
-                #   O `UPDATE` não conferia se havia remessa daquela
-                #   competência. Sem ela, ele mudava **zero linhas** e a tela
-                #   dizia «Recibo da DOI registrado» do mesmo jeito. O
-                #   escrevente ia embora achando que a obrigação estava
-                #   cumprida, e o mês continuava em aberto — e a DOI é
-                #   obrigação com multa da Receita Federal.
+                # O QUE MUDOU EM 04/12/2026, e por quê:
                 #
-                #   `rowcount` é a resposta do banco, e não a nossa suposição.
+                #   1. O RECIBO SE ACRESCENTA. O `UPDATE` gravava o número novo
+                #      por cima do antigo, e a competência registrada recusava
+                #      qualquer outro: a retificadora, ou a declaração atrasada
+                #      de um mês já entregue, não tinham onde ficar. Agora o
+                #      número entra ao lado dos que já havia (`DCTL.acrescentar`),
+                #      e a competência entregue continua aceitando recibo.
+                #
+                #   2. A DECLARAÇÃO FEITA FORA DA TELA TAMBÉM PROVA. Sem remessa,
+                #      o recibo continua recusado — a não ser que o mês tenha
+                #      declaração anotada (`ri_doi_declaracoes`): aí ele não fica
+                #      solto, diz de que declarações é, e a remessa nasce
+                #      ENTREGUE sem arquivo. Foi o caso da R-3 de 01/2026,
+                #      montada fora da tela e gravada no DOI-Web.
+                #
+                #   3. AS DECLARAÇÕES DO MÊS ACOMPANHAM. Registrar a entrega do
+                #      mês diz que todas foram entregues (roteiro da DOI, 4.6):
+                #      as anotadas que ainda não estavam entregues passam a
+                #      estar, na data informada; se vierem tantos recibos
+                #      quantas são elas, cada uma leva o seu, na ordem.
                 numero = (request.form.get("recibo") or "").strip()
                 if not numero:
                     flash("Informe o número do recibo que a Receita devolveu. "
                           "Recibo sem número não prova entrega nenhuma.",
                           "danger")
                     return redirect(url_for("ri_doi", competencia=competencia))
+                data_entrega = (request.form.get("data_entrega") or "").strip() or hoje
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data_entrega) or data_entrega > hoje:
+                    flash("A data da entrega tem de ser uma data (AAAA-MM-DD) "
+                          "até hoje.", "danger")
+                    return redirect(url_for("ri_doi", competencia=competencia))
+                protocolo = (request.form.get("protocolo") or "").strip() or None
                 with db.transaction() as con:
                     bd = banco(con)
-                    bd.escrever(
-                        """UPDATE ri_doi_remessas
-                              SET situacao='ENTREGUE', recibo=%s, protocolo=%s,
-                                  entregue_em=COALESCE(entregue_em, %s)
-                            WHERE competencia=%s""",
-                        (numero,
-                         (request.form.get("protocolo") or "").strip() or None,
-                         agora, competencia))
-                    quantas = bd.linhas_afetadas
-                if not quantas:
-                    flash(f"Não há remessa da DOI de {competencia} neste "
-                          f"sistema, e por isso o recibo não foi guardado — "
-                          f"ele ficaria solto, sem dizer de que arquivo é. "
-                          f"Gere a remessa primeiro, e depois anote o recibo.",
-                          "danger")
+                    atual = bd.um("SELECT * FROM ri_doi_remessas WHERE competencia=%s",
+                                  (competencia,))
+                    anotadas = bd.ler("""SELECT * FROM ri_doi_declaracoes
+                                          WHERE competencia=%s ORDER BY id""",
+                                      (competencia,))
+                    if not atual and not anotadas:
+                        recusa = True
+                    else:
+                        recusa = False
+                        ja_entregue = bool(atual and atual["situacao"] == "ENTREGUE")
+                        if not atual:
+                            bd.escrever(
+                                """INSERT INTO ri_doi_remessas
+                                   (competencia, situacao, quantidade, negativa, prazo,
+                                    recibo, protocolo, observacao, gerado_em,
+                                    entregue_em, entregue_por)
+                                   VALUES (%s, 'ENTREGUE', %s, 0, %s, %s, %s, %s, %s, %s, %s)""",
+                                (competencia, len(anotadas),
+                                 NDOI.prazo_de_entrega(f"{competencia}-01"),
+                                 DCTL.acrescentar(None, numero), protocolo,
+                                 "Declarações feitas fora do botão «Gerar»; "
+                                 "ver a lista das declarações do mês.",
+                                 agora, agora, uid))
+                        else:
+                            bd.escrever(
+                                """UPDATE ri_doi_remessas
+                                      SET situacao='ENTREGUE', recibo=%s, protocolo=%s,
+                                          entregue_em=COALESCE(entregue_em, %s),
+                                          entregue_por=COALESCE(entregue_por, %s)
+                                    WHERE competencia=%s""",
+                                (DCTL.acrescentar(atual["recibo"], numero),
+                                 DCTL.acrescentar(atual["protocolo"], protocolo, " | "),
+                                 agora, uid, competencia))
+                        if not ja_entregue:
+                            faltavam = [a for a in anotadas
+                                        if a["situacao"] != DCTL.ENTREGUE]
+                            recibos = DCTL.separar_recibos(numero)
+                            um_por_uma = len(recibos) == len(faltavam)
+                            for i, a in enumerate(faltavam):
+                                bd.escrever(
+                                    """UPDATE ri_doi_declaracoes
+                                          SET situacao='ENTREGUE',
+                                              entregue_em=COALESCE(entregue_em, %s),
+                                              recibo=%s, atualizado_em=%s,
+                                              atualizado_por=%s
+                                        WHERE id=%s""",
+                                    (data_entrega,
+                                     DCTL.acrescentar(a["recibo"], recibos[i])
+                                     if um_por_uma else a["recibo"],
+                                     agora, uid, a["id"]))
+                if recusa:
+                    flash(f"Não há remessa nem declaração anotada da DOI de "
+                          f"{competencia} neste sistema, e por isso o recibo não "
+                          f"foi guardado — ele ficaria solto, sem dizer de que "
+                          f"declaração é. Gere o arquivo, ou anote a declaração "
+                          f"feita fora da tela (quadro «Declarações do mês»), e "
+                          f"depois anote o recibo.", "danger")
                     return redirect(url_for("ri_doi", competencia=competencia))
                 audit("RI_DOI_ENTREGUE", "RI_DOI", None,
-                      {"competencia": competencia, "recibo": numero})
-                flash(f"Recibo {numero} guardado na remessa de {competencia}.",
+                      {"competencia": competencia, "recibo": numero,
+                       "acrescentado": ja_entregue})
+                flash(f"Recibo {numero} guardado na remessa de {competencia}."
+                      + (" Os recibos anteriores continuam lá." if ja_entregue else ""),
                       "success")
                 return redirect(url_for("ri_doi", competencia=competencia))
 
-        # ---- monta as declarações a partir do que já foi digitado para a CTP
-        atos = q("""SELECT a.*, m.numero matricula_numero
-                    FROM ri_atos a JOIN ri_matriculas m ON m.id = a.matricula_id
-                    WHERE a.cancelado = 0 AND substr(a.data_ato, 1, 7) = %s
-                    ORDER BY a.data_ato,
-                             coalesce(substring(m.numero FROM '^[0-9]+')::bigint, 0),
-                             a.numero, a.id""",
-                 (competencia,))
-        salvos = {r["ato_id"]: r for r in
-                  q("SELECT * FROM ri_ctp_itens WHERE competencia=%s", (competencia,))}
+        # A MONTAGEM DO MÊS VIROU FUNÇÃO — 04/12/2026: o painel das declarações
+        # em aberto calcula também os OUTROS meses que devem, e a regra tem de
+        # ser a mesma da competência aberta na tela.
+        def montar(competencia):
+            # ---- monta as declarações a partir do que já foi digitado para a CTP
+            atos = q("""SELECT a.*, m.numero matricula_numero
+                        FROM ri_atos a JOIN ri_matriculas m ON m.id = a.matricula_id
+                        WHERE a.cancelado = 0 AND substr(a.data_ato, 1, 7) = %s
+                        ORDER BY a.data_ato,
+                                 coalesce(substring(m.numero FROM '^[0-9]+')::bigint, 0),
+                                 a.numero, a.id""",
+                     (competencia,))
+            salvos = {r["ato_id"]: r for r in
+                      q("SELECT * FROM ri_ctp_itens WHERE competencia=%s", (competencia,))}
 
-        # ------------------- AS ESCRITURAS DO TABELIONATO ENTRAM NO MESMO
-        #
-        # «Consta apenas DOI e CTP no registro de imóveis, deveríamos ter para
-        #  as escrituras também, com intercomunicabilidade para que o arquivo
-        #  da DOI seja possível gerar único, com tudo da serventia.»
-        #                                        — o oficial, 27/08/2026
-        #
-        # E ele decidiu em 28/08: **um arquivo só, das duas atribuições**. É o
-        # que a Receita espera — uma declaração por serventia por mês —, e esta
-        # casa tem um CNS só, de ofício único.
-        #
-        # POR QUE AS DUAS FONTES E NÃO DUAS TELAS: duas telas gerariam dois
-        # arquivos e alguém mandaria um só. O prazo é do mês, e quem controla o
-        # prazo tem de ver o mês inteiro num lugar.
-        # A COMPETENCIA VAI COMO FAIXA DE DATAS, e nao recortando os sete
-        # primeiros caracteres dentro do SQL. O recorte de texto no SQL tem
-        # teto por modulo em `tests/test_portabilidade.py`, e o teto pegou
-        # este — modulo antigo pode diminuir, nunca aumentar.
-        #
-        # E o varredor conta o ARQUIVO, e nao o codigo: escrever a funcao
-        # proibida dentro de um comentario para explica-la ja conta como uso.
-        # Foi o que aconteceu comigo aqui, e por isso este comentario a
-        # descreve por extenso em vez de escreve-la.
-        #
-        # A faixa ainda usa o indice de data, que o recorte descartaria.
-        ano, mes = int(competencia[:4]), int(competencia[5:7])
-        primeiro = f"{ano:04d}-{mes:02d}-01"
-        seguinte = (f"{ano + 1:04d}-01-01" if mes == 12
-                    else f"{ano:04d}-{mes + 1:02d}-01")
-        #
-        # SÓ A ESCRITURA LAVRADA DECLARA — 17/11/2026. O filtro era «tudo
-        # menos SEM_EFEITO», e o rascunho (EM_LAVRATURA, sem livro, folha nem
-        # selo) entrava como escritura «parada»: dois rascunhos abandonados
-        # pareciam declarações atrasadas de um mês. A situação vem de
-        # `notas_doi`, a mesma que a conferência do gestor lê.
-        escrituras = q("""SELECT * FROM nt_atos
-                           WHERE tipo = 'ESCRITURA' AND com_imovel = 1
-                             AND situacao = %s
-                             AND data >= %s AND data < %s
-                           ORDER BY data, id""",
-                       (NDOI.SITUACAO_QUE_DECLARA, primeiro, seguinte))
-        # O rascunho com imóvel não declara nem entra na conta das paradas,
-        # mas é avisado à parte: se foi assinado no papel, é deste mês.
-        rascunhos = q("""SELECT id, numero_ordem, natureza, data FROM nt_atos
-                          WHERE tipo = 'ESCRITURA' AND com_imovel = 1
-                            AND situacao = %s
-                            AND data >= %s AND data < %s
-                          ORDER BY data, id""",
-                      (NDOI.SITUACAO_RASCUNHO, primeiro, seguinte))
+            # ------------------- AS ESCRITURAS DO TABELIONATO ENTRAM NO MESMO
+            #
+            # «Consta apenas DOI e CTP no registro de imóveis, deveríamos ter para
+            #  as escrituras também, com intercomunicabilidade para que o arquivo
+            #  da DOI seja possível gerar único, com tudo da serventia.»
+            #                                        — o oficial, 27/08/2026
+            #
+            # E ele decidiu em 28/08: **um arquivo só, das duas atribuições**. É o
+            # que a Receita espera — uma declaração por serventia por mês —, e esta
+            # casa tem um CNS só, de ofício único.
+            #
+            # POR QUE AS DUAS FONTES E NÃO DUAS TELAS: duas telas gerariam dois
+            # arquivos e alguém mandaria um só. O prazo é do mês, e quem controla o
+            # prazo tem de ver o mês inteiro num lugar.
+            # A COMPETENCIA VAI COMO FAIXA DE DATAS, e nao recortando os sete
+            # primeiros caracteres dentro do SQL. O recorte de texto no SQL tem
+            # teto por modulo em `tests/test_portabilidade.py`, e o teto pegou
+            # este — modulo antigo pode diminuir, nunca aumentar.
+            #
+            # E o varredor conta o ARQUIVO, e nao o codigo: escrever a funcao
+            # proibida dentro de um comentario para explica-la ja conta como uso.
+            # Foi o que aconteceu comigo aqui, e por isso este comentario a
+            # descreve por extenso em vez de escreve-la.
+            #
+            # A faixa ainda usa o indice de data, que o recorte descartaria.
+            ano, mes = int(competencia[:4]), int(competencia[5:7])
+            primeiro = f"{ano:04d}-{mes:02d}-01"
+            seguinte = (f"{ano + 1:04d}-01-01" if mes == 12
+                        else f"{ano:04d}-{mes + 1:02d}-01")
+            #
+            # SÓ A ESCRITURA LAVRADA DECLARA — 17/11/2026. O filtro era «tudo
+            # menos SEM_EFEITO», e o rascunho (EM_LAVRATURA, sem livro, folha nem
+            # selo) entrava como escritura «parada»: dois rascunhos abandonados
+            # pareciam declarações atrasadas de um mês. A situação vem de
+            # `notas_doi`, a mesma que a conferência do gestor lê.
+            escrituras = q("""SELECT * FROM nt_atos
+                               WHERE tipo = 'ESCRITURA' AND com_imovel = 1
+                                 AND situacao = %s
+                                 AND data >= %s AND data < %s
+                               ORDER BY data, id""",
+                           (NDOI.SITUACAO_QUE_DECLARA, primeiro, seguinte))
+            # O rascunho com imóvel não declara nem entra na conta das paradas,
+            # mas é avisado à parte: se foi assinado no papel, é deste mês.
+            rascunhos = q("""SELECT id, numero_ordem, natureza, data FROM nt_atos
+                              WHERE tipo = 'ESCRITURA' AND com_imovel = 1
+                                AND situacao = %s
+                                AND data >= %s AND data < %s
+                              ORDER BY data, id""",
+                          (NDOI.SITUACAO_RASCUNHO, primeiro, seguinte))
 
-        linhas, registros, impedidas = [], [], []
-        for e in escrituras:
-            ato = dict(e)
-            partes_e = [dict(x) for x in q(
-                "SELECT * FROM nt_ato_partes WHERE ato_id=%s ORDER BY id",
-                (ato["id"],))]
-            # A MONTAGEM E A CONFERÊNCIA DA ESCRITURA MORAM EM
-            # `notas_doi.declaracao_da_escritura` desde 22/10/2026: a CTP da
-            # CENSEC declara as mesmas escrituras, e o montador é um só.
-            # UMA DECLARAÇÃO POR IMÓVEL — 16/11/2026: a escritura de duas
-            # matrículas dá duas linhas aqui e duas declarações no arquivo, e
-            # vai INTEIRA ou fica INTEIRA, como na CTP (`censec_ctp`).
-            with db.connect() as con_im:
-                imoveis_e = NDOI.imoveis_da_escritura(con_im, ato)
-            decls = NDOI.declaracoes_da_escritura(ato, partes_e, imoveis_e, cns, ibge)
-            varias = len(decls) > 1
-            problemas_e = [dict(x, motivo=(f"matrícula {d['imovel'].get('matricula') or '?'}: "
-                                           f"{x['motivo']}" if varias else x["motivo"]))
-                           for d in decls for x in d["problemas"]]
-            rotulo_e = (f"Escritura {ato.get('numero_ordem') or ato['id']}"
-                        f" — {ato.get('natureza') or 'sem natureza'}")
-            if problemas_e:
-                # NÃO ENTRA, E DIZ O QUE FALTA. Declaração incompleta é recusada
-                # pela Receita sem dizer qual linha — e a multa é da serventia.
-                impedidas.append({"ato": ato | {"rotulo": rotulo_e},
-                                  "problemas": problemas_e})
-            else:
-                registros.extend(d["registro"] for d in decls)
-            # A OPERACAO VAI COMO TEXTO PORQUE `TIPO_OPERACAO` E TABELA DE
-            # TEXTO. A coluna e INTEGER, e o `11` volta do banco como numero:
-            # `TIPO_OPERACAO.get(11)` nao acha nada, e a tela mostrava o
-            # codigo cru — «11» na cara de quem confere, em vez de «Compra e
-            # venda». Mesma armadilha da afinidade, agora do lado da tela.
-            for d in decls:
-                linhas.append({"ato": ato, "m": {"numero": d["imovel"].get("matricula")},
-                               "dados": {"operacao": str(ato.get("doi_transacao") or "")},
-                               "incluir": True, "problemas": problemas_e,
-                               "entra": not problemas_e,
-                               "rotulo": rotulo_e + (f" · matrícula {d['imovel'].get('matricula')}"
-                                                     if varias else ""),
-                               "do_tabelionato": True})
+            linhas, registros, impedidas, metas = [], [], [], []
+            for e in escrituras:
+                ato = dict(e)
+                partes_e = [dict(x) for x in q(
+                    "SELECT * FROM nt_ato_partes WHERE ato_id=%s ORDER BY id",
+                    (ato["id"],))]
+                # A MONTAGEM E A CONFERÊNCIA DA ESCRITURA MORAM EM
+                # `notas_doi.declaracao_da_escritura` desde 22/10/2026: a CTP da
+                # CENSEC declara as mesmas escrituras, e o montador é um só.
+                # UMA DECLARAÇÃO POR IMÓVEL — 16/11/2026: a escritura de duas
+                # matrículas dá duas linhas aqui e duas declarações no arquivo, e
+                # vai INTEIRA ou fica INTEIRA, como na CTP (`censec_ctp`).
+                with db.connect() as con_im:
+                    imoveis_e = NDOI.imoveis_da_escritura(con_im, ato)
+                decls = NDOI.declaracoes_da_escritura(ato, partes_e, imoveis_e, cns, ibge)
+                varias = len(decls) > 1
+                # A MESMA LISTA QUE TRAVA A LAVRATURA E A RÉGUA DA FICHA
+                # (`notas_doi.faltas_da_doi`, 04/12/2026).
+                problemas_e = NDOI.problemas_das_declaracoes(decls)
+                rotulo_e = (f"Escritura {ato.get('numero_ordem') or ato['id']}"
+                            f" — {ato.get('natureza') or 'sem natureza'}")
+                if problemas_e:
+                    # NÃO ENTRA, E DIZ O QUE FALTA. Declaração incompleta é recusada
+                    # pela Receita sem dizer qual linha — e a multa é da serventia.
+                    impedidas.append({"ato": ato | {"rotulo": rotulo_e},
+                                      "problemas": problemas_e})
+                else:
+                    registros.extend(d["registro"] for d in decls)
+                    metas.extend({"chave": DCTL.chave_notas(ato["id"], d["imovel"].get("matricula")),
+                                  "origem": "NOTAS",
+                                  "rotulo": rotulo_e + (f" · matrícula {d['imovel'].get('matricula')}"
+                                                        if varias else ""),
+                                  "matricula": d["imovel"].get("matricula"),
+                                  "data": ato.get("data")} for d in decls)
+                # A OPERACAO VAI COMO TEXTO PORQUE `TIPO_OPERACAO` E TABELA DE
+                # TEXTO. A coluna e INTEGER, e o `11` volta do banco como numero:
+                # `TIPO_OPERACAO.get(11)` nao acha nada, e a tela mostrava o
+                # codigo cru — «11» na cara de quem confere, em vez de «Compra e
+                # venda». Mesma armadilha da afinidade, agora do lado da tela.
+                for d in decls:
+                    linhas.append({"ato": ato, "m": {"numero": d["imovel"].get("matricula")},
+                                   "dados": {"operacao": str(ato.get("doi_transacao") or "")},
+                                   "incluir": True, "problemas": problemas_e,
+                                   "entra": not problemas_e,
+                                   "rotulo": rotulo_e + (f" · matrícula {d['imovel'].get('matricula')}"
+                                                         if varias else ""),
+                                   "do_tabelionato": True,
+                                   "chave": DCTL.chave_notas(ato["id"], d["imovel"].get("matricula")),
+                                   "origem": "NOTAS", "matricula": d["imovel"].get("matricula"),
+                                   "data": ato.get("data")})
 
-        # O RTD NO MESMO ARQUIVO: imóvel por instrumento particular (CN-MA art. 962).
-        with db.connect() as con_rtd:
-            do_rtd = RG_DOI.declaracoes_da_competencia(con_rtd, primeiro, seguinte, cns, ibge)
-        for d in do_rtd:
-            if d["problemas"]:
-                impedidas.append({"ato": d["ato"] | {"rotulo": d["rotulo"]}, "problemas": d["problemas"]})
-            else:
-                registros.append(d["registro"])
-            linhas.append({"ato": d["ato"], "m": {"numero": d["ato"].get("doi_matricula")},
-                           "dados": {"operacao": str(d["ato"].get("doi_transacao") or "")},
-                           "incluir": True, "problemas": d["problemas"], "entra": not d["problemas"],
-                           "rotulo": d["rotulo"], "do_rtd": True})
+            # O RTD NO MESMO ARQUIVO: imóvel por instrumento particular (CN-MA art. 962).
+            with db.connect() as con_rtd:
+                do_rtd = RG_DOI.declaracoes_da_competencia(con_rtd, primeiro, seguinte, cns, ibge)
+            for d in do_rtd:
+                if d["problemas"]:
+                    impedidas.append({"ato": d["ato"] | {"rotulo": d["rotulo"]}, "problemas": d["problemas"]})
+                else:
+                    registros.append(d["registro"])
+                    metas.append({"chave": DCTL.chave_rtd(d["ato"]["id"]), "origem": "RTD",
+                                  "rotulo": d["rotulo"], "matricula": d["ato"].get("doi_matricula"),
+                                  "data": d["ato"].get("data")})
+                linhas.append({"ato": d["ato"], "m": {"numero": d["ato"].get("doi_matricula")},
+                               "dados": {"operacao": str(d["ato"].get("doi_transacao") or "")},
+                               "incluir": True, "problemas": d["problemas"], "entra": not d["problemas"],
+                               "rotulo": d["rotulo"], "do_rtd": True,
+                               "chave": DCTL.chave_rtd(d["ato"]["id"]), "origem": "RTD",
+                               "matricula": d["ato"].get("doi_matricula"),
+                               "data": d["ato"].get("data")})
 
-        for a in atos:
-            ato = dict(a)
-            salvo = salvos.get(ato["id"])
-            dados = json.loads(salvo["dados"]) if salvo and salvo["dados"] else {}
-            incluir = bool(salvo["incluir"]) if salvo else True
-            m = dict(q1("SELECT * FROM ri_matriculas WHERE id=%s", (ato["matricula_id"],)))
-            partes = [dict(p) for p in
-                      q("""SELECT * FROM ri_partes
-                           WHERE ato_id=%s OR (ato_id IS NULL AND matricula_id=%s)
-                           ORDER BY id""", (ato["id"], ato["matricula_id"]))]
+            for a in atos:
+                ato = dict(a)
+                salvo = salvos.get(ato["id"])
+                dados = json.loads(salvo["dados"]) if salvo and salvo["dados"] else {}
+                incluir = bool(salvo["incluir"]) if salvo else True
+                m = dict(q1("SELECT * FROM ri_matriculas WHERE id=%s", (ato["matricula_id"],)))
+                partes = [dict(p) for p in
+                          q("""SELECT * FROM ri_partes
+                               WHERE ato_id=%s OR (ato_id IS NULL AND matricula_id=%s)
+                               ORDER BY id""", (ato["id"], ato["matricula_id"]))]
 
-            problemas = NDOI.conferir_do_ctp(ato, m, partes, dados)
-            # A DECLARAÇÃO DO RI É DO DOI-WEB, E NÃO DA CTP — 22/10/2026. Até
-            # aqui saía `montar_registro`, o montador da CENSEC, com serviço
-            # «Notarial», sem livro, natureza nem registro, e com a folha da
-            # matrícula: ver `ri_doi`. E ela passa pelo layout oficial antes de
-            # entrar no arquivo — o que ele recusar, a Receita recusaria.
-            if dados.get("operacao"):
-                problemas += [NDOI.Impedimento("doi", x)
-                              for x in RDOI.pendencias(ato, m, dados)]
-            reg = None
-            if incluir and dados.get("operacao") and not problemas:
-                reg = RDOI.montar(ato, m, partes, dados, cns, ibge)
-                problemas += [NDOI.Impedimento("layout", x)
-                              for x in RDOI.conferir_layout(reg)]
-            entra = bool(incluir and dados.get("operacao") and not problemas)
-            if entra:
-                registros.append(reg)
-            elif incluir:
-                impedidas.append({"ato": ato, "problemas": [x.como_dict()
-                                                            for x in problemas]})
-            linhas.append({"ato": ato, "m": m, "dados": dados, "incluir": incluir,
-                           "problemas": problemas, "entra": entra,
-                           "rotulo": rotulo_ato(ato["tipo"], ato["numero"],
-                                                m["numero"])})
+                problemas = NDOI.conferir_do_ctp(ato, m, partes, dados)
+                # A DECLARAÇÃO DO RI É DO DOI-WEB, E NÃO DA CTP — 22/10/2026. Até
+                # aqui saía `montar_registro`, o montador da CENSEC, com serviço
+                # «Notarial», sem livro, natureza nem registro, e com a folha da
+                # matrícula: ver `ri_doi`. E ela passa pelo layout oficial antes de
+                # entrar no arquivo — o que ele recusar, a Receita recusaria.
+                if dados.get("operacao"):
+                    problemas += [NDOI.Impedimento("doi", x)
+                                  for x in RDOI.pendencias(ato, m, dados)]
+                reg = None
+                if incluir and dados.get("operacao") and not problemas:
+                    reg = RDOI.montar(ato, m, partes, dados, cns, ibge)
+                    problemas += [NDOI.Impedimento("layout", x)
+                                  for x in RDOI.conferir_layout(reg)]
+                entra = bool(incluir and dados.get("operacao") and not problemas)
+                rotulo_ri = rotulo_ato(ato["tipo"], ato["numero"], m["numero"])
+                if entra:
+                    registros.append(reg)
+                    metas.append({"chave": DCTL.chave_ri(ato["id"]), "origem": "RI",
+                                  "rotulo": rotulo_ri, "matricula": m["numero"],
+                                  "data": ato.get("data_ato")})
+                elif incluir:
+                    impedidas.append({"ato": ato, "problemas": [x.como_dict()
+                                                                for x in problemas]})
+                linhas.append({"ato": ato, "m": m, "dados": dados, "incluir": incluir,
+                               "problemas": problemas, "entra": entra,
+                               "rotulo": rotulo_ri,
+                               "chave": DCTL.chave_ri(ato["id"]), "origem": "RI",
+                               "matricula": m["numero"], "data": ato.get("data_ato")})
+
+            return {"linhas": linhas, "registros": registros, "metas": metas,
+                    "impedidas": impedidas, "rascunhos": rascunhos}
+
+        mes = montar(competencia)
+        linhas, registros, metas = mes["linhas"], mes["registros"], mes["metas"]
+        impedidas, rascunhos = mes["impedidas"], mes["rascunhos"]
 
         if request.method == "POST" and not entregue and \
                 request.form.get("acao") == "gerar":
@@ -13177,9 +13908,46 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     (competencia, len(registros),
                      NDOI.prazo_de_entrega(f"{competencia}-01"), arquivo,
                      hash_novo, conteudo, db.now()))
+                # CADA DECLARAÇÃO DO ARQUIVO FICA ANOTADA — 04/12/2026: é daqui
+                # que se acompanha cada uma até a entrega. A que já andou no
+                # DOI-Web (importada, gravada, entregue) não volta a «gerada».
+                ja_no_doiweb = []
+                for meta in metas:
+                    antes = bd.um("""SELECT situacao, controle FROM ri_doi_declaracoes
+                                      WHERE competencia=%s AND chave=%s""",
+                                  (competencia, meta["chave"]))
+                    if antes and antes["situacao"] != DCTL.GERADA:
+                        ja_no_doiweb.append(f"{meta['rotulo']} ({DCTL.SITUACAO[antes['situacao']]}"
+                                            + (f", controle {antes['controle']}"
+                                               if antes["controle"] else "") + ")")
+                        continue
+                    bd.escrever(
+                        """INSERT INTO ri_doi_declaracoes
+                           (competencia, chave, origem, rotulo, matricula, data_ato,
+                            situacao, arquivo_hash, criado_em, atualizado_em,
+                            atualizado_por)
+                           VALUES (%s, %s, %s, %s, %s, %s, 'GERADA', %s, %s, %s, %s)
+                           ON CONFLICT(competencia, chave) DO UPDATE SET
+                             rotulo=excluded.rotulo, matricula=excluded.matricula,
+                             data_ato=excluded.data_ato,
+                             arquivo_hash=excluded.arquivo_hash,
+                             atualizado_em=excluded.atualizado_em,
+                             atualizado_por=excluded.atualizado_por""",
+                        (competencia, meta["chave"], meta["origem"],
+                         meta["rotulo"], meta.get("matricula"),
+                         str(meta.get("data") or "")[:10] or None, hash_novo,
+                         agora, agora, uid))
             audit("RI_DOI_GERADA", "RI_DOI", None,
                   {"competencia": competencia, "declaracoes": len(registros),
                    "anterior_guardado": guardou_anterior})
+            if ja_no_doiweb:
+                # ARMADILHA 1d DO ROTEIRO: importar de novo o que já está no
+                # DOI-Web duplica a declaração. O arquivo sai inteiro — é o
+                # arquivo do mês —, e a tela diz o que NÃO subir de novo.
+                flash("Atenção: estas declarações do arquivo já estão no DOI-Web "
+                      "e não devem ser importadas de novo: "
+                      + "; ".join(ja_no_doiweb) + ". Para importar só as novas, "
+                      "monte um arquivo só com elas.", "warning")
             if guardou_anterior:
                 # A resposta é o download, e o aviso aparece na próxima tela.
                 flash(f"O arquivo anterior da DOI de {competencia} ficou "
@@ -13188,6 +13956,119 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return Response(conteudo.encode("utf-8"), mimetype="application/json",
                             headers={"Content-Disposition":
                                      f'attachment; filename="{arquivo}"'})
+
+        if request.method == "POST" and acao == "obrigacao_desde":
+            # DE QUANDO A DOI É DESTA TITULARIDADE — 04/12/2026. O ato anterior
+            # é da titularidade anterior e não se cobra aqui. É decisão do
+            # titular, e por isso só o administrador muda; vazio = sem corte.
+            u = db.get_user(int(uid)) if uid else None
+            if not u or PAP.papel_efetivo(u) != "ADMIN":
+                flash("Só o administrador muda o início da obrigação da DOI.", "danger")
+                return redirect(url_for("ri_doi", competencia=competencia))
+            bruto = (request.form.get("obrigacao_desde") or "").strip()
+            valor = DCTL.valida_competencia(bruto)
+            if bruto and not valor:
+                flash("O início da obrigação vai como AAAA-MM (mês e ano).", "danger")
+                return redirect(url_for("ri_doi", competencia=competencia))
+            antes = db.get_setting("doi_obrigacao_desde", "") or ""
+            db.set_settings({"doi_obrigacao_desde": valor or ""})
+            audit("RI_DOI_OBRIGACAO_DESDE", "RI_DOI", None,
+                  {"antes": antes, "depois": valor or ""})
+            flash(f"A DOI desta titularidade conta a partir de {valor}: as "
+                  f"declarações de antes não entram nas pendentes." if valor else
+                  "Sem início da obrigação: todas as declarações anotadas contam.",
+                  "success")
+            return redirect(url_for("ri_doi", competencia=competencia))
+
+        if request.method == "POST" and acao == "declaracao":
+            # ANOTAR UMA DECLARAÇÃO — 04/12/2026. O que aconteceu com ela no
+            # DOI-Web: importada (rascunho), gravada, entregue; o número de
+            # controle e o recibo. Vale também para a declaração que NÃO saiu
+            # do botão «Gerar» — a montada fora da tela, ou a feita à mão no
+            # DOI-Web —, e por isso vale em competência já entregue.
+            situacao = (request.form.get("situacao") or "").strip().upper()
+            voltar = redirect(url_for("ri_doi", competencia=competencia) + "#declaracoes")
+            if situacao not in DCTL.ANOTAVEIS:
+                flash("Escolha a situação da declaração no DOI-Web.", "danger")
+                return voltar
+            chave = (request.form.get("chave") or "").strip()
+            linha = next((l for l in linhas if l.get("chave") == chave), None) if chave else None
+            anotada = q1("SELECT * FROM ri_doi_declaracoes WHERE competencia=%s AND chave=%s",
+                         (competencia, chave)) if chave else None
+            if chave and not (linha or anotada):
+                flash("Essa declaração não é deste mês. Abra a competência certa.", "danger")
+                return voltar
+            if linha:
+                origem, rotulo = linha["origem"], linha["rotulo"]
+                matricula, data_ato = linha.get("matricula"), str(linha.get("data") or "")[:10]
+            elif anotada:
+                origem, rotulo = anotada["origem"], anotada["rotulo"]
+                matricula, data_ato = anotada["matricula"], anotada["data_ato"]
+            else:
+                rotulo = (request.form.get("rotulo") or "").strip()[:120]
+                matricula = (request.form.get("matricula") or "").strip()[:20] or None
+                data_ato = (request.form.get("data_ato") or "").strip() or None
+                if not rotulo:
+                    flash("Diga que ato é (por exemplo «R-3/1234» ou «Escritura, "
+                          "livro 30, fl. 10»).", "danger")
+                    return voltar
+                if data_ato and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data_ato):
+                    flash("A data do ato vai como AAAA-MM-DD.", "danger")
+                    return voltar
+                origem, chave = "AVULSA", DCTL.chave_avulsa(rotulo, matricula)
+                anotada = q1("SELECT * FROM ri_doi_declaracoes WHERE competencia=%s AND chave=%s",
+                             (competencia, chave))
+            controle = (request.form.get("controle") or "").strip()[:20] or None
+            recibo = (request.form.get("recibo") or "").strip() or None
+            observacao = (request.form.get("observacao") or "").strip() or None
+            data_entrega = (request.form.get("data_entrega") or "").strip() or None
+            if situacao == DCTL.ENTREGUE:
+                data_entrega = data_entrega or (anotada and anotada["entregue_em"]) or hoje
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data_entrega) or data_entrega > hoje:
+                    flash("A data da entrega tem de ser uma data (AAAA-MM-DD) até hoje.",
+                          "danger")
+                    return voltar
+            else:
+                data_entrega = None
+            if anotada and not DCTL.pode_mudar(anotada["situacao"], situacao):
+                flash(f"{rotulo} está como «{DCTL.SITUACAO[anotada['situacao']]}» e não "
+                      f"volta para «{DCTL.SITUACAO[situacao]}». Declaração entregue só "
+                      f"se corrige com retificadora ou canceladora, no DOI-Web.", "danger")
+                return voltar
+            if anotada and anotada["controle"] and controle and controle != anotada["controle"]:
+                flash(f"{rotulo} já tem o número de controle {anotada['controle']}. Outro "
+                      f"número é outra declaração: anote-a à parte.", "danger")
+                return voltar
+            with db.transaction() as con:
+                banco(con).escrever(
+                    """INSERT INTO ri_doi_declaracoes
+                       (competencia, chave, origem, rotulo, matricula, data_ato,
+                        situacao, controle, recibo, entregue_em, observacao,
+                        criado_em, atualizado_em, atualizado_por)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       ON CONFLICT(competencia, chave) DO UPDATE SET
+                         situacao=excluded.situacao,
+                         controle=COALESCE(ri_doi_declaracoes.controle, excluded.controle),
+                         recibo=excluded.recibo,
+                         entregue_em=COALESCE(ri_doi_declaracoes.entregue_em,
+                                              excluded.entregue_em),
+                         observacao=excluded.observacao,
+                         atualizado_em=excluded.atualizado_em,
+                         atualizado_por=excluded.atualizado_por""",
+                    (competencia, chave, origem, rotulo, matricula, data_ato, situacao,
+                     controle,
+                     DCTL.acrescentar(anotada["recibo"] if anotada else None, recibo),
+                     data_entrega,
+                     DCTL.acrescentar(anotada["observacao"] if anotada else None,
+                                      observacao, " | "),
+                     agora, agora, uid))
+            audit("RI_DOI_DECLARACAO", "RI_DOI", None,
+                  {"competencia": competencia, "chave": chave, "situacao": situacao,
+                   "controle": controle, "recibo": recibo})
+            flash(f"{rotulo}: anotada como «{DCTL.SITUACAO[situacao]}»"
+                  + (f", controle {controle}" if controle else "")
+                  + (f", recibo {recibo}" if recibo else "") + ".", "success")
+            return voltar
 
         # ---- o que ainda deve satisfação à Receita, mês a mês
         com_ato = [r["c"] for r in
@@ -13212,8 +14093,46 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                        (competencia,))
         from gestor_conferencia import IMPLANTACAO
 
+        # ---- cada declaração: a do mês aberto, e as em aberto de todos os meses
+        #
+        # Os meses que devem (do corte da implantação em diante) entram com o
+        # que se calcula dos atos — o que está parado, o que está pronto. Os
+        # outros, inclusive os de ANTES do corte e os já entregues, entram só
+        # com o que foi anotado: a declaração atrasada de 01/2026 aparece, e o
+        # acervo antigo, que ninguém vai declarar, não.
+        anotadas = {}
+        for a in q("SELECT * FROM ri_doi_declaracoes ORDER BY competencia, id"):
+            anotadas.setdefault(a["competencia"], []).append(dict(a))
+
+        def remessa_de(c):
+            return remessa if c == competencia else q1(
+                "SELECT * FROM ri_doi_remessas WHERE competencia=%s", (c,))
+
+        obrigacao_desde = DCTL.valida_competencia(db.get_setting("doi_obrigacao_desde", ""))
+        declaracoes_do_mes = DCTL.declaracoes(
+            competencia, linhas, anotadas.get(competencia, []), remessa, hoje,
+            desde=obrigacao_desde)
+        por_mes = {}
+        for c in [x["competencia"] for x in em_aberto]:
+            if obrigacao_desde and c < obrigacao_desde:
+                continue
+            linhas_c = linhas if c == competencia else montar(c)["linhas"]
+            por_mes[c] = DCTL.declaracoes(c, linhas_c, anotadas.get(c, []),
+                                          remessa_de(c), hoje, desde=obrigacao_desde)
+        for c, lista in anotadas.items():
+            if c not in por_mes and not (obrigacao_desde and c < obrigacao_desde):
+                por_mes[c] = DCTL.declaracoes(c, [], lista, remessa_de(c), hoje,
+                                              desde=obrigacao_desde)
+        pendentes_doi = DCTL.pendentes(por_mes)
+        _u = db.get_user(int(uid)) if uid else None
+        e_admin = bool(_u and PAP.papel_efetivo(_u) == "ADMIN")
+
         return render_template(
             "ri_doi.html", competencia=competencia, linhas=linhas, meses=meses,
+            declaracoes_do_mes=declaracoes_do_mes, pendentes_doi=pendentes_doi,
+            obrigacao_desde=obrigacao_desde, e_admin=e_admin,
+            SITUACAO_DOI=DCTL.SITUACAO, ANOTAVEIS_DOI=DCTL.ANOTAVEIS,
+            ORIGEM_DOI=DCTL.ORIGENS,
             remessa=remessa, remessas=remessas, entregue=entregue, cns=cns,
             anteriores=anteriores, rascunhos=rascunhos,
             corte_da_implantacao="/".join(reversed(IMPLANTACAO.split("-"))),

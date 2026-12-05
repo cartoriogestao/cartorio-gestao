@@ -66,3 +66,21 @@
 00.000.041/0001-88
 00.000.042/0001-22
 00.000.043/0001-77
+# S6 (04/12/2026): no lugar de números com DV válido que estavam fora desta lista.
+000.000.060-41
+000.000.061-22
+000.000.062-03
+00.000.060/0001-04
+00.000.061/0001-59
+00.000.062/0001-01
+# S6 (04/12/2026): números de EXEMPLO PÚBLICO, que os testes já usavam às dezenas: os
+# dos geradores e manuais de CPF/CNPJ, as sequências, e o exemplo que o contrato da
+# ONR (CRC) traz na nota dele (`onrcpn_api.py`). Não são da base zerada; teste novo
+# usa os de cima.
+012.345.678-90
+111.444.777-35
+123.456.789-09
+221.057.690-39
+529.982.247-25
+987.654.321-00
+11.444.777/0001-61

@@ -74,6 +74,9 @@ def livro_de_pagamentos(con, *, de: str | None = None,
     inicio, fim = _intervalo(de, ate)
     rotulo = PECAS.vocabulario(con, "PT_LIVRO_PAGAMENTOS")
     especies = PECAS.vocabulario(con, "PT_ESPECIES")
+    # UMA LINHA POR REGISTRO (T049): a cópia no devedor seguinte não é linha.
+    import protesto_grupo as PG
+    sem_copia = PG.sem_copia(banco(con))
 
     def _p(nome: str, **claros: Any) -> str:
         return PECAS.preencher(rotulo[nome], "PT_LIVRO_PAGAMENTOS", ValueError,
@@ -90,8 +93,9 @@ def livro_de_pagamentos(con, *, de: str | None = None,
                         ORDER BY d.id LIMIT 1) AS devedor
                  FROM pt_atos a JOIN pt_titulos t ON t.id = a.titulo_id
                 WHERE a.tipo = 'PAGAMENTO' AND a.cancelado = 0
-                  AND a.data_ato >= %s AND a.data_ato <= %s
-                ORDER BY a.data_ato, a.id""", (inicio, fim)):
+                  AND a.data_ato >= %s AND a.data_ato <= %s{sem_copia}
+                ORDER BY a.data_ato, a.id""".replace("{sem_copia}", sem_copia),
+            (inicio, fim)):
         d = _detalhe(r["detalhe_json"])
         valor = d.get("valor_pago_centavos")
         codigo = str(d.get("forma_pagamento") or "").upper()

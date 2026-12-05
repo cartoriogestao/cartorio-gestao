@@ -30,6 +30,9 @@ SEM_SEMENTE: dict[str, str] = {
         "o PDF do boleto mora em `centrais_cred.pasta_de_dados()`, que é `%PROGRAMDATA%\\CartorioGestao`, a pasta da "
         "instalação real: a trava barra ler e gravar ali, e a semente não pode pôr arquivo na pasta da produção. "
         "Sem o arquivo, a rota só devolve o aviso «ainda não foi baixado»."),
+    "auditus_arquivo": (
+        "não é tela: devolve o PDF do envio ao Auditus (`send_file`), guardado em `archive_root()/auditus`; a "
+        "semente não grava arquivo no acervo e, sem ele, a rota só responde 404. A tela é `auditus_controle`."),
 }
 
 ESTADOS_DO_PROTOCOLO = ("aberto", "a_pagar", "pago", "encerrado", "com_exigencia", "orcamento", "ri")
@@ -73,7 +76,7 @@ def _postar(casa, endereco: str, esperado: str = "", **campos):
     """Manda o formulário e exige o redirecionamento que a tela daria quando dá certo.
 
     Quando não dá, o recado da tela (o `flash`) vai na falha: ele é o que diz o que faltou."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = casa.postar(endereco, _cliente=c, **campos)
     destino = r.headers.get("Location", "")
     if not (r.status_code == 302 and re.search(esperado, destino)):
@@ -778,7 +781,7 @@ def _ajuda(casa) -> None:
     try:
         r = AJ.consultar(casa.db, pergunta="o que é a irregularidade 33?", assunto="USO",
                          pasta_de_dados=casa.pasta_temporaria, agora=_agora(casa), papel="ADMIN",
-                         usuario=MARIO, login="ensaio_admin_novo")
+                         usuario=MARIO, login="ensaio_admin")
     finally:
         PROV.conversar = original
     casa.ids["gestao_ajuda_consulta"] = r["consulta_id"]
@@ -900,8 +903,8 @@ def _comunicacao(casa) -> None:
 
     O AVISO FICA ENCERRADO: aberto, insistiria por cima de toda tela da varredura."""
     import comunicacao as CM
-    casa.preparar_sessao("ADMIN", "antigo")
-    colega = _um(casa, "SELECT id FROM users WHERE username = %s", ("ensaio_admin_antigo",))["id"]
+    E.criar_usuario(casa.app, "ensaio_colega", "ADMIN")
+    colega = _um(casa, "SELECT id FROM users WHERE username = %s", ("ensaio_colega",))["id"]
     _postar(casa, "/comunicacao/grupos/novo", r"^/comunicacao", nome="Balcão de ensaio", membros=[str(colega)])
     grupo = _um(casa, "SELECT id FROM cm_conversas WHERE tipo = %s AND nome = %s",
                 (CM.GRUPO, "Balcão de ensaio"))["id"]

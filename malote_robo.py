@@ -79,6 +79,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit
 
+from automacao_schema import ERRO_ESPERA_DO_CODIGO as ESPERA_DO_CODIGO
+
 BASE = "https://malote.tjma.jus.br"
 URL_LOGIN = BASE + "/malotedigital/login.jsf"
 URL_INICIAL = BASE + "/malotedigital/inicial.jsf"
@@ -577,6 +579,33 @@ def _copia_do_banco(con, banco: Path) -> str:
     return str(copia)
 
 
+def espera_do_codigo(con) -> dict | None:
+    """Desde quando o robô está parado esperando o código. None: não está. **SÓ LÊ.**
+
+    Vale a última rodada que de fato rodou (a pulada e a em curso não dizem nada).
+    Processo desligado não espera ninguém.
+    """
+    import automacao as AU
+    import automacao_schema as SCH
+    from bd_nativo import banco
+
+    processo = AU.por_codigo(con, CATALOGO[0]["codigo"])
+    if not processo or not processo.get("ativo"):
+        return None
+    desde = None
+    for e in banco(con).ler("""SELECT erro, iniciada_em FROM au_execucoes
+                                WHERE processo_id=%s AND situacao NOT IN (%s,%s)
+                                ORDER BY id DESC LIMIT 30""",
+                            (processo["id"], SCH.PULADA, SCH.RODANDO)):
+        if e.get("erro") != ESPERA_DO_CODIGO:
+            break
+        desde = str(e.get("iniciada_em") or "")
+    if desde is None:
+        return None
+    quando = f"{desde[8:10]}/{desde[5:7]} às {desde[11:16]}" if len(desde) >= 16 else ""
+    return {"desde": quando, "processo_id": processo["id"]}
+
+
 def ciencia_diaria(ctx, *, cliente: ClienteMalote | None = None, cadastrar=None, copiar=None, triar=None) -> dict:
     """O processo MALOTE_CIENCIA_DIARIA (contrato de `automacao_processos`)."""
     import automacao_cofre as COFRE
@@ -587,7 +616,9 @@ def ciencia_diaria(ctx, *, cliente: ClienteMalote | None = None, cadastrar=None,
         como_entrou = _entrar_com_o_cofre(ctx, cliente, diario)
     except PrecisaDoCodigo as aviso:
         return {"situacao": "AVISO", "relato": " ".join([str(aviso), *diario]), "achados": [], "acoes": [],
-                "erro": "aguardando o código de dois fatores"}
+                "erro": ESPERA_DO_CODIGO,
+                # esperar o código não é tarefa: quem avisa é a faixa vermelha do administrador
+                "sem_tarefa": True}
     except COFRE.CofreTrancado:
         return {"situacao": "AVISO", "relato": "O cofre da automação está trancado: o robô do malote não "
                 "tem como ler a senha. Desbloqueie o cofre e peça uma rodada.", "achados": [], "acoes": [],
@@ -710,10 +741,16 @@ def ciencia_diaria(ctx, *, cliente: ClienteMalote | None = None, cadastrar=None,
     if copia:
         acoes.append({"acao": "cópia do banco antes de cadastrar", "arquivo": copia})
     relato = (f"{len(abertos)} documento(s) aberto(s) no malote (ciência dada) e baixado(s); "
-              f"{resumo.get('cadastrados', 0)} expediente(s) em Processos → Entradas; "
+              f"{resumo.get('cadastrados', 0)} expediente(s) cadastrado(s); "
               f"{len(resumo.get('fraudes') or [])} aviso(s) de fraude levado(s) à lista.")
     if triagem:
         relato += f" Triagem: {triagem.get('triados', 0)} expediente(s), {triagem.get('tarefas', 0)} tarefa(s) de cumprimento."
+        if triagem.get("no_quadro"):
+            relato += (f" {triagem['no_quadro']} só ciência, sem tarefa: em Processos, no quadro "
+                       "«Chegou pelo malote e espera decisão».")
+        if triagem.get("juntados"):
+            relato += (f" {triagem['juntados']} documento(s) do mesmo assunto juntado(s) a tarefa "
+                       "já aberta.")
         if triagem.get("obitos"):
             relato += (f" {triagem['obitos']} comunicação(ões) de óbito de outra serventia: "
                        f"{triagem.get('obitos_achados', 0)} com assento achado no acervo, "

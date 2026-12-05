@@ -28,7 +28,6 @@ from __future__ import annotations
 from datetime import date, datetime
 import sqlite3
 import sys
-import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,7 +37,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from banco_de_teste import conexao_de_teste  # noqa: E402,F401
+from banco_de_teste import conexao_de_teste, pasta_temporaria  # noqa: E402,F401
 from prova_de_intimacao import garantir_anexos, juntar_prova  # noqa: E402
 from test_protesto_aviso import AGORA, HOJE, SV, con, titulo  # noqa: E402,F401
 from test_protesto_cra_pedidos import NADA_CP, transacao_de  # noqa: E402
@@ -121,7 +120,7 @@ def test_o_dp_e_o_pedido_da_ficha_continuam_travando(con):
 
 def _dois_bancos():
     """Duas conexões no MESMO banco de teste — a rotina e o clique."""
-    arquivo = Path(tempfile.mkdtemp(prefix="cg_teste_")) / "teste.sqlite3"
+    arquivo = pasta_temporaria("cg_teste_") / "teste.sqlite3"
     banco_pg.registrar_banco(arquivo)
     c1 = sqlite3.connect(str(arquivo))
     c1.row_factory = sqlite3.Row

@@ -627,6 +627,27 @@ class AtoSemEfeito(Tipo):
                 avisos.append(
                     f"A CENPROT já foi informada do ato {aid} (XML "
                     f"{a['cenprot_xml_id']}): esta correção não avisa a Central.")
+        # O ATO DO TÍTULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026) tem a
+        # cópia no devedor seguinte: o mesmo lugar no livro, sem selo e sem
+        # devido, que só fica fora das filas enquanto o ato do principal está
+        # de pé (`protesto_grupo.sem_copia`). Sem efeito sozinho, ele deixaria a
+        # cópia pedindo selo e instrumento como se fosse um ato do seguinte.
+        # A cópia tem de ir na MESMA proposta — a prévia mostra as duas, e a
+        # situação de cada título volta junto.
+        import protesto_grupo as PG
+        pedidos = {int(x) for x in parametros["ato_ids"]}
+        for aid in parametros["ato_ids"]:
+            faltam = [c for c in PG.copias_vivas(bd, aid)
+                      if int(c["id"]) not in pedidos]
+            if faltam:
+                recusas.append(
+                    f"O ato {aid} é do título com mais de um devedor, e o devedor "
+                    f"seguinte tem a cópia dele: "
+                    + ", ".join(f"ato {c['id']} (título {c['titulo_id']})"
+                                for c in faltam)
+                    + ". Ponha a(s) cópia(s) na mesma proposta, para que saiam "
+                      "junto: sozinha, a cópia passaria a pedir selo e "
+                      "instrumento como ato do devedor seguinte.")
         for pid, p in sorted((antes.get("pedidos_da_ficha") or {}).items(),
                              key=lambda x: int(x[0])):
             avisos.append(
@@ -2112,6 +2133,7 @@ VINCULOS_DO_ASSENTO: tuple[tuple[str, str, str], ...] = (
     ("rc_crc_lote_assentos", "assento_id", "envio à CRC"),
     ("rc_funai", "assento_id", "comunicação à FUNAI"),
     ("rc_termos_paternidade", "assento_id", "termo de paternidade"),
+    ("rc_fundamento_paternidade", "assento_id", "fundamento da paternidade (RC013)"),
     ("rc_lavraturas_forcadas", "assento_id", "lavratura forçada"),
     ("rr_processos", "assento_id", "processo de retificação"),
     ("rr_processos", "assento_novo_id", "processo de retificação (assento novo)"),

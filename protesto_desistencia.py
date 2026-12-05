@@ -722,7 +722,10 @@ def aplicar(con: sqlite3.Connection, conteudo: str | bytes, *,
                               "porque": t["porque"]})
             continue
         for x in t["titulos"]:
-            tid = int(x["id"])
+            # O TÍTULO COM MAIS DE UM DEVEDOR DESISTE UMA VEZ (T049): no
+            # principal, e o devedor seguinte vai junto (`lancar_desistencia`).
+            import protesto_grupo as PG
+            tid = PG.principal(con, int(x["id"]))
             if tid in feitos:
                 continue
             feitos.add(tid)
@@ -750,6 +753,7 @@ def aplicar(con: sqlite3.Connection, conteudo: str | bytes, *,
             r = PT.lancar_desistencia(
                 con, tid, motivo=motivo, agora=agora,
                 usuario=usuario, origem="CRA")
+            feitos.update(r.get("acessorios") or [])
             bd.escrever("UPDATE pt_atos SET desistencia_id=%s WHERE id=%s",
                         (desistencia_id, r["ato_id"]))
             # O EMOLUMENTO DA DESISTÊNCIA (17.4) fica devido. Não cobra e não

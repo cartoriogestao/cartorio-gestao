@@ -261,18 +261,13 @@ def test_quem_o_modulo_barra_nao_recebe_o_link(s, con, monkeypatch):
     assert f">nt_atos nº {ID_DO_ATO}</a>" not in html
 
 
-# --------------------------------------------------------------- os layouts
+# --------------------------------------------------------------- a tela de pé
 
 
-@pytest.mark.parametrize("layout", ["novo", "antigo"])
-def test_a_tela_abre_com_o_link_nos_dois_layouts(s, con, layout):
+def test_a_tela_abre_com_o_link(s, con):
     _ato_e_ficha(con, "nt_atos")
     _selo(con, "SELOTESTE0010", "nt_atos", ID_DO_ATO)
     con.commit()
-    pagina = s["c"].get("/selos").get_data(as_text=True)
-    s["c"].post("/preferencias/layout",
-                data={"layout": layout, "next": "/selos",
-                      "csrf_token": _token(pagina)})
 
     resposta = s["c"].get("/selos")
 

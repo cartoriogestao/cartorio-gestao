@@ -341,10 +341,16 @@ def test_a_conferencia_vem_antes_do_botao_de_baixar(casa):
     assert html.index("ignorado") < html.index("Baixar CARTINF.ZIP")
 
 
+def _no_menu(chave_do_modulo: str, endpoint: str) -> bool:
+    import navegacao as NAV
+    modulo = next(m for m in NAV.MODULOS_DA_BARRA if m["chave"] == chave_do_modulo)
+    return any(e["endpoint"] == endpoint for _secao, itens in modulo["secoes"] for e in itens)
+
+
 def test_a_tela_esta_no_menu_do_registro_civil():
-    """A remessa é obrigação de quem lavra, e não do administrativo."""
-    base = (RAIZ / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "rcpn_ibge" in base
+    """A remessa é obrigação de quem lavra, e não do administrativo. O menu é
+    o registro de `navegacao.py` desde que o de `base.html` saiu (04/12/2026)."""
+    assert _no_menu("RCPN", "rcpn_ibge")
 
 
 def test_o_arquivo_baixa_zipado_e_em_iso_8859_1(casa):

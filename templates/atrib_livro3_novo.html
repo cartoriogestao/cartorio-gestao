@@ -16,7 +16,7 @@
 {% set o_rascunho %}{{ salvar_rascunho('livro3_registro_novo', url_for('livro3_registro_novo'),
                    'Registro do Livro 3', csrf_token,
                    nome_em='parte_nome', rascunho_id=rascunho_id) }}{% endset %}
-<div class="actions"><a class="button" href="{{ url_for('livro3_registros') }}">&larr; Livro 3</a>{% if layout_novo %}{{ o_rascunho }}{% endif %}</div>
+<div class="actions"><a class="button" href="{{ url_for('livro3_registros') }}">&larr; Livro 3</a>{{ o_rascunho }}</div>
 
 <div class="notice">
   O Livro 3 recebe o que o <strong>art. 178 da Lei 6.015/1973</strong> manda registrar
@@ -25,13 +25,12 @@
   seguintes é contínua com ele: depois do R-1 vem o AV-2.
 </div>
 
-{% if not layout_novo %}{{ o_rascunho }}{% endif %}
 
 {# OS PASSOS SÓ EXISTEM NO LAYOUT NOVO — 30/10/2026. Ver `_passos_e_gravar.html`. A ordem é a de
    sempre, e o selo e a cobrança ficam no último passo. O teor sai do quadro do título só no layout
    novo: ele é o maior campo da tela, e é opcional agora. A BARRA AVISA DO ITEM DA TABELA VAZIO porque
    o botão de registrar está à vista desde o primeiro passo, e sem o item o ato nasce sem selo. #}
-{% set cg_passos = [('titulo', 'O título'), ('teor', 'Teor'), ('partes', 'Partes'), ('selo', 'Selo e cobrança')] if layout_novo else none %}
+{% set cg_passos = [('titulo', 'O título'), ('teor', 'Teor'), ('partes', 'Partes'), ('selo', 'Selo e cobrança')] %}
 {% if cg_passos %}
 {{ preparar(VERSION) }}
 <style>

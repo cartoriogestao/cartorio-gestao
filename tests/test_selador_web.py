@@ -12,7 +12,6 @@ O QUE ELES DEFENDEM
 from __future__ import annotations
 
 import glob
-import os
 import re
 import sys
 from pathlib import Path
@@ -20,33 +19,59 @@ from pathlib import Path
 import pytest
 
 
-pytestmark = pytest.mark.lento  # gate rapido: pytest -m "not lento" — pode tocar caminhos de selador/prod
+pytestmark = pytest.mark.lento  # gate rapido: pytest -m "not lento"; o selador real nunca é tocado (`_sem_selador_de_verdade`)
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-# A PASTA LEVA O NOME DO NUCLEO QUE ESTA RODANDO — e o motivo tem data.
+# A PASTA É DO PYTEST, UMA POR MÓDULO E POR PROCESSO — e o motivo tem data.
 #
 # Em 30/08/2026 a suite passou a rodar em paralelo, e este arquivo ficou
-# vermelho uma vez so, sem se reproduzir. A causa: o preparo abaixo APAGA esta
-# pasta para comecar limpo, e o paralelismo reparte teste a teste, nao arquivo
-# a arquivo. Dois nucleos pegavam dois testes DESTE arquivo ao mesmo tempo, e
-# cada um apagava o banco debaixo do outro.
-#
-# Da para evitar pela linha de comando (`--dist loadfile`), e nao e o que se
-# faz aqui: isso obriga alguem a lembrar de uma opcao para sempre, e quem
-# esquecer nao recebe erro — recebe um vermelho intermitente daqui a semanas.
-# **O arquivo se protege sozinho.**
-DADOS = ("/tmp/test_selador_web_dados_"
-         + os.environ.get("PYTEST_XDIST_WORKER", "solo"))
+# vermelho uma vez so, sem se reproduzir: dois nucleos pegavam dois testes
+# DESTE arquivo ao mesmo tempo, e cada um apagava o banco debaixo do outro. O
+# conserto de entao foi uma pasta fixa por nucleo em `/tmp`, e ela tinha outro
+# defeito (04/12/2026): no PostgreSQL o schema é o hash do caminho, e caminho
+# fixo dava o MESMO schema em toda rodada — o estado sobrava de uma rodada para
+# a outra, e duas suítes ao mesmo tempo na máquina (worktrees diferentes, o
+# mesmo `gwN`) mexiam no mesmo schema. `tmp_path_factory` dá uma pasta nova por
+# rodada e por processo, e o arquivo continua se protegendo sozinho.
+DADOS = ""  # preenchida pela fixture `app`, antes de qualquer teste
 SENHA_DO_SELADOR = "abcde123"
 USUARIO_DO_SELADOR = "fulano.detal123"
+# O ENDEREÇO DO SELADOR DA CASA É DE REDE PRIVADA, e a tela tem de dizer
+# «rede local» para ele: por isso o texto fica. Mas a suíte NUNCA conecta a
+# ele (04/12/2026): rodando numa máquina da rede do cartório, `acao=testar`
+# abria TLS com o selador de verdade. Quem conecta é `espiar_certificado`, e
+# a fixture `_sem_selador_de_verdade` abaixo o troca, para endereço fora do
+# loopback, pela resposta de máquina que recusa a conexão.
 LOCAL = "https://192.168.0.200:443"
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _sem_selador_de_verdade():
+    """`espiar_certificado` é a única porta do cliente para a rede antes de o
+    certificado ser fixado (ver, fixar e testar passam por ela). Fora do
+    loopback, ela recusa como recusaria uma máquina fora do ar, e não abre
+    socket nenhum; no loopback (`127.0.0.1:1`, ninguém escuta) é a de verdade,
+    para a frase de balcão sair do erro real da máquina."""
+    import selador_cliente as CL
+    real = CL.espiar_certificado
+
+    def espiar(base, prazo=CL.PRAZO_PADRAO):
+        hospedeiro, _ = CL._endereco(base)
+        if hospedeiro in ("127.0.0.1", "localhost", "::1"):
+            return real(base, prazo)
+        raise CL.SeladorIndisponivel(
+            CL._falha_de_rede(base, ConnectionRefusedError("recusado no teste")))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(CL, "espiar_certificado", espiar)
+        yield
+
+
 @pytest.fixture(scope="module")
-def app():
-    import shutil
-    shutil.rmtree(DADOS, ignore_errors=True)
+def app(tmp_path_factory):
+    global DADOS
+    DADOS = str(tmp_path_factory.mktemp("selador_web_dados"))
     from app import create_app
     return create_app({"DATA_DIR": DADOS})
 
@@ -82,7 +107,7 @@ def postar(cliente, dados: dict):
 def garantir_credencial(cliente) -> None:
     """A credencial gravada, para o teste que precisa dela já estar lá.
 
-    A pasta DADOS é por processo do xdist (ver acima), e o paralelismo reparte
+    A pasta DADOS é por módulo e por processo do xdist (ver acima), e o paralelismo reparte
     teste a teste: o teste que lê a credencial pode cair num processo que não
     rodou `test_gravar_a_mao...`. Medido em 18/10/2026 (lote L072): quatro
     testes deste arquivo ficavam vermelhos conforme a repartição. Cada um
@@ -110,12 +135,6 @@ def test_a_tela_avisa_que_nao_cai_no_endereco_de_fabrica(cliente):
     html = cliente.get("/selador").get_data(as_text=True)
     assert selador.BASE_PRODUCAO in html
     assert "selo comprado duas vezes" in html
-
-
-@pytest.mark.moldura_antiga
-def test_a_tela_esta_no_menu(cliente):
-    html = cliente.get("/selador").get_data(as_text=True)
-    assert "Selador — configuração</a>" in html
 
 
 # ------------------------------------------------------------- gravar

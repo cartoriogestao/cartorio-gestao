@@ -89,7 +89,7 @@ def _enviar(casa, endereco: str, destino: str, **campos) -> str:
     Recusa de regra volta com aviso e sem redirecionar para `destino`: aqui ela vira falha, com o
     aviso que o balcão leria.
     """
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = casa.postar(endereco, _cliente=c, **campos)
     local = r.headers.get("Location", "")
     if r.status_code == 302 and re.search(destino, local):
@@ -131,8 +131,8 @@ def _form_nascimento(casa, n: int, nome: str = "Ana Exemplo", **trocar) -> dict:
          "local_fato_endereco": "Avenida Exemplo, 100, Centro",
          "naturalidade_declarada": "Cidade Exemplo/MA", "cor_raca": "PARDA",
          "ibge_local": "1", "ibge_gemeo": "1", "dnv": f"1000000{n:04d}",
-         "pais_casamento_lugar": "Cidade Exemplo/MA",
-         "pais_casamento_cartorio": "Ofício Único de Cidade Exemplo",
+         # RC013: a mãe declara e o pai tem nome — o pai declara junto.
+         "paternidade_fundamento": "PAI_DECLARA",
          "cpf_registrado": CPF_REGISTRADO}
     f |= _quali("filiacao1", "Beatriz Exemplo")
     f |= _quali("filiacao2", "Mario Exemplo", sexo="M", cpf=CPF_PAI, data_nascimento="1990-05-20")
@@ -242,7 +242,7 @@ def _certidao(casa, assento_id: int) -> int:
 
 def _digitalizar(casa, assento_id: int) -> None:
     """O termo assinado, escaneado: quem o envia baixa a pendência de 7 dias."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = casa.postar(f"/rcpn/{assento_id}/digitalizacao", _cliente=c,
                     arquivo=(io.BytesIO(_png()), "termo-assinado.png"))
     assert r.status_code == 302 and "termo-digitalizado" in r.headers.get("Location", ""), (
@@ -284,6 +284,8 @@ def _nascimento_sem_selo(casa) -> int:
                          "local_fato_nome": "Hospital Municipal de Cidade Exemplo",
                          "local_fato_endereco": "Avenida Exemplo, 100, Centro",
                          "naturalidade_declarada": "Cidade Exemplo/MA"},
+            # RC013: a mãe declara e o pai tem nome — o pai declara junto.
+            fundamento_paternidade={"paternidade_fundamento": "PAI_DECLARA"},
             pessoas=pessoas)
         RC.averbar(con, r["assento_id"], teor="Averbação de ensaio, ainda sem selo: consta à margem a "
                    "alteração do sobrenome por mandado.", agora=agora, usuario=nome)

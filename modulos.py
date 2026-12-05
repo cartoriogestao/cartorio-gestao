@@ -14,23 +14,19 @@ POR QUE A REGRA SAIU DO TEMPLATE
     a segunda cópia divergiria da primeira no dia em que alguém criasse uma
     rota nova. É a `normalizar_nome` pela sexta vez.
 
-    **E ela é a MESMA regra, não uma parecida.** Há teste que roda as duas —
-    esta e a do template — contra **todas** as rotas do sistema e exige que
-    concordem em cada uma. Onde a igualdade importa, ela se constrói.
+    O menu lateral de `base.html` saiu do código em 04/12/2026 (ordem do
+    titular). Hoje o menu é o registro de `navegacao.py`, que usa esta regra
+    para a tela que não está nele nem em `PAI`.
 
 A COR É IDENTIDADE, E NÃO ENFEITE
     Ela existe para que quem está no balcão saiba **em que atribuição está**
     antes de ler o título — e para que perceba quando entrou na errada. Por
-    isso ela aparece em três lugares, e não em um: a marca do grupo no menu, a
-    faixa do alto da tela e o rótulo ao lado do título.
-
-    **A derivação do submódulo é calculada, e não escolhida.** Escolhida à mão,
-    ela seria uma segunda paleta para manter — e a terceira seção de um módulo
-    nasceria sem cor, ou com a cor de outro.
+    isso ela aparece em mais de um lugar: a marca do módulo na barra e a faixa
+    do alto da tela.
 
 O QUE ESTE MÓDULO NÃO FAZ
     **Não decide o que aparece no menu.** Ele diz de quem é a tela e qual é a
-    cor; o que cada grupo lista continua no `base.html`, que é onde se lê.
+    cor; o que cada módulo lista mora em `navegacao.py`.
 """
 from __future__ import annotations
 
@@ -224,28 +220,6 @@ def escurecer(cor: str, quanto: float) -> str:
     """A cor puxada para o preto. Só calcula."""
     r, g, b = _rgb(cor)
     return _hex(*(round(v * (1 - quanto)) for v in (r, g, b)))
-
-
-def cor_da_secao(cor_do_modulo: str, indice: int) -> str:
-    """A cor de uma seção, **derivada** da do módulo. Só calcula.
-
-    **CALCULADA, E NÃO ESCOLHIDA.** Uma segunda paleta escrita à mão seria uma
-    lista a manter, e a seção que nascesse amanhã sairia sem cor — ou com a de
-    outro módulo. Aqui ela nasce com a derivação certa no dia em que existe.
-
-    O passo é pequeno de propósito: a seção é **do** módulo, e uma derivação
-    muito distante faria parecer outro módulo.
-
-    **E O PASSO FOI MEDIDO, depois de o primeiro repetir.** Com 0,12 e teto
-    0,45, a quinta seção em diante saía **igual** — e o maior grupo do menu tem
-    **sete**: o Registro Civil mostrava «Assento já lavrado» e «Comunicações e
-    remessas» com o mesmo tom, e o oficial pediu derivação **diferente**.
-
-    Com 0,07 e teto 0,56 as sete saem distintas, e a última continua abaixo
-    de 4,5:1 contra a cor do módulo — ou seja, **ainda é lida como parte do
-    mesmo módulo**, que é a outra metade da regra.
-    """
-    return clarear(cor_do_modulo, min(0.56, 0.07 * max(0, int(indice))))
 
 
 # ----------------------------------------------------- o que a tela usa

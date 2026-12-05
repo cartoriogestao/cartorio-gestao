@@ -588,6 +588,9 @@ def pendencias_do_selo(con, *, titulo_id: int | None = None,
     sem_selo_ligado = (" AND NOT EXISTS (SELECT 1 FROM sd_selos s WHERE "
                        "s.tabela = 'pt_atos' AND s.ato_id = a.id)"
                        if bd.tem_tabela("sd_selos") else "")
+    # A CÓPIA DO ATO DO PRINCIPAL NO DEVEDOR SEGUINTE (T049) não se sela.
+    import protesto_grupo as PG
+    sem_copia = PG.sem_copia(bd)
     filtro_t, args_t = "", list(TIPOS_QUE_SELAM)
     if titulo_id is not None:
         filtro_t, args_t = " AND a.titulo_id = %s", args_t + [int(titulo_id)]
@@ -600,6 +603,7 @@ def pendencias_do_selo(con, *, titulo_id: int | None = None,
                    AND a.tipo IN ({lugares})
                    AND COALESCE(a.origem, '') <> 'EOFICIO'
                    AND (a.selo IS NULL OR a.selo = ''){sem_selo_ligado}{filtro_t}
+                   {sem_copia}
                  ORDER BY a.id""", args_t):
         if not _e_robo(r["criado_por"], robos):
             continue

@@ -1,10 +1,16 @@
-"""**NENHUM DESTINO DO MENU ANTIGO SE PERDE NO LAYOUT NOVO.**
+"""O REGISTRO DA NAVEGAÇÃO (`navegacao.py`) É O ÚNICO MENU, e não pode mentir.
 
-POR QUE ESTE TESTE EXISTE
-    O oficial pediu a revisão antes da troca: «confirmar que nenhuma tela antiga se
-    perdeu». Comparar à mão 220 links, papel por papel, envelheceria na tarde em que se
-    fizesse. Aqui a comparação é com o próprio `base.html`: o menu antigo é lido com as
-    condições dele, para cada papel, e o que o registro oferece tem de ser igual.
+O QUE ESTE TESTE GUARDA
+    Que toda entrada leva a uma rota que existe, com os argumentos que ela exige; que a
+    busca só procura onde a pessoa entra; que toda página tem lugar na barra; e que a
+    casca (`base_novo.html`) mantém os avisos que não fecham e a coluna de apoio.
+
+O QUE SAIU, E POR QUÊ (04/12/2026)
+    Até a troca de layout, este arquivo comparava, papel por papel, o registro com o
+    menu lateral de `base.html`: «nenhum destino do menu antigo se perde no layout
+    novo». A comparação cumpriu o papel — nenhum se perdeu — e saiu com o menu antigo,
+    que o titular mandou tirar do código. Os nomes do menu antigo continuam valendo na
+    busca (`antigo=` de cada entrada).
 
 SÓ LÊ O CÓDIGO: não importa o app e não abre banco.
 """
@@ -26,104 +32,27 @@ BASE = (RAIZ / "templates" / "base.html").read_text(encoding="utf-8")
 BASE_NOVO = (RAIZ / "templates" / "base_novo.html").read_text(encoding="utf-8")
 PAPEIS = ("ADMIN", "MANAGER", "USER", "AUDITOR")
 
-_TOKEN = re.compile(r"\{%-?\s*(if|elif|else|endif)\b(.*?)-?%\}|<a\b[^>]*href=\"\{\{\s*url_for\('([\w.]+)'([^)]*)\)\s*\}\}\"[^>]*>", re.S)
-
-
-class _Usuario:
-    def __init__(self, papel):
-        self.role = papel
-
-
-class _Falso:
-    """O que o menu pergunta e não decide o destino: `global_stats.overdue`, `mod_notas`."""
-    def __getattr__(self, _nome):
-        return False
-
-    def __bool__(self):
-        return False
-
-
-class _Ambiente(dict):
-    def __missing__(self, _nome):
-        return _Falso()
-
-
-def _vale(condicao: str, papel: str, flags: dict) -> bool:
-    """Avalia a condição do Jinja como Python, com o que o menu usa."""
-    ambiente = _Ambiente({"user": _Usuario(papel), "MODULOS_ESCONDIDOS": flags.get("escondidos", []),
-                          "ajuda_liberada": flags.get("ajuda_liberada", True),
-                          "agente_no_menu": flags.get("agente_no_menu", True),
-                          "e_o_titular": flags.get("e_o_titular", True)})
-    return bool(eval(condicao, {"__builtins__": {}}, ambiente))  # noqa: S307
-
-
-def _args(texto: str) -> tuple:
-    achados = re.findall(r"(\w+)\s*=\s*(?:'([^']*)'|(\d+))", texto)
-    return tuple(sorted((k, a or b) for k, a, b in achados))
-
-
-def menu_antigo(papel: str, **flags) -> set[tuple[str, tuple]]:
-    """O que o `base.html` oferece àquele papel: (endpoint, argumentos)."""
-    sem_comentario = re.sub(r"\{#.*?#\}", "", BASE, flags=re.S)
-    trecho = sem_comentario[sem_comentario.index("<nav>"):sem_comentario.index("</nav>")]
-    pilha: list[dict] = []
-    fora: set[tuple[str, tuple]] = set()
-    for m in _TOKEN.finditer(trecho):
-        marca, condicao, endpoint, args = m.groups()
-        if marca == "if":
-            ok = _vale(condicao.strip(), papel, flags)
-            pilha.append({"ativo": ok, "ja": ok})
-        elif marca == "elif":
-            ok = not pilha[-1]["ja"] and _vale(condicao.strip(), papel, flags)
-            pilha[-1].update(ativo=ok, ja=pilha[-1]["ja"] or ok)
-        elif marca == "else":
-            pilha[-1]["ativo"] = not pilha[-1]["ja"]
-        elif marca == "endif":
-            pilha.pop()
-        elif all(p["ativo"] for p in pilha):
-            fora.add((endpoint, _args(args)))
-    return fora
-
-
 def menu_novo(papel: str, escondidos=(), ajuda_liberada=True, agente_no_menu=True, e_o_titular=True) -> set[tuple[str, tuple]]:
     flags = NAV._flags(ajuda_liberada, agente_no_menu, escondidos, e_o_titular)
     return {(e["endpoint"], tuple(sorted((k, str(v)) for k, v in e["args"].items())))
             for e in NAV.entradas(papel, flags)} | {("dashboard", ())}
 
 
-@pytest.mark.parametrize("papel", PAPEIS)
-def test_o_registro_oferece_o_mesmo_que_o_menu_antigo(papel):
-    antigo = menu_antigo(papel)
-    novo = menu_novo(papel)
-    perdidos = sorted(antigo - novo)
-    assert not perdidos, f"{papel}: destinos do menu antigo que o layout novo perdeu:\n  " + "\n  ".join(map(str, perdidos))
-    sobrando = sorted(novo - antigo - NAV.ENTRADAS_NOVAS)
-    assert not sobrando, f"{papel}: o layout novo oferece o que o antigo não oferecia:\n  " + "\n  ".join(map(str, sobrando))
-
-
-@pytest.mark.parametrize("papel", PAPEIS)
-@pytest.mark.parametrize("flags", [
-    {"ajuda_liberada": False},
-    {"agente_no_menu": False},
-    {"escondidos": ["PROTESTO"]},
-    {"escondidos": ["APOSTILA"]},
-    {"e_o_titular": False},
-])
-def test_as_condicoes_do_menu_valem_nos_dois(papel, flags):
-    """A ajuda fechada, o agente desligado, o Protesto e a Apostila escondidos."""
-    antigo = menu_antigo(papel, **flags)
-    novo = menu_novo(papel, **{k: v for k, v in flags.items()})
-    perdidos = sorted(antigo - novo)
-    sobrando = sorted(novo - antigo - NAV.ENTRADAS_NOVAS)
-    assert not perdidos and not sobrando, (papel, flags, perdidos, sobrando)
-
-
-def test_o_carne_leao_so_aparece_para_o_titular_nos_dois_menus():
+def test_o_carne_leao_so_aparece_para_o_titular():
     """A rota recusa o ADMIN que não é o titular: opção que leva à recusa é clique perdido."""
     alvo = ("carne_leao", ())
-    assert alvo in menu_antigo("ADMIN") and alvo in menu_novo("ADMIN")
-    assert alvo not in menu_antigo("ADMIN", e_o_titular=False)
+    assert alvo in menu_novo("ADMIN")
     assert alvo not in menu_novo("ADMIN", e_o_titular=False)
+
+
+@pytest.mark.parametrize("papel", PAPEIS)
+@pytest.mark.parametrize("flags, fora", [
+    ({"escondidos": ["PROTESTO"]}, "protesto_titulos"),
+    ({"ajuda_liberada": False}, "ajuda_consultar"),
+])
+def test_o_que_esta_escondido_sai_do_menu(papel, flags, fora):
+    """O Protesto escondido e a ajuda fechada tiram as entradas deles, para todo papel."""
+    assert fora not in {e for e, _ in menu_novo(papel, **flags)}
 
 
 def test_o_menu_novo_pergunta_a_rota_se_a_pessoa_entra():
@@ -255,29 +184,21 @@ def test_toda_pagina_tem_lugar_na_barra():
 
 def test_a_busca_acha_pelo_nome_antigo():
     """Quem decorou o menu antigo continua achando: o nome de lá vale na busca."""
-    sem_comentario = re.sub(r"\{#.*?#\}", "", BASE, flags=re.S)
-    trecho = sem_comentario[sem_comentario.index("<nav>"):sem_comentario.index("</nav>")]
-    rotulos = re.findall(r"<a\b[^>]*href=\"\{\{\s*url_for\('[\w.]+'[^)]*\)\s*\}\}\"[^>]*>(.*?)</a>", trecho, re.S)
-    limpos = {re.sub(r"\s+", " ", re.sub(r"<[^>]+>|\{%.*?%\}|\{\{.*?\}\}", "", r, flags=re.S)).replace("&mdash;", "—").strip() for r in rotulos}
-    conhecidos = set()
-    for e in _todas_as_entradas():
-        conhecidos.update((e.get("rotulo", ""), e.get("antigo", "")))
-    # O mesmo nome genérico em vários módulos fica no rótulo e na seção de cada um.
-    faltam = sorted(r for r in limpos if r and r not in conhecidos)
-    assert not faltam, f"nomes do menu antigo que a busca não acha: {faltam}"
+    def endereco(rota, **args):
+        return f"/{rota}"
+    indice = NAV.montar("dashboard", {}, "ADMIN", endereco)["indice"]
+    textos = {x["u"]: x["t"] for x in indice}
+    assert "protocolo geral" in textos["/at_lista"]
+    assert "visao geral" in textos["/dashboard"]
+    com_nome_antigo = [e for e in _todas_as_entradas() if e.get("antigo")]
+    assert len(com_nome_antigo) >= 60, "os nomes do menu antigo sumiram da busca"
 
 
-def test_a_lista_de_scripts_e_a_mesma_nas_duas_molduras():
-    """Tela que depende da lupa ou da ajuda não pode funcionar só numa das molduras."""
-    pega = re.compile(r"filename='([\w\-]+\.js)'")
-    antigo = set(pega.findall(re.sub(r"\{#.*?#\}", "", BASE, flags=re.S)))
-    novo = set(pega.findall(BASE_NOVO)) - {"casca.js"}
-    assert antigo == novo, (sorted(antigo - novo), sorted(novo - antigo))
-
-
-def test_a_moldura_nova_preenche_os_mesmos_blocos():
-    pega = re.compile(r"\{%-?\s*block\s+(\w+)")
-    assert set(pega.findall(BASE)) == set(pega.findall(BASE_NOVO))
+def test_base_so_estende_a_casca():
+    """O menu lateral saiu do código (04/12/2026): `base.html` não desenha nada sozinho."""
+    sem_comentario = re.sub(r"\{#.*?#\}", "", BASE, flags=re.S).strip()
+    assert sem_comentario == '{% extends "base_novo.html" %}'
+    assert "layout_novo" not in BASE_NOVO
 
 
 def test_os_avisos_que_nao_fecham_continuam_a_vista_na_moldura_nova():

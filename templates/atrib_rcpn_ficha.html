@@ -1,7 +1,6 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>{{ assento.especie | capitalize }} de {{ assento.nome }}
-  {#- NO LAYOUT NOVO O LIVRO E O TERMO ESTÃO NO TÍTULO: não somem ao trocar de aba. #}
-  {%- if layout_novo %} <span class="small muted">{{ assento.livro_volume or assento.serie }}{% if assento.numero %}, termo {{ assento.numero }}{% endif %}{% if assento.situacao != 'ATIVO' %} · {{ assento.situacao }}{% endif %}</span>{% endif %}</h1>{% endblock %}
+  {#- NO LAYOUT NOVO O LIVRO E O TERMO ESTÃO NO TÍTULO: não somem ao trocar de aba. #} <span class="small muted">{{ assento.livro_volume or assento.serie }}{% if assento.numero %}, termo {{ assento.numero }}{% if assento.numero_sufixo %}-{{ assento.numero_sufixo }}{% endif %}{% endif %}{% if assento.situacao != 'ATIVO' %} · {{ assento.situacao }}{% endif %}</span></h1>{% endblock %}
 {% block content %}
 {% if dados and dados.get('margem_a_conferir') %}
 {# A margem pode estar gravada como texto ou como lista de itens
@@ -38,7 +37,7 @@
    diz a que aba pertence, e `static/fases.js` mostra os da aba aberta. A variável não se chama
    `f` porque esta ficha já usa esse nome nas folhas de segurança. #}
 {% from '_fases.html' import abre_ficha, regua, o_que_espera %}
-{% set abas = abas_da_ficha(rc_digi_ficha) if layout_novo else none %}
+{% set abas = abas_da_ficha(rc_digi_ficha) %}
 {% if abas %}{{ abre_ficha(VERSION) }}{{ regua(abas, 'assento-' ~ assento.id, 'Partes deste assento') }}<span class="cg-ancora" id="assento"></span>{{ o_que_espera(abas.espera, 'assento') }}{% endif %}
 {% from '_fraude.html' import alerta as alerta_fraude %}
 {# O ALERTA DE FRAUDE VEM NO ALTO, antes dos atos. #}
@@ -107,7 +106,7 @@
               {%- if assento.livro_conferido_por %},
                 por {{ assento.livro_conferido_por }}{% endif %}</small>
           {%- endif %}</td></tr>
-    <tr><th>Número (termo)</th><td>{{ assento.numero or '—' }}</td>
+    <tr><th>Número (termo)</th><td>{% if assento.numero %}{{ assento.numero }}{% if assento.numero_sufixo %}-{{ assento.numero_sufixo }}{% endif %}{% else %}—{% endif %}</td>
         <th>Matrícula</th><td>{{ assento.matricula or '—' }}</td></tr>
     <tr><th>Folha</th><td colspan="3">{% set _atos_reg = blocos.get('REGISTRO') or [] %}{% set _ato_reg = _atos_reg[0] if _atos_reg else none %}{% if _ato_reg is not none and _ato_reg.folha is not none %}{{ _ato_reg.rotulo or _ato_reg.folha }}{% elif dados and dados.get('folha') not in (none, '') %}{{ dados.get('folha') }}{% else %}—{% endif %}</td></tr>
     <tr><th>Data do assento</th><td>{{ assento.data_ato or '—' }}</td>
@@ -178,6 +177,36 @@
       fica arquivado em pasta própria da serventia.</small></p>
   {% endif %}
   {% endif %}
+</section>
+{% endif %}
+
+{# EM QUE SE APOIA O NOME DO PAI — RC013, 03/12/2026. Só a lavratura nova o
+   grava; o assento antigo não tem o bloco. É prova guardada na serventia:
+   não vai ao termo, à certidão nem à CRC (Lei 8.560/1992, arts. 5º e 6º). #}
+{% if fundamento_paternidade %}
+{% set fp = fundamento_paternidade %}
+<section class="panel" id="fundamento-paternidade" data-fase="documentos">
+  <div class="panel-head"><span>Fundamento da paternidade</span>
+    <small>{{ nao_sai_no_papel }}</small></div>
+  <dl class="grid2" style="padding:14px;margin:0">
+    <div><dt><small>Fundamento</small></dt><dd>{{ fp.rotulo }}</dd></div>
+    {% if fp.descricao %}<div><dt><small>Descrição</small></dt><dd>{{ fp.descricao }}</dd></div>{% endif %}
+    {% if fp.fundamento == 'PRESUNCAO' %}
+    <div><dt><small>Certidão de casamento</small></dt><dd>
+      {%- if fp.certidao_matricula %}matrícula {{ fp.certidao_matricula }}{% endif -%}
+      {%- if fp.casamento_cartorio %}{% if fp.certidao_matricula %}; {% endif %}{{ fp.casamento_cartorio }}{% if fp.casamento_lugar %} ({{ fp.casamento_lugar }}){% endif %}{% endif -%}
+      {%- if fp.certidao_livro %}, livro {{ fp.certidao_livro }}, fl. {{ fp.certidao_folha }}, termo {{ fp.certidao_termo }}{% endif -%}
+    </dd></div>
+    <div><dt><small>Casamento · expedição da certidão</small></dt>
+      <dd>{{ fp.casamento_data_br or '—' }} ·
+        {{ fp.certidao_expedicao_br or '—' }}</dd></div>
+    {% if fp.dissolucao_data %}<div><dt><small>Dissolução averbada</small></dt><dd>{{ fp.dissolucao_data_br }}</dd></div>{% endif %}
+    <div><dt><small>Separação de fato ao tempo da concepção (CNN art. 488, § 4º)</small></dt>
+      <dd>{{ 'não' if fp.separacao_de_fato == 'NAO' else fp.separacao_de_fato }}</dd></div>
+    <div><dt><small>Digitalização</small></dt>
+      <dd>{% if fp.anexo_id %}entre os documentos do registro (anexo nº {{ fp.anexo_id }}){% else %}<strong>falta</strong>{% endif %}</dd></div>
+    {% endif %}
+  </dl>
 </section>
 {% endif %}
 
@@ -550,6 +579,17 @@
           <strong>requisição judicial</strong>, que substitui o requerimento.</p>
         {% endif %}
       </div>
+      {# RC012, opção B (decisão do titular, 03/12/2026): o termo de nascimento
+         que escreveu o estado civil dos pais não se averba; o inteiro teor é
+         elemento restrito, e o balcão é avisado. Achado pelo teor. #}
+      {% for e in restritos_it %}
+      <div class="card warning" style="margin:10px 0" id="elemento-restrito-it">
+        <p style="margin:0"><strong>Atenção: {{ e.aviso }}</strong>
+          <em class="small">(achado pelo teor: {{ e.achado|join(', ') }}; confira no livro)</em>.</p>
+        <p class="small" style="margin:6px 0 0">O inteiro teor só sai com requerimento escrito ou
+          requisição judicial. O breve relato sai sem esse dado. {{ e.fundamento }}</p>
+      </div>
+      {% endfor %}
       {% if reservas_it %}
       <div class="card warning" style="margin:10px 0" id="reservas-it">
         <p style="margin:0"><strong>Matéria que a norma reserva ao juiz</strong> —
@@ -648,7 +688,7 @@
     {# O ASSENTO É CONHECIDO — livro, folha e termo estão na ficha —, e por
        isso o «.9» vem marcado (resposta do oficial, 15/10/2026). #}
     {{ campo_busca(busca_da_certidao('RCPN', assento.data_ato,
-         identificado=(('2ª via de assento conhecido (termo ' ~ assento.numero ~ ((', livro ' ~ assento.livro_volume) if assento.livro_volume else '') ~ ')') if assento.numero else None))) }}
+         identificado=(('2ª via de assento conhecido (termo ' ~ assento.numero ~ (('-' ~ assento.numero_sufixo) if assento.numero_sufixo else '') ~ ((', livro ' ~ assento.livro_volume) if assento.livro_volume else '') ~ ')') if assento.numero else None))) }}
     {% endif %}
 
     <div style="grid-column:1/-1;padding:8px 0;border-top:1px solid #e5e5e5;margin-top:4px">
@@ -741,6 +781,7 @@
       <p class="small" style="margin:0 0 8px">A certidão de inteiro teor do Registro Civil sai
         <strong>só depois</strong> do requerimento escrito e assinado, com o motivo do pedido —
         exceto a de <strong>óbito</strong>, que a norma dispensa (CNN, art. 118).
+        {% for e in restritos_it %}<strong>Atenção: {{ e.aviso }}.</strong> {% endfor %}
         O papel vem com a serventia, o assento (livro, folha, termo, matrícula e data) e, se informados,
         o nome e o CPF do requerente; motivo, vínculo, finalidade, documento, endereço, telefone, data e
         assinatura saem <strong>em branco</strong>, para o requerente preencher à mão.
@@ -766,6 +807,10 @@
             ofício acima como «Requisição judicial», com o juízo e o número do processo; escolhida na emissão, ela vale
             também como a ordem do juiz na matéria reservada — a norma ressalva «autorizações ou requisições judiciais»
             (Lei 8.560/1992, art. 6º, § 2º).</li>
+          <li><strong>Estado civil dos pais no termo de nascimento:</strong> vedado no registro (Lei 8.560/1992,
+            art. 5º; CN-TJMA, art. 233, § 1º). Os termos que o escreveram não se averbam (decisão do titular,
+            03/12/2026): o inteiro teor deles é elemento restrito (Lei 8.560/1992, art. 6º; CNN, art. 116, § 2º)
+            e só sai com requerimento ou requisição judicial, com aviso ao balcão. O sistema acha pelo teor.</li>
           <li>A decisão inteira está em <code>docs/decisoes/06_registro_civil.md</code>.</li>
         </ul>
       </details>

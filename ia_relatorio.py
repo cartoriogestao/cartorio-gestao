@@ -124,7 +124,9 @@ def montar(con, ano: int, *, pasta_de_dados: Any = None,
         "as pessoas dos avisos de fraude do malote entram direto na lista de "
         "atenção (ordem do oficial de 13/10/2026), marcadas «entrado pela IA» e "
         "listadas no despacho diário do oficial; e o expediente que a triagem "
-        "lê como ciência vai à fila do oficial («só ciência — confira»).",
+        "lê como ciência não vira tarefa: fica à vista em Processos até uma pessoa "
+        "dar a ciência, e vai ao oficial como aviso de ciência («só ciência — "
+        "confira»), que fica na tela dele até ele marcar «Ciente».",
         "Tetos de uso por sistema (coluna «teto»), para que um laço que não "
         "fecha não gaste sem limite.",
     ]

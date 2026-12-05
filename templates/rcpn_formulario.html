@@ -199,7 +199,6 @@
 
 <h1>{{ modelo.nome }}</h1>
 
-{% if layout_novo %}
 <style>
   .cg-termo-campos{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:12px 18px;align-items:start}
   .cg-termo-campo label{display:block;margin:0}
@@ -275,77 +274,4 @@
   {{ de_onde_vem_o_texto }}
   {{ de_onde_vem_os_campos }}
 </details>
-{% else %}
-<div class="card">
-{{ de_onde_vem_o_texto }}
-</div>
-
-{{ o_modelo_nao_bate }}
-
-<form method="post">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-
-  <div class="card">
-    {% for c in campos %}
-      <p>
-        <label><strong>{{ c.rotulo }}</strong>
-          {% if c.exigido %}<span class="danger">*</span>{% endif %}<br>
-{{ controle(c) }}
-        </label>
-        <span class="small muted">
-{{ ajuda_do_campo(c) }}
-        </span>
-      </p>
-    {% endfor %}
-  </div>
-
-  <p>
-    <button class="button" name="acao" value="ver">Ver como fica</button>
-    <a class="button secondary" href="{{ url_for('rcpn_assentos') }}">Voltar</a>
-  </p>
-</form>
-
-{# A SAÍDA DA TELA — relato #123, 15/10/2026: «não chega a lugar algum».
-   Esta tela é a VITRINE do texto do termo: ela não lavra e não grava, porque o
-   teor do assento se monta dos campos do próprio assento na lavratura. Os dois
-   caminhos que saem daqui são os dois motivos de alguém abri-la: lavrar o ato,
-   ou mudar o texto que ele vai ter. #}
-<div class="card">
-  <h2 style="margin-top:0">E agora?</h2>
-  <p class="small muted">
-    Esta tela mostra <strong>como o termo fica</strong> — ela não grava nada.
-    O texto que vai ao livro é montado com <strong>este mesmo modelo</strong> e
-    com os dados do assento, na hora da lavratura.
-  </p>
-  <p>
-{{ botoes_da_saida }}
-  </p>
-  <p class="small muted">
-    «Mudar o texto» abre o catálogo de modelos da casa: o que for gravado lá
-    vale para o próximo termo lavrado, e esta tela passa a mostrá-lo.
-  </p>
-</div>
-
-{{ corpo_com_erro }}
-
-{{ como_o_termo_fica }}
-
-{% if conferivel %}
-<div class="card">
-  <h2 style="margin-top:0">Conferir com um assento real</h2>
-{{ conferir_com_assento }}
-</div>
-{% endif %}
-
-{% if tipos %}
-<div class="card">
-  <h2 style="margin-top:0">Os teores deste ato</h2>
-{{ os_teores }}
-</div>
-{% endif %}
-
-<div class="card">
-{{ de_onde_vem_os_campos }}
-</div>
-{% endif %}
 {% endblock %}

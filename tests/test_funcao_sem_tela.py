@@ -503,9 +503,8 @@ ACHADAS_EM_12_10_2026: dict[str, str] = {
     # 07/11/2026: o par de chaves da reserva do macOS nasce no instalador, na linha de comando.
     "gerar_par": "reserva_chaves — a porta é `tools/reserva.py chave-da-reserva` (instalar_reserva.sh)",
     "publica_de": "reserva_chaves — a porta é `tools/reserva.py sql-do-principal`",
-    # 02/11/2026 (PR #233): o termo de nascimento não fala mais do casamento dos pais (Lei 8.560/1992,
-    # art. 5º, decisão do oficial). A frase fica para quem reproduz termo antigo, e o teste-ouro a confere.
-    "frase_do_casamento_dos_pais": "rc_modelos_do_livro — " + _TESTE + " (sem uso no termo novo desde 02/11/2026)",
+    # (02/11/2026, PR #233: `frase_do_casamento_dos_pais` ficou aqui até a RC013, 03/12/2026, que a
+    # retirou — o casamento dos pais não vai ao termo, Lei 8.560/1992, art. 5º.)
     # 14/10/2026: a porta é `tools/conferir_instalacao.py emergencia`, que o
     # SERVIDOR\ATUALIZAR_SISTEMA.cmd chama depois de copiar — de propósito sem
     # tela: a emergência é o caminho que não passa pela tela de Atualizações.
@@ -847,6 +846,31 @@ ACHADAS_EM_02_12_2026: dict[str, str] = {
                    "cuja porta é o catálogo da central de automação",
 }
 
+# O RETORNO À CRA GERADO SOZINHO, SÓ COM ATO SELADO (PR012, fase 2, PR7): a
+# porta é a mesma do PR5, o catálogo da central de automação. A tela é a da
+# central e a do retorno; test_protesto_retorno_automacao guarda.
+_CATALOGO = ("a porta é o catálogo da central de automação "
+             "(`automacao_processos.MODULOS_COM_PROCESSOS`)")
+ACHADAS_EM_04_12_2026: dict[str, str] = {
+    "gerar_os_retornos": f"protesto_retorno_automacao — {_CATALOGO}",
+    # Os avisos dos apontados limpos emitidos sozinhos (PR012, fase 2, PR7):
+    # test_protesto_avisos_automacao guarda.
+    "emitir_os_avisos": f"protesto_avisos_automacao — {_CATALOGO}",
+    # O bloco de 04/12/2026 juntou PRs que nunca tinham rodado o varredor:
+    # as três do repasse moram dentro de `gerar_a_relacao_do_dia`, já listada.
+    "cadastrar_despesas_das_guias": f"protesto_repasse_automacao — via gerar_a_relacao_do_dia; {_CATALOGO}",
+    "acertar_guias_pelas_despesas": f"protesto_repasse_automacao — via gerar_a_relacao_do_dia; {_CATALOGO}",
+    "guias_da_cenprot_sem_despesa": f"protesto_repasse_automacao — via cadastrar_despesas_das_guias; {_CATALOGO}",
+    # G023: a declaração para o script de suporte que grava por SQL cru
+    # (docs/IDENTIDADE_DOS_ROBOS.md). Não é operação de tela; o teste guarda.
+    "declarar_na_sessao": "identidade_do_robo — API do script de suporte (SQL cru), não de tela; test_identidade_do_robo guarda",
+    "opcoes_do_processo": "identidade_do_robo — PGOPTIONS do processo filho de script; test_identidade_do_robo e test_operador guardam",
+    # Sem tela ainda: liberar o título retido nas custas da CRA é decisão do
+    # oficial, e o botão não foi feito no PR das custas por título.
+    "liberar_retido": f"protesto_cra_custas — {_TESTE}: liberar título retido nas custas da CRA",
+    "linhas_do_demonstrativo": "despesas_comprovante — a lista plana do teste; o PDF e a tela usam `secoes_do_demonstrativo`",
+}
+
 
 def _conhecidas() -> set[str]:
     """As medições datadas que formam o piso do varredor."""
@@ -870,7 +894,8 @@ def _conhecidas() -> set[str]:
             | set(ACHADAS_EM_16_11_2026) | set(ACHADAS_EM_23_11_2026)
             | set(ACHADAS_EM_26_11_2026)
             | set(ACHADAS_EM_27_11_2026)
-            | set(ACHADAS_EM_02_12_2026))
+            | set(ACHADAS_EM_02_12_2026)
+            | set(ACHADAS_EM_04_12_2026))
 
 
 def test_nenhuma_funcao_nova_fica_sem_tela():

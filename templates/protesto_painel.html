@@ -75,7 +75,6 @@
    quem a abre quer saber o que falta agora. Vêm abertas as atrasadas e a primeira pendente; a lista
    recolhida já é o índice, com a hora e a situação de cada uma. Sem script, cada conduta abre com um
    clique. No layout antigo, nada muda. #}
-{% if layout_novo %}
 <style>
   .rt-topo{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 10px}
   .rt-topo .rt-resumo,.rt-topo .rt-relogio{margin:0;gap:8px}
@@ -97,14 +96,6 @@
   summary.rt-cab h2{font-size:1.02em}
   details.rt-conduta[open]>summary.rt-cab{margin-bottom:8px}
 </style>
-{% else %}
-<nav class="notice" aria-label="Nesta página" style="margin-bottom:12px">
-  <strong>As condutas:</strong>
-  {% for c in r.condutas %}<a href="#{{ c.ancora }}">{{ c.n }}. {{ c.titulo }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
-  · <a href="#o-que-saiu">O que saiu do roteiro</a>
-  · <a href="#roteiro-das-centrais">O papel das Centrais</a>
-</nav>
-{% endif %}
 
 {# O CARTÃO DOS INSTRUMENTOS DE HOJE (pt580u, 04/11/2026): o protesto lavrado
    hoje sem o instrumento assinado não vai no XML P. No alto, para não passar. #}
@@ -160,7 +151,7 @@
   {% endif %}
 </section>
 
-{% if layout_novo %}<div class="rt-topo">{% endif %}
+<div class="rt-topo">
 {# O RESUMO: quantas condutas em cada situação, e quantas vezes alguém
    insistiu no que a regra diz que é erro. #}
 <section class="rt-resumo" aria-label="Resumo do dia">
@@ -186,7 +177,7 @@
     </a>
   {% endfor %}
 </section>
-{% if layout_novo %}</div>{% endif %}
+</div>
 
 {# O CURSO MANUAL, A UM CLIQUE — pedido do oficial em 15/11/2026: «o curso manual do protesto seja de
    fácil acesso, mas privilegiando a didática do fluxo automatizado». A casa trabalha pela
@@ -241,17 +232,16 @@
   {% endfor %}
 </section>
 {% endset %}
-{% if not layout_novo %}{{ conferencia_e_envio }}{% endif %}
 
-{% set caixa = 'details' if layout_novo else 'section' %}
-{% set cabeca = 'summary' if layout_novo else 'div' %}
+{% set caixa = 'details' %}
+{% set cabeca = 'summary' %}
 {% set vez = namespace(da_pendente=true) %}
 <ol class="rt-condutas">
 {% for c in r.condutas %}
   {% set abre = c.situacao == 'ATRASADO' or (c.situacao == 'PENDENTE' and vez.da_pendente) %}
   {% if c.situacao == 'PENDENTE' %}{% set vez.da_pendente = false %}{% endif %}
   <li>
-  <{{ caixa }} class="panel rt-conduta s-{{ c.situacao }}" id="{{ c.ancora }}"{% if layout_novo and abre %} open{% endif %}>
+  <{{ caixa }} class="panel rt-conduta s-{{ c.situacao }}" id="{{ c.ancora }}"{% if abre %} open{% endif %}>
     <{{ cabeca }} class="rt-cab">
       <span class="rt-num" aria-hidden="true">{{ c.n }}</span>
       <h2>{{ c.titulo }}</h2>
@@ -400,7 +390,7 @@
   </li>
 {% endfor %}
 </ol>
-{% if layout_novo %}{{ conferencia_e_envio }}{% endif %}
+{{ conferencia_e_envio }}
 
 <p><small>
   <strong>Atrasado</strong> só aparece quando o banco prova que passou da hora
@@ -409,14 +399,9 @@
   deu para medir nesta instalação.
 </small></p>
 
-{% if layout_novo %}
 <details class="rt-fonte" id="o-que-saiu">
 <summary>O que saiu do roteiro, e a prova</summary>
 <section class="panel">
-{% else %}
-<section class="panel" id="o-que-saiu">
-  <div class="panel-head"><span>O que saiu do roteiro, e a prova</span></div>
-{% endif %}
   <p class="small">O sistema faz sozinho — e por isso não é conduta de ninguém.
     O que não tinha prova ficou no roteiro.</p>
   <table class="table">
@@ -432,7 +417,7 @@
     </tbody>
   </table>
 </section>
-{% if layout_novo %}</details>{% endif %}
+</details>
 
 <details class="rt-fonte" id="roteiro-das-centrais">
 <summary>O roteiro das Centrais — o papel do TJMA e do IEPTB-MA, passo a passo</summary>
@@ -503,7 +488,6 @@
   </small></p>
 </section>
 </details>
-{% if layout_novo %}
 {# O LINK PARA DENTRO DE ALGO RECOLHIDO TEM DE ABRIR: «Atrasado agora» leva à conduta, e a volta do
    encerramento leva ao formulário dele. Vale ao abrir a tela, ao mudar o endereço e no clique, porque
    clicar de novo no mesmo link não muda o endereço. #}
@@ -527,5 +511,4 @@
   doEndereco();
 })();
 </script>
-{% endif %}
 {% endblock %}

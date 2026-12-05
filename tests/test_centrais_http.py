@@ -202,7 +202,7 @@ def test_smoke_servidor_local_de_verdade():
             pass
 
     servidor = http.server.HTTPServer(("127.0.0.1", 0), Manipulador)
-    t = threading.Thread(target=servidor.serve_forever, daemon=True)
+    t = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     t.start()
     try:
         porta = servidor.server_address[1]

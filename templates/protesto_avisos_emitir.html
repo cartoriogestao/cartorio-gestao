@@ -9,7 +9,6 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>Emitir avisos de intimação em lote</h1>{% endblock %}
 {% block content %}
-{% if not layout_novo %}{% include '_serventia.html' %}{% endif %}
 <div class="actions">
   <a class="button" href="{{ url_for('protesto_avisos') }}">&larr; Avisos de intimação</a>
 </div>

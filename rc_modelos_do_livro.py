@@ -1390,8 +1390,11 @@ def valores_do_assento(assento: dict, pessoas: list[dict], *,
         # O CASAMENTO DOS PAIS NÃO VAI AO TERMO — decisão do oficial, 02/11/2026 (ensaio de atos, item 2).
         # «No registro de nascimento não se fará qualquer referência […] ao lugar e cartório do casamento
         # dos pais e ao estado civil destes» (Lei 8.560/1992, art. 5º), e os termos da casa dos anos 2020 já
-        # não a escreviam. Os campos continuam guardados para a CRC; `frase_do_casamento_dos_pais` fica para
-        # quem reproduz termo antigo.
+        # não a escreviam. Nem a CRC os leva (a carga do nascimento não tem o campo). Desde 03/12/2026
+        # (RC013) o lugar e o cartório do casamento são PROVA da presunção de paternidade, guardada em
+        # `rc_fundamento_paternidade`, fora do assento; a frase e as três peças `pais_casados_*` saíram — o
+        # termo antigo se reproduz do teor congelado, e não as chamava. O estado civil dos pais também não
+        # entra: `qualificacao_inteira` não o escreve (teste em `test_rc_fundamento_paternidade.py`).
         "frase_filiacao2": (_frase("RC_TERMO_NASCIMENTO__filiacao2",
                                    filiacao2=qualificacao_do_pai)
                             if qualificacao_do_pai else ""),
@@ -2006,21 +2009,6 @@ def frase_do_pacto(assento: dict) -> str:
     if serventia:
         return _frase("RC_TERMO_CASAMENTO__pacto_serventia",
                       serventia=serventia)
-    return ""
-
-
-def frase_do_casamento_dos_pais(assento: dict) -> str:
-    """Art. 54, 7º — «lugar e cartório onde se casaram» os pais. So calcula."""
-    lugar = _texto(assento.get("pais_casamento_lugar"))
-    cartorio = _texto(assento.get("pais_casamento_cartorio"))
-    if lugar and cartorio:
-        return _frase("RC_TERMO_NASCIMENTO__pais_casados_lugar_cartorio",
-                      lugar=lugar, cartorio=cartorio)
-    if lugar:
-        return _frase("RC_TERMO_NASCIMENTO__pais_casados_lugar", lugar=lugar)
-    if cartorio:
-        return _frase("RC_TERMO_NASCIMENTO__pais_casados_cartorio",
-                      cartorio=cartorio)
     return ""
 
 

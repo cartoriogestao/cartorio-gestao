@@ -5,9 +5,8 @@
    mês com poucos atos já passava de quatro mil pixels. O resumo do quadro diz se o ato entra na
    carga. O primeiro que espera alguma coisa vem aberto, e o seguinte abre depois de gravar. É um
    formulário só: o que está recolhido vai junto quando se grava, e nada muda na regra. #}
-{% set tag_do_quadro = 'details' if layout_novo else 'section' %}
-{% set tag_da_cabeca = 'summary' if layout_novo else 'div' %}
-{% if layout_novo %}
+{% set tag_do_quadro = 'details' %}
+{% set tag_da_cabeca = 'summary' %}
 <style>
   details.cg-ctp-quadro{padding:10px 16px;margin-bottom:8px}
   details.cg-ctp-quadro>summary{list-style:none;margin:0}
@@ -19,7 +18,6 @@
   details.cg-ctp-quadro label.small{display:flex;align-items:center;gap:6px;align-self:end;min-height:40px;font-weight:400}
   details.cg-ctp-quadro label.small input[type=checkbox]{flex:none;width:16px;height:16px;min-height:0;margin:0}
 </style>
-{% endif %}
 <div class="actions">
   <a class="button" href="{{ url_for('ri_matriculas') }}">&larr; Registro de Imóveis</a>
   {% if user.role in ['ADMIN','MANAGER'] %}<a class="button" href="{{ url_for('ri_onr') }}">Exportação ONR</a>{% endif %}
@@ -45,10 +43,7 @@
 {% endset %}
 
 {# NO LAYOUT NOVO, O AVISO SÓ FICA À VISTA ATÉ A PRIMEIRA REMESSA, que é o que ele cobra. #}
-{% if not layout_novo %}
-{{ sobre_a_carga }}
-{{ confira_antes }}
-{% elif not remessas %}
+{% if not remessas %}
 {{ confira_antes }}
 {% endif %}
 
@@ -111,9 +106,9 @@
   {% set ja_abriu = namespace(sim=false) %}
   {% for l in linhas %}
   {% set espera = l.incluir and (l.pendencias or l.doi_pendencias or (not l.dados.operacao and not l.ato.natureza_titulo)) %}
-  {% set abre = layout_novo and (linhas | length == 1 or (espera and not fechada and not ja_abriu.sim)) %}
+  {% set abre = (linhas | length == 1 or (espera and not fechada and not ja_abriu.sim)) %}
   {% if abre %}{% set ja_abriu.sim = true %}{% endif %}
-  <{{ tag_do_quadro }} class="panel{{ ' cg-ctp-quadro' if layout_novo }}"{{ ' open' if abre }}>
+  <{{ tag_do_quadro }} class="panel{{ ' cg-ctp-quadro' }}"{{ ' open' if abre }}>
     <{{ tag_da_cabeca }} class="panel-head">
       <span>
         <strong>{{ l.rotulo }}</strong> — matrícula {{ l.m.numero }}
@@ -123,7 +118,7 @@
         {% elif not l.dados.operacao %}<span class="badge media">operação não definida</span>
         {% elif not l.incluir %}<span class="badge">excluído a pedido</span>
         {% else %}<span class="badge alta">{{ l.pendencias|length }} pendência(s)</span>{% endif %}
-        {% if layout_novo and l.doi_pendencias %}<span class="badge media">{{ l.doi_pendencias|length }} para a DOI</span>{% endif %}
+        {% if l.doi_pendencias %}<span class="badge media">{{ l.doi_pendencias|length }} para a DOI</span>{% endif %}
       </span>
       <span class="small muted">{{ fmt_date(l.ato.data_ato) }}
         {% if l.ato.natureza_titulo %}· {{ l.ato.natureza_titulo }}{% endif %}</span>
@@ -262,6 +257,23 @@
         Partes:
         {% for p in l.partes %}{{ p.nome }}{% if p.papel %} ({{ p.papel }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
       </div>
+      {# A PARTICIPAÇÃO NA OPERAÇÃO, À VISTA — 04/12/2026. Antes o campo não aparecia e cada «Guardar» o
+         apagava. Quando o título não diz a fração, marca-se «não consta» (o DOI-Web tem o indicador
+         próprio) em vez de inventar um número; o lado inteiro vai assim, ou nenhum. #}
+      {% if l.partes_doi %}
+      <div class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 18px">
+        <span class="muted">Participação na operação (DOI):</span>
+        {% for d in l.partes_doi %}
+        <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap">{{ d.p.nome }}
+          <span class="muted">({{ 'alienou' if d.lado == 'ALIENANTE' else 'adquiriu' }})</span>
+          <input name="i{{ l.ato.id }}_participacao_{{ d.p.id }}" value="{{ d.valor }}" size="6"
+                 style="width:6em" placeholder="%" {% if fechada %}disabled{% endif %}> %
+          <label style="display:inline-flex;align-items:center;gap:4px;margin:0"><input type="checkbox" name="i{{ l.ato.id }}_participacao_nao_consta_{{ d.p.id }}"
+                 value="1" {% if d.nao_consta %}checked{% endif %} {% if fechada %}disabled{% endif %}> não consta</label>
+        </span>
+        {% endfor %}
+      </div>
+      {% endif %}
 
       {% if l.pendencias %}
       <div class="notice warning" style="margin-top:10px">
@@ -302,8 +314,8 @@
 </form>
 
 {% if remessas %}
-<{{ tag_do_quadro }} class="panel{{ ' cg-ctp-quadro' if layout_novo }}">
-  <{{ tag_da_cabeca }} class="panel-head"><span>Remessas</span>{% if layout_novo %}<span class="small muted">{{ remessas | length }}</span>{% endif %}</{{ tag_da_cabeca }}>
+<{{ tag_do_quadro }} class="panel{{ ' cg-ctp-quadro' }}">
+  <{{ tag_da_cabeca }} class="panel-head"><span>Remessas</span><span class="small muted">{{ remessas | length }}</span></{{ tag_da_cabeca }}>
   <div class="table-wrap"><table>
     <thead><tr><th>Competência</th><th>Situação</th><th>Registros</th><th>Gerado em</th><th>Arquivo</th></tr></thead>
     <tbody>{% for r in remessas %}
@@ -322,7 +334,6 @@
   </table></div>
 </{{ tag_do_quadro }}>
 {% endif %}
-{% if layout_novo %}
 <details class="panel cg-ctp-quadro">
   <summary class="panel-head"><span>Sobre esta carga</span></summary>
   {{ sobre_a_carga }}
@@ -336,5 +347,4 @@
     if (quadro) quadro.open = true;
   }, true);
 </script>
-{% endif %}
 {% endblock %}

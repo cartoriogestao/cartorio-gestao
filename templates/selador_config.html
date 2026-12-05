@@ -6,7 +6,6 @@
    vem aberto. Sem endereço ou sem credencial, «Preencher à mão» vem aberto e antes do certificado; sem o
    certificado conferido, «Conferir o certificado» também. O título diz «gravada» e «conferido», e nunca o
    usuário, a senha ou a impressão digital. #}
-{% if layout_novo %}
 <style>
   .cg-sel-falta>.notice{margin:0 0 10px}
   .cg-sel-falta ul{margin:4px 0 0;padding-left:18px}
@@ -17,7 +16,6 @@
   #sel-preencher form label,#sel-certificado form label{margin:0}
   #sel-preencher form>.actions,#sel-certificado form>.actions,#sel-preencher form>p{margin:0}
 </style>
-{% endif %}
 
 {% set por_que_aqui %}
 <div class="notice">
@@ -30,7 +28,6 @@
   atendimento — ou selo comprado duas vezes.
 </div>
 {% endset %}
-{% if not layout_novo %}{{ por_que_aqui }}{% endif %}
 
 {% set o_que_falta %}
   {% if not estado.pronto %}
@@ -50,10 +47,7 @@
 
 
 {% set q_agora %}
-{% if layout_novo %}{{ abre('sel-agora', 'Como está agora', ('produção' if estado.ambiente == 'PRODUCAO' else 'homologação') ~ ' · ' ~ ('usuário e senha gravados' if estado.tem_credencial else 'sem usuário e senha') ~ ' · certificado ' ~ ('conferido' if certificado.sha256 else 'não conferido') ~ ' · ' ~ (('último teste: ' ~ ('respondeu' if estado.ultimo_teste_ok else 'falhou')) if estado.ultimo_teste_em else 'nunca testado'), aberto=true) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Como está agora</h2>
-{% endif %}
+{{ abre('sel-agora', 'Como está agora', ('produção' if estado.ambiente == 'PRODUCAO' else 'homologação') ~ ' · ' ~ ('usuário e senha gravados' if estado.tem_credencial else 'sem usuário e senha') ~ ' · certificado ' ~ ('conferido' if certificado.sha256 else 'não conferido') ~ ' · ' ~ (('último teste: ' ~ ('respondeu' if estado.ultimo_teste_ok else 'falhou')) if estado.ultimo_teste_em else 'nunca testado'), aberto=true) }}<div class="cg-quadro-corpo">
   <table>
     <tbody>
       <tr><th>Ambiente</th><td><strong>{{ estado.ambiente }}</strong></td></tr>
@@ -102,10 +96,7 @@
     </tbody>
   </table>
 
-  {% if not layout_novo %}{{ o_que_falta }}{% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {# A seção «Trazer do E-Ofício» (botão «Importar do E-Ofício», que lia a
@@ -114,10 +105,7 @@
    (selador_web.selador_config → selador_config.importar_do_eoficio). #}
 
 {% set q_certificado %}
-{% if layout_novo %}{{ abre('sel-certificado', 'Conferir o certificado', 'conferido' if certificado.sha256 else 'não conferido: o sistema não manda a senha', aberto=not certificado.sha256) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Conferir o certificado</h2>
-{% endif %}
+{{ abre('sel-certificado', 'Conferir o certificado', 'conferido' if certificado.sha256 else 'não conferido: o sistema não manda a senha', aberto=not certificado.sha256) }}<div class="cg-quadro-corpo">
   <p>
     O selador desta casa é uma máquina da rede local, e máquina de rede local tem
     <strong>certificado próprio</strong> — não assinado por autoridade. Validar pela
@@ -154,15 +142,12 @@
       serventia</strong> para essa máquina. É de propósito.
     </div>
   {% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 
 {% endset %}
 
 {% set q_testar %}
-<section class="panel{% if layout_novo %} cg-sel-testar{% endif %}">
-  {% if not layout_novo %}<h2>Testar</h2>{% endif %}
+<section class="panel cg-sel-testar">
   <p class="small muted">
     Confere rede, certificado e credencial — sem selar nada. É o que responde
     «por que não está selando?» antes de o balcão descobrir com a parte na frente.
@@ -176,10 +161,7 @@
 {% endset %}
 
 {% set q_preencher %}
-{% if layout_novo %}{{ abre('sel-preencher', 'Preencher à mão', ('endereço informado' if estado.base_em_uso else 'falta o endereço') ~ ' · ' ~ ('usuário e senha gravados' if estado.tem_credencial else 'faltam o usuário e a senha'), aberto=not estado.pronto) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Preencher à mão</h2>
-{% endif %}
+{{ abre('sel-preencher', 'Preencher à mão', ('endereço informado' if estado.base_em_uso else 'falta o endereço') ~ ' · ' ~ ('usuário e senha gravados' if estado.tem_credencial else 'faltam o usuário e a senha'), aberto=not estado.pronto) }}<div class="cg-quadro-corpo">
   <form method="post">
       <input type="hidden" name="csrf_token" value="{{csrf_token}}">
     <input type="hidden" name="acao" value="gravar">
@@ -231,16 +213,11 @@
     da pasta de dados, ao lado do <code>secret.key</code> — que é o que o backup não
     leva. O banco viaja em backup e em cópia; a senha não vai junto.
   </p>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% set q_orfaos %}
-{% if layout_novo %}{{ abre('sel-orfaos', 'Selos obtidos e não usados', ('os ' ~ (orfaos | length) ~ ' mais novos' if orfaos | length >= 20 else (orfaos | length) ~ ' selo(s)') if orfaos else 'nenhum') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Selos obtidos e não usados</h2>
-{% endif %}
+{{ abre('sel-orfaos', 'Selos obtidos e não usados', ('os ' ~ (orfaos | length) ~ ' mais novos' if orfaos | length >= 20 else (orfaos | length) ~ ' selo(s)') if orfaos else 'nenhum') }}<div class="cg-quadro-corpo">
   <p class="small muted">
     No acervo do sistema antigo há <strong>1.304 selos assim</strong> — 5% de todos —, e
     apenas cinco foram cancelados. É o rastro de quem obteve selo e perdeu o ato no
@@ -266,17 +243,12 @@
   {% else %}
     <p class="muted">Nenhum. Todo selo obtido está vinculado a um ato ou cancelado.</p>
   {% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
 
 {% set q_apagar %}
 {% if estado.tem_credencial %}
-{% if layout_novo %}{{ abre('sel-apagar', 'Apagar usuário e senha', 'o sistema deixa de selar até informar de novo') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Apagar usuário e senha</h2>
-{% endif %}
+{{ abre('sel-apagar', 'Apagar usuário e senha', 'o sistema deixa de selar até informar de novo') }}<div class="cg-quadro-corpo">
   <p class="small muted">
     O sistema deixa de selar até que sejam informados de novo. O endereço e o ambiente
     continuam gravados.
@@ -286,13 +258,10 @@
     <input type="hidden" name="acao" value="apagar_credencial">
     <button class="button" type="submit">Apagar credencial</button>
   </form>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endif %}
 {% endset %}
 
-{% if layout_novo %}
 <div class="cg-sel-falta">{{ o_que_falta }}</div>
 {{ q_testar }}
 {{ q_agora }}
@@ -303,12 +272,4 @@
 {{ q_apagar }}
 {{ abre('sel-por-que', 'Por que o endereço se configura aqui', 'o selador é uma máquina da rede local') }}<div class="cg-quadro-corpo">{{ por_que_aqui }}</div></details>
 {{ ferramentas() }}
-{% else %}
-{{ q_agora }}
-{{ q_certificado }}
-{{ q_testar }}
-{{ q_preencher }}
-{{ q_orfaos }}
-{{ q_apagar }}
-{% endif %}
 {% endblock %}

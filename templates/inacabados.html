@@ -146,7 +146,6 @@
 
 <h1>O que começou e não terminou</h1>
 
-{% if layout_novo %}
 <style>
   .cg-inac-filtro form{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:0 0 10px}
   .cg-inac-filtro label{display:flex;align-items:center;gap:6px;margin:0}
@@ -212,34 +211,4 @@
   <summary>Como esta lista funciona</summary>
   {{ como_funciona }}
 </details>
-{% else %}
-<div class="card">
-{{ como_funciona }}
-</div>
-
-<h2>Por onde ela olha</h2>
-{{ por_onde }}
-
-<div class="card">
-  <h2 style="margin-top:0">Moldar o que fica e o que sai</h2>
-{{ moldar }}
-</div>
-
-<h2>
-  {% if fonte_escolhida %}{{ fonte_escolhida.nome }}{% else %}Tudo{% endif %}
-  ({{ itens|length }})
-</h2>
-
-{{ filtro }}
-
-{% if itens %}
-{{ tabela_dos_itens(itens) }}
-{% else %}
-<p>Nada em aberto por aqui.</p>
-<p class="small muted">
-  Se você esperava ver alguma coisa, confira acima se a fonte está ligada — lista
-  vazia por fonte desligada parece lista vazia por casa em dia.
-</p>
-{% endif %}
-{% endif %}
 {% endblock %}

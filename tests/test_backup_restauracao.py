@@ -418,7 +418,8 @@ def test_o_processo_de_backup_gera_uma_vez_e_a_falha_vira_aviso_da_central(cg_ca
     assert r2["situacao"] == "OK" and "já existia" in r2["relato"]
     assert sum(1 for nome, _ in chamadas if nome.startswith("backup_banco_")) == 1
 
-    # a falha: ERRO com a frase — e a central avisa (painel, tarefa) pelo canal dela
+    # a falha: ERRO com a frase — e a central avisa pelo painel. Tarefa, desde a
+    # S012 (04/12/2026), só com o canal marcado e o processo ligado.
     ROT.pacote_diario(pasta, ctx.hoje).unlink()
     monkeypatch.setattr(BKP, "gerar_pacote", _gerar_de_mentira([], quebrar=True))
     falhou = BA.rodar_backup(ctx)
@@ -434,7 +435,7 @@ def test_o_processo_de_backup_gera_uma_vez_e_a_falha_vira_aviso_da_central(cg_ca
     with db.connect() as con:
         canais = {a["canal"] for a in banco(con).ler(
             "SELECT canal FROM au_avisos WHERE processo_id = %s", (p["id"],))}
-    assert {SCH.PAINEL, SCH.TAREFA} <= canais
+    assert SCH.PAINEL in canais and SCH.TAREFA not in canais
 
 
 def test_a_retencao_do_processo_apaga_o_velho_e_vai_a_auditoria(cg_casa, tmp_path, monkeypatch):

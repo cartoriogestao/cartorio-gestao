@@ -154,7 +154,13 @@ def test_sem_gaveta_aberta_recebimento_entra_uma_vez_e_quita_protocolo(cg_casa_l
         assert c['situacao'] == CB.LANCADA and cx['operador_nome'] == CB.OPERADOR_DO_CAIXA_BANCARIO
         assert dep['data'] == '2026-11-08' and lanc['data'] == '2026-11-09'
         assert b.valor('SELECT count(*) FROM cx_depositos WHERE protocolo_id=%s', (pid,)) == 1
-        assert b.valor('SELECT count(*) FROM cx_lancamentos WHERE protocolo_id=%s', (pid,)) == 1
+        # O dinheiro entra uma vez (o depósito); o uso que quita os itens é a receita
+        # reconhecida, como o «usar» da tela do caixa (G020, tarefa 846).
+        assert b.valor("SELECT count(*) FROM cx_lancamentos WHERE protocolo_id=%s "
+                       "AND natureza='DEPOSITO_PREVIO'", (pid,)) == 1
+        assert b.valor("SELECT count(*) FROM cx_lancamentos WHERE protocolo_id=%s "
+                       "AND natureza='RECEBIMENTO' AND forma_pagamento='DEPOSITO_PREVIO'",
+                       (pid,)) == 1
         assert b.valor('SELECT situacao FROM cx_protocolos WHERE id=%s', (pid,)) == 'PAGO'
         assert b.valor('SELECT count(*) FROM cx_deposito_usos WHERE deposito_id=%s', (dep['id'],)) == 1
     html = cg_casa_logada['c'].get('/caixa/recebimentos-bancarios?dia=2026-11-09')

@@ -380,9 +380,18 @@ def test_a_trava_global_e_de_um_tique_so(casa):
         AU.soltar_trava(con, "c", SEG + timedelta(minutes=11))
 
 
+def _com_tarefa(db, codigo):
+    """Marca o canal tarefa no processo. Desde 04/12/2026 (S012) o processo novo nasce sem ele."""
+    p = _processo(db, codigo)
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_processos SET canais=%s WHERE id=%s",
+                            (json.dumps({**p["canais"], SCH.TAREFA: True}), p["id"]))
+
+
 def test_a_rodada_que_morreu_vira_interrompida_e_abre_tarefa(casa):
     db = casa["db"]
     _ligar(db, "CASA_DISCO", SEG - timedelta(hours=3))
+    _com_tarefa(db, "CASA_DISCO")
     lancados = []
     _tique(db, agora=SEG.replace(minute=1), lancar=lambda i: lancados.append(i) or 99999)
     r = _tique(db, agora=SEG.replace(minute=5), lancar=lambda i: 1, vivo=lambda pid: False)
@@ -472,6 +481,8 @@ def test_o_aviso_sai_na_transicao_e_lembra_a_cada_n_horas(casa, monkeypatch):
         SCH.gravar_config(con, SCH.CHAVE_EMAIL_DESTINO, "oficial@exemplo.invalid")
         SCH.gravar_config(con, SCH.CHAVE_LEMBRAR, "4")
     _com_email(db, "CASA_BACKUP")
+    _com_tarefa(db, "CASA_BACKUP")                            # S012: tarefa só com o canal marcado
+    _ligar(db, "CASA_BACKUP", SEG - timedelta(hours=3))       # e com o processo ligado
     _finalizar(db, "CASA_BACKUP", SCH.ERRO, SEG, "o backup falhou")
     primeiro = _avisos(db, "CASA_BACKUP")
     assert {a["canal"] for a in primeiro} == {SCH.PAINEL, SCH.TAREFA, SCH.EMAIL, SCH.WHATSAPP}
@@ -510,7 +521,8 @@ def test_o_email_sem_configuracao_fica_pendente_e_nao_se_da_por_enviado(casa):
 def test_o_processo_novo_nao_manda_um_email_por_aviso(casa, monkeypatch):
     # 28/10/2026: «não gostei de receber tantos e-mails dos robôs; não precisa me
     # avisar cada detalhe» — 21 e-mails em 13 horas na produção. O processo novo
-    # nasce sem o canal e-mail; o painel e a tarefa continuam avisando na hora.
+    # nasce sem o canal e-mail; o painel continua avisando na hora. E, desde
+    # 04/12/2026 (S012), sem o canal tarefa: aviso fica no painel.
     db = casa["db"]
     enviados = []
     monkeypatch.setitem(AV.ENVIO, "email", lambda cfg, senha, **k: enviados.append(k["assunto"]))
@@ -521,7 +533,7 @@ def test_o_processo_novo_nao_manda_um_email_por_aviso(casa, monkeypatch):
     assert _processo(db, "CASA_BACKUP")["canais"][SCH.EMAIL] is False
     _finalizar(db, "CASA_BACKUP", SCH.ERRO, SEG, "o backup falhou")
     canais = {a["canal"] for a in _avisos(db, "CASA_BACKUP")}
-    assert {SCH.PAINEL, SCH.TAREFA} <= canais and SCH.EMAIL not in canais
+    assert SCH.PAINEL in canais and not {SCH.EMAIL, SCH.TAREFA} & canais
     assert enviados == []
 
 
@@ -857,7 +869,8 @@ def test_o_backup_do_servidor_e_julgado_pelo_arquivo_de_estado(casa, tmp_path):
 
 
 def _recibo_do_mac(pasta_dados: Path, *, banco_ha_h: float | None = 13, completo_ha_d: float = 3,
-                   texto: str | None = None, com_fuso: bool = False, **extra) -> Path:
+                   texto: str | None = None, com_fuso: bool = False,
+                   ensaio_ha_d: float | None = 2, ensaio_ok: bool = True, **extra) -> Path:
     import gestor_conferencia as GC
     alvo = pasta_dados / "backups" / GC.PASTA_DO_RECIBO / GC.NOME_DO_RECIBO
     alvo.parent.mkdir(parents=True, exist_ok=True)
@@ -873,6 +886,8 @@ def _recibo_do_mac(pasta_dados: Path, *, banco_ha_h: float | None = 13, completo
         corpo["completo"] = {"arquivo": "backup_completo_2026-10-23.zip",
                              "terminou": hora(SEG - timedelta(days=completo_ha_d)),
                              "bytes": 2000, "sha256": "b" * 64}
+        if ensaio_ha_d is not None:
+            corpo["ensaio"] = {"terminou": hora(SEG - timedelta(days=ensaio_ha_d)), "ok": ensaio_ok}
         corpo.update(extra)
         texto = json.dumps(corpo)
     alvo.write_text(texto, encoding="utf-8")
@@ -954,6 +969,26 @@ def test_casa_backup_com_o_completo_fora_da_semana_e_aviso(casa, tmp_path, monke
     _recibo_do_mac(tmp_path, completo_ha_d=9)
     r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
     assert r["situacao"] == SCH.AVISO and "o último completo é de 17/10/2026" in r["relato"]
+
+
+@pytest.mark.parametrize("como, situacao, trecho", [
+    ({"ensaio_ha_d": None}, "AVISO", "não há ensaio de restauração registrado"),
+    ({"ensaio_ha_d": 9}, "AVISO", "o último ensaio de restauração é de 17/10/2026"),
+    ({"ensaio_ha_d": -2}, "AVISO", "data adiante de agora"),
+    ({"ensaio_ha_d": None, "ensaio": {"terminou": "2026-10-25T10:00:00"}}, "AVISO", "não diz se o ensaio"),
+    ({"ensaio_ha_d": None, "ensaio": "ontem"}, "AVISO", "não há ensaio de restauração registrado"),
+    ({"ensaio_ok": False}, "ERRO", "REPROVOU"),
+    ({"ensaio_ha_d": 8}, "OK", "ensaio de restauração de 18/10/2026"),
+])
+def test_casa_backup_so_fica_ok_com_ensaio_de_restauracao_aprovado_e_recente(
+        casa, tmp_path, monkeypatch, como, situacao, trecho):
+    """Banco e completo em dia não bastam: sem ensaio medido, não fica verde."""
+    monkeypatch.delenv("CARTORIO_GESTAO_COPIAS", raising=False)
+    db = casa["db"]
+    _recibo_do_mac(tmp_path, **como)
+    r = PROC.verificar_backup(_ctx(db, tmp_path, {"horas": 26}))
+    assert r["situacao"] == getattr(SCH, situacao), r["relato"]
+    assert trecho in r["relato"]
 
 
 def test_o_log_da_rotina_de_fora(casa, tmp_path):
@@ -1228,6 +1263,69 @@ def test_cra_a_medida_das_remessas_so_le(casa, tmp_path, monkeypatch):
         assert banco(con).valor("SELECT COUNT(*) FROM pt_remessas") == 0
         assert banco(con).valor("SELECT COUNT(*) FROM pt_titulos") == 0
     assert len(list((tmp_path / "arquivos" / "Protesto" / "RemessasCRA").iterdir())) == 1
+
+
+# ---------------------------- G018: a rodada morta aos 120 s, calada (01/12/2026)
+
+
+def test_cra_com_a_central_lenta_diz_a_remessa_dentro_do_prazo(casa, tmp_path, monkeypatch):
+    """03/11, 24/11 e 01/12/2026 (terças): o teste de ligação baixava a lista de
+    apresentantes sem teto, a rodada foi morta aos 120 s sem relato, e o «ninguém
+    baixou a remessa» das 11:30 e das 14:10 não chegou a ninguém — a remessa só
+    foi baixada depois das 14:10 nos dois dias."""
+    import threading
+    import time
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    solta, pedidos = threading.Event(), []
+
+    def lenta(ambiente, **k):
+        pedidos.append((k.get("prazo"), k.get("tentativas")))
+        solta.wait(10)
+        return {"ok": True, "motivo": "chegou tarde demais"}
+
+    monkeypatch.setattr(CRA, "diagnostico", lenta)
+    inicio = time.monotonic()
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path, timeout_s=2))
+    gasto = time.monotonic() - inicio
+    solta.set()
+    assert gasto < 2, f"o teste de ligação segurou a rodada {gasto:.1f} s"
+    assert pedidos == [(1, 1)]
+    assert r["situacao"] == SCH.ERRO
+    assert "não chegou inteira em 1 s" in r["relato"]
+    assert "Ninguém baixou a remessa da CRA hoje até as 09:00" in r["relato"]
+    assert {"baixadas_hoje": 0, "ultima": None} in r["achados"]
+
+
+def test_cra_o_teste_de_ligacao_tem_metade_da_rodada_e_no_maximo_45_s(casa, tmp_path,
+                                                                        monkeypatch):
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    _remessa_baixada(casa["db"])
+    pedidos = []
+    monkeypatch.setattr(CRA, "diagnostico",
+                        lambda ambiente, **k: pedidos.append(k) or {"ok": True, "motivo": "ok"})
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path, timeout_s=120))
+    assert r["situacao"] == SCH.OK
+    assert pedidos[-1]["prazo"] == PROC.PRAZO_DO_TESTE_DA_CRA_S == 45
+    PROC.verificar_cra(_ctx(casa["db"], tmp_path, timeout_s=60))
+    assert pedidos[-1]["prazo"] == 30
+    # a ordem dos achados de antes: a ligação, depois a baixa
+    chaves = [next(iter(a)) for a in r["achados"]]
+    assert chaves.index("ligacao") < chaves.index("baixadas_hoje")
+
+
+def test_cra_que_estoura_dentro_do_teste_vira_nao_respondeu(casa, tmp_path, monkeypatch):
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+
+    def quebra(ambiente, **k):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(CRA, "diagnostico", quebra)
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.ERRO and "TimeoutError" in r["relato"]
+    assert "Ninguém baixou a remessa" in r["relato"]
 
 
 def test_o_sirc_vazio_esta_em_dia(casa, tmp_path):
@@ -1833,3 +1931,34 @@ def test_rodar_agora_no_ligado_age_como_sempre():
     desligado = {"ativo": 0, "pode_agir": 1}
     assert AU.processo_da_rodada(desligado, {"disparo": SCH.AGENDA}) is desligado
     assert AU.processo_da_rodada(desligado, {"disparo": SCH.MANUAL})["pode_agir"] == 0
+
+
+# ---------------------------- G018: o log do despachante, com data que o compliance lê
+
+
+def test_o_tique_escreve_no_log_do_lancador_com_a_data_inteira():
+    """Tarefa 859 (03/12/2026): o resumo saía com `dd/mm` e o erro como
+    traceback cru, sem data; o compliance não sabia de quando era."""
+    import io
+    import banco_pg
+    import compliance as CP
+    log = io.StringIO()
+    feito = {"lancadas": [3], "recuperadas": [], "erros": []}
+    assert AU.tique_no_log(None, None, saida=log, rodar=lambda db, **k: feito) == 0
+
+    def travado(db, **k):
+        raise banco_pg.OperationalError("database is locked")
+
+    def quebrado(db, **k):
+        raise KeyError("processo")
+
+    assert AU.tique_no_log(None, None, saida=log, rodar=travado) == 0
+    assert AU.tique_no_log(None, None, saida=log, rodar=quebrado) == 1
+    linhas = log.getvalue().splitlines()
+    assert re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \{", linhas[0])
+    assert "tique adiado" in linhas[1] and not linhas[1].startswith(("ERRO", "Traceback"))
+    assert re.match(r"ERRO \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} tique: KeyError", linhas[2])
+    assert "Traceback (most recent call last)" in log.getvalue()
+    quando = CP.quando_do_erro_no_log(log.getvalue())
+    assert quando is not None and abs((datetime.now() - quando).total_seconds()) < 60
+    assert CP.gravidade_do_erro_do_servico(log.getvalue(), datetime.now())[0] == "CRITICO"

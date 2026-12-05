@@ -79,11 +79,6 @@ def test_toda_chave_tem_endereco_e_quadro():
         assert f'data-fase="{chave}"' in FICHA, chave
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% set f = fases_da_ficha() if layout_novo else none %}" in FICHA
-    assert "{% if layout_novo and restam is not none %}" in FICHA
-
-
 # ------------------------------------------------------------- com o sistema de pé
 
 def _token(html: str) -> str:
@@ -103,11 +98,6 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _prenotacao(app) -> int:
     from bd_nativo import banco
     d = app.extensions["db"]
@@ -118,7 +108,7 @@ def _prenotacao(app) -> int:
             (990001, "2026-10-30", d.now()))[0]["id"])
 
 
-def test_as_duas_molduras_oferecem_o_mesmo(cg_app):
+def test_a_ficha_vem_com_a_regua_e_os_formularios(cg_app):
     c = _entrar(cg_app, "pren_a")
     endereco = f"/registro-imoveis/protocolo/{_prenotacao(cg_app)}"
     # A ficha acaba no `</main>`: depois dele a moldura nova põe os formulários
@@ -126,10 +116,6 @@ def test_as_duas_molduras_oferecem_o_mesmo(cg_app):
     corpo = lambda html: html[html.index('class="content"'):].split("</main>")[0]  # noqa: E731
     formularios = lambda html: {e for e in re.findall(r'<form[^>]*\baction="([^"]+)"', corpo(html))  # noqa: E731
                                 if "/preferencias/" not in e}
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" in novo
-    assert formularios(antigo) == formularios(novo)
+    html = c.get(endereco).get_data(as_text=True)
+    assert "data-cg-regua" in html
+    assert formularios(html), "o varredor deixou de achar os formulários"

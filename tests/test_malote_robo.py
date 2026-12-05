@@ -467,7 +467,7 @@ def test_o_relato_diz_como_entrou_nas_rodadas_seguintes(tmp_path, monkeypatch, a
 def test_codigo_recusado_fica_registrado_sem_codigo_nem_senha(tmp_path, monkeypatch, arquivos):
     cofre, ctx = _ate_o_codigo(tmp_path, monkeypatch, "999999")
     r, _ = _rodar(ctx, MaloteFalso({}, pede_codigo=True, tela_do_portal=True))
-    assert r["situacao"] == "AVISO" and r["erro"] == "aguardando o código de dois fatores"
+    assert r["situacao"] == "AVISO" and r["erro"] == "aguardando o código de dois fatores" and r["sem_tarefa"] is True
     assert "foi enviado ao portal" in r["relato"] and "a tela que pede o código" in r["relato"]
     assert "«inválido»" in r["relato"]
     assert all(s not in json.dumps(r, ensure_ascii=False) for s in ("999999", "segredo"))

@@ -52,6 +52,44 @@ IDR.registrar(con, ts=agora, user_id=None, username="nome da rotina",
 Ninguém escreve `INSERT INTO audit_logs` à mão: `tests/test_identidade_do_robo.py`
 varre o repositório e recusa.
 
+## Script de fora do repositório (suporte, correção pontual)
+
+O varredor só enxerga o repositório. O script de suporte que roda no servidor
+e grava direto no banco ficava sem identidade — em dezembro de 2026 era a
+única origem ainda ativa na conferência. Em ordem de preferência:
+
+1. **Use a ferramenta da casa.** Incluir assento do papel:
+   `tools/rcpn_incluir_do_papel.py`. Corrigir dado do assento do acervo: a
+   fila de correções de ofício. Elas já gravam com a conta de robô e o
+   mandante.
+2. **Script em Python com conexão própria:** chame `IDR.registrar(...)` com
+   `agente=` e `a_mando_de=`, ou declare uma vez na conexão e grave como
+   quiser:
+
+   ```python
+   IDR.declarar_na_sessao(con, "nome do script", "quem pediu")  # some no COMMIT
+   ```
+
+3. **SQL cru (`psql`, arquivo `.sql`):** declare no começo da transação.
+
+   ```sql
+   SELECT set_config('cg.agente', 'nome do script', true),
+          set_config('cg.a_mando_de', 'quem pediu', true);
+   ```
+
+   Ou no processo inteiro: `PGOPTIONS` com `IDR.opcoes_do_processo(...)`.
+
+O gatilho da corrente (`cg_auditoria_encadear`) preenche `agente` e
+`a_mando_de` da linha **sem usuário e sem `agente`** com o que a sessão
+declarou, antes do hash. Ele não sobrescreve o que a linha trouxe e não toca
+linha de pessoa. Sem declaração, a linha continua sem identidade e entra na
+conferência, que agora mostra também o nome com que ela se gravou
+(`username_snapshot`), para se saber de quem é o script.
+
+**Nunca declare no processo do servidor**: o pool reaproveita a conexão e a
+declaração passaria para a linha de outra rotina. O operador (`op sql`,
+`op rodar`) declara sozinho: superusuário, a mando do oficial.
+
 ## Agente que inclui assento do livro de papel
 
 Agente não grava assento direto no banco. Ele usa

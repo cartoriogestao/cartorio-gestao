@@ -2,6 +2,36 @@
 {% block title %}Matrícula {{ m.numero }}{% if m.complemento %}-{{ m.complemento }}{% endif %} — Registro de Imóveis{% endblock %}
 {% block heading %}<h1>Matrícula {{ m.numero }}{% if m.complemento %}-{{ m.complemento }}{% endif %}</h1>{% endblock %}
 {% block content %}
+      {# O ECO DA BASE (selo 27717, 03/12/2026): a tela diz o que entendeu, com a
+         mesma régua de `caixa_schema.centavos_estrito`, que recusa no servidor. #}
+      <script>
+      window.cgEcoBase = window.cgEcoBase || function (campo) {
+        var eco = campo.parentNode.querySelector('.cg-eco-base');
+        if (!eco) return;
+        var s = (campo.value || '').replace(/R\$/g, '').replace(/\s/g, '');
+        var reais = function (c) {
+          var i = Math.floor(c / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+          return 'R$ ' + i + ',' + ('0' + (c % 100)).slice(-2);
+        };
+        var ler = function (t) {
+          if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(t) || /^\d+(,\d{1,2})?$/.test(t)) {
+            if (!/[.,]/.test(t) && t.length >= 7) return null;
+            var p = t.replace(/\./g, '').split(',');
+            return parseInt(p[0], 10) * 100 + parseInt(((p[1] || '') + '00').slice(0, 2), 10);
+          }
+          if (/^\d+\.\d{1,2}$/.test(t)) {
+            var q = t.split('.');
+            return parseInt(q[0], 10) * 100 + parseInt((q[1] + '00').slice(0, 2), 10);
+          }
+          return null;
+        };
+        if (!s) { eco.textContent = ''; return; }
+        var c = ler(s);
+        eco.textContent = c === null
+          ? 'formato ambíguo — use vírgula nos centavos (ex.: 553.298,87)'
+          : 'entendido: ' + reais(c);
+      };
+      </script>
 {% from '_fraude.html' import alerta as alerta_fraude %}
 {% from '_cancelar_certidao.html' import formulario as cancelar_certidao,
                                           motivo as motivo_do_cancelamento %}
@@ -14,7 +44,7 @@
    esta mesma página, na mesma ordem. Os quadros não saem do lugar: cada um diz a que aba
    pertence, e `static/fases.js` mostra os da aba aberta. #}
 {% from '_fases.html' import abre_ficha, regua, o_que_espera %}
-{% set f = abas_da_ficha() if layout_novo else none %}
+{% set f = abas_da_ficha() %}
 {% if f %}
 {{ abre_ficha(VERSION) }}
 {{ regua(f, 'mat-' ~ m.id, 'Partes desta matrícula') }}
@@ -294,6 +324,9 @@
      cadastro — teor e atos não se editam; o motivo fica na auditoria. #}
   {% if user.role in ['ADMIN','MANAGER','USER'] and not m.encerrada %}
   <a class="button" href="{{ url_for('ri_editar_matricula', matricula_id=m.id) }}">Retificar dados cadastrais</a>{% endif %}
+  {# Teor só sem selo de abertura e sem atos — ADMIN/MANAGER; robô não entra. #}
+  {% if pode_editar_teor and user.role in ['ADMIN','MANAGER'] and not m.encerrada %}
+  <a class="button" href="{{ url_for('ri_editar_teor', matricula_id=m.id) }}">Editar teor</a>{% endif %}
 </div>
 
 {% if not m.conferido %}
@@ -964,7 +997,8 @@
        valor e registro sem. Em branco, o selo sai pelo caminho «sem valor
        declarado». #}
     <label data-passo="selo">Valor declarado (base de cálculo)
-      <input name="base_calculo" placeholder="0,00">
+      <input name="base_calculo" placeholder="0,00" oninput="cgEcoBase(this)">
+      <small class="cg-eco-base"></small>
       <small>Obrigatório no item <strong>16.3</strong> (registro com valor declarado) — use o valor do título (ex.: «valor do imóvel e benfeitorias»). Em branco só serve a atos sem valor; isento/gratuito <strong>não</strong> dispensa este campo.</small></label>
     <label class="span2" data-passo="selo">Emolumentos
       <input name="emolumentos" placeholder="preenchido pelo selo, quando ele sai">
@@ -1793,7 +1827,7 @@
         {% from '_sinal_do_selo.html' import sinal_do_selo %}
         {{ sinal_do_selo('ri_certidoes', [], rotulo='Emitir',
                          se_nao_sair='a certidão é gravada sem o selo e fica aguardando cobertura') }}
-        <p class="small muted">Nenhum protocolo pago do RI com o item da
+        <p class="small muted">Nenhum protocolo pago com o item da
           certidão (16.24.4 ou 16.24.1) nos últimos 30 dias. Abra o protocolo
           e registre o pagamento no caixa antes de emitir — sem ele a certidão
           fica gravada esperando o selo, e não pode ser impressa.</p>
@@ -2397,6 +2431,104 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
         </form>
       </details>
       {% endif %}
+      {# O SELO RETIFICADOR — 03/12/2026, o titular, sobre o selo 27717 (base ×100).
+         O Portal do Selo pede o número do retificador JÁ EMITIDO para retificar:
+         aqui ele sai sem dar o selo antigo por cancelado. O antigo fica «a
+         retificar no Portal» e continua nas contas até a confirmação abaixo. O item
+         do protocolo que pagou o selo paga o retificador — sem cobrança nova. #}
+      {% if a.selo_texto and not a.cancelado and user.role in ['ADMIN','MANAGER'] %}
+      {% set _ret = a.retificacao %}
+      {% if _ret and _ret.situacao == 'A_RETIFICAR_NO_PORTAL' %}
+      <div id="retificar-selo-{{ a.id }}" class="notice warning small" style="margin-top:6px">
+        <strong>Selo {{ _ret.selo_antigo }} a retificar no Portal do Selo pelo selo
+          {{ _ret.selo_novo }}.</strong>
+        Retificador emitido em {{ (_ret.emitido_em or '')[:16]|replace('T', ' ') }}{% if _ret.total_novo_centavos is not none %},
+        Total R$ {{ _ret.total_novo_centavos|centavos_reais }}{% endif %}{% if _ret.total_antigo_centavos is not none %}
+        (o selo antigo declarou R$ {{ _ret.total_antigo_centavos|centavos_reais }}){% endif %}.
+        Até a confirmação, o selo {{ _ret.selo_antigo }} continua nas contas.
+        <form method="post" class="form-grid" style="margin-top:6px"
+              action="{{ url_for('ri_selo_retificacao_confirmada', ato_id=a.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label class="span2">Observação (opcional — ex.: número do pedido no Portal)
+            <input name="nota" maxlength="300"></label>
+          <label class="span2" style="display:flex;gap:8px">
+            <input type="checkbox" name="confirmo_portal" value="1" required style="width:auto">
+            <span>Confirmo que o selo {{ _ret.selo_antigo }} foi retificado no Portal do Selo
+              pelo selo {{ _ret.selo_novo }}.</span></label>
+          <div class="span2"><button type="submit">Retificação confirmada no portal</button></div>
+        </form>
+      </div>
+      {% elif _ret and _ret.situacao == 'EMITINDO' %}
+      <div id="retificar-selo-{{ a.id }}" class="notice small" style="margin-top:6px">
+        O selo retificador do selo {{ _ret.selo_antigo }} está sendo pedido
+        ({{ (_ret.pedido_em or '')[:16]|replace('T', ' ') }}).
+        {% if a.retificacao_parada %}
+        O pedido está parado há mais de cinco minutos (o processo caiu no meio).
+        <form method="post" style="display:inline"
+              action="{{ url_for('ri_selo_retificador_liberar', ato_id=a.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit">Liberar o pedido parado</button>
+        </form>
+        O sistema confere se o selo saiu: se saiu, ele fica como retificador; se não,
+        o pedido se encerra e o selo {{ _ret.selo_antigo }} continua sendo o do ato.
+        {% else %}
+        Recarregue a ficha em instantes.
+        {% endif %}
+      </div>
+      {% elif not a.isento %}
+      {% set _prev = a.previa_retificador %}
+      {% set _it = a.item_do_selo %}
+      {% set _alerta = a.alerta_total %}
+      <details id="retificar-selo-{{ a.id }}" class="small{% if _alerta %} notice danger{% endif %}" style="margin-top:6px"{% if _prev or _alerta %} open{% endif %}>
+        <summary>Selo retificador (para corrigir um selo que saiu com valor errado)</summary>
+        {% if _alerta %}
+        <p style="margin:6px 0"><strong>O selo {{ _alerta.numero }} declarou Total de
+          R$ {{ _alerta.declarado|centavos_reais }}, e o item que o pagou é de
+          R$ {{ _alerta.pago|centavos_reais }}.</strong> Confira a base de cálculo: se a
+          base do selo está errada, emita o selo retificador abaixo.</p>
+        {% endif %}
+        <form method="post" class="form-grid" style="margin-top:6px"
+              action="{{ url_for('ri_selo_retificador', ato_id=a.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <p class="span2 muted">O Portal do Selo pede o número do selo retificador para
+            retificar o selo <strong>{{ a.selo_texto }}</strong>. Aqui ele é emitido sem dar
+            o antigo por cancelado: o antigo fica «a retificar no Portal» e continua nas
+            contas até você confirmar a retificação.
+            {% if _it %}O item {{ _it.codigo_ato }} do protocolo (R$ {{ _it.valor_total }}{% if _it.base_calculo %},
+            base R$ {{ _it.base_calculo }}{% endif %}) paga o retificador — sem cobrança nova.{% endif %}</p>
+          <label class="span2">Motivo da retificação (pelo menos dez letras)
+            <input name="motivo" required minlength="10" value="{{ (_prev.motivo if _prev else '') or '' }}"
+                   placeholder="ex.: base enviada ×100 (55.329.887,00 em vez de 553.298,87)"></label>
+          <label>Natureza do título
+            <input name="natureza_titulo" value="{{ a.natureza_titulo or '' }}"></label>
+          <label>Item da tabela de custas
+            <input name="codigo_tj" value="{{ (_prev.codigo if _prev else '') or a.codigo_tj or (_it.codigo_ato if _it else '') }}"
+                   list="itens_do_ato_do_ri_selar" autocomplete="off"></label>
+          <label class="span2">Base de cálculo certa (R$)
+            <input name="base_calculo" oninput="cgEcoBase(this)"
+                   value="{% if _prev %}{{ _prev.base|centavos_reais }}{% elif _it and _it.base_calculo %}{{ _it.base_calculo }}{% elif a.base_calculo_centavos %}{{ a.base_calculo_centavos|centavos_reais }}{% endif %}">
+            <small class="cg-eco-base muted"></small></label>
+          {% if _prev and _prev.total is not none %}
+          <div class="span2 notice small">
+            Total previsto do selo retificador: <strong>R$ {{ _prev.total|centavos_reais }}</strong>
+            (faixa {{ _prev.faixa or '?' }}, base R$ {{ _prev.base|centavos_reais }}).
+            {% if _it %}Item que paga: R$ {{ _it.valor_total }}.{% endif %}
+            <input type="hidden" name="total_visto" value="{{ _prev.total }}">
+            <label style="display:flex;gap:8px;margin-top:6px">
+              <input type="checkbox" name="confirmo_previa" value="1" style="width:auto">
+              <span>Conferi o Total previsto: é o que o selo retificador deve declarar.</span></label>
+          </div>
+          {% endif %}
+          <div class="span2" style="display:flex;gap:8px">
+            <button type="submit" name="acao" value="prever" class="secondary">Calcular o Total previsto</button>
+            {% if _prev and _prev.total is not none %}
+            <button type="submit" name="acao" value="emitir">Emitir selo retificador</button>
+            {% endif %}
+          </div>
+        </form>
+      </details>
+      {% endif %}
+      {% endif %}
       {# SELAR ATO JÁ LAVRADO — pedido do oficial em 15/09/2026. O selo do RI só
          existia dentro da lavratura: ato que nascesse sem selo (máquina fora do
          ar, ou minuta que entrou como ato) não tinha por onde ser selado
@@ -2465,9 +2597,12 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
           {# campo legado: testes e clientes antigos ainda podem mandar codigo_tj #}
           <input type="hidden" name="codigo_tj" value="">
           <label>Valor declarado (R$)
-            <input name="base_calculo" placeholder="0,00"
-                   value="{{ '%.2f'|format((a.base_calculo_centavos or 0)/100)|replace('.', ',') if a.base_calculo_centavos else '' }}">
-            <small class="muted">é ele que escolhe o caminho do selo</small></label>
+            {# NO FORMATO BRASILEIRO (03/12/2026): saía «55329887,00», sem milhar,
+               e a base ×100 do selo 27717 passava despercebida. #}
+            <input name="base_calculo" placeholder="0,00" oninput="cgEcoBase(this)"
+                   value="{{ a.base_calculo_centavos|centavos_reais if a.base_calculo_centavos else '' }}">
+            <small class="muted">é ele que escolhe o caminho do selo</small>
+            <small class="cg-eco-base muted"></small></label>
           <label class="span2" style="display:flex;gap:8px;align-items:flex-start">
             <input type="checkbox" name="isento" value="1" id="selar_ato_isento"{% if a.isento %} checked{% endif %}
                    onchange="(function(cb){var b=document.getElementById('selar_ato_motivo_wrap');if(b)b.style.display=cb.checked?'block':'none';})(this)">
@@ -2585,7 +2720,11 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
 
 {% if f %}<span class="cg-ancora" id="teor"></span>{% endif %}
 <section class="panel{% if m.digi_nome and f %} cg-lado cg-lado-rola{% endif %}" data-fase="teor">
-  <div class="panel-head"><span>Teor da ficha</span>{% if m.teor %}<span class="muted small">{{ m.teor|length }} caracteres</span>{% endif %}</div>
+  <div class="panel-head"><span>Teor da ficha</span>{% if m.teor %}<span class="muted small">{{ m.teor|length }} caracteres</span>{% endif %}
+    {% if pode_editar_teor and user.role in ['ADMIN','MANAGER'] and not m.encerrada %}
+    <a class="button small" href="{{ url_for('ri_editar_teor', matricula_id=m.id) }}">Editar teor</a>
+    {% endif %}
+  </div>
   {% if m.teor %}
   <div class="teor">{{ teor_seguro(m.teor, m.teor_formato)|safe }}</div>
   {% else %}

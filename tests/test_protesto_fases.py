@@ -120,7 +120,7 @@ def test_as_abas_de_apoio():
 def test_todo_quadro_diz_a_fase():
     """Quadro novo sem `data-fase` apareceria em todas as abas, sem ninguém pedir."""
     sem_fase = [m for m in re.findall(r"<section\b[^>]*>", TELA) if "data-fase" not in m and "if not abas" not in m]
-    assert sem_fase == ['<section class="panel">']  # o «Lançar o próximo ato» do layout antigo
+    assert sem_fase == ['<section class="panel">']  # o «Lançar o próximo ato» do ramo sem abas
 
 
 def test_cada_chave_do_molde_existe_na_regua():
@@ -142,8 +142,8 @@ def test_a_ordem_sem_marca_sai_em_todas_e_a_marcada_vai_para_o_desfecho():
     assert '{% if suspensao.ordem_carater %} data-fase="desfecho"{% endif %}' in TELA
 
 
-def test_o_layout_antigo_nao_chama_as_fases():
-    assert "{% set abas = abas_da_ficha(user.role == 'ADMIN') if layout_novo else none %}" in TELA
+def test_a_ficha_chama_as_fases():
+    assert "{% set abas = abas_da_ficha(user.role == 'ADMIN') %}" in TELA
     assert "{% if abas %}{{ travas_e_barras(abas) }}</div>{% endif %}" in TELA
 
 
@@ -181,27 +181,18 @@ def _titulo(app, situacao: str) -> int:
             (f"F-{situacao}", situacao, d.now()))["id"]
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
-def test_a_regua_aparece_so_no_layout_novo(cg_app):
+def test_a_regua_aparece_na_ficha(cg_app):
     tid = _titulo(cg_app, "APONTADO")
     c = _entrar(cg_app, "fases_pt_a")
-    _layout(c, "antigo")
-    antigo = c.get(f"/protesto/{tid}").get_data(as_text=True)
-    assert "data-cg-regua" not in antigo and "Lançar o próximo ato" in antigo
-    _layout(c, "novo")
     novo = c.get(f"/protesto/{tid}").get_data(as_text=True)
     assert "data-cg-regua" in novo and 'data-inicial="intimacao"' in novo
+    assert "Lançar o próximo ato" not in novo
     assert 'class="panel cg-ato-do-titulo" data-fase="intimacao" open' in novo
 
 
 def test_o_formulario_de_cada_ato_continua_um_so(cg_app):
     tid = _titulo(cg_app, "RECEBIDO")
     c = _entrar(cg_app, "fases_pt_b")
-    _layout(c, "novo")
     novo = c.get(f"/protesto/{tid}").get_data(as_text=True)
     assert novo.count('id="lancar-APONTAMENTO"') == 1
     assert 'data-fase="apontamento" open' in novo

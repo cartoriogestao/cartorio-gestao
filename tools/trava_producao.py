@@ -129,3 +129,29 @@ def recusar_emergencia_no_principal(local: str, principal: str) -> None:
     if not reserva_local(local) and porta_da_producao(local):
         raise ProducaoProtegida(
             "emergencia: a porta 5434 sem CG_MODO_RESERVA=1 é a produção")
+
+
+def exigir_ambiente_da_suite(ambiente) -> None:
+    """O que a suíte (`tests/conftest.py`) recusa antes de qualquer conexão.
+
+    - `CG_MODO_RESERVA=1` herdado (04/12/2026): é ele que libera a porta 5434 no
+      loopback (`reserva_local`) e põe o sistema em «só lê». A tarefa que roda a
+      suíte no Mac da reserva o tirava à mão (`env -u`); quem esquecesse rodava
+      a suíte com a chave da reserva ligada.
+    - No PostgreSQL (`CG_TEST_BACKEND=pg`): `CG_PG_SCHEMA=producao` (11/11/2026,
+      `exigir_schema_de_teste`) e `CG_PG_DSN` na porta 5434 (04/12/2026), que é
+      a produção no Windows e a reserva no Mac. Com esse DSN, cada processo da
+      suíte faria `CREATE DATABASE <banco>_gwN` e centenas de schemas `cg_…` no
+      servidor da casa.
+    """
+    if (ambiente.get("CG_MODO_RESERVA") or "").strip() == "1":
+        raise ProducaoProtegida(
+            "a suíte não roda com CG_MODO_RESERVA=1 herdado: rode com "
+            "`env -u CG_MODO_RESERVA`")
+    if (ambiente.get("CG_TEST_BACKEND") or "").strip().lower() != "pg":
+        return
+    if porta_da_producao(ambiente.get("CG_PG_DSN") or ""):
+        raise ProducaoProtegida(
+            f"a suíte não roda com CG_PG_DSN na porta {PORTA_DA_PRODUCAO}, que é a "
+            "da produção (e a da reserva no Mac): use o PostgreSQL descartável")
+    exigir_schema_de_teste(ambiente.get("CG_PG_SCHEMA", ""))

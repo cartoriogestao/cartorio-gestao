@@ -886,9 +886,12 @@ def _atos_sem_selo(con, hoje: date) -> list[dict]:
     Desde a virada, e sem o acervo do E-Ofício. SÓ LÊ."""
     if not (_tem_tabela(con, "pt_atos") and _tem_tabela(con, "pt_titulos")):
         return []
+    import protesto_grupo as PG
     import protesto_selo_previo as PSP
     bd = banco(con)
     tipos = PSP.TIPOS_QUE_SELAM
+    # A CÓPIA DO ATO DO PRINCIPAL NO DEVEDOR SEGUINTE (T049) não pede selo.
+    sem_copia = PG.sem_copia(bd)
     sem_razao = ("""AND NOT EXISTS (SELECT 1 FROM sd_selos s WHERE s.tabela = 'pt_atos'
                         AND s.ato_id = a.id AND s.cancelado_em IS NULL)"""
                  if _tem_tabela(con, "sd_selos") else "")
@@ -904,7 +907,7 @@ def _atos_sem_selo(con, hoje: date) -> list[dict]:
                    AND a.tipo IN ({','.join(['%s'] * len(tipos))})
                    AND COALESCE(a.origem, '') NOT IN ('EOFICIO', 'ACERVO', 'IMPORTACAO')
                    AND COALESCE(a.selo, '') = ''
-                   {sem_razao} {sem_cobertura}
+                   {sem_razao} {sem_cobertura} {sem_copia}
                  ORDER BY a.id""", tipos):
         r = dict(r)
         dia = _d(r["data_ato"])
@@ -968,6 +971,24 @@ def _atos(con) -> dict[int, list[dict]]:
     return por_titulo
 
 
+def _antes_de(a: dict, b: dict) -> bool:
+    """O ato `a` foi praticado antes do ato `b`? Pela DATA DO ATO; o id só
+    desempata no mesmo dia (ou quando falta a data).
+
+    O id diz quando a linha entrou no banco, não quando o ato foi praticado: a
+    importação do E-Ofício trouxe intimações de 14/09/2026 com id maior que o
+    do protesto de 18/09, e a conta pelo id acusava protesto sem intimação
+    (S012, 04/12/2026)."""
+    if a.get("dia") and b.get("dia") and a["dia"] != b["dia"]:
+        return a["dia"] < b["dia"]
+    return a["id"] < b["id"]
+
+
+def _na_ordem_dos_atos(a: dict) -> tuple:
+    """Chave de ordenação na ordem em que os atos foram praticados."""
+    return (a.get("dia") or date.min, a["id"])
+
+
 def _sustado_em(atos: list[dict], ate_id: int) -> dict | None:
     """A sustação em vigor imediatamente antes do ato `ate_id` — vale a última
     palavra do juízo (protesto._ordem_em_vigor)."""
@@ -990,6 +1011,12 @@ def _regras_do_sistema(con, hoje: date, feriados,
                   apresentante_codigo, criado_em FROM pt_titulos ORDER BY id""")}
     atos = _atos(con)
     tem_avisos = _tem_tabela(con, "pt_avisos")
+    # A desistência pendente trava o título (não se intima nem se protesta):
+    # quem a cobra é PROTESTO_DESISTENCIA_SEM_BAIXA (a da CRA) ou
+    # PROTESTO_DESISTENCIA_DA_FICHA (a do balcão), e não o «parado». A régua é
+    # a única do Protesto, `protesto.desistencias_pendentes` (S012, 04/12/2026).
+    import protesto as P
+    com_desistencia = set(P.desistencias_pendentes(con))
 
     for tid, lista in atos.items():
         t = titulos.get(tid) or {}
@@ -1002,13 +1029,14 @@ def _regras_do_sistema(con, hoje: date, feriados,
             if GC.antes_do_corte(p["dia"]):
                 continue
             motivos = []
-            antes = [i for i in intims if i["id"] < p["id"]]
+            antes = sorted((i for i in intims if _antes_de(i, p)), key=_na_ordem_dos_atos)
             if not antes:
                 motivos.append("não há intimação lavrada antes dele")
             elif p["dia"] and all(i["dia"] and p["dia"] <= i["dia"] for i in antes):
                 motivos.append(f"lavrado no dia da intimação ({_br(antes[-1]['dia'])})")
             quit = [a for a in lista if a["tipo"] in ("PAGAMENTO", "DESISTENCIA", "RETIRADA")
-                    and not a["cancelado"] and a["id"] < p["id"]]
+                    and not a["cancelado"] and _antes_de(a, p)]
+            quit.sort(key=_na_ordem_dos_atos)
             if quit:
                 motivos.append(f"o título já tinha {quit[0]['tipo'].lower()} em "
                                f"{_br(quit[0]['dia'])}")
@@ -1079,6 +1107,7 @@ def _regras_do_sistema(con, hoje: date, feriados,
         # chegou ao banco — e quem diz isso é o achado PROTESTO_FORA_DO_SISTEMA.
         if t.get("situacao") in ("APONTADO", "INTIMADO") and apont and apont["dia"] \
                 and str(t.get("protocolo") or "") not in respondidos \
+                and tid not in com_desistencia \
                 and not GC.antes_do_corte(apont["dia"]) and not _sustado_em(lista, 10 ** 12):
             limite = _uteis(apont["dia"], 3, feriados)
             if hoje > limite:

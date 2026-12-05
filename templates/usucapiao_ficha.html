@@ -1,12 +1,11 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>Usucapião {{ p.numero }}
-  {#- NO LAYOUT NOVO A ETAPA FICA NO TÍTULO: não some ao trocar de aba. #}
-  {%- if layout_novo %} <span class="small muted">{% if p.requerente_nome %}{{ p.requerente_nome }} · {% endif %}{{ NOME_DA_ETAPA.get(p.etapa, p.etapa) }}</span>{% endif %}</h1>{% endblock %}
+  {#- NO LAYOUT NOVO A ETAPA FICA NO TÍTULO: não some ao trocar de aba. #} <span class="small muted">{% if p.requerente_nome %}{{ p.requerente_nome }} · {% endif %}{{ NOME_DA_ETAPA.get(p.etapa, p.etapa) }}</span></h1>{% endblock %}
 {% block content %}
 {# AS ABAS SÓ EXISTEM NO LAYOUT NOVO — 30/10/2026, `usucapiao_abas`. Os quadros não saem do lugar:
    cada um diz a que aba pertence, e `static/fases.js` mostra os da aba aberta. #}
 {% from '_fases.html' import abre_ficha, regua %}
-{% set abas = abas_da_ficha() if layout_novo else none %}
+{% set abas = abas_da_ficha() %}
 {% if abas %}{{ abre_ficha(VERSION) }}{{ regua(abas, 'usucapiao-' ~ p.id, 'Partes destes autos') }}{% endif %}
 {% include '_serventia.html' %}
 <div class="actions">

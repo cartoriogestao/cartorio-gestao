@@ -32,7 +32,7 @@ def test_worker_confere_cadastra_pdf_e_retomada_nao_repete(cg_casa_logada, tmp_p
     csrf = _token(casa['c'], BASE)
     cookie = casa['c'].get_cookie(casa['app'].config['SESSION_COOKIE_NAME'])
     servidor = make_server('127.0.0.1', 0, casa['app'])
-    thread = threading.Thread(target=servidor.serve_forever, daemon=True)
+    thread = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     try:
         entrada = {'origem': f'http://127.0.0.1:{servidor.server_port}',

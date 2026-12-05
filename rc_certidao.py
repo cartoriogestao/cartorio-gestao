@@ -293,7 +293,7 @@ def lugar_do_assento(con, assento_id: int) -> dict:
     bd = banco(con)
     linha = bd.um(
         """SELECT a.folha, a.rotulo, a.numero_ordem,
-                  l.numero, l.complemento, s.livro_volume
+                  l.numero, l.complemento, s.livro_volume, s.numero_sufixo
              FROM rc_atos a
              JOIN rc_assentos s ON s.id = a.assento_id
              LEFT JOIN nu_livros l ON l.id = a.livro_id
@@ -301,7 +301,8 @@ def lugar_do_assento(con, assento_id: int) -> dict:
             ORDER BY a.id LIMIT 1""", (int(assento_id),))
     if linha:
         return lugar_das_colunas(
-            {"livro_volume": linha["livro_volume"]},
+            {"livro_volume": linha["livro_volume"],
+             "numero_sufixo": linha.get("numero_sufixo")},
             {"folha": linha["folha"], "rotulo": linha["rotulo"],
              "numero_ordem": linha["numero_ordem"],
              "livro_numero": linha["numero"],
@@ -322,6 +323,13 @@ def lugar_das_colunas(assento: dict, registro: dict | None = None) -> dict:
     `registro`: o primeiro ato REGISTRO — `folha`, `rotulo`, `numero_ordem`,
     `livro_numero` e `livro_complemento` (de `nu_livros`) — ou None.
     """
+    def _termo_com_sufixo(base) -> Any:
+        # Papel «1537-A»: a matrícula CRC fica com 1537; o rótulo leva a letra.
+        if base in (None, ""):
+            return base
+        sufixo = str(assento.get("numero_sufixo") or "").strip()
+        return f"{base}-{sufixo}" if sufixo else base
+
     if registro:
         # O LIVRO ABERTO NO SISTEMA VEM PRIMEIRO; o volume do assento é o do livro
         # de PAPEL, e serve os 244 que vieram do acervo — eles não têm livro aberto
@@ -331,7 +339,7 @@ def lugar_das_colunas(assento: dict, registro: dict | None = None) -> dict:
                  or (assento.get("livro_volume") or ""))
         return {"livro": livro,
                 "folha": registro.get("rotulo") or registro.get("folha"),
-                "termo": registro.get("numero_ordem")}
+                "termo": _termo_com_sufixo(registro.get("numero_ordem"))}
     livro = str(assento.get("livro_volume") or "").strip()
     termo = assento.get("numero")
     folha = ""
@@ -351,7 +359,8 @@ def lugar_das_colunas(assento: dict, registro: dict | None = None) -> dict:
                 livro = f"{letra}-{num}" if letra and num else (num or "")
     if not (livro or folha or termo):
         return {}
-    return {"livro": livro, "folha": folha or None, "termo": termo}
+    return {"livro": livro, "folha": folha or None,
+            "termo": _termo_com_sufixo(termo)}
 
 
 def livro_divergente(assento: dict) -> str:
@@ -420,7 +429,7 @@ def _numero_sem_zero(valor) -> str:
 def _lugar_pelo_assento(con, assento_id: int) -> dict:
     """Recurso do acervo/ARQUIVO: livro_volume + matrícula. Só LÊ."""
     assento = banco(con).um(
-        """SELECT numero, livro_volume, matricula
+        """SELECT numero, numero_sufixo, livro_volume, matricula
              FROM rc_assentos WHERE id=%s""", (int(assento_id),))
     if not assento:
         return {}

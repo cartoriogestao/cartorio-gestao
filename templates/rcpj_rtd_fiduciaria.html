@@ -7,7 +7,7 @@
 {% block content %}
 {% include '_serventia.html' %}
 {% from '_fases.html' import abre_ficha, regua, travas_e_barras %}
-{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) if layout_novo else none %}
+{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) %}
 {% set do_oficial = user.role in ['ADMIN','MANAGER'] %}
 {% set opera = user.role in ['ADMIN','MANAGER','USER'] %}
 {% macro quando() %}<label>Data <input type="date" name="dia" value="{{ hoje }}" required></label>{% endmacro %}

@@ -154,7 +154,9 @@ def test_sem_dado_novo_o_termo_fica_como_era():
     assert ML.frase_dos_herdeiros({}) == ""
     assert ML.frase_do_casamento_anterior({}, "nubente1") == ""
     assert ML.frase_do_pacto({}) == ""
-    assert ML.frase_do_casamento_dos_pais({}) == ""
+    # `frase_do_casamento_dos_pais` saiu (RC013): o casamento dos pais não vai
+    # ao termo (Lei 8.560/1992, art. 5º). Ver `test_rc_fundamento_paternidade.py`.
+    assert not hasattr(ML, "frase_do_casamento_dos_pais")
 
 
 def test_as_frases_novas_com_dado():
@@ -177,7 +179,6 @@ def test_as_frases_novas_com_dado():
     assert ML.frase_do_pacto(a) == (", conforme escritura de pacto antenupcial "
                                     "lavrada em 10/01/2026 nas notas de "
                                     "Tabelionato Exemplo/MA")
-    assert ML.frase_do_casamento_dos_pais(a) == ", casados entre si em Cidade Exemplo/MA"
 
 
 def test_o_obito_com_conjuge_filhos_e_herdeiros_chega_ao_termo(casa):

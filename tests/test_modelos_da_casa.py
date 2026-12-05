@@ -708,13 +708,10 @@ def test_deep_link_editar_sem_atribuicao_filtra_e_mostra_editor(casa):
     assert "textarea" in html
     html_ficha = _tela(casa, editar="RI_FICHA")
     assert "Ficha da matrícula" in html_ficha
-    if 'data-layout="novo"' in html:
-        # No layout novo, editando, só o editor aparece (30/10/2026): sem a lista, sem o filtro.
-        assert "filtrada" not in html and "Ficha da matrícula" not in html
-    else:
-        assert "filtrada" in html
-        assert html.count("<h2>") == 2
-        assert html_ficha.count("<h2>") == 2
+    # Editando, só o editor aparece (30/10/2026): sem a lista, sem o filtro. O
+    # layout antigo, que mostrava a lista filtrada, saiu do código em 04/12/2026.
+    assert 'data-layout="novo"' in html
+    assert "filtrada" not in html and "Ficha da matrícula" not in html
 
 
 # ------------------------------------------------ os papéis consultam mesmo
@@ -5294,6 +5291,15 @@ import re as _re_pais  # noqa: E402
 
 _PAIS_CASADOS = _re_pais.compile(r", casados entre si(?: em [^,\"]*)?(?:, com registro em [^,\".]*)?")
 _FUNCAO_PURA = ("pais.vazio", "pais.so_lugar", "pais.so_cartorio", "pais.os_dois")
+
+# ------------------------------- 03/12/2026 — a função do casamento dos pais saiu (RC013)
+#
+#   `frase_do_casamento_dos_pais` e as peças `RC_TERMO_NASCIMENTO__pais_casados_*` não eram chamadas
+#   desde 02/11/2026 (acima), e saíram: o termo antigo se reproduz do teor congelado. As quatro saídas
+#   de `_FUNCAO_PURA` passam a ser o erro de quem chama a função que não existe — e só elas mudam.
+_SEM_A_FUNCAO_DOS_PAIS = {"erro": "AttributeError: module 'rc_modelos_do_livro' has no attribute "
+                                  "'frase_do_casamento_dos_pais'"}
+MUDARAM_DE_PROPOSITO["termos"].update({nome: _SEM_A_FUNCAO_DOS_PAIS for nome in _FUNCAO_PURA})
 _VARRE_NASCIMENTO_SEM_OS_PAIS = {"ok": {"erros": 0, "n": 3968, "sha256": (
     "870bc5aaeffdaae316edf64fdaa7fc0ae8ec90a96261ff9236d075e17f077959")}}
 

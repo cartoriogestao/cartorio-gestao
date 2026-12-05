@@ -19,10 +19,13 @@
       na folha física) ou <strong>anexe o comprovante em PDF</strong> aos documentos deste protocolo — a
       prenotação ligada a ele já os mostra.</p>
 
-    {% if not cd.e_do_ri %}
-      <p class="muted">Este protocolo não é do Registro de Imóveis: o selo da conferência sai pelo
-        protocolo do RI.</p>
-    {% elif not cd.itens %}
+    {# A ATRIBUIÇÃO DO PROTOCOLO SÓ INFORMA (decisão do titular, 03/12/2026):
+       o protocolo de outra atribuição com o item 16.42 pago emite o selo. #}
+    {% if not cd.e_do_ri and cd.atribuicao %}
+      <p class="small muted" id="conferencia-outra-atribuicao">Protocolo de {{ cd.atribuicao }}: para o
+        selo vale o item {{ cd.codigo }} deste protocolo, e não a atribuição.</p>
+    {% endif %}
+    {% if not cd.itens %}
       <p class="muted" id="conferencia-sem-item">Este protocolo não tem item {{ cd.codigo }} com unidade
         sobrando. Acrescente o item «Conferência de documentos públicos, via internet, por documento»,
         com a quantidade de documentos, e receba o pagamento — a trava do selo pago confere os dois.</p>

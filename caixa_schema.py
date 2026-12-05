@@ -809,6 +809,65 @@ def reais(cents: int) -> str:
     return f"{sinal}{inteiro:,}".replace(",", ".") + f",{resto:02d}"
 
 
+class ValorAmbiguo(ValueError):
+    """O valor digitado admite duas leituras: a tela recusa e diz como escrever."""
+
+
+# BASE DE CÁLCULO SEM ADIVINHAR — selo 27717, AV-5 da matrícula 2874 (17/11/2026).
+# `centavos()` é tolerante de propósito (lê o caixa importado, o E-Ofício e o
+# número que vem de outro programa) e lê «553.298.87» e «55329887» como
+# R$ 55.329.887,00: o ato foi selado com a base cem vezes maior e o selo saiu
+# de R$ 11.977,56 em vez de R$ 2.795,50. Para o valor DIGITADO que vai ao
+# Tribunal (a base do selo), a leitura é esta, que recusa o que tem duas
+# leituras e diz o que entendeu.
+_BR_COM_MILHAR = re.compile(r"^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$")   # 553.298,87 / 1.234.567
+_BR_SEM_MILHAR = re.compile(r"^\d+(?:,\d{1,2})?$")                  # 553298,87 / 70000
+_PONTO_DECIMAL = re.compile(r"^\d+\.\d{1,2}$")                       # 553298.87
+#: Só dígitos, sem vírgula, a partir daqui (R$ 1 milhão) é o caso que dobra
+#: de sentido: «55329887» são 55 milhões, ou 553 mil com os centavos colados?
+DIGITOS_SEM_SEPARADOR_AMBIGUOS = 7
+
+
+def centavos_estrito(valor: Any) -> int:
+    """Lê a base de cálculo digitada e devolve CENTAVOS. Sobe `ValorAmbiguo`.
+
+    Aceita: «553.298,87», «553298,87», «553298.87» (um ponto e um ou dois
+    dígitos), «1.234.567» (grupos de três), «70000» e «R$ 1.234,56».
+    Recusa: mais de um ponto com o último grupo fora de três dígitos
+    («553.298.87»), vírgula antes de ponto («553,298.87»), duas vírgulas,
+    letras, valor negativo e dígitos sem separador a partir de sete
+    («55329887»). Vazio é zero — quem exige o valor é o item.
+    """
+    if valor is None:
+        return 0
+    bruto = str(valor).strip()
+    s = bruto.replace("R$", "").replace(" ", "").replace(" ", "")
+    if not s:
+        return 0
+    exemplo = "use vírgula para os centavos e ponto só no milhar, como 553.298,87"
+    if s.startswith("-"):
+        raise ValorAmbiguo(f"Valor «{bruto}» negativo: a base de cálculo não é negativa.")
+    if _BR_COM_MILHAR.match(s) or _BR_SEM_MILHAR.match(s):
+        if "," not in s and "." not in s and len(s) >= DIGITOS_SEM_SEPARADOR_AMBIGUOS:
+            inteiro = int(s)
+            raise ValorAmbiguo(
+                f"Valor «{bruto}» sem vírgula nem ponto: são R$ {reais(inteiro * 100)} "
+                f"ou R$ {reais(inteiro)}? Escreva com a vírgula dos centavos "
+                f"({reais(inteiro)} ou {reais(inteiro * 100)}).")
+        inteiro, _, cents = s.replace(".", "").partition(",")
+        return int(inteiro) * 100 + int((cents + "00")[:2])
+    if _PONTO_DECIMAL.match(s):
+        inteiro, _, cents = s.partition(".")
+        return int(inteiro) * 100 + int((cents + "00")[:2])
+    if "," in s and "." in s and s.rfind(",") < s.rfind("."):
+        raise ValorAmbiguo(f"Valor «{bruto}» no formato americano: {exemplo}.")
+    if s.count(".") > 1:
+        raise ValorAmbiguo(
+            f"Valor «{bruto}» ambíguo: com mais de um ponto, o último grupo "
+            f"tem de ter três dígitos. Se os dois últimos são centavos, {exemplo}.")
+    raise ValorAmbiguo(f"Valor «{bruto}» não é um valor em reais: {exemplo}.")
+
+
 _UNIDADES = ("", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove",
              "dez", "onze", "doze", "treze", "quatorze", "quinze", "dezesseis",
              "dezessete", "dezoito", "dezenove")
@@ -1017,6 +1076,18 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
             f"Receba o que falta (R$ {reais(max(0, centavos(item['valor_total']) - ja_pago))})"
             f" como depósito prévio do protocolo ou numa cobrança: o item quita quando "
             f"a soma fechar.")
+    # A BAIXA À MÃO DO QUE A COBRANÇA PAGA (G020, tarefa 846, 03/12/2026, e o
+    # ajuste do titular do mesmo dia). Em novembro/2026 três protocolos com
+    # boleto da Parcela tiveram os itens quitados à mão como «Boleto», e o
+    # mesmo boleto entrou de novo como depósito: R$ 13,4 mil de receita
+    # contados duas vezes. A baixa continua possível — o ato não espera a
+    # compensação —, mas fica LIGADA à cobrança, «informada, aguardando
+    # compensação», e a cobrança a reconhece quando o banco confirmar.
+    import cobranca as CB
+    try:
+        da_cobranca = CB.baixa_manual_da_cobranca(bd, item["protocolo_id"], forma_pagamento)
+    except CB.CobrancaError as erro:
+        raise CaixaError(str(erro)) from erro
     if not caixa_id:
         raise CaixaError(
             "Você não tem caixa aberto, e sem caixa o lançamento não aparece "
@@ -1091,9 +1162,15 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
         """UPDATE cx_protocolo_atos SET quitado=1, quitado_em=%s, quitado_por=%s,
                lancamento_id=%s WHERE id=%s""",
         (agora, usuario, lancamento_id, int(item_id)))
+    for cobranca in da_cobranca:
+        CB.ligar_baixa_informada(bd, int(cobranca["id"]), lancamento_id=lancamento_id,
+                                 item=item, por=usuario or "", agora=agora)
     return {"lancamento_id": lancamento_id, "item_id": int(item_id),
             "valor": item["valor_total"], "data_pagamento": anterior.get("data_pagamento") or hoje,
-            "registrado_em": hoje}
+            "registrado_em": hoje,
+            # A cobrança a que a baixa ficou ligada, aguardando compensação.
+            "cobranca": ", ".join(str(c.get("seu_numero") or c["id"])
+                                  for c in da_cobranca) or None}
 
 
 def itens_do_protocolo(con, protocolo_id: int) -> list[dict]:

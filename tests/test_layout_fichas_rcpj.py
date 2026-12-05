@@ -74,7 +74,7 @@ def _so_com_a_area_semeada():
 
 
 def _abrir(casa, endereco: str, papel: str = "ADMIN"):  # noqa: F811
-    r = casa.cliente(papel, "novo").get(endereco)
+    r = casa.cliente(papel).get(endereco)
     assert r.status_code == 200, f"{papel} em {endereco}: HTTP {r.status_code}"
     html = r.get_data(as_text=True)
     return html, E.ler_pagina(html)
@@ -417,7 +417,7 @@ ARQUIVOS = {
 
 
 def test_toda_rota_de_arquivo_da_area_devolve_o_arquivo(casa):  # noqa: F811
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     por_rota = {endpoint: [] for endpoint in ARQUIVOS}
     for endpoint, endereco in casa.paginas:
         if endpoint in ARQUIVOS:

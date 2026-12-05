@@ -6,13 +6,11 @@
 {# NO LAYOUT NOVO, QUADROS RECOLHIDOS — 30/10/2026. Quando falta dado de algum fornecedor, o quadro
    deles vem aberto e em primeiro lugar: é o que espera ação, e o relatório anual cobra. Os incidentes
    ficam recolhidos, com a contagem: são histórico, e nenhuma linha pede clique. #}
-{% if layout_novo %}
 <style>
   .cg-ia-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(20rem,1fr));gap:8px 16px;align-items:start}
   .cg-ia-form>label{margin:0}
   .cg-ia-form>button,.cg-ia-form>.small{justify-self:start;align-self:center}
 </style>
-{% endif %}
 
 <section class="panel">
   <p>O que se registra aqui entra no <a href="{{ url_for('gestor_relatorio_ia') }}">relatório anual do uso de IA</a>
@@ -23,19 +21,15 @@
 
 {% set sem_dados = provedores | rejectattr('id', 'in', fornecedores) | list %}
 {% set os_fornecedores %}
-{% if layout_novo %}{{ abre('ia-fornecedores', 'Dados dos fornecedores', ((sem_dados | length) ~ ' de ' ~ (provedores | length) ~ ' sem dados') if sem_dados else 'todos com dados', aberto=sem_dados | length > 0) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Dados dos fornecedores</h2>
-{% endif %}
+{{ abre('ia-fornecedores', 'Dados dos fornecedores', ((sem_dados | length) ~ ' de ' ~ (provedores | length) ~ ' sem dados') if sem_dados else 'todos com dados', aberto=sem_dados | length > 0) }}<div class="cg-quadro-corpo">
   <p class="muted">Requisito do MA, pelo resumo: {{ requisito }}. O relatório mostra como pendência o que
   contrariar o requisito — quem decide é o oficial.</p>
   {% for p in provedores %}
   {% set d = fornecedores.get(p.id) or {} %}
-  {% if layout_novo %}{{ abre('ia-forn-' ~ p.id, p.nome, ('gravado em ' ~ d.get('atualizado_em')[:10]) if d.get('atualizado_em') else 'sem dados') }}{% endif %}
-  <form method="post" action="{{ url_for('gestor_ia_fornecedor') }}" class="{{ 'cg-ia-form cg-quadro-corpo' if layout_novo else 'panel' }}">
+  {{ abre('ia-forn-' ~ p.id, p.nome, ('gravado em ' ~ d.get('atualizado_em')[:10]) if d.get('atualizado_em') else 'sem dados') }}
+  <form method="post" action="{{ url_for('gestor_ia_fornecedor') }}" class="{{ 'cg-ia-form cg-quadro-corpo' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="provedor" value="{{ p.id }}">
-    {% if not layout_novo %}<h3>{{ p.nome }}</h3>{% endif %}
     <label>Empresa <input type="text" name="empresa" value="{{ d.get('empresa') or '' }}"></label>
     <label>País onde processa <input type="text" name="pais_processa" value="{{ d.get('pais_processa') or '' }}"></label>
     <label>País onde armazena <input type="text" name="pais_armazena" value="{{ d.get('pais_armazena') or '' }}"></label>
@@ -56,18 +50,13 @@
     <button type="submit">Gravar</button>
     {% if d.get('atualizado_em') %}<span class="small muted">gravado por {{ d.get('atualizado_por') }} em {{ d.get('atualizado_em')[:10] }}</span>{% endif %}
   </form>
-  {% if layout_novo %}</details>{% endif %}
+  </details>
   {% endfor %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 {% endset %}
-{% if layout_novo and sem_dados %}{{ os_fornecedores }}{% endif %}
+{% if sem_dados %}{{ os_fornecedores }}{% endif %}
 
-{% if layout_novo %}{{ abre('ia-cautelas', 'Cautelas', 'o provedor reserva lê ' ~ ('SEM máscara' if reserva_sem_mascara else 'com máscara')) }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Cautelas</h2>
-{% endif %}
+{{ abre('ia-cautelas', 'Cautelas', 'o provedor reserva lê ' ~ ('SEM máscara' if reserva_sem_mascara else 'com máscara')) }}<div class="cg-quadro-corpo">
   <p class="muted">A leitura diária do gestor vai ao Claude sem máscara (sua decisão de 06/10/2026). Quando a
   chave do Claude falta, ela cai no provedor reserva da tela do agente — e lá vai <strong>com máscara</strong>,
   salvo se você liberar aqui.</p>
@@ -77,17 +66,12 @@
       Permitir sem máscara no provedor reserva</label>
     <button type="submit">Gravar</button>
   </form>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 
-{% if layout_novo %}{{ abre('ia-registrar', 'Registrar incidente ou falha', 'incidente crítico não espera o relatório anual') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Registrar incidente ou falha</h2>
-{% endif %}
+{{ abre('ia-registrar', 'Registrar incidente ou falha', 'incidente crítico não espera o relatório anual') }}<div class="cg-quadro-corpo">
   <p class="muted">Descreva o fato, e não a pessoa: nome, CPF, e-mail e telefone não entram — o que parecer
   dado de pessoa é mascarado antes de gravar. Incidente crítico não espera o relatório anual.</p>
-  <form method="post" action="{{ url_for('gestor_ia_incidente') }}"{% if layout_novo %} class="cg-ia-form"{% endif %}>
+  <form method="post" action="{{ url_for('gestor_ia_incidente') }}" class="cg-ia-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Data <input type="date" name="data" required></label>
     <label>Sistema
@@ -102,14 +86,9 @@
     <label>A quem foi comunicado <input type="text" name="comunicado_a"></label>
     <button type="submit">Registrar</button>
   </form>
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 
-{% if layout_novo %}{{ abre('ia-incidentes', 'Incidentes registrados', (incidentes | length) ~ ' registrado(s)') }}<div class="cg-quadro-corpo">{% else %}
-<section class="panel">
-  <h2>Incidentes registrados</h2>
-{% endif %}
+{{ abre('ia-incidentes', 'Incidentes registrados', (incidentes | length) ~ ' registrado(s)') }}<div class="cg-quadro-corpo">
   {% if incidentes %}
   <div class="table-wrap"><table>
     <tr><th>Data</th><th>Sistema</th><th>O que aconteceu</th><th>Impacto</th><th>Causa</th>
@@ -122,10 +101,8 @@
     {% endfor %}
   </table></div>
   {% else %}<p class="muted">Nenhum incidente registrado.</p>{% endif %}
-{% if layout_novo %}</div></details>{% else %}
-</section>
-{% endif %}
+</div></details>
 
-{% if not (layout_novo and sem_dados) %}{{ os_fornecedores }}{% endif %}
-{% if layout_novo %}{{ ferramentas() }}{% endif %}
+{% if not (sem_dados) %}{{ os_fornecedores }}{% endif %}
+{{ ferramentas() }}
 {% endblock %}

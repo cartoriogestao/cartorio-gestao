@@ -439,7 +439,7 @@ def test_esta_no_menu(logado):
 
 def test_cpf_registrado_no_assento_tira_da_lista():
     """Honrar a coluna evita devolver ao mutirão quem já tem o CPF gravado."""
-    falta = DC.o_que_falta([], [], cpf_registrado="13672050342")
+    falta = DC.o_que_falta([], [], cpf_registrado="00000006122")
     assert falta["averbar"] == []
     falta_vazio = DC.o_que_falta([], [], cpf_registrado="  ")
     assert falta_vazio["averbar"] == ["CPF"]

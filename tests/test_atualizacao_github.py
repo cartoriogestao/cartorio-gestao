@@ -172,12 +172,12 @@ def test_sem_versao_nova_a_tela_diz_que_esta_em_dia(tela):
     assert "versão mais nova publicada" in html and "github_atualizar" not in html
 
 
-def test_o_sino_do_layout_novo_avisa(tela):
+def test_o_sino_da_casca_avisa(tela):
     app, c, pasta = tela
     _guardar(pasta)
     html = c.get("/").get_data(as_text=True)
-    if 'data-layout="novo"' in html:
-        assert f"Versão {VERSAO_ALVO} disponível" in html
+    assert 'data-layout="novo"' in html
+    assert f"Versão {VERSAO_ALVO} disponível" in html
 
 
 def test_senha_errada_nao_baixa_nada(tela):

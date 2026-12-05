@@ -2065,14 +2065,6 @@ def test_arquivo_que_nao_existe_da_404(s):
     assert s["c"].get("/protesto/retornos/9999/arquivo").status_code == 404
 
 
-@pytest.mark.moldura_antiga
-def test_o_menu_leva_ao_retorno(s):
-    """Dentro do grupo «Protesto», o link e «Retorno a CRA»."""
-    html = s["c"].get("/protesto").get_data(as_text=True)
-    assert "/protesto/retornos" in html
-    assert "Retorno à CRA" in html
-
-
 # ------------------------- cada atribuicao com a sua lista (27/08/2026)
 
 

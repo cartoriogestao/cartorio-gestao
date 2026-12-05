@@ -1,13 +1,12 @@
 {% extends 'base.html' %}
 {% block title %}Protocolo {{ p.numero }} — Administrativo{% endblock %}
 {% block heading %}<h1>Protocolo {{ p.numero }}{% if p.tipo == 'ORCAMENTO' %} <span class="badge media">só cálculo</span>{% endif %}
-  {#- NO LAYOUT NOVO QUEM É E COMO ESTÁ FICAM NO TÍTULO: não somem ao trocar de aba. #}
-  {%- if layout_novo %} <span class="small muted">{% if p.interessado %}{{ p.interessado }} · {% endif %}{{ SITUACOES.get(p.situacao, p.situacao) }}</span>{% endif %}</h1>{% endblock %}
+  {#- NO LAYOUT NOVO QUEM É E COMO ESTÁ FICAM NO TÍTULO: não somem ao trocar de aba. #} <span class="small muted">{% if p.interessado %}{{ p.interessado }} · {% endif %}{{ SITUACOES.get(p.situacao, p.situacao) }}</span></h1>{% endblock %}
 {% block content %}
 {# AS ABAS SÓ EXISTEM NO LAYOUT NOVO — 30/10/2026, `caixa_abas`. Os quadros não saem do lugar: cada
    um diz a que aba pertence, e `static/fases.js` mostra os da aba aberta. #}
 {% from '_fases.html' import abre_ficha, regua, o_que_espera %}
-{% set abas = abas_da_ficha() if layout_novo else none %}
+{% set abas = abas_da_ficha() %}
 {% if abas %}{{ abre_ficha(VERSION) }}{{ regua(abas, 'protocolo-' ~ p.id, 'Partes deste protocolo') }}<span class="cg-ancora" id="itens"></span>{{ o_que_espera(abas.espera, 'itens') }}{% endif %}
 {% from '_fraude.html' import alerta as alerta_fraude %}
 {# O ALERTA DE FRAUDE VEM NO ALTO — antes de a casa trabalhar. #}

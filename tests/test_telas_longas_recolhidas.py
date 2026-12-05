@@ -3,8 +3,7 @@
 O QUE ELES DEFENDEM
     `/inacabados`, a CTP e o formulário do termo eram telas de rolar milhares de pixels. No layout
     novo a lista do que espera abre a tela, cada ato da CTP é um quadro recolhido, e «Ver como fica»
-    responde acima dos campos. Nada disso pode mudar regra nem perder campo, e quem continua no
-    layout antigo tem de ver a tela de sempre.
+    responde acima dos campos. Nada disso pode mudar regra nem perder campo.
 
     A armadilha é a da CTP: um campo com valor recusado dentro de quadro recolhido faz o navegador
     recusar o envio sem dizer onde. O script do evento `invalid` abre o quadro. O formulário do termo
@@ -74,10 +73,10 @@ def _item(chave, rotulo, parado=False, erro=None):
             "parado": parado, "tela": "tela_do_ato", "parametro": "ato_id", "anotacao": None, "erro": erro}
 
 
-def _inacabados(novo=True, itens=(), fonte=None):
+def _inacabados(itens=(), fonte=None):
     chaves = sorted({i["chave"] for i in itens}) or ["a"]
     return _montar(
-        "inacabados.html", layout_novo=novo, itens=list(itens), fonte_escolhida=fonte,
+        "inacabados.html", itens=list(itens), fonte_escolhida=fonte,
         atribuicao="", so_parados=False, atribuicoes=["Notas"],
         resumo=[{"chave": c, "fonte": f"Fonte {c}", "atribuicao": "Notas", "quantos": 1, "parados": 0,
                  "erro": None, "ligada": True, "dias": 7} for c in chaves],
@@ -113,14 +112,13 @@ def test_a_fonte_escolhida_abre_e_tem_o_caminho_de_volta():
     assert "Ver todas as fontes" in html
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_a_anotacao_do_item_continua_na_tabela(novo):
+def test_a_anotacao_do_item_continua_na_tabela():
     anotado = dict(_item("a", "Mario"), anotacao={"texto": "esperando o papel", "responsavel": "Beatriz", "ate": "2026-11-05"})
-    html = _inacabados(novo=novo, itens=[anotado])
+    html = _inacabados(itens=[anotado])
     assert "esperando o papel" in html and "com Beatriz" in html and "até 2026-11-05" in html
 
 
-def test_no_novo_a_lista_vem_antes_da_configuracao():
+def test_a_lista_vem_antes_da_configuracao():
     html = _inacabados(itens=[_item("a", "Mario")])
     assert html.index("Mario") < html.index("Por onde ela olha") < html.index("Moldar o que fica")
 
@@ -132,15 +130,6 @@ def test_a_lista_vazia_aponta_para_onde_a_fonte_esta_nesta_ordem():
     assert "confira acima" not in html
 
 
-def test_no_antigo_a_lista_continua_depois_da_configuracao():
-    html = _inacabados(novo=False, itens=[_item("a", "Mario")])
-    assert "<details" not in html and "<style" not in html
-    assert (html.index("medida na hora") < html.index("Por onde ela olha")
-            < html.index("Moldar o que fica") < html.index("Tudo") < html.index("Mario"))
-    assert "<th>Fonte</th>" in html
-    assert "confira acima se a fonte" in _inacabados(novo=False)
-
-
 # ---------------------------------------------------------------- CTP
 
 def _linha(n, pendencias=(), doi=(), incluir=True, operacao="11", natureza="Compra e venda"):
@@ -150,9 +139,9 @@ def _linha(n, pendencias=(), doi=(), incluir=True, operacao="11", natureza="Comp
             "doi": {}, "doi_pendencias": list(doi), "acervo": False, "rotulo": f"R-{n}"}
 
 
-def _ctp(novo=True, linhas=(), fechada=False, remessas=()):
+def _ctp(linhas=(), fechada=False, remessas=()):
     return _montar(
-        "ri_ctp.html", layout_novo=novo, user={"role": "ADMIN"}, fmt_date=str, competencia="2026-10",
+        "ri_ctp.html", user={"role": "ADMIN"}, fmt_date=str, competencia="2026-10",
         meses=[], linhas=list(linhas), remessa={}, remessas=list(remessas), fechada=fechada, cns="000",
         ibge="0", prontos=0, com_pendencia=0, TIPO_OPERACAO={"11": "Compra e venda"},
         FORMA_PAGAMENTO={"1": "À vista"}, TIPO_IMOVEL_CTP={"71": "Terreno"}, MOTIVO_SEM_NI={"1": "Não consta"},
@@ -212,10 +201,9 @@ def test_o_campo_recolhido_continua_no_formulario_de_gravar():
 
 
 def test_o_campo_recusado_abre_o_quadro_dele():
-    novo, antigo = _ctp(linhas=[_linha(1)]), _ctp(novo=False, linhas=[_linha(1)])
-    assert 'addEventListener("invalid"' in novo and 'closest("details")' in novo
-    assert novo.index('addEventListener("invalid"') > novo.index('value="salvar"')
-    assert "addEventListener" not in antigo
+    html = _ctp(linhas=[_linha(1)])
+    assert 'addEventListener("invalid"' in html and 'closest("details")' in html
+    assert html.index('addEventListener("invalid"') > html.index('value="salvar"')
 
 
 def test_o_aviso_da_censec_fica_a_vista_ate_a_primeira_remessa():
@@ -231,14 +219,6 @@ def test_as_remessas_ficam_recolhidas_com_a_contagem():
     assert re.search(r"<summary[^>]*><span>Remessas</span><span[^>]*>2</span></summary>", html)
 
 
-def test_no_antigo_o_quadro_continua_aberto_e_os_avisos_em_cima():
-    html = _ctp(novo=False, linhas=[_linha(1), _linha(2, doi=["falta a folha"])], remessas=[REMESSA])
-    assert "<details" not in html and "cg-ctp-quadro" not in html and "<style" not in html
-    assert html.count('<section class="panel">') == 4
-    assert html.index("Carga mensal para a") < html.index("Confira duas coisas") < html.index('class="filters"')
-    assert "para a DOI</span>" not in html
-
-
 # ---------------------------------------------------------------- o formulário do termo
 
 CAMPOS_DO_TERMO = [
@@ -250,7 +230,7 @@ CAMPOS_DO_TERMO = [
 ]
 
 
-def _formulario(novo=True, **mais):
+def _formulario(**mais):
     contexto = dict(
         modelo={"nome": "Termo de exemplo", "livro": "A", "artigo": "art. 2", "conferido_no_papel": False, "fonte": "A norma."},
         campos=CAMPOS_DO_TERMO, valores={}, montado="", em_branco=[],
@@ -259,28 +239,24 @@ def _formulario(novo=True, **mais):
         numero_conf="", faltas=[], vem_de_fora=("escrevente",), conferivel=True, aviso_corpo="",
         slug_novo="nascimento", chave_do_catalogo="RC_TERMO_NASCIMENTO")
     contexto.update(mais)
-    return _montar("rcpn_formulario.html", layout_novo=novo, **contexto)
+    return _montar("rcpn_formulario.html", **contexto)
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_o_sexo_escolhido_continua_escolhido(novo):
-    html = _formulario(novo=novo, valores={"sexo": "feminino"})
+def test_o_sexo_escolhido_continua_escolhido():
+    html = _formulario(valores={"sexo": "feminino"})
     assert '<option value="feminino" selected>' in html
     assert '<option value="masculino" selected>' not in html
-    assert " selected" not in _formulario(novo=novo)
+    assert " selected" not in _formulario()
 
 
-def test_ver_como_fica_responde_acima_dos_campos_so_no_novo():
-    novo = _formulario(montado="O TERMO MONTADO", em_branco=["nome"])
-    assert novo.index("Como o termo fica") < novo.index("O TERMO MONTADO") < novo.index('name="nome"')
-    assert "Ainda em branco:" in novo
-    antigo = _formulario(novo=False, montado="O TERMO MONTADO")
-    assert antigo.index('name="nome"') < antigo.index("Como o termo fica")
+def test_ver_como_fica_responde_acima_dos_campos():
+    html = _formulario(montado="O TERMO MONTADO", em_branco=["nome"])
+    assert html.index("Como o termo fica") < html.index("O TERMO MONTADO") < html.index('name="nome"')
+    assert "Ainda em branco:" in html
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_a_regex_dos_relatos_continua_achando_o_termo(novo):
-    html = _formulario(novo=novo, montado="O TERMO MONTADO")
+def test_a_regex_dos_relatos_continua_achando_o_termo():
+    html = _formulario(montado="O TERMO MONTADO")
     assert re.search(r"Como o termo fica</h2>\s*<pre[^>]*>O TERMO MONTADO</pre>", html)
 
 
@@ -295,14 +271,12 @@ def test_a_explicacao_do_campo_fica_a_um_clique_sem_se_perder():
     assert "o documento" in html and "uma ajuda" in html and "Vem de quem está na tela" in html
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_quem_assina_continua_sem_se_digitar(novo):
-    assert re.search(r'name="escrevente"[^>]*readonly', _formulario(novo=novo))
+def test_quem_assina_continua_sem_se_digitar():
+    assert re.search(r'name="escrevente"[^>]*readonly', _formulario())
 
 
-@pytest.mark.parametrize("novo", [True, False])
-def test_as_saidas_da_tela_continuam(novo):
-    html = _formulario(novo=novo)
+def test_as_saidas_da_tela_continuam():
+    html = _formulario()
     assert "Lavrar um registro com este termo" in html and "Mudar o texto deste termo" in html
 
 
@@ -325,42 +299,25 @@ def test_o_que_diz_que_o_modelo_tem_defeito_nunca_fica_recolhido():
     assert html.index("O texto editado deste termo tem um erro") < primeiro_quadro
 
 
-def test_no_novo_o_que_nao_e_do_dia_fica_recolhido():
+def test_o_que_nao_e_do_dia_fica_recolhido():
     html = _formulario()
     for titulo in ("Conferir com um assento real", "Os teores deste ato", "De onde vêm este texto e estes campos"):
         assert re.search(r"<details class=\"panel cg-termo-grupo\">\s*<summary>" + titulo, html), titulo
     assert "Livro A" in html and "art. 2" in html
 
 
-def test_no_antigo_a_ordem_continua_a_de_sempre():
-    html = _formulario(novo=False, montado="O TERMO MONTADO", faltas=["um claro sem campo"])
-    assert "<details" not in html and "<style" not in html and "cg-termo" not in html
-    ordem = ["Livro A", "O modelo e o formulário não batem", 'name="nome"', "Ver como fica", "E agora?",
-             "Como o termo fica", "Conferir com um assento real", "Os teores deste ato", "Os campos deste formulário"]
-    posicoes = [html.index(texto) for texto in ordem]
-    assert posicoes == sorted(posicoes), ordem
-
-
 # ---------------------------------------------------------------- as três juntas
 
 TRES_TELAS = {
-    "inacabados": lambda novo: _inacabados(novo=novo, itens=[_item("a", "Mario"), _item("b", "Beatriz", parado=True)]),
-    "ctp": lambda novo: _ctp(novo=novo, linhas=[_linha(1), _linha(2, pendencias=["falta o valor"])], remessas=[REMESSA]),
-    "formulario": lambda novo: _formulario(novo=novo, montado="O TERMO MONTADO", numero_conf="12"),
+    "inacabados": lambda: _inacabados(itens=[_item("a", "Mario"), _item("b", "Beatriz", parado=True)]),
+    "ctp": lambda: _ctp(linhas=[_linha(1), _linha(2, pendencias=["falta o valor"])], remessas=[REMESSA]),
+    "formulario": lambda: _formulario(montado="O TERMO MONTADO", numero_conf="12"),
 }
 
 
 @pytest.mark.parametrize("tela", sorted(TRES_TELAS))
-def test_os_dois_layouts_mandam_os_mesmos_campos(tela):
-    """Reordenar é só no novo. Campo que some de um layout é dado que deixa de chegar à rota."""
-    novo, antigo = _ler(TRES_TELAS[tela](True)), _ler(TRES_TELAS[tela](False))
-    assert sorted(novo.campos) == sorted(antigo.campos)
-
-
-@pytest.mark.parametrize("tela", sorted(TRES_TELAS))
-@pytest.mark.parametrize("novo", [True, False])
-def test_as_caixas_fecham_na_ordem(tela, novo):
-    leitor = _ler(TRES_TELAS[tela](novo))
+def test_as_caixas_fecham_na_ordem(tela):
+    leitor = _ler(TRES_TELAS[tela]())
     assert not leitor.pilha and not leitor.tortas, (leitor.pilha, leitor.tortas)
 
 
@@ -383,11 +340,6 @@ def _entrar(app, usuario: str, papel: str = "ADMIN"):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 CAMINHOS = ["/inacabados", "/inacabados?so_parados=1", "/rcpn/formulario/NASCIMENTO", "/rcpn/formulario/CASAMENTO",
             "/rcpn/formulario/OBITO", "/rcpn/formulario/LIVRO_E", "/rcpn/formulario/OBITO?assento=999999"]
 CAMINHO_DA_CTP = "/registro-imoveis/ctp?competencia=2026-10"
@@ -395,38 +347,27 @@ CAMINHO_DA_CTP = "/registro-imoveis/ctp?competencia=2026-10"
 
 @pytest.mark.parametrize("papel,caminho", [("ADMIN", c) for c in (*CAMINHOS, CAMINHO_DA_CTP)]
                          + [("USER", c) for c in CAMINHOS] + [("AUDITOR", CAMINHO_DA_CTP)])
-def test_a_tela_abre_nos_dois_layouts(cg_app, papel, caminho):
+def test_a_tela_abre(cg_app, papel, caminho):
     """Cada papel só nas telas que ele já abria: o balcão não abre a CTP, e o auditor só abre a CTP."""
     c = _entrar(cg_app, f"longas_{papel.lower()}", papel)
-    for qual in ("novo", "antigo"):
-        _layout(c, qual)
-        assert c.get(caminho).status_code == 200, (caminho, papel, qual)
+    assert c.get(caminho).status_code == 200, (caminho, papel)
 
 
 def test_na_tela_de_pe_ver_como_fica_responde_acima_dos_campos(cg_app):
     c = _entrar(cg_app, "longas_ver")
-    _layout(c, "novo")
     pagina = c.get("/rcpn/formulario/CASAMENTO").get_data(as_text=True)
     html = c.post("/rcpn/formulario/CASAMENTO", data={
         "csrf_token": _token(pagina), "acao": "ver"}).get_data(as_text=True)
     assert html.index("Como o termo fica") < html.index('name="acao"')
 
 
-def test_na_tela_de_pe_a_lista_vem_antes_da_configuracao_so_no_novo(cg_app):
+def test_na_tela_de_pe_a_lista_vem_antes_da_configuracao(cg_app):
     c = _entrar(cg_app, "longas_lista")
-    _layout(c, "novo")
     html = c.get("/inacabados").get_data(as_text=True)
     corpo = html[html.index("O que começou e não terminou</h1>"):]
     assert corpo.index("em aberto") < corpo.index("<summary>Por onde ela olha") < corpo.index("<summary>Moldar o que fica")
-    _layout(c, "antigo")
-    html = c.get("/inacabados").get_data(as_text=True)
-    assert "<summary>Por onde ela olha" not in html and "cg-inac-grupo" not in html
-    assert html.index("Moldar o que fica") < re.search(r"Tudo\s*\(\d+\)", html).start()
 
 
-def test_na_tela_de_pe_a_ctp_so_tem_o_script_no_novo(cg_app):
+def test_na_tela_de_pe_a_ctp_tem_o_script(cg_app):
     c = _entrar(cg_app, "longas_ctp")
-    _layout(c, "novo")
     assert 'addEventListener("invalid"' in c.get("/registro-imoveis/ctp?competencia=2026-10").get_data(as_text=True)
-    _layout(c, "antigo")
-    assert 'addEventListener("invalid"' not in c.get("/registro-imoveis/ctp?competencia=2026-10").get_data(as_text=True)

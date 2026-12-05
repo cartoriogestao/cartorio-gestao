@@ -18,10 +18,6 @@
 
 <div class="actions">
   {# No layout novo, RTD e RCPJ já estão nas sub-abas do alto. #}
-  {% if not layout_novo %}{% for a in atribuicoes %}
-  <a class="button{% if a.codigo == atribuicao %} primary{% endif %}"
-     href="{{ url_for('rcpj_rtd_livros', atribuicao=a.codigo) }}">{{ a.nome }}</a>
-  {% endfor %}{% endif %}
   <a class="button" href="{{ url_for('rcpj_rtd_titulos', atribuicao=atribuicao) }}">Títulos apresentados</a>
   <a class="button" href="{{ url_for('rcpj_rtd_normas', atribuicao=atribuicao) }}">O que conferir</a>
 </div>

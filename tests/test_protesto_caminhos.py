@@ -9,7 +9,7 @@ O QUE ESTES TESTES GUARDAM
         integração faz e pelo menos um atalho do caminho pela mão, com a
         condição em que ele cabe;
       - **NAO SE INVENTA TELA**: todo atalho monta endereço de verdade, e toda
-        âncora existe no molde da tela para onde leva — nos dois layouts;
+        âncora existe no molde da tela para onde leva;
       - na tela, a integração vem ANTES da mão, e o botão principal fica nela;
       - o curso manual inteiro está no alto do roteiro, na ordem do dia, e a
         lista dos títulos leva a ele;
@@ -50,6 +50,12 @@ MOLDE_DA_TELA = {
 
 def _molde(nome: str) -> str:
     return (MOLDES / nome).read_text(encoding="utf-8-sig")
+
+
+def _tem_ancora(texto: str, ancora: str) -> bool:
+    """O `id` escrito no molde, ou o quadro recolhido que o põe: `abre('x', ...)`
+    (`_quadros_recolhidos.html`) desenha `<details ... id="x">`."""
+    return f'id="{ancora}"' in texto or f"abre('{ancora}'" in texto
 
 
 # ------------------------------------------------------------- o catálogo
@@ -106,18 +112,20 @@ def test_toda_ancora_do_caminho_existe_no_molde_da_tela():
                 continue
             assert m["tela"] in MOLDE_DA_TELA, (chave, m["tela"])
             texto = _molde(MOLDE_DA_TELA[m["tela"]])
-            assert f'id="{m["ancora"]}"' in texto, (chave, m["tela"], m["ancora"])
+            assert _tem_ancora(texto, m["ancora"]), (chave, m["tela"], m["ancora"])
             vistas += 1
     assert vistas >= 7
 
 
-def test_a_ancora_dos_quadros_recolhidos_vale_nos_dois_layouts():
-    """`protesto_avisos` e `protesto_repasses` trocam `<section>` por `abre(...)` no layout novo."""
+def test_a_ancora_dos_quadros_recolhidos_vale():
+    """`protesto_avisos` e `protesto_repasses` abrem os quadros por `abre(...)`, que põe o `id`.
+    Até 04/12/2026 o molde trazia também a `<section id=...>` da moldura antiga."""
+    assert 'id="{{ id }}"' in _molde("_quadros_recolhidos.html")
     avisos = _molde("protesto_avisos.html")
     for ancora in ("esperando", "nao-entregues", "apontados-sem-aviso"):
-        assert f"abre('{ancora}'" in avisos and f'id="{ancora}"' in avisos, ancora
+        assert f"abre('{ancora}'" in avisos, ancora
     repasses = _molde("protesto_repasses.html")
-    assert "abre('do-balcao'" in repasses and 'id="do-balcao"' in repasses
+    assert "abre('do-balcao'" in repasses
 
 
 def test_todo_atalho_monta_endereco_de_verdade(cg_casa):

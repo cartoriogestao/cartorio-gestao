@@ -7,7 +7,7 @@ destino do aviso é toda a equipe, um grupo ou uma pessoa.
 O QUE SE PROVA AQUI
     - a regra dos graus (sinal → faixa → cartão) nas bordas de cada urgência;
     - quem manda aviso (ADMIN, MANAGER, TI) e quem não manda (USER, AUDITOR: 403);
-    - a tela de quem recebe em cada grau, nos dois layouts;
+    - a tela de quem recebe em cada grau (na casca; a moldura antiga saiu em 04/12/2026);
     - que no grau máximo o trabalho continua (sem modal, sem `inert`, a tela grava);
     - «estou fazendo» NÃO tira o aviso da tela: só o «feito», com o que foi feito, e quem mandou
       confere ou devolve; tudo fica na trilha e no `audit_logs`;
@@ -109,13 +109,10 @@ def casa(cg_casa):
     return cg_casa
 
 
-def _entrar(casa, login: str, layout: str | None = None):
+def _entrar(casa, login: str):
     from conftest import cg_login
     c = casa["app"].test_client()
     cg_login(c, login, SENHA)
-    if layout:
-        r = _post(c, "/preferencias/layout", layout=layout, next="/minha-rotina")
-        assert r.status_code == 302
     return c
 
 
@@ -326,21 +323,19 @@ def test_a_sessao_vencida_e_encerrada_tambem_na_chamada_automatica(casa, qual):
 
 # =============================================================== R4–R8: a tela de quem recebe
 
-@pytest.mark.parametrize("layout", ["novo", "antigo"])
-def test_grau_1_so_o_sinal_na_coluna_da_direita(casa, layout):
+def test_grau_1_so_o_sinal_na_coluna_da_direita(casa):
     aid = _aviso(casa)
     _envelhecer(casa, aid, 5)
-    html = _tela(_entrar(casa, "ester", layout))
+    html = _tela(_entrar(casa, "ester"))
     assert re.search(r'class="cm-atalho cm-com-aviso"', html)
     assert re.search(r"data-cm-conta[^>]*>1<", html)
     assert not _tem_faixa(html) and not _tem_cartao(html)
 
 
-@pytest.mark.parametrize("layout", ["novo", "antigo"])
-def test_grau_2_a_faixa_sem_botao_de_fechar(casa, layout):
+def test_grau_2_a_faixa_sem_botao_de_fechar(casa):
     aid = _aviso(casa)
     _envelhecer(casa, aid, 20)
-    html = _tela(_entrar(casa, "ester", layout))
+    html = _tela(_entrar(casa, "ester"))
     assert _tem_faixa(html) and not _tem_cartao(html)
     faixa = html[html.index('class="cm-faixa"'):]
     faixa = faixa[:faixa.index("</section>")]
@@ -349,11 +344,10 @@ def test_grau_2_a_faixa_sem_botao_de_fechar(casa, layout):
     assert "vira cartão às" in faixa
 
 
-@pytest.mark.parametrize("layout", ["novo", "antigo"])
-def test_grau_3_o_cartao_completo_no_canto_superior_direito(casa, layout):
+def test_grau_3_o_cartao_completo_no_canto_superior_direito(casa):
     aid = _aviso(casa)
     _envelhecer(casa, aid, 70)
-    html = _tela(_entrar(casa, "ester", layout))
+    html = _tela(_entrar(casa, "ester"))
     assert _tem_cartao(html) and not _tem_faixa(html)
     cartao = html[html.index('class="cm-cartao'):]
     cartao = cartao[:cartao.index("</section>")]
@@ -362,14 +356,14 @@ def test_grau_3_o_cartao_completo_no_canto_superior_direito(casa, layout):
     css = (RAIZ / "static" / "comunicacao.css").read_text(encoding="utf-8")
     regra = re.search(r"\.cm-cartao\{([^}]*)\}", css).group(1)
     assert "margin:8px 16px 8px auto" in regra     # encostado à direita
-    # no alto: gruda no alto da janela (antigo e tela estreita), e no novo vem logo depois das
-    # barras e das abas, antes da área que rola; em nenhum dos dois nasce depois do conteúdo
+    # no alto: gruda no alto da janela (tela estreita), e na casca vem logo depois das
+    # barras e das abas, antes da área que rola; nunca nasce depois do conteúdo
     assert re.search(r"position:sticky;top:[0-8]px", regra)
     assert re.search(r'\[data-layout="novo"\] \.cm-cartao\{position:static;order:1;', css)
     assert ".cg-area:has(.cm-cartao)>.cg-rolagem{order:2;" in css
     casca = (RAIZ / "static" / "casca.css").read_text(encoding="utf-8")
     assert re.search(r"\.cg-area\{display:flex;flex-direction:column;", casca)
-    conteudo = html.index('id="conteudo"' if layout == "novo" else '<header class="topbar">')
+    conteudo = html.index('id="conteudo"')
     assert html.index('class="cm-cartao') < conteudo
     # nada o empurra para baixo nem o tira do fluxo
     for seletor, corpo in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
@@ -400,7 +394,7 @@ def test_quando_falta_altura_o_cartao_vira_barra_com_os_botoes(casa):
     # na barra ficam «Aviso da gerência», quem mandou, o título, «Estou fazendo», «Recolher» e
     # «Ler»; some só o que se lê na gaveta
     _envelhecer(casa, _aviso(casa), 70)
-    html = _tela(_entrar(casa, "ester", "novo"))
+    html = _tela(_entrar(casa, "ester"))
     cartao = html[html.index('class="cm-cartao'):].split("</section>")[0]
     assert re.search(r'class="button cm-ler" href="/comunicacao\?[^"]*aba=avisos[^"]*" data-cm-ver-aviso', cartao)
     some = "".join(s for s, c in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
@@ -435,13 +429,11 @@ def test_o_cartao_ocupa_espaco_proprio_e_nao_flutua_sobre_a_tela(casa):
     assert int(re.search(r"\.cm-cartao\{[^}]*z-index:(\d+)", css).group(1)) < 30
     # o script não volta a pôr posição no cartão
     assert "--cm-topo" not in css + (RAIZ / "static" / "comunicacao.js").read_text(encoding="utf-8")
-    # nos dois layouts ele nasce dentro da área de trabalho, antes do conteúdo
+    # ele nasce dentro da área de trabalho, antes do conteúdo
     _envelhecer(casa, _aviso(casa), 70)
-    for layout, abre, conteudo in (("novo", '<div class="cg-area">', 'id="conteudo"'),
-                                   ("antigo", '<main class="main">', '<header class="topbar">')):
-        html = _tela(_entrar(casa, "ester", layout))
-        assert html.index(abre) < html.index('class="cm-cartao') < html.index(conteudo), layout
-        assert "Fechar" not in html[html.index('class="cm-cartao'):].split("</section>")[0]
+    html = _tela(_entrar(casa, "ester"))
+    assert html.index('<div class="cg-area">') < html.index('class="cm-cartao') < html.index('id="conteudo"')
+    assert "Fechar" not in html[html.index('class="cm-cartao'):].split("</section>")[0]
 
 
 def test_no_grau_maximo_o_trabalho_continua(casa):
@@ -1080,13 +1072,11 @@ def test_o_botao_esta_na_coluna_da_direita_acima_do_whatsapp():
     assert apoio.index("_comunicacao_atalho.html") < apoio.index("_whatsapp_atalho.html")
 
 
-def test_a_tela_mostra_o_botao_e_a_gaveta_nos_dois_layouts(casa):
-    novo = _tela(_entrar(casa, "ester", "novo"))
+def test_a_tela_mostra_o_botao_e_a_gaveta(casa):
+    novo = _tela(_entrar(casa, "ester"))
     apoio = novo[novo.index('class="cg-apoio"'):]
     assert "data-cm-abrir" in apoio[:apoio.index("</aside>")]
-    assert 'data-cm-endereco="/comunicacao/painel"' in novo
-    antigo = _tela(_entrar(casa, "ana", "antigo"))
-    assert "data-cm-atalho-caixa" in antigo and 'data-layout="novo"' not in antigo
+    assert 'data-cm-endereco="/comunicacao/painel"' in novo and "data-cm-atalho-caixa" in novo
 
 
 def test_a_gaveta_abre_sem_moldura_e_sem_insistencia_em_dobro(casa):

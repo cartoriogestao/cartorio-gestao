@@ -3,7 +3,7 @@
 O QUE ELES DEFENDEM
     O casamento tem 166 campos, e o risco de dividir é um campo ficar sem passo, ou o passo
     não aparecer para aquela espécie: ele sumiria da tela sem erro nenhum. A parte de baixo
-    usa o sistema de pé, compara as duas molduras e roda na máquina do balcão.
+    usa o sistema de pé e roda na máquina do balcão.
 """
 from __future__ import annotations
 
@@ -67,8 +67,8 @@ def test_vale_o_primeiro_campo_invalido():
     assert "if (avisado) return;" in script
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% if layout_novo %}" in FICHA and "{% set cg_passos = none %}" in FICHA
+def test_o_bloco_do_passo_so_sai_quando_ha_passos():
+    assert "{% set cg_passos = none %}" in FICHA
     corpo = _sem_comentarios(FICHA)
     assert corpo.count('<div class="cg-passo-bloco"') == len(re.findall(r'\{% if cg_passos[^%]*%\}<div class="cg-passo-bloco"', corpo))
 
@@ -92,28 +92,17 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _campos(html: str) -> list[str]:
     corpo = html[html.index('id="form-do-ato"'):html.index("</form>", html.index('id="form-do-ato"'))]
     return sorted(re.findall(r'name="([^"]+)"', corpo))
 
 
 @pytest.mark.parametrize("especie", ["nascimento", "casamento", "obito"])
-def test_as_duas_molduras_mandam_os_mesmos_campos(cg_app, especie):
+def test_a_tela_de_pe_vem_em_passos_com_os_campos(cg_app, especie):
     c = _entrar(cg_app, "rcpn_a")
-    endereco = f"/rcpn/novo/{especie}"
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-passos" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-passos" in novo
-    assert _campos(antigo) == _campos(novo)
-    assert len(_campos(novo)) > 20, "o varredor deixou de achar os campos"
+    html = c.get(f"/rcpn/novo/{especie}").get_data(as_text=True)
+    assert "data-cg-passos" in html
+    assert len(_campos(html)) > 20, "o varredor deixou de achar os campos"
 
 
 def test_ao_trocar_de_passo_a_tela_volta_ao_comeco_dele():

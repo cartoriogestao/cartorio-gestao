@@ -70,15 +70,6 @@ def _menu(html: str) -> str:
 # ------------------------------------------------- o menu tem uma porta só
 
 
-@pytest.mark.moldura_antiga
-def test_o_menu_nao_tem_duas_entradas_de_reconhecimento(cliente):
-    """Duas entradas com quase o mesmo nome é escolher no escuro."""
-    nav = _menu(cliente.get("/").get_data(as_text=True))
-    assert "/notas/reconhecimento" in nav
-    assert nav.count("/notas/reconhecimentos") == 0, (
-        "a lista voltou ao menu, ao lado do ato de reconhecer")
-
-
 def test_o_mutirao_das_assinaturas_saiu_do_menu(cliente):
     """Ele não é uma tela de consulta: é o que abastece os cartões."""
     nav = _menu(cliente.get("/").get_data(as_text=True))

@@ -65,13 +65,6 @@ def _abas(blob):
                 z.read("xl/worksheets/sheet2.xml").decode("utf-8"))
 
 
-def _usar_layout(c, layout):
-    pagina = c.get("/").get_data(as_text=True)
-    token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', pagina).group(1)
-    r = c.post("/preferencias/layout", data={"layout": layout, "next": "/", "csrf_token": token})
-    assert r.status_code == 302
-
-
 # ------------------------------------------------------------ as somas à mão
 def test_somas_do_resumo_conferidas_a_mao():
     regs = [
@@ -339,17 +332,15 @@ def test_observacao_com_igual_nao_vira_formula(cg_casa_logada):
 
 
 # ------------------------------------------------------------- as telas
-@pytest.mark.parametrize("layout", ["antigo", "novo"])
 @pytest.mark.parametrize("tipo", ["simplificado", "completo"])
-def test_a_tela_abre_nos_dois_layouts_e_tipos(cg_casa_logada, layout, tipo):
+def test_a_tela_abre_nos_dois_tipos(cg_casa_logada, tipo):
     casa = cg_casa_logada
     c = casa["c"]
-    _usar_layout(c, layout)
     _gravar(casa, dict(tarefa="ALFA"))
     r = c.get(f"{URL}?tipo={tipo}&data_de=2026-10-01&data_ate=2026-10-31")
     assert r.status_code == 200
     h = r.get_data(as_text=True)
-    assert ("cg-app" in h) == (layout == "novo")
+    assert "cg-app" in h
     assert f'data-relatorio="{tipo}"' in h
     assert "window.print()" in h and "Exportar CSV" in h and "Exportar Excel" in h
     assert "01/10/2026 a 31/10/2026" in h and "Emitido em" in h and " por " in h

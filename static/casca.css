@@ -1,5 +1,5 @@
-/* A casca do layout novo. Só vale em `base_novo.html`: toda regra começa em `.cg-`, ou é
-   escopada por `.cg-corpo`, para não tocar em quem continua no layout antigo. As cores de
+/* A casca, a moldura de toda tela (`base_novo.html`). Toda regra começa em `.cg-`, ou é
+   escopada por `.cg-corpo`: a tela de entrar, sem ninguém logado, fica sem a casca. As cores de
    módulo vêm de `modulos.py`, pelas variáveis do <style> da página. */
 .cg-corpo{margin:0;height:100vh;overflow:hidden;background:#f5f6f8;color:#16202b;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.38}
 .cg-pular{position:absolute;left:8px;top:-60px;z-index:80;background:#fff;padding:8px 12px;border:2px solid #0b5cad;border-radius:6px}
@@ -40,8 +40,6 @@
 .cg-area{display:flex;flex-direction:column;min-width:0;min-height:0;background:#f5f6f8;position:relative}
 /* as barras vermelhas (_barras_fixas): no alto da área, acima da busca, sem encolher */
 .cg-area>.barras-fixas{flex:none}
-.cg-troca{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:#eef4fb;border:1px solid #cfe0f5;border-radius:10px;padding:10px 14px;margin-bottom:12px}
-.cg-troca p{flex:1 1 320px;margin:0}
 .cg-topo{min-height:50px;background:#fff;border-bottom:1px solid #e3e7ec;display:flex;align-items:center;gap:10px;padding:6px 14px;flex:none;position:relative;z-index:30}
 .cg-migalhas{font-size:12.6px;color:#5b6875;display:flex;gap:5px;align-items:center;white-space:nowrap;min-width:0;flex:0 1 auto;overflow:hidden}
 .cg-migalhas a{color:#5b6875;text-decoration:none}

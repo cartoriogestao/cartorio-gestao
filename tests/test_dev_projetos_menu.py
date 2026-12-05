@@ -6,7 +6,7 @@ POR QUE ESTE TESTE EXISTE
     mesmo dia, abriu a tela para o gerente. Aqui se prova:
     - o item está em Trabalho › Projetos e não está mais em Gestão › Configurações;
     - a ficha de um projeto abre com Trabalho › Projetos aberto no menu;
-    - ADMIN e MANAGER veem o item (nos dois layouts) e gravam;
+    - ADMIN e MANAGER veem o item e gravam;
     - USER e AUDITOR não veem o item e recebem 403 em todas as rotas;
     - o endereço `/desenvolvimento/projetos` continua o mesmo.
 
@@ -45,16 +45,10 @@ def test_a_ficha_do_projeto_abre_trabalho_projetos():
 
 
 @pytest.mark.parametrize("papel", ENTRAM + NAO_ENTRAM)
-def test_quem_ve_o_item_no_menu_novo(papel):
+def test_quem_ve_o_item_no_menu(papel):
     achados = [(e["modulo"], e["secao"]) for e in NAV.entradas(papel)
                if e["endpoint"] == "dev_projetos_lista"]
     assert achados == ([("TRABALHO", "Projetos")] if papel in ENTRAM else [])
-
-
-@pytest.mark.parametrize("papel", ENTRAM + NAO_ENTRAM)
-def test_quem_ve_o_item_no_menu_antigo(papel):
-    from test_navegacao_registro import menu_antigo
-    assert (("dev_projetos_lista", ()) in menu_antigo(papel)) == (papel in ENTRAM)
 
 
 def _entrar(casa, usuario: str, papel: str):

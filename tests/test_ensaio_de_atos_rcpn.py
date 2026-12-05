@@ -65,11 +65,15 @@ def casa_rcpn(cg_app, _cg_boot, tmp_path_factory):
     import caixa_aviso as CA
     fim = CA.FIM_PADRAO
     CA.FIM_PADRAO = "23:59"
-    casa = LC.montar_casa(cg_app, _cg_boot, tmp_path_factory.getbasetemp(), areas=[])
-    EA.preparar(casa)
-    yield casa
-    E.desligar_trava()
-    CA.FIM_PADRAO = fim
+    # O valor volta mesmo se a montagem cair (S8, 04/12/2026): antes, uma falha
+    # em `montar_casa` deixava o fim do expediente trocado no resto do processo.
+    try:
+        casa = LC.montar_casa(cg_app, _cg_boot, tmp_path_factory.getbasetemp(), areas=[])
+        EA.preparar(casa)
+        yield casa
+    finally:
+        E.desligar_trava()
+        CA.FIM_PADRAO = fim
 
 
 @pytest.fixture(scope="module")

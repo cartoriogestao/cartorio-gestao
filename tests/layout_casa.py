@@ -180,46 +180,46 @@ class Casa:
 
     # ---------------------------------------------------------------- as pessoas
 
-    def preparar_sessao(self, papel: str, layout: str) -> None:
-        """Uma pessoa por papel e por moldura: a escolha do layout é da pessoa."""
+    def preparar_sessao(self, papel: str) -> None:
+        """Uma pessoa por papel, com a sessão aberta uma vez e guardada."""
         import nu_avisos_gestao as NAV
-        if (papel, layout) in self._sessoes:
+        if papel in self._sessoes:
             # A RODADA QUE ATRAVESSA A MEIA-NOITE (27/11/2026): fora da caixa de areia, a janela fechada
             # vale só no dia gravado na sessão (`nu_avisos_web._overlay_fechado`). A sessão nasce na
             # montagem do módulo, e o teste que roda depois da meia-noite via a janela de volta por cima
             # da tela: 14 testes do navegador caíram assim na suíte do #544 (23:46 a 00:17). No dia
             # novo, a mesma pessoa dá a janela por fechada de novo, como fez ao entrar.
             hoje = NAV.data_local(self.db.now())
-            if self._dia_das_sessoes.get((papel, layout)) != hoje:
+            if self._dia_das_sessoes.get(papel) != hoje:
                 c = self.app.test_client()
-                c.set_cookie("session", self._sessoes[(papel, layout)])
+                c.set_cookie("session", self._sessoes[papel])
                 with c.session_transaction() as sessao:
                     sessao["nu_avisos_overlay_data"] = hoje
-                self._sessoes[(papel, layout)] = c.get_cookie("session").value
-                self._dia_das_sessoes[(papel, layout)] = hoje
+                self._sessoes[papel] = c.get_cookie("session").value
+                self._dia_das_sessoes[papel] = hoje
             return
         # O ADMIN DE ENSAIO É O TITULAR: despesas, balanço e carnê-leão recusam os outros ADMIN, e a
         # varredura passaria sem ver essas telas. Quem cobra a recusa é `test_layout_todas_as_telas`.
         nome = self.db.get_setting("serventia_titular", "") if papel == "ADMIN" else ""
-        c = E.entrar(self.app, f"ensaio_{papel.lower()}_{layout}", papel, layout, nome)
+        c = E.entrar(self.app, f"ensaio_{papel.lower()}", papel, nome)
         # A JANELA DE PENDÊNCIAS ABRE AO ENTRAR (#223) e fica por cima da tela: sem fechar, o navegador
         # não clica em nada embaixo dela. A pessoa de ensaio a dá por FECHADA NA SESSÃO — as duas
         # marcas que `nu_avisos_web` lê —, e não pela rota de fechar: a rota também dispensa os avisos
-        # normais da pessoa, e as pessoas de cada moldura, fechando em momentos diferentes, ficavam com
+        # normais da pessoa, e as pessoas de ensaio, fechando em momentos diferentes, ficavam com
         # avisos diferentes (o «Dispensar» a mais em /avisos/<n>, 02/11/2026). Quem confere a janela
         # é `test_nu_avisos_gestao`.
         hoje = NAV.data_local(self.db.now())
         with c.session_transaction() as sessao:
             sessao["nu_avisos_overlay_fechado"] = True
             sessao["nu_avisos_overlay_data"] = hoje
-        self._sessoes[(papel, layout)] = c.get_cookie("session").value
-        self._dia_das_sessoes[(papel, layout)] = hoje
+        self._sessoes[papel] = c.get_cookie("session").value
+        self._dia_das_sessoes[papel] = hoje
 
-    def cliente(self, papel: str = "ADMIN", layout: str = "novo"):
+    def cliente(self, papel: str = "ADMIN"):
         """Um cliente novo com a sessão daquela pessoa. O formulário de sair não a tira dos outros."""
-        self.preparar_sessao(papel, layout)
+        self.preparar_sessao(papel)
         c = self.app.test_client()
-        c.set_cookie("session", self._sessoes[(papel, layout)])
+        c.set_cookie("session", self._sessoes[papel])
         return c
 
     def token(self, c) -> str:
@@ -228,7 +228,7 @@ class Casa:
 
     def postar(self, endereco: str, /, papel: str = "ADMIN", _cliente=None, **campos):
         """Manda um formulário como a tela manda, com o token. Devolve a resposta, sem seguir."""
-        c = _cliente or self.cliente(papel, "novo")
+        c = _cliente or self.cliente(papel)
         return c.post(endereco, data={"csrf_token": self.token(c), **campos})
 
     # ---------------------------------------------------------------- os endereços
@@ -307,8 +307,8 @@ def semear_base(casa: Casa) -> None:
     assert not relatorio["pulados"], f"a carga de demonstração pulou passos: {relatorio['pulados']}"
     # A mesma pessoa que o sandbox usa para lavrar: o caixa aberto é de quem atende.
     agora = f"{casa.hoje}T08:00:00"
-    casa.preparar_sessao("ADMIN", "novo")
-    admin = casa.um("SELECT id, full_name FROM users WHERE username=%s", ("ensaio_admin_novo",))
+    casa.preparar_sessao("ADMIN")
+    admin = casa.um("SELECT id, full_name FROM users WHERE username=%s", ("ensaio_admin",))
     casa.ids["admin"] = int(admin["id"])
     casa.ids["caixa"] = casa.inserir("cx_caixas", data=casa.hoje, operador_nome=admin["full_name"],
                                      saldo_inicial="0,00", aberto_em=agora, aberto_por=admin["id"],
@@ -341,8 +341,7 @@ def casa(cg_app, _cg_boot, tmp_path_factory):
     try:
         c = montar_casa(cg_app, _cg_boot, tmp_path_factory.getbasetemp())
         for papel in E.PAPEIS:
-            for layout in E.LAYOUTS:
-                c.preparar_sessao(papel, layout)
+            c.preparar_sessao(papel)
         c.congelar()
         yield c
     finally:

@@ -708,13 +708,10 @@ def test_deep_link_editar_sem_atribuicao_filtra_e_mostra_editor(casa):
     assert "textarea" in html
     html_ficha = _tela(casa, editar="RI_FICHA")
     assert "Ficha da matrícula" in html_ficha
-    if 'data-layout="novo"' in html:
-        # No layout novo, editando, só o editor aparece (30/10/2026): sem a lista, sem o filtro.
-        assert "filtrada" not in html and "Ficha da matrícula" not in html
-    else:
-        assert "filtrada" in html
-        assert html.count("<h2>") == 2
-        assert html_ficha.count("<h2>") == 2
+    # Editando, só o editor aparece (30/10/2026): sem a lista, sem o filtro. O
+    # layout antigo, que mostrava a lista filtrada, saiu do código em 04/12/2026.
+    assert 'data-layout="novo"' in html
+    assert "filtrada" not in html and "Ficha da matrícula" not in html
 
 
 # ------------------------------------------------ os papéis consultam mesmo

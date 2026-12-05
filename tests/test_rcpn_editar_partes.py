@@ -3,7 +3,7 @@
 O QUE ELES DEFENDEM
     O risco de dividir é um quadro ficar sem parte: ele sumiria da tela sem erro nenhum, e o campo
     de dentro iria junto no envio sem ninguém o ver. A parte de baixo usa o sistema de pé, compara
-    as duas molduras e roda na máquina do balcão.
+    os campos do formulário e roda na máquina do balcão.
 """
 from __future__ import annotations
 
@@ -60,8 +60,8 @@ def test_o_campo_obrigatorio_escondido_abre_a_parte_dele():
     assert 'form.addEventListener("invalid"' in script
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% set cg_passos = none %}" in FICHA
+def test_o_que_e_dos_passos_so_sai_com_os_passos():
+    assert "{% set cg_passos = [('assento', 'O assento')" in FICHA
     corpo = _sem_comentarios(FICHA)
     assert corpo.count("outra_parte(") == corpo.count("{% if cg_passos %}{{ outra_parte(") + 1, "só a macro fica de fora"
     assert corpo.count('<div class="cg-passo-bloco"') == corpo.count('{% if cg_passos %}<div class="cg-passo-bloco"')
@@ -88,17 +88,12 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _campos(html: str) -> list[str]:
     inicio = html.index('id="form-da-correcao"')
     return sorted(re.findall(r'name="([^"]+)"', html[inicio:html.index("</form>", inicio)]))
 
 
-def test_as_duas_molduras_mandam_os_mesmos_campos(cg_app):
+def test_a_correcao_vem_em_passos_com_os_campos(cg_app):
     from bd_nativo import banco
     d = cg_app.extensions["db"]
     with d.transaction() as con:
@@ -108,11 +103,6 @@ def test_as_duas_molduras_mandam_os_mesmos_campos(cg_app):
             (d.now(),))[0]["id"])
     c = _entrar(cg_app, "editar_a")
     endereco = f"/rcpn/{aid}/editar"
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-passos" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-passos" in novo
-    assert _campos(antigo) == _campos(novo)
-    assert len(_campos(novo)) > 20, "o varredor deixou de achar os campos"
+    html = c.get(endereco).get_data(as_text=True)
+    assert "data-cg-passos" in html
+    assert len(_campos(html)) > 20, "o varredor deixou de achar os campos"

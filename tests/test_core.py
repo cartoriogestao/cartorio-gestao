@@ -1298,7 +1298,7 @@ def _lx20n_detran(cg_casa, tmp_path):
             """INSERT INTO nt_comunicacoes_veiculo(documento, placa, renavam,
                    vendedor_nome, vendedor_documento, comprador_nome,
                    comprador_documento, data_venda, selo, criado_em)
-               VALUES ('ATPV_E', 'ABC1D23', '00639884962', 'FULANO DE TAL EXEMPLO',
+               VALUES ('ATPV_E', 'ABC1D23', '00100000002', 'FULANO DE TAL EXEMPLO',
                        %s, 'BELTRANO DE EXEMPLO', %s, '2026-10-10',
                        'COMVEI0000000001', %s) RETURNING id""",
             (CPF_VENDEDOR, CPF_COMPRADOR, AGORA))[0]["id"])

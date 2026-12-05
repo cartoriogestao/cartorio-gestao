@@ -69,19 +69,6 @@ def test_modal_só_tarefas_contagem_sem_titulos(sandbox_avisos):
     assert "Titulo secreto no modal" not in _overlay_html(html)
 
 
-@pytest.mark.moldura_antiga
-def test_faixa_no_dom_oculta_enquanto_modal(sandbox_avisos):
-    casa, uid = sandbox_avisos
-    casa["db"].create_task(
-        {"title": "Oculta", "assigned_user_id": uid, "sector": "Geral"},
-        uid,
-    )
-    html = casa["cliente"].get("/").get_data(as_text=True)
-    assert "data-nu-avisos-overlay" in html
-    assert "flash-compact-tarefas" in html
-    assert re.search(r"data-main-compact-banners[^>]*\shidden", html)
-
-
 def test_faixa_apos_fechar_modal(sandbox_avisos):
     casa, uid = sandbox_avisos
     casa["db"].create_task(

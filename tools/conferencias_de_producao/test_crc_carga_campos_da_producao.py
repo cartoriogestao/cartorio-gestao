@@ -28,6 +28,13 @@ ESTE ARQUIVO RODA CONTRA O QUE REALMENTE ESTÁ GRAVADO NESTA MÁQUINA
 
     Só lê (`crc_carga.montar()` não grava nada) e pula quando o banco de
     produção não existe nesta máquina, como os outros ensaios já pulam.
+
+FORA DA SUÍTE DESDE 04/12/2026 (relatório de adequação da suíte, achado S3): lê dado real da
+casa em `C:\\ProgramData\\CartorioGestao`, só para leitura. Roda à mão, na máquina que o tem:
+    python -m pytest tools/conferencias_de_producao/test_crc_carga_campos_da_producao.py -q -p no:cacheprovider
+O banco SQLite da produção é retrato parado desde 22/10/2026 (a casa foi para o
+PostgreSQL): esta conferência envelheceu, e o relatório sugeria apagá-la. Ficou aqui para
+não perder o código; apague quando não servir mais.
 """
 from __future__ import annotations
 
@@ -42,7 +49,7 @@ from lxml import etree
 
 
 pytestmark = pytest.mark.lento  # gate rapido: pytest -m "not lento" — referencia acervo_eoficio ou sqlite de producao
-RAIZ = Path(__file__).resolve().parent.parent
+RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ))
 
 import crc_carga as CRC                                          # noqa: E402

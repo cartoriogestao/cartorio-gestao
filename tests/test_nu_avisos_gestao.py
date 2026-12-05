@@ -571,34 +571,6 @@ def test_recorrencia_reativa_apos_slot(cg_casa, monkeypatch):
         assert int(row[0]) == 1
 
 
-@pytest.mark.moldura_antiga
-def test_banners_acima_do_titulo(cg_casa, monkeypatch):
-    monkeypatch.setattr(NAV, "banco_e_sandbox", lambda _con: True)
-    monkeypatch.setenv("NU_AVISOS_MODAL_SEMPRE", "1")
-    _limpar_avisos(cg_casa["banco"])
-    db = cg_casa["db"]
-    db.create_user("lay1", "Lay", SENHA, "USER")
-    agora = db.now()
-    with sqlite3.connect(cg_casa["banco"]) as con:
-        NAV.criar(
-            con,
-            titulo="Lay",
-            corpo="C",
-            ativo=True,
-            prioridade=0,
-            vigencia_inicio=None,
-            vigencia_fim=None,
-            agora=agora,
-            criado_por="t",
-        )
-        con.commit()
-    c = cg_casa["c"]
-    cg_login(c, "lay1", SENHA)
-    h = c.get("/avisos").get_data(as_text=True)
-    pos_banner = h.find("main-compact-banners")
-    pos_h1 = h.find("<h1>Avisos</h1>")
-    assert pos_banner != -1 and pos_h1 != -1 and pos_banner < pos_h1
-
 def test_recorrencia_multidia_bitmask(cg_casa, monkeypatch):
     _limpar_avisos(cg_casa["banco"])
     agora = cg_casa["db"].now()
@@ -1113,8 +1085,8 @@ def test_varias_barras_empilham_duas_e_o_resto_vira_mais_n(cg_casa):
 def test_a_barra_fica_no_fluxo_antes_do_titulo_e_fora_do_menu(cg_casa):
     """O teste de layout simples do pedido: a barra não cobre menu nem botões.
 
-    Ela nasce DENTRO do `<main>` (o menu é o `<aside>`, antes dele), ANTES do
-    `.topbar` — e o CSS dela não tem `position` nenhum: sem `fixed`,
+    Ela nasce no alto da área, ANTES da busca (`.cg-topo`) — e o CSS dela não tem
+    `position` nenhum: sem `fixed`,
     `absolute` ou `sticky`, ela ocupa o seu lugar e empurra a tela, em vez
     de flutuar por cima do que já estava ali.
     """
@@ -1124,17 +1096,11 @@ def test_a_barra_fica_no_fluxo_antes_do_titulo_e_fora_do_menu(cg_casa):
     html = c.get("/").get_data(as_text=True)
     barra = html.find("data-barras-fixas")
     assert html.count("data-barras-fixas") == 1, "a barra saiu mais de uma vez"
-    if 'data-layout="novo"' not in html:
-        # Na moldura antiga o menu é o `<aside>`, antes do `<main>`.
-        main = html.find('<main class="main">')
-        topo = html.find('<header class="topbar">')
-        assert -1 < html.find("</aside>") < main < barra < topo
-    else:
-        # Na nova, a barra inteira fica no alto da área, ACIMA DA BUSCA, junto dos outros
-        # avisos da casa, e uma vez só: nem embaixo da busca, nem a faixa curta que mandava
-        # ao sino (oficial, 02/11/2026).
-        assert -1 < barra < html.find('<header class="cg-topo">')
-        assert 'class="cg-faixa"' not in html
+    # A barra inteira fica no alto da área, ACIMA DA BUSCA, junto dos outros avisos
+    # da casa, e uma vez só: nem embaixo da busca, nem a faixa curta que mandava ao
+    # sino (oficial, 02/11/2026).
+    assert -1 < barra < html.find('<header class="cg-topo">')
+    assert 'class="cg-faixa"' not in html
     css = Path(__file__).resolve().parents[1].joinpath("static", "app.css").read_text(
         encoding="utf-8")
     regras = re.findall(r"([^{}]*\bbarras?-fixas?[^{}]*)\{([^}]*)\}", css)

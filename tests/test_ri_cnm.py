@@ -28,8 +28,6 @@ O QUE ISSO CONSERTA
 """
 from __future__ import annotations
 
-import re
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -41,8 +39,6 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 import ri_cnm as CNM          # noqa: E402
-
-PRODUCAO = Path(r"C:\ProgramData\CartorioGestao\cartorio_gestao.sqlite3")
 
 
 # ------------------------------------------------------ a conta
@@ -137,39 +133,6 @@ def test_numero_que_nao_cabe_nas_sete_casas_e_recusado():
 
 
 # ------------------------------------- contra os 1.656 CNM reais desta casa
-
-
-@pytest.mark.skipif(not PRODUCAO.exists(),
-                    reason="o banco de produção não está nesta máquina")
-def test_o_modulo_reproduz_todos_os_cnm_que_a_casa_emitiu():
-    """O ensaio que autoriza gerar.
-
-    Se algum dia isto falhar, é porque o padrão mudou — e aí o certo é medir de
-    novo, e não ajustar o teste.
-    """
-    con = sqlite3.connect(f"file:{PRODUCAO}?mode=ro", uri=True)
-    reais = [(r[0], r[1], r[2].strip()) for r in con.execute(
-        "SELECT numero, livro_norm, cnm FROM ri_matriculas"
-        " WHERE COALESCE(cnm,'') <> ''")]
-    assert len(reais) >= 1600, "o acervo tem menos CNM do que quando se mediu"
-
-    # O CNS sai dos próprios códigos da produção, e não se escreve aqui (B3).
-    cns = reais[0][2][:6]
-    errados = [(numero, cnm) for numero, livro, cnm in reais
-               if CNM.montar(cns, livro, numero) != cnm]
-    assert not errados, (
-        f"{len(errados)} de {len(reais)} não fecham — o primeiro é "
-        f"{errados[0]}. Meça antes de mexer no módulo.")
-
-
-@pytest.mark.skipif(not PRODUCAO.exists(),
-                    reason="o banco de produção não está nesta máquina")
-def test_todos_os_cnm_reais_passam_na_conferencia():
-    con = sqlite3.connect(f"file:{PRODUCAO}?mode=ro", uri=True)
-    ruins = [r[0] for r in con.execute(
-        "SELECT cnm FROM ri_matriculas WHERE COALESCE(cnm,'') <> ''")
-        if not CNM.confere(r[0].strip())]
-    assert not ruins, ruins[:5]
 
 
 # ------------------------------------------ e a matrícula nova nasce com ele

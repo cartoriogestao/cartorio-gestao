@@ -182,18 +182,18 @@ def test_o_alerta_de_fraude_sai_em_todas_as_abas():
     assert "data-fase" not in next(x for x in TELA.splitlines() if "alerta_fraude(fraudes" in x)
 
 
-def test_a_certidao_tem_a_aba_dela_e_o_layout_antigo_nao_ve_a_caixa():
+def test_a_certidao_tem_a_aba_dela():
     assert '{% if abas %}<div data-fase="certidoes">{% endif %}' in TELA
 
 
-def test_o_estilo_novo_so_vale_no_layout_novo():
+def test_o_estilo_da_ficha_so_vale_com_abas():
     assert TELA.count("<style>") == 1
     assert re.search(r"\{% if abas %\}\{\{ abre_ficha\(VERSION\) \}\}.*?</style>\{% endif %\}", TELA, re.S)
     assert '{% if abas %}<div class="cg-ato-teor">{% endif %}' in TELA
 
 
 def test_o_cancelamento_vem_recolhido_e_continua_o_mesmo_formulario():
-    """Cancelar é a exceção. O formulário é um só, e no layout antigo a caixa não existe."""
+    """Cancelar é a exceção. O formulário é um só, e sem abas a caixa não existe."""
     abre = TELA.index('{% if abas %}<details class="cg-cancelar"><summary>Cancelar o registro</summary>{% endif %}')
     fecha = TELA.index("{% if abas %}</details>{% endif %}", abre)
     assert 'name="tipo" value="CANCELAMENTO"' in TELA[abre:fecha]
@@ -208,8 +208,8 @@ def test_as_frases_nao_apontam_para_o_que_mudou_de_lugar():
     assert "onde_a_varredura='acima'" in (RAIZ / "templates" / "_certidao.html").read_text(encoding="utf-8-sig")
 
 
-def test_o_layout_antigo_nao_chama_as_abas():
-    assert "{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) if layout_novo else none %}" in TELA
+def test_a_ficha_chama_as_abas():
+    assert "{% set abas = abas_da_ficha(user.role in ['ADMIN','MANAGER']) %}" in TELA
     assert "{% if abas %}{{ o_que_espera(abas.espera, 'resumo') }}{% endif %}" in TELA
 
 
@@ -248,18 +248,9 @@ def _registro(app, numero: int, origem: str = "MANUAL") -> int:
     return rid
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
-def test_a_regua_aparece_so_no_layout_novo(cg_app):
+def test_a_regua_aparece_na_ficha(cg_app):
     rid = _registro(cg_app, 8801)
     c = _entrar(cg_app, "abas_l3_a")
-    _layout(c, "antigo")
-    antigo = c.get(f"/livro3/{rid}").get_data(as_text=True)
-    assert "data-cg-regua" not in antigo and "O que espera ação" not in antigo and "selar-ato-" not in antigo
-    _layout(c, "novo")
     novo = c.get(f"/livro3/{rid}").get_data(as_text=True)
     assert "data-cg-regua" in novo and 'data-inicial="resumo"' in novo
     assert "O que espera ação" in novo and "sem elas o selo não sai" in novo
@@ -269,13 +260,11 @@ def test_a_regua_aparece_so_no_layout_novo(cg_app):
 def test_o_acervo_abre_sem_o_quadro(cg_app):
     rid = _registro(cg_app, 8802, origem="EOFICIO")
     c = _entrar(cg_app, "abas_l3_b")
-    _layout(c, "novo")
     assert "O que espera ação" not in c.get(f"/livro3/{rid}").get_data(as_text=True)
 
 
 def test_para_o_balcao_nao_ha_aba_de_corrigir(cg_app):
     rid = _registro(cg_app, 8803)
     c = _entrar(cg_app, "abas_l3_c", "USER")
-    _layout(c, "novo")
     novo = c.get(f"/livro3/{rid}").get_data(as_text=True)
     assert 'data-cg-fase="corrigir"' not in novo and 'data-cg-fase="lancar"' in novo

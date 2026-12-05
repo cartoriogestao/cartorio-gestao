@@ -17,9 +17,9 @@ RAIZ = Path(__file__).resolve().parents[1]
 SCRIPT = re.compile(r'<script defer src="[^"]*/manter_rolagem\.js\?v=([^"]*)"></script>')
 
 
-@pytest.mark.parametrize("molde", ["base.html", "base_novo.html"])
-def test_os_dois_moldes_carregam_o_script(molde):
-    texto = (RAIZ / "templates" / molde).read_text(encoding="utf-8-sig")
+def test_a_casca_carrega_o_script():
+    # Eram dois moldes até 04/12/2026; `base.html` hoje só estende a casca.
+    texto = (RAIZ / "templates" / "base_novo.html").read_text(encoding="utf-8-sig")
     assert "filename='manter_rolagem.js') }}?v={{ VERSION }}" in texto
 
 

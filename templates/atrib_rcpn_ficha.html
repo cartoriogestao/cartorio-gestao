@@ -1,7 +1,6 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>{{ assento.especie | capitalize }} de {{ assento.nome }}
-  {#- NO LAYOUT NOVO O LIVRO E O TERMO ESTÃO NO TÍTULO: não somem ao trocar de aba. #}
-  {%- if layout_novo %} <span class="small muted">{{ assento.livro_volume or assento.serie }}{% if assento.numero %}, termo {{ assento.numero }}{% endif %}{% if assento.situacao != 'ATIVO' %} · {{ assento.situacao }}{% endif %}</span>{% endif %}</h1>{% endblock %}
+  {#- NO LAYOUT NOVO O LIVRO E O TERMO ESTÃO NO TÍTULO: não somem ao trocar de aba. #} <span class="small muted">{{ assento.livro_volume or assento.serie }}{% if assento.numero %}, termo {{ assento.numero }}{% endif %}{% if assento.situacao != 'ATIVO' %} · {{ assento.situacao }}{% endif %}</span></h1>{% endblock %}
 {% block content %}
 {% if dados and dados.get('margem_a_conferir') %}
 {# A margem pode estar gravada como texto ou como lista de itens
@@ -38,7 +37,7 @@
    diz a que aba pertence, e `static/fases.js` mostra os da aba aberta. A variável não se chama
    `f` porque esta ficha já usa esse nome nas folhas de segurança. #}
 {% from '_fases.html' import abre_ficha, regua, o_que_espera %}
-{% set abas = abas_da_ficha(rc_digi_ficha) if layout_novo else none %}
+{% set abas = abas_da_ficha(rc_digi_ficha) %}
 {% if abas %}{{ abre_ficha(VERSION) }}{{ regua(abas, 'assento-' ~ assento.id, 'Partes deste assento') }}<span class="cg-ancora" id="assento"></span>{{ o_que_espera(abas.espera, 'assento') }}{% endif %}
 {% from '_fraude.html' import alerta as alerta_fraude %}
 {# O ALERTA DE FRAUDE VEM NO ALTO, antes dos atos. #}

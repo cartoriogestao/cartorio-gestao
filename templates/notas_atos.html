@@ -1,7 +1,6 @@
 {% extends 'base.html' %}
-{% block heading %}<h1>{% if familia %}{{ familia.titulo }}{% elif layout_novo and titulo_da_lista %}{{ titulo_da_lista }}{% else %}Atos de livro{% endif %}</h1>{% endblock %}
+{% block heading %}<h1>{% if familia %}{{ familia.titulo }}{% elif titulo_da_lista %}{{ titulo_da_lista }}{% else %}Atos de livro{% endif %}</h1>{% endblock %}
 {% block content %}
-{% if layout_novo %}
 {# O LAYOUT NOVO: lavrar no alto e direto, e as vistas em vez de filtros (30/10/2026). #}
 {% set rotulo_do_tipo = familia.singular if familia else TIPOS_ATO.get(tipo, 'ato') %}
 <div class="actions">
@@ -23,13 +22,6 @@
      href="{{ url_for('notas_atos', tipo=tipo or none, familia=familia_chave or none, vista=chave or 'todos', livro_id=livro_id or none, busca=busca or none) }}">{{ rotulo }} <span class="cg-fase-q">{{ contagens[chave] }}</span></a>
   {% endfor %}
 </nav>
-{% else %}
-<div class="actions">
-  <a class="button" href="{% if familia %}{{ url_for(familia.endpoint) }}{% else %}{{ url_for('notas_painel') }}{% endif %}">&larr; {% if familia %}Painel{% else %}Tabelionato{% endif %}</a>
-  <a class="button primary" href="{{ url_for('notas_ato_novo', familia=familia_chave) }}">Lavrar {% if familia %}{{ familia.singular|lower }}{% else %}ato{% endif %}</a>
-  <a class="button" href="{{ url_for('notas_livros') }}">Livros</a>
-</div>
-{% endif %}
 
 {% if livro_ctx %}
 <div class="notice">Atos do livro <strong>{{ livro_ctx.numero }}</strong>
@@ -48,7 +40,7 @@
          {% if livro_id %}readonly{% endif %}></label>
   <label class="small">Folha <input name="folha" value="{{ folha_q }}" size="4"></label>
   <label class="small">Termo <input name="termo" value="{{ termo_q }}" size="6"></label>
-  {% if layout_novo and titulo_da_lista %}<input type="hidden" name="tipo" value="{{ tipo }}">
+  {% if titulo_da_lista %}<input type="hidden" name="tipo" value="{{ tipo }}">
   {% elif not familia %}<label>Tipo <select name="tipo" onchange="this.form.submit()">
     <option value="">todos</option>
     {% for k, rot in TIPOS_ATO.items() %}<option value="{{ k }}" {% if tipo == k %}selected{% endif %}>{{ rot }}</option>{% endfor %}
@@ -86,7 +78,7 @@
            clique. Ato no livro se cancela, com rastro, e não se apaga. #}
         <td class="small">
           {% if a.situacao == 'EM_LAVRATURA' %}
-          {% if layout_novo %}<a class="button small primary" href="{{ url_for('notas_ato', ato_id=a.id) }}">Continuar</a>{% endif %}
+          <a class="button small primary" href="{{ url_for('notas_ato', ato_id=a.id) }}">Continuar</a>
           <form method="post" style="display:inline"
                 action="{{ url_for('notas_ato_apagar_rascunho', ato_id=a.id) }}"
                 onsubmit="return confirm('Apagar o rascunho {{ a.id }} — ' + {{ TIPOS_ATO.get(a.tipo, a.tipo)|tojson|forceescape }}{% if a.interessado %} + ', ' + {{ a.interessado[:40]|tojson|forceescape }}{% endif %} + '?\n\nO texto fica guardado na auditoria.')">

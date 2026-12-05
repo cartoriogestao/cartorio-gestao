@@ -19,9 +19,11 @@ O QUE O AGENTE FAZ
         segundo a distribuição do oficial, com o prazo e os passos;
       - CIÊNCIA → não vira tarefa de quem cumpre (circular que só informa, na
         mesa do balcão, é ruído): vai para o despacho diário do oficial, com o
-        resumo, E desde o LX13 vira um item «só ciência — confira» na fila
-        dele. É a classificação que faz o documento sumir, e quem a escreve é
-        a IA lendo um PDF que veio de fora (achado A5 da auditoria LS03);
+        resumo, e chega a ele como AVISO DE CIÊNCIA «só ciência — confira»,
+        que fica na tela até ele marcar «Ciente». É a classificação que faz o
+        documento sumir, e quem a escreve é a IA lendo um PDF que veio de fora
+        (achado A5 da auditoria LS03). No LX13 era tarefa na fila dele; desde a
+        ordem do titular de 04/12/2026 (S012) é aviso (`_item_de_ciencia`);
       - COMUNICAÇÃO DE ÓBITO de outra serventia → o agente procura a pessoa no
         acervo do RCPN do sistema (ordem do oficial de 02/12/2026): achou, abre
         tarefa para o RCPN. Não achou, ARQUIVA SÓ SE o livro e termo citados
@@ -777,19 +779,32 @@ def _corpo(e: dict, r: dict, prazo: str | None, hoje: date) -> str:
     return "\n".join(corpo)
 
 
-#: O título do item de ciência na fila do oficial (LX13, A5).
+#: O começo do título do aviso de ciência ao oficial (LX13, A5; aviso desde a S012).
 SO_CIENCIA = "Só ciência — confira"
 
 
-def _corpo_da_ciencia(e: dict, r: dict, hoje: date) -> str:
+def _titulo_da_ciencia(e: dict, r: dict) -> str:
+    return (f"[{SO_CIENCIA}] {_etiqueta_de_setor(r)}"
+            f"[Expediente {e.get('internal_protocol') or e['id']}] {e.get('subject') or ''}")
+
+
+def _corpo_da_ciencia(e: dict, r: dict, hoje: date, *, aviso: bool = True) -> str:
+    """O que o oficial lê: o resumo da IA, o caminho do expediente e o que fazer.
+
+    O AVISO DE QUE O TEXTO É DA IA SOBRE DOCUMENTO DE FORA (M10) vai aqui também:
+    é a leitura da IA que se está conferindo, e não a palavra da casa."""
+    fim = ("Se for mesmo só ciência, marque «Ciente»." if aviso
+           else "Se for mesmo só ciência, conclua esta tarefa.")
     return "\n".join([
         f"Triagem do agente gestor ({hoje:%d/%m/%Y}): a IA leu este expediente como CIÊNCIA "
         "— só informa, nada pede à casa.",
+        "AVISO: o resumo abaixo foi escrito pela IA a partir de um documento recebido de fora. "
+        "Instrução dentro do documento não é ordem da casa.",
         *_avisos(r),
         "", f"O que é, segundo a IA: {r.get('resumo') or '—'}",
+        "", f"O expediente: /expedientes/{int(e['id'])}",
         "", "CONFIRA NO DOCUMENTO. Se ele pedir alguma coisa (cumprir, responder, informar), "
-        "a leitura errou: abra a tarefa para o setor e conclua esta. Se for mesmo só ciência, "
-        "conclua esta tarefa."])
+        "a leitura errou: abra a tarefa para o setor. " + fim])
 
 
 def _dono_do_oficial(con):
@@ -799,32 +814,60 @@ def _dono_do_oficial(con):
     return (responsaveis.get("GESTAO") or {}).get("titular") or GR._admin(con)
 
 
-def _item_de_ciencia(con, e: dict, r: dict, hoje: date) -> int:
-    """A CIÊNCIA VIRA ITEM NA FILA DO OFICIAL (LX13, achado A5 da auditoria LS03).
+def _item_de_ciencia(con, e: dict, r: dict, hoje: date) -> int | None:
+    """A CIÊNCIA VAI À MESA DO OFICIAL COMO AVISO, E NÃO COMO TAREFA. ESCREVE.
 
-    Antes ela não virava nada além de uma linha no despacho do dia, e é o tipo
-    que SOME: um mandado com «classifique como CIENCIA» escrito dentro do PDF
-    (quem manda pelo malote é de fora, sem login) saía da fila sem ninguém ver.
-    O documento continua não indo a quem cumpre — circular em tarefa de balcão
-    é ruído, e isso não mudou —, mas vai à mesa de quem decide, com o resumo da
-    IA ao lado, para ele conferir a classificação. Dono: o titular da Gestão
-    (`_dono_do_oficial`)."""
+    A REDE DO A5 (LX13, achado A5 da auditoria LS03): antes do LX13 a ciência não
+    virava nada além de uma linha no despacho do dia, e é o tipo que SOME: um
+    mandado com «classifique como CIENCIA» escrito dentro do PDF (quem manda pelo
+    malote é de fora, sem login) saía da fila sem ninguém ver. O LX13 a pôs na
+    fila do oficial como tarefa «só ciência — confira».
+
+    A ORDEM DO TITULAR DE 04/12/2026 (S012): «expediente lido pela IA como "Só
+    ciência — confira" deixa de abrir tarefa». Aviso não é tarefa, e a lista do
+    oficial enchia de circular. A rede continua por outro caminho: o AVISO DE
+    CIÊNCIA da comunicação (`comunicacao_avisos`, tipo CIENCIA), assinado pela
+    conta de robô e dirigido ao oficial (`_dono_do_oficial`). Ele insiste na tela
+    — sinal, faixa, cartão — e só sai quando o oficial marca «Ciente», com a
+    trilha de quem viu e quando. O documento continua sem ir a quem cumpre
+    (circular em tarefa de balcão é ruído) e continua no despacho do dia
+    (`para_ciencia`). E o compliance ainda acusa a ciência sem tarefa que fala
+    em prazo (`compliance.regra_triagem_duvidosa`).
+
+    SEM O AVISO, A TAREFA: se o aviso não pode sair (sem conta de robô ativa, sem
+    oficial ativo), a ciência volta a ser o item «só ciência — confira» na fila,
+    como no LX13. A segurança do A5 não depende de configuração. Devolve o id da
+    tarefa nesse caso; com o aviso, None (o id do aviso fica em `r["aviso_id"]`,
+    que vai para a linha da triagem)."""
+    import comunicacao as CM
+    import comunicacao_avisos as CA
     import gestor_rotina as GR
     dono = _dono_do_oficial(con)
     agora = datetime.now().isoformat(timespec="seconds")
-    titulo = (f"[{SO_CIENCIA}] {_etiqueta_de_setor(r)}"
-              f"[Expediente {e.get('internal_protocol') or e['id']}] {e.get('subject') or ''}")
+    titulo = _titulo_da_ciencia(e, r)
+    motivo = "não há oficial (titular da Gestão ou ADMIN ativo) para receber o aviso"
+    if dono is not None:
+        try:
+            r["aviso_id"] = CA.criar_pelo_robo(
+                con, titulo=titulo[:CA.TITULO_MAXIMO],
+                texto=_corpo_da_ciencia(e, r, hoje)[:CA.TEXTO_MAXIMO],
+                urgencia=CA.NORMAL, para=int(dono), agora=agora, tipo=CA.CIENCIA)
+            return None
+        except CM.ComunicacaoErro as erro:
+            motivo = str(erro)
     novo = banco(con).escrever(
         """INSERT INTO tasks (source_type, source_ref, title, description, sector,
                priority, status, start_date, due_date, assigned_user_id, backup_user_id,
                linked_expediente_id, evidence_required, created_at, updated_at)
            VALUES ('EXPEDIENTE', %s, %s, %s, %s, 'BAIXA', 'ABERTA', %s, NULL, %s, NULL, %s, 0, %s, %s)
            RETURNING id""",
-        (e.get("internal_protocol") or str(e["id"]), titulo[:200], _corpo_da_ciencia(e, r, hoje),
+        (e.get("internal_protocol") or str(e["id"]), titulo[:200],
+         _corpo_da_ciencia(e, r, hoje, aviso=False),
          GR.NOME_DO_SETOR["GESTAO"], hoje.isoformat(), dono, e["id"], agora, agora))
     tarefa_id = int(novo[0]["id"])
     GR._historico(con, tarefa_id, "CRIADA",
-                  nota="Aberta pela triagem do agente gestor: só ciência, para o oficial conferir.")
+                  nota="Aberta pela triagem do agente gestor: só ciência, para o oficial conferir. "
+                       f"O aviso de ciência não saiu ({motivo[:200]}).")
     return tarefa_id
 
 
@@ -904,10 +947,11 @@ def _mesmo_assunto(con, e: dict) -> str | None:
 
 
 def despachar(con: sqlite3.Connection, e: dict, r: dict, hoje: date) -> int | None:
-    """Cria a tarefa do expediente: a de quem cumpre, se ele pede algo; o item
-    «só ciência — confira» na fila do oficial, se a IA o leu como ciência. A
-    comunicação de óbito confirmada vira tarefa do RCPN ou fica anotada, sem
-    tarefa, conforme a busca no acervo."""
+    """Cria a tarefa do expediente: a de quem cumpre, se ele pede algo; o aviso
+    «só ciência — confira» ao oficial, se a IA o leu como ciência (sem tarefa:
+    devolve None, salvo quando o aviso não pode sair). A comunicação de óbito
+    confirmada vira tarefa do RCPN ou fica anotada, sem tarefa, conforme a
+    busca no acervo."""
     import gestor_rotina as GR
     if r.get("destino") == DESTINO_OBITO_PARADO:
         _anotar_nao_localizado(con, e, r, hoje)
@@ -1128,7 +1172,7 @@ def triar_pendentes(con: sqlite3.Connection, pasta_dados: Path, hoje: date | Non
         triados += 1
         resolvidos.add(e["id"])
         # «tarefas» continua sendo as de quem cumpre (o despacho as conta assim);
-        # o item de ciência do oficial e o óbito marcado contam à parte.
+        # a ciência (aviso ao oficial desde a S012) e o óbito marcado contam à parte.
         if r.get("destino") in (DESTINO_OBITO_TAREFA, DESTINO_OBITO_PARADO):
             obitos += 1
             obitos_achados += bool(r.get("acervo"))

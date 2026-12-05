@@ -20,7 +20,8 @@ O CICLO
      cadastrar   banco     CIP     o banco    depósito no caixa
     Fora do caminho: FALHOU (o banco recusou a emissão), CANCELADA (pedida
     por nós), BAIXADA (o banco baixou: prazo vencido, protesto, ou marcada
-    como recebida FORA do banco).
+    como recebida FORA do banco), ENCERRADA (paga, mas o dinheiro já estava
+    no caixa por outro registro: o oficial ou o gerente encerra sem lançar).
 
     Pagamentos confirmados entram automaticamente no CAIXA BANCÁRIO,
     separado das gavetas dos atendentes. O depósito nativo conserva a data
@@ -68,6 +69,7 @@ LANCADA = "LANCADA"
 FALHOU = "FALHOU"
 CANCELADA = "CANCELADA"
 BAIXADA = "BAIXADA"
+ENCERRADA = "ENCERRADA"
 
 SITUACOES = {
     A_EMITIR: "A emitir",
@@ -78,6 +80,7 @@ SITUACOES = {
     FALHOU: "O banco recusou",
     CANCELADA: "Cancelada",
     BAIXADA: "Baixada pelo banco",
+    ENCERRADA: "Encerrada sem lançamento — o dinheiro já estava no caixa",
 }
 #: As que ainda podem mudar sozinhas, do lado do banco.
 EM_ABERTO = (EMITINDO, ABERTA)
@@ -136,7 +139,7 @@ SCHEMA: tuple[tuple[str, str], ...] = (
             ambiente TEXT NOT NULL,
             situacao TEXT NOT NULL CHECK (situacao IN (
                 'A_EMITIR', 'EMITINDO', 'ABERTA', 'RECEBIDA', 'LANCADA',
-                'FALHOU', 'CANCELADA', 'BAIXADA')),
+                'FALHOU', 'CANCELADA', 'BAIXADA', 'ENCERRADA')),
             protocolo_id bigint,
             seu_numero TEXT,
             valor bigint NOT NULL CHECK (valor > 0),
@@ -247,6 +250,19 @@ def init_cobranca_schema(con) -> None:
             bd.escrever(
                 """ALTER TABLE cb_cobrancas ADD CONSTRAINT cb_cobrancas_banco_check
                    CHECK (banco IN ('INTER', 'UNICRED', 'PARCELA'))""")
+        # ENCERRADA (03/12/2026): a tabela antiga não aceita a situação nova.
+        definicao = bd.um(
+            """SELECT pg_get_constraintdef(oid) AS definicao
+                 FROM pg_constraint
+                WHERE conname = 'cb_cobrancas_situacao_check'
+                  AND conrelid = 'cb_cobrancas'::regclass""")
+        texto = str((definicao or {}).get("definicao") or "")
+        if texto and "ENCERRADA" not in texto:
+            bd.escrever("ALTER TABLE cb_cobrancas DROP CONSTRAINT cb_cobrancas_situacao_check")
+            bd.escrever(
+                """ALTER TABLE cb_cobrancas ADD CONSTRAINT cb_cobrancas_situacao_check
+                   CHECK (situacao IN ('A_EMITIR', 'EMITINDO', 'ABERTA', 'RECEBIDA', 'LANCADA',
+                                       'FALHOU', 'CANCELADA', 'BAIXADA', 'ENCERRADA'))""")
 
 
 # ------------------------------------------------------------- auxiliares
@@ -589,8 +605,9 @@ def gravar_resposta(con, cobranca_id: int, r: Mapping[str, Any], *, por: str,
         nova = c["situacao"]
     # O QUE JÁ FOI LANÇADO OU CANCELADO AQUI NÃO VOLTA POR CONSULTA. O banco
     # pode demorar a refletir o cancelamento, e a consulta seguinte ressuscitaria
-    # a cobrança; o depósito lançado é fato do caixa.
-    if c["situacao"] in (LANCADA, CANCELADA) and nova != c["situacao"]:
+    # a cobrança; o depósito lançado é fato do caixa. A ENCERRADA também não:
+    # o dinheiro dela já está no caixa por outro registro.
+    if c["situacao"] in (LANCADA, CANCELADA, ENCERRADA) and nova != c["situacao"]:
         nova = c["situacao"]
     if c["situacao"] == RECEBIDA and nova in (A_EMITIR, EMITINDO, ABERTA, FALHOU):
         nova = RECEBIDA
@@ -1013,6 +1030,139 @@ def vincular_recebimento_existente(con, cobranca_id: int, *, ids: list[int], cie
     _evento(bd, int(cobranca_id), "VINCULAR_CAIXA_EXISTENTE", "OK",
             f"Lançamentos {escolhidos}; sem nova entrada. Motivo: {_texto(motivo,500)}", por, _carimbo(agora))
     return cobranca(bd, cobranca_id)
+
+
+# ENCERRAR SEM LANÇAR (A016, 03/12/2026). A cobrança paga cujo dinheiro já
+# está no caixa por outro registro ficava RECEBIDA para sempre: a rodada
+# tentava lançar, a trava recusava, e o aviso da automação nunca ficava verde.
+# A tela de vínculo só serve quando o lançamento à mão é do mesmo dia e forma.
+# Aqui o oficial ou o gerente aponta ONDE o dinheiro já está — outra cobrança
+# lançada do mesmo protocolo, ou lançamentos de recebimento do mesmo protocolo,
+# de qualquer dia ou forma — e a cobrança se encerra sem nova entrada. Nunca
+# associa por palpite: mesmo protocolo e mesmo valor, ou recusa.
+
+#: As formas em que o dinheiro entrou de verdade no caixa. Lista FECHADA (04/12/2026,
+#: verificação do 07): ato gratuito, uso do depósito prévio, «a receber pela CRA» e o
+#: PG feito pela ONR ou pela CRC não provam que o dinheiro desta cobrança está no caixa,
+#: e forma nova não entra sem alguém a pôr aqui.
+FORMAS_QUE_PROVAM_DINHEIRO = ("DINHEIRO", "PIX", "DEBITO", "CREDITO", "TRANSFERENCIA",
+                              "DEPOSITO", "BOLETO")
+
+
+def pode_encerrar(c: Mapping[str, Any]) -> bool:
+    """A cobrança está numa situação que se encerra sem lançar. Só calcula.
+
+    RECEBIDA sem depósito. ABERTA só a da maquininha da Parcela sem link: o
+    cliente pagou na máquina, e não há boleto nem link que ainda se pague."""
+    if c.get("deposito_id") or not c.get("protocolo_id") or pedido(c):
+        return False
+    if c.get("situacao") == RECEBIDA:
+        return int(c.get("valor_recebido") or 0) > 0
+    return (c.get("situacao") == ABERTA and c.get("banco") == PARCELA
+            and c.get("forma_pedida") in FORMAS_NA_MAQUINA and not c.get("link_pagamento"))
+
+
+def _valor_a_encerrar(c: Mapping[str, Any]) -> int:
+    return int(c["valor_recebido"] or 0) if c["situacao"] == RECEBIDA else int(c["valor"] or 0)
+
+
+def _lancamentos_de_outras(bd, cobranca_id: int) -> set[int]:
+    usados: set[int] = set()
+    for r in bd.ler("SELECT caixa_lancamentos FROM cb_cobrancas WHERE id <> %s AND caixa_lancamentos <> '[]'",
+                    (int(cobranca_id),)):
+        usados.update(int(i) for i in json.loads(r["caixa_lancamentos"] or "[]"))
+    return usados
+
+
+def candidatos_ao_encerramento(con, c: Mapping[str, Any]) -> dict:
+    """Onde o dinheiro desta cobrança pode já estar. Só LÊ; não escolhe.
+
+    Outras cobranças LANÇADAS do mesmo protocolo e do mesmo valor, e os
+    recebimentos do mesmo protocolo, em forma que é dinheiro, que nenhuma cobrança tomou."""
+    if not pode_encerrar(c):
+        return {"cobrancas": [], "lancamentos": []}
+    bd = banco(con)
+    alvo = _valor_a_encerrar(c)
+    cobrancas = bd.ler(
+        """SELECT id, seu_numero, valor_recebido, deposito_id, data_pagamento FROM cb_cobrancas
+            WHERE protocolo_id = %s AND id <> %s AND situacao = %s AND valor_recebido = %s
+            ORDER BY id""", (int(c["protocolo_id"]), int(c["id"]), LANCADA, alvo))
+    usados = _lancamentos_de_outras(bd, int(c["id"]))
+    lancamentos = [l for l in bd.ler(
+        """SELECT id, data, hora, forma_pagamento, valor, descricao FROM cx_lancamentos
+            WHERE protocolo_id = %s AND natureza = 'RECEBIMENTO' AND sentido = 'ENTRADA'
+              AND forma_pagamento = ANY(%s)
+              AND coalesce(excluido, 0) = 0 AND coalesce(estornado, 0) = 0
+            ORDER BY id""", (int(c["protocolo_id"]), list(FORMAS_QUE_PROVAM_DINHEIRO)))
+        if int(l["id"]) not in usados]
+    return {"cobrancas": cobrancas, "lancamentos": lancamentos}
+
+
+def encerrar_sem_lancar(con, cobranca_id: int, *, referencia_cobranca: Any = None,
+                        lancamentos: list | None = None, ciencia: bool, motivo: str,
+                        por: str, papel: str, agora: datetime) -> dict:
+    """Encerra a cobrança paga cujo dinheiro já está no caixa. ESCREVE só a cobrança.
+
+    Não cria, não muda e não apaga movimento de caixa nem depósito."""
+    texto = _texto(motivo, 500)
+    if papel not in ("ADMIN", "MANAGER"):
+        raise CobrancaError("Só o oficial ou o gerente encerra uma cobrança sem lançar.")
+    if not ciencia or len(texto) < MOTIVO_MINIMO:
+        raise CobrancaError(f"Confirme que o dinheiro já está no caixa e escreva o motivo "
+                            f"(ao menos {MOTIVO_MINIMO} letras).")
+    try:
+        outra_id = int(referencia_cobranca) if str(referencia_cobranca or "").strip() else None
+        ids = sorted({int(i) for i in (lancamentos or []) if str(i).strip()})
+    except (ValueError, TypeError):
+        raise CobrancaError("A referência escolhida não é válida.") from None
+    if (outra_id is None) == (not ids):
+        raise CobrancaError("Aponte onde o dinheiro já está: OU a outra cobrança lançada, "
+                            "OU os lançamentos do caixa (não os dois).")
+    if len(ids) > 100 or any(i <= 0 or i > 9223372036854775807 for i in ids) or (
+            outra_id is not None and not 0 < outra_id <= 9223372036854775807):
+        raise CobrancaError("A referência escolhida não é válida.")
+    bd = banco(con)
+    bd._escrita()
+    bd.travar("cobranca.vinculo_caixa_existente")
+    c = bd.um("SELECT * FROM cb_cobrancas WHERE id = %s FOR UPDATE", (int(cobranca_id),))
+    if not c:
+        raise CobrancaError("Cobrança não encontrada.")
+    if c["situacao"] == ENCERRADA:
+        return {**c, "ja_encerrada": True}   # o segundo clique: nada muda e nada se audita
+    if not pode_encerrar(c):
+        raise CobrancaError("Esta cobrança não se encerra sem lançar: só a paga ainda sem "
+                            "lançamento, ou a da maquininha aberta, com protocolo e sem pedido ao banco.")
+    alvo = _valor_a_encerrar(c)
+    if outra_id is not None:
+        outra = bd.um("SELECT * FROM cb_cobrancas WHERE id = %s", (outra_id,))
+        if (not outra or outra["id"] == c["id"] or outra["protocolo_id"] != c["protocolo_id"]
+                or outra["situacao"] != LANCADA or int(outra["valor_recebido"] or 0) != alvo):
+            raise CobrancaError("A outra cobrança precisa ser do mesmo protocolo, já lançada "
+                                "no caixa e do mesmo valor.")
+        onde = (f"cobrança {outra['seu_numero'] or outra['id']}"
+                + (f" (depósito prévio #{outra['deposito_id']})" if outra["deposito_id"] else "")
+                + (f" (lançamentos {outra['caixa_lancamentos']})"
+                   if outra["caixa_lancamentos"] not in (None, "", "[]") else ""))
+    else:
+        linhas = bd.ler("SELECT * FROM cx_lancamentos WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (ids,))
+        if len(linhas) != len(ids) or any(
+                l["protocolo_id"] != c["protocolo_id"] or l["natureza"] != "RECEBIMENTO"
+                or l["sentido"] != "ENTRADA" or int(l["excluido"] or 0) or int(l["estornado"] or 0)
+                or l["forma_pagamento"] not in FORMAS_QUE_PROVAM_DINHEIRO
+                for l in linhas) or sum(centavos(l["valor"]) for l in linhas) != alvo:
+            raise CobrancaError("Os lançamentos precisam ser recebimentos válidos do mesmo "
+                                "protocolo, em dinheiro que entrou de verdade (não ato gratuito, "
+                                "uso de depósito prévio, a receber pela CRA nem PG da ONR ou da CRC), "
+                                "somando o valor da cobrança.")
+        if set(ids) & _lancamentos_de_outras(bd, int(c["id"])):
+            raise CobrancaError("Este recebimento já está vinculado a outra cobrança.")
+        onde = f"lançamentos {ids}"
+    bd.escrever("UPDATE cb_cobrancas SET situacao = %s, caixa_lancamentos = %s WHERE id = %s",
+                (ENCERRADA, json.dumps(ids), int(cobranca_id)))
+    _evento(bd, int(cobranca_id), "ENCERRAR_SEM_LANCAR", "OK",
+            f"Sem entrada no caixa: o dinheiro já está em {onde}. Era {c['situacao']}. "
+            f"Motivo: {texto}", por, _carimbo(agora))
+    return {**cobranca(bd, cobranca_id), "ja_encerrada": False}
 
 
 def lancar_no_caixa(con, cobranca_id: int, *, por: str, agora: datetime,

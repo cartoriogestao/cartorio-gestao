@@ -216,6 +216,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                           (int(c["protocolo_id"]),))
             caixa = CB.caixa_aberto(con, usuario_nome())
             manuais = CB.recebimentos_manuais(con, c) if c['situacao'] == CB.RECEBIDA else []
+            # ENCERRAR SEM LANÇAR (A016): só para quem decide, e só o que é do mesmo protocolo.
+            encerrar = (CB.candidatos_ao_encerramento(con, c)
+                        if usuario_papel() in QUEM_DECIDE else {"cobrancas": [], "lancamentos": []})
             # O RECEBIMENTO QUE NÃO FECHA OS ITENS (F005): a ficha diz quanto falta.
             falta = CB.falta_do_protocolo(con, c)
         return render_template("cobranca_ficha.html", c=c, rastro=rastro, cfg=cfg,
@@ -224,7 +227,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                recursos=CB.RECURSOS[c["banco"]], situacoes=CB.SITUACOES,
                                bancos=CB.BANCOS, reais=DP.reais, papel=usuario_papel(),
                                com_cofre=_com_cofre(), recebimentos_manuais=manuais,
-                               falta=falta)
+                               falta=falta, encerrar=encerrar)
 
     @app.route("/caixa/cobranca/<int:cobranca_id>/boleto.pdf")
     @login_required
@@ -262,6 +265,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 audit('COBRANCA_VINCULO_CAIXA_EXISTENTE', 'cb_cobrancas', cobranca_id,
                       {'lancamentos': f.getlist('lancamento_id'), 'motivo': f.get('motivo')})
                 flash('Recebimento conciliado com os lançamentos existentes. Nenhuma nova entrada de dinheiro.', 'success')
+                return _ficha(cobranca_id)
+            if acao == "encerrar_sem_lancar":
+                if papel not in QUEM_DECIDE:
+                    abort(403)
+                with db.transaction() as con:
+                    feito = CB.encerrar_sem_lancar(
+                        con, cobranca_id, referencia_cobranca=f.get("cobranca_ref") or None,
+                        lancamentos=f.getlist("lancamento_ref"), ciencia=f.get("ja_no_caixa") == "1",
+                        motivo=f.get("motivo") or "", por=por, papel=papel, agora=agora)
+                if feito["ja_encerrada"]:   # duplo clique ou F5: não grava outra auditoria
+                    flash("Esta cobrança já estava encerrada sem lançamento. Nada mudou.", "info")
+                    return _ficha(cobranca_id)
+                audit("COBRANCA_ENCERRADA_SEM_LANCAR", "cb_cobrancas", cobranca_id,
+                      {"cobranca_ref": f.get("cobranca_ref") or None,
+                       "lancamentos": f.getlist("lancamento_ref"), "motivo": f.get("motivo")})
+                flash("Cobrança encerrada sem lançamento. Nenhuma entrada de dinheiro foi criada.", "success")
                 return _ficha(cobranca_id)
             if acao == "emitir":
                 with db.connect() as con:

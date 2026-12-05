@@ -36,6 +36,7 @@ import rc_abas as RA
 import rc_certidao as RCE
 import rc_cpf as CPFRC
 import rc_digitalizacao as RCDIGI
+import rc_fundamento_paternidade as RFP
 import rc_paternidade as RP
 from bd_nativo import banco
 from layout_casa import areas_pedidas, casa  # noqa: F401
@@ -82,18 +83,21 @@ def _n(casa, comando: str, parametros=()) -> int:  # noqa: F811
 #: estado -> o que a semente fez (`fatos`) e o que a ficha promete: as abas na ordem da régua; o que
 #: espera ação, na ordem do quadro; a conta (`contagem`) e a marca de pendência (`alerta`) das abas
 #: que as têm; e os formulários que têm de estar na aba, como (aba, endereço que ele manda).
+#: Todo nascimento da semente grava o fundamento da paternidade (RC013), e o quadro dele mora na
+#: aba dos documentos: por isso ela fecha a régua de todo nascimento.
 ASSENTOS = {
     "nascimento_sem": dict(
         fatos=dict(averbacoes=0, anotacoes=0, retificacoes=0, certidoes=0, sem_selo=0, digitalizado=1, cpf=1),
-        abas=NUCLEO, espera=[], contagem={"certidoes": 0}),
+        abas=NUCLEO + ("documentos",), espera=[], contagem={"certidoes": 0}),
     "nascimento_averbacao": dict(
         fatos=dict(averbacoes=1, anotacoes=0, retificacoes=0, certidoes=0, sem_selo=0, digitalizado=0, cpf=1),
-        abas=("assento", "filiacao", "averbacoes", "certidoes", "termo"), espera=[TERMO],
+        abas=("assento", "filiacao", "averbacoes", "certidoes", "termo", "documentos"), espera=[TERMO],
         contagem={"averbacoes": 1}, alerta={"termo": 1, "averbacoes": 0}),
     # Anotação e retificação no mesmo assento: cada aba depende só do bloco dela.
     "nascimento_anotacao": dict(
         fatos=dict(averbacoes=0, anotacoes=1, retificacoes=1, certidoes=0, sem_selo=0, digitalizado=0, cpf=1),
-        abas=("assento", "filiacao", "anotacoes", "retificacoes", "certidoes", "termo"), espera=[TERMO],
+        abas=("assento", "filiacao", "anotacoes", "retificacoes", "certidoes", "termo", "documentos"),
+        espera=[TERMO],
         contagem={"anotacoes": 1, "retificacoes": 1}, alerta={"termo": 1}),
     # O CPF por averbar abre a aba das averbações sem averbação nenhuma, e o pai ignorado abre a dos
     # documentos: é o termo de paternidade que mora lá.
@@ -105,7 +109,7 @@ ASSENTOS = {
                      ("documentos", r"/rcpn/{id}/paternidade/remessa")]),
     "nascimento_sem_selo": dict(
         fatos=dict(averbacoes=1, certidoes=0, sem_selo=2, digitalizado=0, cpf=0),
-        abas=("assento", "filiacao", "averbacoes", "certidoes", "termo"),
+        abas=("assento", "filiacao", "averbacoes", "certidoes", "termo", "documentos"),
         espera=[REGISTRO_SEM_SELO, AVERBACAO_SEM_SELO, TERMO],
         contagem={"averbacoes": 1}, alerta={"averbacoes": 1, "termo": 1},
         formularios=[("assento", r"/rcpn/ato/\d+/selar"),
@@ -173,6 +177,7 @@ def _esperado_do_assento(casa, assento_id: int) -> dict:  # noqa: F811
         pessoas = RCE.pessoas(con, assento_id)
         vinculo = HAB.habilitacao_relacionada_ao_assento(con, assento_id)
         paternidade = RP.do_assento(con, assento_id)
+        fundamento = RFP.do_assento(con, assento_id)
         digi = RCDIGI.situacao(con, assento_id)
         certidoes = RCE.do_assento(con, assento_id)
     return RA.abas_do_assento(
@@ -181,7 +186,8 @@ def _esperado_do_assento(casa, assento_id: int) -> dict:  # noqa: F811
         pessoas=pessoas, certidoes=certidoes,
         cpf_pendentes=CPFRC.quem_falta_cpf(pessoas, assento["especie"], cpf_registrado=assento["cpf_registrado"]),
         anexos=[dict(x) for x in casa.db.get_attachments("rc_assento", assento_id)],
-        paternidade=paternidade, habilitacao=dict(vinculo) if vinculo else None, digi=digi)
+        paternidade=paternidade, habilitacao=dict(vinculo) if vinculo else None, digi=digi,
+        fundamento=fundamento)
 
 
 def _numeros_da_regua(html: str) -> dict[str, tuple[int, int]]:

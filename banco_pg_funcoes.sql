@@ -1449,12 +1449,32 @@ END $$;
 -- `NEW.agente`: a função mora em `public` e serve todo schema do banco, e um
 -- schema que ainda não migrou (sem as colunas) continua gravando pela fórmula
 -- velha em vez de estourar.
+--
+-- QUEM GRAVA POR FORA DE `identidade_do_robo.registrar` (G023, 03/12/2026): o
+-- script que insere direto na tabela, sem usuário e sem `agente`, ficava sem
+-- dizer quem agiu. A sessão pode declarar isso UMA vez — `cg.agente` e
+-- `cg.a_mando_de`, por `set_config` ou pelo `PGOPTIONS` do processo — e o
+-- gatilho preenche a linha ANTES do hash, sem mexer no que a linha já trouxe.
+-- Linha de pessoa (com `user_id`) não se toca. Sem declaração, nada muda: a
+-- linha continua sem identidade e a conferência do gestor a conta.
 CREATE OR REPLACE FUNCTION cg_auditoria_encadear() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   anterior text;
   bruto text;
   linha jsonb;
+  declarado_agente text;
+  declarado_mando text;
 BEGIN
+  linha := to_jsonb(NEW);
+  IF linha ? 'agente' AND NEW.user_id IS NULL AND nullif(btrim(linha ->> 'agente'), '') IS NULL THEN
+    declarado_agente := nullif(btrim(left(coalesce(current_setting('cg.agente', true), ''), 200)), '');
+    IF declarado_agente IS NOT NULL THEN
+      declarado_mando := nullif(btrim(left(coalesce(current_setting('cg.a_mando_de', true), ''), 200)), '');
+      NEW := jsonb_populate_record(NEW, jsonb_build_object(
+               'agente', declarado_agente,
+               'a_mando_de', coalesce(nullif(btrim(linha ->> 'a_mando_de'), ''), declarado_mando)));
+    END IF;
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtext(TG_TABLE_SCHEMA || '.audit_logs.cadeia'));
   EXECUTE format('SELECT hash_linha FROM %I.audit_logs WHERE hash_linha IS NOT NULL ORDER BY id DESC LIMIT 1',
                  TG_TABLE_SCHEMA) INTO anterior;

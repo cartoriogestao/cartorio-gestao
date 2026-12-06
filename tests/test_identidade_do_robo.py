@@ -483,3 +483,130 @@ def test_a_conferencia_do_gestor_avisa_ao_oficial(cg_casa):
     assert f"IDENTIDADE:robo:{robo}" in chaves
     assert all(a["setor"] == "GESTAO" and a["gravidade"] == "ATENCAO" for a in achados)
     assert ("IDENTIDADE_DOS_ROBOS", GC.regra_identidade_dos_robos) in GC.REGRAS
+
+
+# --------------------------------- a sessão que declara (G023, 03/12/2026)
+
+def _insert_cru(bd, action, *, user_id=None, agente=None, a_mando_de=None):
+    """O que o script de fora do repositório faz: INSERT direto, sem a função da casa."""
+    bd.escrever(
+        "INSERT INTO audit_logs (ts, user_id, username_snapshot, action, entity_type, "
+        "entity_id, details, agente, a_mando_de) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        ("2026-12-03T10:00:00", user_id, "suporte", action, "TESTE", None, "{}",
+         agente, a_mando_de))
+
+
+def test_sql_cru_com_a_sessao_declarada_diz_quem_agiu(cg_casa):
+    import auditoria_cadeia as AC
+    db = cg_casa["db"]
+    _pessoas(db)
+    with db.connect() as con:
+        bd = banco(con)
+        IDR.declarar_na_sessao(con, "script de suporte", "BEATRIZ EXEMPLO")
+        _insert_cru(bd, "TESTE_SQL_CRU_DECLARADO")
+        con.commit()
+    linha = _linha(db, "TESTE_SQL_CRU_DECLARADO")
+    assert linha["agente"] == "script de suporte"
+    assert linha["a_mando_de"] == "BEATRIZ EXEMPLO"
+    with db.connect() as con:
+        linhas = banco(con).ler("SELECT * FROM audit_logs ORDER BY id")
+        c = IDR.conferencia(con, date.today())
+    assert AC.divergencias(linhas) == [], "o gatilho preenche ANTES do hash"
+    assert not any(s["action"] == "TESTE_SQL_CRU_DECLARADO" for s in c["sem_identificacao"])
+
+
+def test_a_declaracao_da_transacao_some_no_commit(cg_casa):
+    db = cg_casa["db"]
+    _pessoas(db)
+    with db.connect() as con:
+        bd = banco(con)
+        IDR.declarar_na_sessao(con, "script de suporte", IDR.PELO_RESPONSAVEL)
+        _insert_cru(bd, "TESTE_DENTRO_DA_TRANSACAO")
+        con.commit()
+        assert IDR.declarado_na_sessao(con) == (None, None)
+        _insert_cru(bd, "TESTE_DEPOIS_DO_COMMIT")
+        con.commit()
+    dentro = _linha(db, "TESTE_DENTRO_DA_TRANSACAO")
+    assert dentro["agente"] == "script de suporte"
+    assert dentro["a_mando_de"] == "MARIO EXEMPLO DOS SANTOS", "PELO_RESPONSAVEL resolve"
+    depois = _linha(db, "TESTE_DEPOIS_DO_COMMIT")
+    assert depois["agente"] is None and depois["a_mando_de"] is None
+    with db.connect() as con:
+        c = IDR.conferencia(con, date.today())
+    item = [s for s in c["sem_identificacao"] if s["action"] == "TESTE_DEPOIS_DO_COMMIT"]
+    assert item and item[0]["gravado_como"] == "suporte" and item[0]["nomes"] == 1
+
+
+def test_o_gatilho_nao_sobrescreve_nem_toca_linha_de_pessoa(cg_casa):
+    db = cg_casa["db"]
+    mario, *_ = _pessoas(db)
+    with db.connect() as con:
+        bd = banco(con)
+        IDR.declarar_na_sessao(con, "script de suporte", "BEATRIZ EXEMPLO")
+        _insert_cru(bd, "TESTE_JA_DECLARADO", agente="rotina própria", a_mando_de="CARLA EXEMPLO")
+        _insert_cru(bd, "TESTE_SO_O_MANDANTE", a_mando_de="CARLA EXEMPLO")
+        _insert_cru(bd, "TESTE_DE_PESSOA", user_id=mario)
+        con.commit()
+    ja = _linha(db, "TESTE_JA_DECLARADO")
+    assert (ja["agente"], ja["a_mando_de"]) == ("rotina própria", "CARLA EXEMPLO")
+    so = _linha(db, "TESTE_SO_O_MANDANTE")
+    assert (so["agente"], so["a_mando_de"]) == ("script de suporte", "CARLA EXEMPLO")
+    pessoa = _linha(db, "TESTE_DE_PESSOA")
+    assert pessoa["agente"] is None and pessoa["a_mando_de"] is None
+
+
+def test_registrar_sem_agente_usa_o_declarado_na_sessao(cg_casa):
+    db = cg_casa["db"]
+    _pessoas(db)
+    IDR.CONTADOR.clear()
+    with db.connect() as con:
+        IDR.declarar_na_sessao(con, "script de suporte", "BEATRIZ EXEMPLO")
+        ident = IDR.registrar(con, ts="2026-12-03T10:00:00", user_id=None,
+                              username="suporte", action="TESTE_REGISTRAR_DECLARADO",
+                              entity_type="TESTE")
+        con.commit()
+    assert ident["situacao"] == IDR.AGENTE, "não avisa: a sessão disse quem é"
+    assert not IDR.CONTADOR
+    linha = _linha(db, "TESTE_REGISTRAR_DECLARADO")
+    assert (linha["agente"], linha["a_mando_de"]) == ("script de suporte", "BEATRIZ EXEMPLO")
+
+
+def test_declarar_agente_vazio_e_recusado(cg_casa):
+    with cg_casa["db"].connect() as con:
+        with pytest.raises(ValueError):
+            IDR.declarar_na_sessao(con, "   ", "BEATRIZ EXEMPLO")
+    with pytest.raises(ValueError):
+        IDR.opcoes_do_processo("", "BEATRIZ EXEMPLO")
+
+
+def test_o_processo_filho_sai_declarado_pelo_pgoptions(cg_casa):
+    """O `PGOPTIONS` que `opcoes_do_processo` monta é aceito pela libpq e
+    chega à sessão com o espaço e a barra no lugar."""
+    import os
+    import psycopg
+    opcoes = IDR.opcoes_do_processo("script de suporte \\ lote", "BEATRIZ EXEMPLO",
+                                    base="-c search_path=public")
+    assert opcoes.startswith("-c search_path=public ")
+    antes = os.environ.get("PGOPTIONS")
+    os.environ["PGOPTIONS"] = opcoes
+    try:
+        import banco_pg
+        with psycopg.connect(banco_pg.dsn(), autocommit=True) as pg:
+            assert IDR.declarado_na_sessao(pg) == ("script de suporte \\ lote",
+                                                   "BEATRIZ EXEMPLO")
+    finally:
+        if antes is None:
+            os.environ.pop("PGOPTIONS", None)
+        else:
+            os.environ["PGOPTIONS"] = antes
+
+
+def test_a_conferencia_do_gestor_diz_com_que_nome_a_linha_se_gravou(cg_casa):
+    import gestor_conferencia as GC
+    db = cg_casa["db"]
+    _pessoas(db)
+    db.log(None, "suporte", "TESTE_GRAVADO_COMO", "TESTE", None, None)
+    with db.connect() as con:
+        achados = GC.regra_identidade_dos_robos(con, date.today())
+    item = [a for a in achados if a["chave"] == "IDENTIDADE:sem_identificacao"][0]
+    assert "TESTE_GRAVADO_COMO / TESTE (gravado como «suporte»): 1" in str(item)

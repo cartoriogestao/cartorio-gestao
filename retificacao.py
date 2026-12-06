@@ -648,7 +648,9 @@ def notificar(con: sqlite3.Connection, confrontante_id: int, *, forma: str,
 
     O PRAZO VEM PRONTO, DE FORA. Contar dia útil é do núcleo, que conhece os
     feriados desta comarca; contar aqui daria uma segunda contagem, e num prazo
-    divergir por um dia é recomeçar o prazo.
+    divergir por um dia é recomeçar o prazo. Mas ele se CONFERE pela mesma conta
+    do núcleo (`prazo_ate`): menor que os 15 dias úteis do art. 599, recusa; em
+    branco, vale o da norma.
 
     A ORDEM DAS FORMAS É DO ART. 598 — pessoal, RTD, correio com AR e, «caso
     frustradas as tentativas anteriores», edital. O módulo aceita a forma que o
@@ -666,6 +668,27 @@ def notificar(con: sqlite3.Connection, confrontante_id: int, *, forma: str,
         raise RetificacaoError(
             "A data da notificação não pode ser futura. O prazo conta do "
             "recebimento, e uma data que ainda não chegou recomeçaria a conta.")
+    # O PRAZO DE FORA NÃO ENCURTA O DO ART. 599: 15 dias úteis do recebimento
+    # (do edital, da última publicação — que não é antes de `quando`). A conta
+    # de conferência é a do núcleo (`prazo_ate`), a mesma da tela; limite
+    # menor tiraria dias do confrontante, e o silêncio dele viraria anuência
+    # (§ 1º) antes da hora. Limite maior passa: a conta é por notificado.
+    # Sem data-limite, vale a da norma.
+    inicio = _data(quando, "a data da notificação").isoformat()
+    try:
+        inicio = max(inicio, _data(recebido_em, "o recebimento").isoformat())
+    except RetificacaoError:
+        pass                    # recebimento em branco ou não-data: conta de `quando`
+    minimo = _prazo_da_norma(con, inicio, "IMPUGNAR")
+    if not _texto(prazo_ate):
+        prazo_ate = minimo
+    limite = _data(prazo_ate, "a data-limite da impugnação").isoformat()
+    if limite < minimo:
+        raise RetificacaoError(
+            f"A data-limite da impugnação ({limite}) é menor que os 15 dias "
+            f"úteis do art. 599, contados de {inicio}: o prazo vai, no "
+            f"mínimo, até {minimo}.")
+    prazo_ate = limite
     bd = banco(con)
     # FOR UPDATE: o «já foi notificado» sai desta leitura, e duas notificações
     # ao mesmo tempo passariam as duas — a segunda recomeçando o prazo.
@@ -750,6 +773,20 @@ def responder(con: sqlite3.Connection, confrontante_id: int, *, resposta: str,
         raise RetificacaoError(
             "A impugnação tem de ser fundamentada — «não bastando mera "
             "alegação de prejuízo» (art. 593). Escreva o que ele alegou.")
+    # O SILÊNCIO SÓ EXISTE DEPOIS DO PRAZO (art. 599, § 1º: presume-se a
+    # anuência de quem deixar de impugnar NO PRAZO). Antes de vencer, marcá-lo
+    # tiraria o confrontante da lista dos que estão no prazo e destravaria a
+    # decisão do art. 604; sem notificação, não há prazo que tenha corrido.
+    if resposta == SILENCIO:
+        if not linha["notificado_em"] or not linha["prazo_ate"]:
+            raise RetificacaoError(
+                f"{linha['nome']} ainda não foi notificado: sem prazo corrido, "
+                "não há silêncio que valha anuência (art. 599, § 1º).")
+        if str(agora or "")[:10] <= str(linha["prazo_ate"])[:10]:
+            raise RetificacaoError(
+                f"O prazo de impugnação de {linha['nome']} vai até "
+                f"{str(linha['prazo_ate'])[:10]} (15 dias úteis, art. 599). O "
+                "silêncio — anuência presumida — só se registra depois dele (§ 1º).")
 
     bd.escrever(
         """UPDATE rt_confrontantes SET resposta = %s, respondido_em = %s,
@@ -861,6 +898,11 @@ def prazo_ate(con, inicio: str, chave: str) -> str:
     dia = _data(inicio, "o início do prazo")
     return soma_dias_uteis(dia, int(regra["dias"]),
                            feriados_da_casa(con)).isoformat()
+
+
+def _prazo_da_norma(con, inicio: str, chave: str) -> str:
+    """`prazo_ate`, para quem tem um parâmetro com o mesmo nome (`notificar`)."""
+    return prazo_ate(con, inicio, chave)
 
 
 def _data(valor: Any, campo: str):

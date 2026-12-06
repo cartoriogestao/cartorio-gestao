@@ -218,7 +218,7 @@
     </form>
     {% endif %}
   </div>
-  {% elif p.situacao == 'ABERTO' and user.role in ['ADMIN','MANAGER'] %}
+  {% elif p.situacao in ['ABERTO','DEVOLVIDO'] and user.role in ['ADMIN','MANAGER'] %}
   <details style="margin:8px 0">
     <summary class="small">Suspender o prazo (dúvida, usucapião, retificação…)</summary>
     <form method="post" action="{{ url_for('ri_protocolo_prazo', protocolo_id=p.id) }}" class="stack">

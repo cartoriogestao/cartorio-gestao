@@ -354,10 +354,6 @@ def test_art_47_I_e_48_IV_duvida_anota_o_protocolo_e_suspende_a_prenotacao(db):
     assert volta["dias"] == 5 and volta["data_limite"] == "2026-12-17"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG art. 48, IV: a dúvida nasce da nota devolutiva (art. 46), que põe a "
-    "prenotação em DEVOLVIDO; `ri_prenotacao_prazo.suspender` só suspende "
-    "prenotação ABERTA e recusa a suspensão pela dúvida"))
 def test_art_48_IV_duvida_depois_da_nota_devolutiva_suspende_a_prenotacao(db):
     """Arts. 46 e 48, IV: efetivada a qualificação negativa e apresentada a nota,
     o interessado pode requerer a dúvida, e a prenotação fica suspensa."""

@@ -23,6 +23,23 @@
   lançamento no caixa. <a href="{{ url_for('cobranca_lista', situacao='RECEBIDA') }}">Ver</a></div>
 {% endif %}
 
+{# AS PRESAS DE ANTES DA VERSÃO (o titular, 04/12/2026: «não quero 27
+   tarefas»). Não viram tarefa nem aviso: ficam aqui para o caixa consultar. #}
+{% if antigas %}
+<details class="notice"><summary><strong>{{ antigas|length }}</strong> cobrança(s) paga(s) antes desta versão
+  e fora do caixa, para conferir quando quiser (sem tarefa)</summary>
+<div class="table-wrap"><table>
+  <thead><tr><th>#</th><th>Protocolo</th><th>Pago em</th><th>Forma</th><th>Valor</th><th>Último motivo</th><th></th></tr></thead>
+  <tbody>{% for c in antigas %}<tr>
+    <td>{{ c.seu_numero }}</td><td>{{ c.protocolo_numero or '—' }}</td><td>{{ c.data_pagamento or '—' }}</td>
+    <td>{{ c.forma_recebida or '—' }}</td><td>R$ {{ reais(c.valor_recebido or c.valor) }}</td>
+    <td class="small">{{ c.motivo or '—' }}</td>
+    <td><a class="small" href="{{ url_for('cobranca_ficha', cobranca_id=c.id) }}">abrir</a></td>
+  </tr>{% endfor %}</tbody>
+</table></div>
+</details>
+{% endif %}
+
 <p class="filters">
   <a href="{{ url_for('cobranca_lista') }}">Todas</a>
   {% for k, v in situacoes.items() %} · <a href="{{ url_for('cobranca_lista', situacao=k) }}"{% if k == situacao %} class="ativo"{% endif %}>{{ v.split(' —')[0] }} ({{ contagem.get(k, 0) }})</a>{% endfor %}

@@ -199,10 +199,15 @@ def test_o_caixa_por_forma_fecha_e_a_gaveta_conta_so_a_especie(casa):
     assert na_gaveta["por_forma"] == {"DINHEIRO": 40000}
     assert na_gaveta["em_especie"] == 40000
     no_banco = resumo_caixa(bancario)
-    assert no_banco["por_forma"] == {"CARTAO": 60000}
+    # O USO É A RECEITA RECONHECIDA (G020, tarefa 846): um lançamento por depósito
+    # que pagou o item, com a forma «Depósito prévio», como o «usar» da tela do
+    # caixa. Não é dinheiro novo: a espécie não muda e a gaveta não ganha nada.
+    assert no_banco["por_forma"] == {"CARTAO": 60000, "DEPOSITO_PREVIO": 100000}
     assert no_banco["em_especie"] == 0
-    # Quitar o item com os depósitos não é entrada nova: nenhum lançamento a mais.
-    assert len(gaveta) == 1 and len(bancario) == 1
+    assert len(gaveta) == 1 and len(bancario) == 3
+    usos = sorted(int(CB.centavos(l["valor"])) for l in bancario
+                  if l["forma_pagamento"] == "DEPOSITO_PREVIO")
+    assert usos == [40000, 60000]
 
 
 def test_quitar_duas_vezes_e_recusado(casa):

@@ -118,6 +118,100 @@ class RequerimentoError(ValueError):
     """Requerimento que falta, que não é deste assento ou que já foi usado."""
 
 
+# -------------------------------- elemento restrito: estado civil dos pais
+#
+# DECISÃO DO TITULAR (03/12/2026, RC012, opção B): o termo de nascimento que
+# escreveu o estado civil da mãe ou do pai — vedado no registro (Lei
+# 8.560/1992, art. 5º; CN-TJMA, art. 233, § 1º) — não se averba: restringe-se
+# a publicidade. O breve relato já sai sem ele; o INTEIRO TEOR reproduz o
+# termo e o mostra, então é elemento restrito (Lei 8.560/1992, art. 6º; CNN,
+# art. 116, § 2º): só sai com requerimento ou requisição judicial, e a ficha e
+# a emissão avisam o balcão.
+#
+# A DETECÇÃO É PELO TEOR, POR REGRA — nunca por lista de assentos. Acha o nome
+# da mãe e do pai (`rc_pessoas`) no termo e olha a qualificação que vem logo
+# depois: «Fulana, brasileira, solteira, …». Assim conta o pai que compareceu
+# para declarar (é o mesmo nome) e não conta o declarante terceiro nem os avós.
+# Achado pelo teor é AVISO: quem atende confere no livro.
+
+AVISO_ESTADO_CIVIL = "o termo traz o estado civil dos pais, dado restrito"
+FUNDAMENTO_ESTADO_CIVIL = (
+    "Lei 8.560/1992, art. 5º (vedado no registro) e art. 6º (fora das "
+    "certidões; § 2º: inteiro teor por autorização ou requisição judicial); "
+    "CNN (Provimento CNJ 149/2023), art. 116, § 2º (elemento restrito); "
+    "CN-TJMA, art. 233, § 1º. Decisão do titular, 03/12/2026: não averbar e "
+    "restringir a publicidade.")
+
+#: Item da qualificação que é estado civil — já sem acento e em minúsculas.
+_ESTADO_CIVIL = re.compile(
+    r"^(?:em\s+|convivente\s+em\s+|vivendo\s+em\s+)?"
+    r"(?:(?:solteir|casad|divorciad|viuv|separad|desquitad)[oa]s?"
+    r"|uniao\s+estavel)\b")
+#: Quantos itens da qualificação, depois do nome, ainda são dela. O estado
+#: civil vem logo após a nacionalidade; além disso já é endereço ou outro.
+_ITENS_DA_QUALIFICACAO = 4
+#: Onde a qualificação de uma pessoa acaba e começa a de outra.
+_FIM_DA_QUALIFICACAO = re.compile(r"\be de\b|\bsendo\b|\bavos?\b|\bnet[oa]\b|[.;:]\s")
+
+
+def _sem_acento(texto: Any) -> str:
+    import html
+    import unicodedata
+    plano = re.sub(r"<[^>]+>", " ", html.unescape(str(texto or "")))
+    plano = unicodedata.normalize("NFKD", plano)
+    plano = "".join(c for c in plano if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", plano).strip().lower()
+
+
+def estado_civil_dos_pais_no_teor(teor: Any, nomes_dos_pais) -> list[str]:
+    """O estado civil escrito na qualificação da mãe ou do pai. Só calcula.
+
+    `teor` é o termo congelado (HTML ou texto); `nomes_dos_pais`, os nomes
+    gravados da mãe e do pai. Devolve os termos achados («solteira», «em
+    uniao estavel»…), sem acento; ``[]`` se o termo não os escreve.
+    """
+    plano = _sem_acento(teor)
+    onde: dict[str, int] = {}  # o termo achado e onde aparece primeiro
+    for nome in {_sem_acento(n) for n in nomes_dos_pais or () if n}:
+        if len(nome) < 3:
+            continue
+        for m in re.finditer(re.escape(nome), plano):
+            depois = plano[m.end():]
+            fim = _FIM_DA_QUALIFICACAO.search(depois)
+            if fim:
+                depois = depois[:fim.start()]
+            posicao = m.end()
+            for item in depois.split(",")[1:1 + _ITENS_DA_QUALIFICACAO]:
+                achou = _ESTADO_CIVIL.match(item.strip())
+                if achou:
+                    termo = achou.group(0)
+                    onde[termo] = min(onde.get(termo, posicao), posicao)
+    return sorted(onde, key=onde.get)  # na ordem em que o termo os escreve
+
+
+def elementos_restritos(con: Any, assento_id: int) -> list[dict]:
+    """O elemento restrito achado no TERMO do assento. Só lê.
+
+    Hoje, um: o estado civil dos pais escrito no termo de nascimento. Cada
+    item: chave, aviso, fundamento e `achado` (o que o teor escreve). Não é
+    matéria reservada ao juiz: o requerimento escrito basta, ou a requisição.
+    """
+    bd = banco(con)
+    a = bd.um("SELECT especie, teor FROM rc_assentos WHERE id = %s",
+              (int(assento_id),))
+    if not a or str(a["especie"] or "").upper() != "NASCIMENTO" \
+            or not str(a["teor"] or "").strip():
+        return []
+    nomes = [r["nome"] for r in bd.ler(
+        "SELECT nome FROM rc_pessoas WHERE assento_id = %s "
+        "AND papel IN ('MAE', 'PAI')", (int(assento_id),))]
+    achado = estado_civil_dos_pais_no_teor(a["teor"], nomes)
+    if not achado:
+        return []
+    return [{"chave": "estado_civil_dos_pais", "aviso": AVISO_ESTADO_CIVIL,
+             "fundamento": FUNDAMENTO_ESTADO_CIVIL, "achado": achado}]
+
+
 SCHEMA = """
 -- O REQUERIMENTO ESCRITO DA CERTIDÃO DE INTEIRO TEOR (RC011, 02/12/2026).
 -- Uma linha = um requerimento ASSINADO que a casa recebeu: digitalizado
@@ -509,12 +603,15 @@ def disponiveis(con: Any, assento_id: int) -> list[dict]:
 
 def escolher_para_emitir(con: Any, assento_id: int,
                          requerimento_id: Any = None, *,
-                         especie: Any = None) -> dict | None:
+                         especie: Any = None,
+                         restritos: list[dict] | None = None) -> dict | None:
     """O requerimento que autoriza este inteiro teor. Só lê; recusa se falta.
 
     Sem número escolhido, serve o único pendente; com dois ou mais, a tela
     tem de dizer qual. No óbito (`especie`), que a norma dispensa, devolve
-    o escolhido se houver e, sem escolha, None — sem recusar.
+    o escolhido se houver e, sem escolha, None — sem recusar. Com elemento
+    restrito no termo (`elementos_restritos`), o requerimento é exigido em
+    qualquer espécie, e a recusa diz por quê.
     """
     abertos = disponiveis(con, assento_id)
     escolhido = str(requerimento_id or "").strip()
@@ -525,12 +622,14 @@ def escolher_para_emitir(con: Any, assento_id: int,
         raise RequerimentoError(
             "O requerimento escolhido não é deste assento, já serviu a outra "
             "certidão ou foi cancelado. Escolha outro ou registre o recebimento.")
-    if not exige_requerimento(especie):
+    if not exige_requerimento(especie) and not restritos:
         return None
     if not abertos:
+        restrito = "".join(f" Atenção: {e['aviso']} ({e['fundamento']})"
+                           for e in restritos or ())
         raise RequerimentoError(
             "Inteiro teor NÃO emitido: falta o requerimento escrito e assinado "
-            f"({FUNDAMENTO_CURTO}). Gere o requerimento, colha a assinatura e "
+            f"({FUNDAMENTO_CURTO}).{restrito} Gere o requerimento, colha a assinatura e "
             "registre o recebimento (anexo digitalizado ou papel recebido) "
             "antes de emitir. A requisição judicial substitui o requerimento: "
             "registre o ofício no mesmo painel.")

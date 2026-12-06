@@ -76,15 +76,16 @@ def _o_selador_desta_bancada(cg_casa):
         yield aparelho
 
 
-def _assento(db, *, especie: str = "NASCIMENTO") -> int:
+def _assento(db, *, especie: str = "NASCIMENTO", teor: str | None = None) -> int:
     aid = _escrever(db, """
         INSERT INTO rc_assentos(serie, especie, numero, matricula, nome,
-               data_ato, data_fato, dados_json, situacao, origem, criado_em)
+               data_ato, data_fato, dados_json, situacao, origem, criado_em,
+               teor)
         VALUES (%s,%s,19552,%s,%s,'2020-01-20','2020-01-15',
                 '{"strSexo": "Masculino"}','ATIVO','EOFICIO',
-                '2026-10-19T09:00:00') RETURNING id""",
+                '2026-10-19T09:00:00',%s) RETURNING id""",
                     ({"OBITO": "RC_C"}.get(especie, "RC_A"), especie,
-                     MATRICULA, NOME))[0]["id"]
+                     MATRICULA, NOME, teor))[0]["id"]
     _escrever(db, """
         INSERT INTO rc_atos(assento_id, tipo, folha, numero_ordem, rotulo,
                data_ato, origem, criado_em)
@@ -546,3 +547,127 @@ def test_o_gestor_cancela_o_requerimento_lancado_por_engano(casa):
                headers={"Referer": "https://site-exemplo.invalid/fora"})
     assert r.status_code == 302
     assert r.headers["Location"].endswith(f"/rcpn/{aid}")
+
+
+# ------------------------ elemento restrito: o estado civil dos pais no termo
+#
+# Decisão do titular, 03/12/2026 (RC012, opção B): o termo de nascimento que
+# escreveu o estado civil dos pais não se averba; o inteiro teor dele é
+# elemento restrito (Lei 8.560/1992, art. 6º; CNN, art. 116, § 2º). Teor
+# fictício, no formato dos termos da casa.
+
+PAI, MAE = "PEDRO EXEMPLO DOS SANTOS", "BEATRIZ EXEMPLO DE SOUZA"
+TERMO_COM_ESTADO_CIVIL = (
+    "<p>Aos vinte dias do mês de janeiro de dois mil e vinte, nesta Cidade "
+    "Exemplo, neste ofício, compareceu <b>Pedro Exemplo dos Santos</b>, "
+    "brasileiro, solteiro, lavrador, inscrito no CPF n.º 000.000.001-91, "
+    "e declarou que no dia quinze nasceu uma criança do sexo masculino, a "
+    "quem foi dado o nome de: Mario Exemplo dos Santos, sendo filho de "
+    "Beatriz Exemplo de Souza, brasileira, em uni&atilde;o est&aacute;vel, "
+    "natural de Cidade Exemplo, e de Pedro Exemplo dos Santos, brasileiro, "
+    "solteiro, lavrador. Avós paternos: Ana Exemplo, viúva, e José Exemplo; "
+    "avós maternos: Rita Exemplo e Luís Exemplo.</p>")
+TERMO_LIMPO = re.sub(r",\s*(?:solteiro|em uni&atilde;o est&aacute;vel|viúva)",
+                     "", TERMO_COM_ESTADO_CIVIL)
+
+
+def test_o_estado_civil_dos_pais_se_acha_pelo_teor():
+    achado = RCRIT.estado_civil_dos_pais_no_teor(TERMO_COM_ESTADO_CIVIL, [PAI, MAE])
+    assert achado == ["solteiro", "em uniao estavel"]
+    assert RCRIT.estado_civil_dos_pais_no_teor(TERMO_LIMPO, [PAI, MAE]) == []
+    # O dos pais, e não o de qualquer um: a avó viúva não conta…
+    assert "viuva" not in achado
+    # …nem o declarante terceiro, que não é o pai nem a mãe.
+    terceiro = ("compareceu Joana Exemplo, brasileira, casada, do lar, e "
+                "declarou … sendo filho de Beatriz Exemplo de Souza, "
+                "brasileira, natural de Cidade Exemplo.")
+    assert RCRIT.estado_civil_dos_pais_no_teor(terceiro, [PAI, MAE]) == []
+    # Os pais lançados juntos também revelam: «casados no cartório de …».
+    juntos = ("filho de Pedro Exemplo dos Santos e de Beatriz Exemplo de "
+              "Souza, brasileiros, casados no cartório de Cidade Exemplo.")
+    assert RCRIT.estado_civil_dos_pais_no_teor(juntos, [MAE]) == ["casados"]
+    assert RCRIT.estado_civil_dos_pais_no_teor(TERMO_COM_ESTADO_CIVIL, []) == []
+
+
+def test_so_o_termo_de_nascimento_tem_esse_elemento_restrito(casa):
+    db = casa["db"]
+    com = _assento(db, teor=TERMO_COM_ESTADO_CIVIL)
+    limpo = _assento(db, teor=TERMO_LIMPO)
+    sem_termo = _assento(db)
+    casamento = _assento(db, especie="CASAMENTO", teor=TERMO_COM_ESTADO_CIVIL)
+    with db.connect() as con:
+        achado = RCRIT.elementos_restritos(con, com)
+        assert [e["chave"] for e in achado] == ["estado_civil_dos_pais"]
+        assert achado[0]["aviso"] == ("o termo traz o estado civil dos pais, "
+                                      "dado restrito")
+        assert "art. 116, § 2º" in achado[0]["fundamento"]
+        for aid in (limpo, sem_termo, casamento):
+            assert RCRIT.elementos_restritos(con, aid) == []
+
+
+def test_a_ficha_avisa_o_balcao_do_estado_civil_no_termo(casa):
+    db = casa["db"]
+    com = _assento(db, teor=TERMO_COM_ESTADO_CIVIL)
+    limpo = _assento(db, teor=TERMO_LIMPO)
+    c = _entrar(casa["app"], "carla")
+    ficha = c.get(f"/rcpn/{com}").get_data(as_text=True)
+    assert 'id="elemento-restrito-it"' in ficha
+    assert "o termo traz o estado civil dos pais, dado restrito" in ficha
+    assert "achado pelo teor: solteiro, em uniao estavel" in ficha
+    assert "elemento-restrito-it" not in c.get(f"/rcpn/{limpo}").get_data(as_text=True)
+
+
+def test_com_estado_civil_no_termo_o_inteiro_teor_so_sai_com_requerimento(
+        casa, tmp_path, _o_selador_desta_bancada):
+    db = casa["db"]
+    aid = _assento(db, teor=TERMO_COM_ESTADO_CIVIL)
+    anexo = _anexo_do_termo(db, tmp_path, aid)
+    c = _entrar(casa["app"], "carla")
+    r = _emitir_inteiro_teor(c, aid, anexo, _folha(db))
+    avisos = _avisos(r.get_data(as_text=True))
+    assert _certidoes(db, aid) == 0
+    assert "falta o requerimento escrito" in avisos
+    assert "o termo traz o estado civil dos pais, dado restrito" in avisos
+    log = _um(db, "SELECT details FROM audit_logs WHERE action=%s",
+              ("RCPN_INTEIRO_TEOR_RECUSADO",))
+    assert json.loads(log["details"])["elementos_restritos"] == [
+        "estado_civil_dos_pais"]
+
+    _receber_em_papel(c, aid)
+    r = _emitir_inteiro_teor(c, aid, anexo, "9999999")
+    avisos = _avisos(r.get_data(as_text=True))
+    assert _certidoes(db, aid) == 1, avisos
+    assert "Atenção: o termo traz o estado civil dos pais, dado restrito" in avisos
+    cert = _um(db, "SELECT id FROM rc_certidoes WHERE assento_id=%s", (aid,))
+    emitida = _um(db, "SELECT details FROM audit_logs WHERE action='RCPN_CERTIDAO' "
+                  "AND entity_id=%s", (cert["id"],))
+    assert json.loads(emitida["details"])["elementos_restritos"] == [
+        "estado_civil_dos_pais"]
+
+
+def test_o_breve_relato_nao_muda_com_o_estado_civil_no_termo(
+        casa, _o_selador_desta_bancada):
+    """O breve relato não traz o estado civil e não pede requerimento."""
+    db = casa["db"]
+    aid = _assento(db, teor=TERMO_COM_ESTADO_CIVIL)
+    c = _entrar(casa["app"], "carla")
+    ficha = c.get(f"/rcpn/{aid}").get_data(as_text=True)
+    c.post(f"/rcpn/{aid}/certidao",
+           data={"csrf_token": _token(ficha), "tipo_certidao": "resumo",
+                 "folha_seguranca": _folha(db)}, follow_redirects=True)
+    assert _certidoes(db, aid) == 1
+    assert not _um(db, "SELECT id FROM audit_logs WHERE action=%s",
+                   ("RCPN_INTEIRO_TEOR_RECUSADO",))
+
+
+def test_o_elemento_restrito_exige_o_requerimento_em_qualquer_especie(casa):
+    """A trava não depende da regra da casa: com o elemento restrito achado,
+    o requerimento é exigido mesmo onde a casa o dispensa."""
+    db = casa["db"]
+    aid = _assento(db, teor=TERMO_COM_ESTADO_CIVIL)
+    with db.connect() as con:
+        restritos = RCRIT.elementos_restritos(con, aid)
+        assert RCRIT.escolher_para_emitir(con, aid, especie="OBITO") is None
+        with pytest.raises(RCRIT.RequerimentoError, match="estado civil dos pais"):
+            RCRIT.escolher_para_emitir(con, aid, especie="OBITO",
+                                       restritos=restritos)

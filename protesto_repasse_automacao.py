@@ -52,6 +52,16 @@ A GUIA DA CENPROT VIRA DESPESA (pedido do oficial, 04/12/2026): «preciso que
         (`despesas.cadastrar` é idempotente pela chave): a guia que já existia
         antes desta regra ganha a despesa na primeira rodada.
 
+O PAGAMENTO SE REGISTRA UMA VEZ, EM DESPESAS (o mesmo pedido, 04/12/2026). A
+    despesa da guia paga — à mão («pago fora do banco», com ou sem o débito do
+    extrato) ou pelo banco — dá a guia por paga na rodada seguinte
+    (`acertar_guias_pelas_despesas`): a guia ainda sem número se registra com
+    a referência da despesa, e o repasse dos títulos se cumpre no dia em que a
+    despesa foi paga. O caminho de volta não se faz sozinho: dar despesa por
+    paga e cancelar despesa são do oficial (`despesas.registrar_pago_fora`,
+    `cancelar`), e o robô não age por ele. A guia paga ou cancelada direto em
+    Repasses, com a despesa ainda aberta, é dita no relato da rodada.
+
 O RELATO FALA EM NÚMEROS (o contrato do hub): número da guia, Central,
 quantidade, valor e prazo. Nome de apresentante e de devedor ficam no banco.
 """
@@ -76,6 +86,10 @@ ORIGEM_DA_DESPESA = "AUTOMACAO:PROTESTO_REPASSE_GUIA"
 CATEGORIA_DA_DESPESA = "REPASSE_APRESENTANTE"
 FAVORECIDO_DA_DESPESA = "IEPTB-MA — CENPROT (liquidação dos títulos pagos)"
 SITUACOES_QUE_PEDEM_DESPESA = ("GERADA", "REGISTRADA")
+#: A despesa que já saiu da casa — e que, por isso, paga a guia.
+DESPESA_PAGA = ("PAGA", "CONCILIADA", "PAGA_FORA")
+#: A despesa ainda aberta, que a guia paga ou cancelada deixa para trás.
+DESPESA_ABERTA = ("AGUARDANDO_AUTORIZACAO", "AUTORIZADA", "FALHOU")
 
 CATALOGO = (
     {"codigo": CODIGO,
@@ -219,7 +233,8 @@ def cadastrar_despesas_das_guias(con, *, agora: datetime) -> tuple[list[dict], l
                            f"{', '.join(g['titulos'])}. Paga-se pela liquidação "
                            f"dos títulos pagos no portal da CENPROT, conferindo o "
                            f"pedido de cada título; depois, registre o pagamento "
-                           f"aqui e na guia (Protesto → Repasses ao apresentante)."),
+                           f"só aqui, como pago fora do banco — a guia em Repasses "
+                           f"se dá por paga sozinha na rodada seguinte da rotina."),
                 categoria=CATEGORIA_DA_DESPESA,
                 documento_especie="Guia de repasse ao IEPTB (CENPROT)",
                 documento_numero=nome,
@@ -231,6 +246,109 @@ def cadastrar_despesas_das_guias(con, *, agora: datetime) -> tuple[list[dict], l
                        "despesa_id": int(despesa_id),
                        "total_centavos": g["total_centavos"], "vencimento": g["prazo"]})
     return feitas, falhas
+
+
+def _despesas_das_guias(con) -> list[dict]:
+    """As despesas que esta rotina cadastrou, com a guia de cada uma. Só LÊ."""
+    bd = banco(con)
+    if not bd.tem_tabela("dp_despesas"):
+        return []
+    saida = []
+    for d in bd.ler(
+            """SELECT id, situacao, valor, paga_em, extrato_id, chave_origem
+                 FROM dp_despesas WHERE origem = %s ORDER BY id""", (ORIGEM_DA_DESPESA,)):
+        chave = str(d["chave_origem"] or "")
+        if not chave.startswith("CENPROT:GUIA:"):
+            continue
+        numero, _, ano = chave.split(":")[-1].partition("/")
+        if not (numero.isdigit() and ano.isdigit()):
+            continue
+        g = bd.um("""SELECT id, numero, ano, dia, situacao, total_centavos
+                       FROM pt_repasse_guias WHERE numero = %s AND ano = %s""",
+                  (int(numero), int(ano)))
+        if g:
+            saida.append({"despesa": dict(d), "guia": dict(g)})
+    return saida
+
+
+def acertar_guias_pelas_despesas(con, *, agora: datetime) -> tuple[list[dict], list[str], list[str]]:
+    """A despesa paga dá a guia por paga. ESCREVE.
+
+    Devolve as guias acertadas, as falhas (por guia) e os avisos do caminho de
+    volta — a guia paga ou cancelada em Repasses com a despesa ainda aberta,
+    que só o oficial fecha. Valor que não confere não acerta nada: a despesa
+    paga diferente da guia é uma pergunta, e não um repasse feito.
+    """
+    feitas: list[dict] = []
+    falhas: list[str] = []
+    avisos: list[str] = []
+    instante = agora.isoformat(timespec="seconds")
+    for par in _despesas_das_guias(con):
+        d, g = par["despesa"], par["guia"]
+        nome = f"{g['numero']}/{g['ano']}"
+        aberta = d["situacao"] in DESPESA_ABERTA
+        if g["situacao"] in ("PAGA", "CONCILIADA") and aberta:
+            avisos.append(f"a guia {nome} foi paga em Repasses e a despesa {d['id']} "
+                          f"continua aberta — em Despesas, registre-a como paga fora "
+                          f"do banco")
+            continue
+        if g["situacao"] == "CANCELADA" and aberta:
+            avisos.append(f"a guia {nome} foi cancelada e a despesa {d['id']} continua "
+                          f"aberta — cancele-a em Despesas")
+            continue
+        if d["situacao"] not in DESPESA_PAGA or g["situacao"] not in SITUACOES_QUE_PEDEM_DESPESA:
+            continue
+        if int(d["valor"]) != int(g["total_centavos"]):
+            falhas.append(f"guia {nome}: a despesa {d['id']} foi paga com R$ "
+                          f"{reais(int(d['valor']))} e a guia é de R$ "
+                          f"{reais(int(g['total_centavos']))} — confira antes de dar a "
+                          f"guia por paga")
+            continue
+        dia = str(d["paga_em"] or "")[:10]
+        if not dia:
+            falhas.append(f"guia {nome}: a despesa {d['id']} está paga, mas sem a "
+                          f"data do pagamento")
+            continue
+        referencia = f"despesa {d['id']}" + (
+            f", débito {d['extrato_id']} do extrato" if d.get("extrato_id") else "")
+        try:
+            if g["situacao"] == "GERADA":
+                REP.registrar_guia(con, int(g["id"]), identificador=referencia,
+                                   vencimento=None, agora=instante, usuario=QUEM_GERA)
+            REP.pagar_guia(con, int(g["id"]), paga_em=dia,
+                           comprovante=f"{referencia}, paga em {_br(dia)} (Despesas)",
+                           agora=instante, usuario=QUEM_GERA, prova="COMPROVANTE")
+        except REP.RepasseError as erro:
+            falhas.append(f"guia {nome}: {erro}")
+            continue
+        feitas.append({"guia_id": int(g["id"]), "guia": nome, "despesa_id": int(d["id"]),
+                       "paga_em": dia, "total_centavos": int(g["total_centavos"])})
+    return feitas, falhas, avisos
+
+
+def _auditar_acerto(contexto, a: dict) -> None:
+    log = getattr(contexto.db, "log", None)
+    if log is None:
+        return
+    import identidade_do_robo as IDR
+    log(None, "automação", "PROTESTO_REPASSE_GUIA_PAGA_PELA_DESPESA", "pt_repasse_guias",
+        int(a["guia_id"]),
+        {"guia": a["guia"], "despesa_id": a["despesa_id"], "paga_em": a["paga_em"],
+         "total_centavos": a["total_centavos"], "pela_rotina": CODIGO},
+        agente=AGENTE, a_mando_de=IDR.PELO_RESPONSAVEL)
+
+
+def _frase_dos_acertos(feitas: list[dict], falhas: list[str], avisos: list[str]) -> str:
+    partes = []
+    if feitas:
+        partes.append("Guia(s) dada(s) por paga(s) pela despesa paga: " + "; ".join(
+            f"guia {a['guia']}, despesa {a['despesa_id']}, paga em {_br(a['paga_em'])}"
+            for a in feitas) + ".")
+    if falhas:
+        partes.append("A guia NÃO foi dada por paga: " + "; ".join(falhas) + ".")
+    if avisos:
+        partes.append("Falta fechar em Despesas: " + "; ".join(avisos) + ".")
+    return " ".join(partes)
 
 
 def _auditar_despesa(contexto, d: dict) -> None:
@@ -328,6 +446,18 @@ def gerar_a_relacao_do_dia(contexto) -> dict:
             falhas = [f"{type(erro).__name__}: {erro}"]
         for d in feitas:
             _auditar_despesa(contexto, d)
+    acertos: list[dict] = []
+    falhas_do_acerto: list[str] = []
+    avisos_do_acerto: list[str] = []
+    if pode_agir:
+        try:
+            with contexto.db.transaction() as con:
+                acertos, falhas_do_acerto, avisos_do_acerto = (
+                    acertar_guias_pelas_despesas(con, agora=agora))
+        except Exception as erro:  # noqa: BLE001 — a falha vira ERRO com o motivo
+            falhas_do_acerto = [f"{type(erro).__name__}: {erro}"]
+        for a in acertos:
+            _auditar_acerto(contexto, a)
     try:
         with contexto.db.connect() as con:
             pend = REP.pendencias_do_repasse(con, hoje=hoje)
@@ -349,12 +479,19 @@ def gerar_a_relacao_do_dia(contexto) -> dict:
                "central": "CENPROT", "despesa_id": d["despesa_id"],
                "total": reais(d["total_centavos"]), "vencimento": d["vencimento"]}
               for d in feitas]
+    acoes += [{"acao": "deu a guia por paga pela despesa", "guia": a["guia"],
+               "despesa_id": a["despesa_id"], "paga_em": a["paga_em"]}
+              for a in acertos]
     esperando = sum(q["por_etapa"].values())
-    relato = " ".join(x for x in (_relato(q, geradas, pode_agir=pode_agir),
-                                  _frase_das_despesas(feitas, falhas)) if x)
+    relato = " ".join(x for x in (
+        _relato(q, geradas, pode_agir=pode_agir), _frase_das_despesas(feitas, falhas),
+        _frase_dos_acertos(acertos, falhas_do_acerto, avisos_do_acerto)) if x)
+    falhas = falhas + falhas_do_acerto
     # A DESPESA QUE NÃO SE CADASTROU É ERRO: é o dinheiro de terceiro sumindo
-    # da lista de quem paga — exatamente o que este pedido veio impedir.
-    situacao = "ERRO" if falhas else ("AVISO" if esperando else "OK")
+    # da lista de quem paga — exatamente o que este pedido veio impedir. O
+    # acerto que falhou também: a guia paga ficaria cobrada como não paga.
+    situacao = ("ERRO" if falhas else
+                "AVISO" if esperando or avisos_do_acerto else "OK")
     return {"situacao": situacao, "relato": relato[:3500],
             "achados": q["achados"], "acoes": acoes,
             **({"erro": "; ".join(falhas)[:500]} if falhas else {})}

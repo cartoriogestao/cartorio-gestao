@@ -35,6 +35,23 @@ O PROCESSO
     esperando o portal, e em ERRO, com o motivo, quando não conseguiu gerar.
     Nunca em silêncio.
 
+A GUIA DA CENPROT VIRA DESPESA (pedido do oficial, 04/12/2026): «preciso que
+    as guias de repasse sejam cadastradas automaticamente em despesas». Uma guia
+    ficou semanas vencida avisando só como «deu problema», no meio dos outros
+    processos, porque o dinheiro dela não aparecia onde o oficial paga.
+    Agora cada guia da CENPROT aberta (GERADA ou REGISTRADA) tem a sua despesa
+    em Despesas, esperando a autorização dele (`cadastrar_despesas_das_guias`),
+    com o vencimento no prazo do repasse:
+      - a forma é «pago fora do banco»: a CENPROT liquida no portal dela, e o
+        único precedente medido (27/10/2026) foi uma TED — o módulo de
+        despesas não paga TED, e um código inventado seria pior;
+      - a da CRA não entra aqui: o robô do boleto (`protesto_repasse_portal`)
+        já cadastra a despesa dela COM a linha digitável, e uma segunda
+        despesa da mesma guia seria pagar duas vezes;
+      - a rodada faz o que falta a cada vez, e a despesa é uma por guia
+        (`despesas.cadastrar` é idempotente pela chave): a guia que já existia
+        antes desta regra ganha a despesa na primeira rodada.
+
 O RELATO FALA EM NÚMEROS (o contrato do hub): número da guia, Central,
 quantidade, valor e prazo. Nome de apresentante e de devedor ficam no banco.
 """
@@ -52,6 +69,13 @@ CODIGO = "PROTESTO_REPASSE_GUIA"
 QUEM_GERA = "automação (rotina da guia de repasse)"
 #: O nome do robô na auditoria (`audit_logs.agente`).
 AGENTE = "automação — guia de repasse do Protesto"
+
+#: A despesa da guia da CENPROT (04/12/2026). A chave é a da guia, e por ela
+#: `despesas.cadastrar` não repete.
+ORIGEM_DA_DESPESA = "AUTOMACAO:PROTESTO_REPASSE_GUIA"
+CATEGORIA_DA_DESPESA = "REPASSE_APRESENTANTE"
+FAVORECIDO_DA_DESPESA = "IEPTB-MA — CENPROT (liquidação dos títulos pagos)"
+SITUACOES_QUE_PEDEM_DESPESA = ("GERADA", "REGISTRADA")
 
 CATALOGO = (
     {"codigo": CODIGO,
@@ -127,6 +151,115 @@ def _quadro(pendencias: list[dict]) -> dict[str, Any]:
             "achados": achados}
 
 
+def _chave_da_despesa(g: dict) -> str:
+    return f"CENPROT:GUIA:{int(g['numero'])}/{int(g['ano'])}"
+
+
+def guias_da_cenprot_sem_despesa(con) -> list[dict]:
+    """As guias da CENPROT abertas que ainda não têm a despesa. Só LÊ.
+
+    A Central da guia é a dos títulos dela (`pt_repasses` → `pt_titulos`): a
+    guia nasce de uma Central só (`gerar_guias_do_dia`). Sem a tabela das
+    despesas, não há onde cadastrar — e a lista sai vazia, sem fingir.
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("dp_despesas"):
+        return []
+    linhas = bd.ler(
+        """SELECT g.id, g.numero, g.ano, g.total_centavos, g.situacao,
+                  r.prazo, t.origem, t.protocolo, t.numero_titulo
+             FROM pt_repasse_guias g
+             JOIN pt_repasses r ON r.guia_id = g.id AND r.situacao <> 'CANCELADO'
+             JOIN pt_titulos t ON t.id = r.titulo_id
+            WHERE g.situacao IN ('GERADA', 'REGISTRADA')
+            ORDER BY g.id, t.protocolo""")
+    guias: dict[int, dict] = {}
+    for r in linhas:
+        g = guias.setdefault(int(r["id"]), {
+            "guia_id": int(r["id"]), "numero": int(r["numero"]),
+            "ano": int(r["ano"]), "total_centavos": int(r["total_centavos"]),
+            "situacao": r["situacao"], "prazo": str(r["prazo"])[:10],
+            "centrais": set(), "titulos": []})
+        g["prazo"] = min(g["prazo"], str(r["prazo"])[:10])
+        g["centrais"].add(REP.central_do_titulo(r["origem"]))
+        g["titulos"].append(f"{r['protocolo']} ({r['numero_titulo']})")
+    saida = []
+    for g in guias.values():
+        if g.pop("centrais") != {"CENPROT"}:
+            continue
+        if bd.um("SELECT id FROM dp_despesas WHERE origem = %s AND chave_origem = %s",
+                 (ORIGEM_DA_DESPESA, _chave_da_despesa(g))):
+            continue
+        saida.append(g)
+    return saida
+
+
+def cadastrar_despesas_das_guias(con, *, agora: datetime) -> tuple[list[dict], list[str]]:
+    """Cadastra em Despesas a guia da CENPROT que ainda não está lá. ESCREVE.
+
+    A despesa nasce esperando a autorização do oficial — nunca paga, e a
+    regra que autoriza sozinha só vale para as guias dos fundos. Devolve as
+    cadastradas e, por guia, o motivo de não ter cadastrado: a falha de uma
+    não cala a outra.
+    """
+    import despesas as DP
+    feitas: list[dict] = []
+    falhas: list[str] = []
+    for g in guias_da_cenprot_sem_despesa(con):
+        nome = f"{g['numero']}/{g['ano']}"
+        try:
+            despesa_id = DP.cadastrar(
+                con, agora=agora, por=QUEM_GERA, origem=ORIGEM_DA_DESPESA,
+                chave_origem=_chave_da_despesa(g),
+                beneficiario_nome=FAVORECIDO_DA_DESPESA, beneficiario_documento="",
+                valor_centavos=g["total_centavos"], vencimento=g["prazo"],
+                forma=DP.MANUAL, codigo="",
+                descricao=(f"Repasse ao apresentante dos títulos pagos pela CENPROT — "
+                           f"guia {nome}, {len(g['titulos'])} título(s): "
+                           f"{', '.join(g['titulos'])}. Paga-se pela liquidação "
+                           f"dos títulos pagos no portal da CENPROT, conferindo o "
+                           f"pedido de cada título; depois, registre o pagamento "
+                           f"aqui e na guia (Protesto → Repasses ao apresentante)."),
+                categoria=CATEGORIA_DA_DESPESA,
+                documento_especie="Guia de repasse ao IEPTB (CENPROT)",
+                documento_numero=nome,
+                valor_esperado_centavos=g["total_centavos"])
+        except (DP.DespesaError, ValueError) as erro:
+            falhas.append(f"guia {nome}: {erro}")
+            continue
+        feitas.append({"guia_id": g["guia_id"], "guia": nome,
+                       "despesa_id": int(despesa_id),
+                       "total_centavos": g["total_centavos"], "vencimento": g["prazo"]})
+    return feitas, falhas
+
+
+def _auditar_despesa(contexto, d: dict) -> None:
+    log = getattr(contexto.db, "log", None)
+    if log is None:
+        return
+    import identidade_do_robo as IDR
+    log(None, "automação", "DESPESA_CADASTRADA_PELO_ROBO", "dp_despesas",
+        int(d["despesa_id"]),
+        {"guia": d["guia"], "central": "CENPROT", "total_centavos": d["total_centavos"],
+         "vencimento": d["vencimento"], "pela_rotina": CODIGO},
+        agente=AGENTE, a_mando_de=IDR.PELO_RESPONSAVEL)
+
+
+def _frase_das_despesas(feitas: list[dict], falhas: list[str]) -> str:
+    partes = []
+    if feitas:
+        partes.append("Cadastrada(s) em Despesas, esperando a autorização do "
+                      "oficial: " + "; ".join(
+                          f"guia {d['guia']} (CENPROT), R$ "
+                          f"{reais(d['total_centavos'])}, vence "
+                          f"{_br(d['vencimento'])} — despesa {d['despesa_id']}"
+                          for d in feitas) + ".")
+    if falhas:
+        partes.append("A despesa NÃO foi cadastrada — lance à mão em Despesas: "
+                      + "; ".join(falhas) + ".")
+    return " ".join(partes)
+
+
 def _relato(q: dict, geradas: list[dict], *, pode_agir: bool) -> str:
     n = q["por_etapa"]
     partes = []
@@ -185,6 +318,16 @@ def gerar_a_relacao_do_dia(contexto) -> dict:
                     "achados": [], "acoes": []}
         for g in geradas:
             _auditar(contexto, g)
+    feitas: list[dict] = []
+    falhas: list[str] = []
+    if pode_agir:
+        try:
+            with contexto.db.transaction() as con:
+                feitas, falhas = cadastrar_despesas_das_guias(con, agora=agora)
+        except Exception as erro:  # noqa: BLE001 — a falha vira ERRO com o motivo
+            falhas = [f"{type(erro).__name__}: {erro}"]
+        for d in feitas:
+            _auditar_despesa(contexto, d)
     try:
         with contexto.db.connect() as con:
             pend = REP.pendencias_do_repasse(con, hoje=hoje)
@@ -202,10 +345,19 @@ def gerar_a_relacao_do_dia(contexto) -> dict:
               "central": g["central"], "titulos": g["titulos"],
               "total": reais(g["total_centavos"]), "prazo": g["prazo"]}
              for g in geradas]
+    acoes += [{"acao": "cadastrou a despesa da guia", "guia": d["guia"],
+               "central": "CENPROT", "despesa_id": d["despesa_id"],
+               "total": reais(d["total_centavos"]), "vencimento": d["vencimento"]}
+              for d in feitas]
     esperando = sum(q["por_etapa"].values())
-    return {"situacao": "AVISO" if esperando else "OK",
-            "relato": _relato(q, geradas, pode_agir=pode_agir),
-            "achados": q["achados"], "acoes": acoes}
+    relato = " ".join(x for x in (_relato(q, geradas, pode_agir=pode_agir),
+                                  _frase_das_despesas(feitas, falhas)) if x)
+    # A DESPESA QUE NÃO SE CADASTROU É ERRO: é o dinheiro de terceiro sumindo
+    # da lista de quem paga — exatamente o que este pedido veio impedir.
+    situacao = "ERRO" if falhas else ("AVISO" if esperando else "OK")
+    return {"situacao": situacao, "relato": relato[:3500],
+            "achados": q["achados"], "acoes": acoes,
+            **({"erro": "; ".join(falhas)[:500]} if falhas else {})}
 
 
 def situacao_da_rotina(con, codigo: str = CODIGO) -> dict:

@@ -434,6 +434,16 @@ def registrar_envio(con: sqlite3.Connection, comunicacao_id: int, *,
             "Guarde o protocolo ou o comprovante. Sem ele não há como mostrar, "
             "numa correição, que a comunicação saiu — e o art. 226, § 2º "
             "responsabiliza quem omite.")
+    # A BAIXA DIZ POR ONDE E QUANDO (RC017, 06/12/2026): até aqui o canal e a
+    # data eram opcionais, e a linha «enviada» podia ficar sem os dois.
+    if not _texto(canal):
+        raise ComunicacaoError(
+            "Diga por onde a comunicação saiu (ofício, INFODIP, Malote...).")
+    quando = _texto(quando)[:10]
+    if len(quando) != 10 or quando[4] != "-" or quando[7] != "-":
+        raise ComunicacaoError("Informe a data em que a comunicação saiu.")
+    if quando > _texto(agora)[:10]:
+        raise ComunicacaoError("A data do envio não pode ser futura.")
 
     montado = montar(con, comunicacao_id, serventia=serventia)
     texto = montado["texto"]

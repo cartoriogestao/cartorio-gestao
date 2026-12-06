@@ -76,11 +76,27 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         protocolo = (request.form.get("protocolo") or "").strip()
         canal = (request.form.get("canal") or "PORTAL").strip().upper()
         mensagem = (request.form.get("mensagem") or "").strip()
+        if request.form.get("acao") == "dispensar":
+            # A DISPENSA COM MOTIVO (RC017): o mesmo formulário, outro botão.
+            motivo = (request.form.get("motivo") or "").strip()
+            try:
+                with db.transaction() as con:
+                    n = GE.dispensar_pelas_chaves(
+                        con, chaves, motivo=motivo, registrado_por=usuario_nome())
+            except GE.EnvioError as erro:
+                flash(str(erro), "danger")
+                return redirect(url_for("gestor_envios"))
+            audit("GESTOR_ENVIO_DISPENSADO", "ge_envios", None,
+                  {"chaves": chaves, "motivo": motivo})
+            flash(f"{n} cobrança(s) dispensada(s), com o motivo. Ela(s) sai(em) na "
+                  "próxima conferência.", "success")
+            return redirect(url_for("gestor_envios"))
         try:
             with db.transaction() as con:
                 n = GE.registrar_pelas_chaves(
                     con, chaves, protocolo=protocolo, registrado_por=usuario_nome(),
-                    canal=canal, mensagem=mensagem)
+                    canal=canal, mensagem=mensagem,
+                    enviado_em=(request.form.get("enviado_em") or "").strip())
         except GE.EnvioError as erro:
             flash(str(erro), "danger")
             return redirect(url_for("gestor_envios"))

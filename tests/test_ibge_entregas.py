@@ -186,7 +186,8 @@ def test_o_teor_congela_com_hash(casa):
     con = _con(casa)
     with con:
         IBGE.registrar_entrega(con, ano=2026, trimestre=1, teor="ABC",
-                               quantos=3, agora=AGORA, por="mario")
+                               quantos=3, agora=AGORA, por="mario",
+                               canal="IBGE Coleta")
     linha = dict(con.execute("SELECT * FROM ib_entregas").fetchone())
     assert linha["teor"] == "ABC"
     assert len(linha["hash_teor"]) == 64
@@ -199,11 +200,13 @@ def test_nao_se_registra_o_mesmo_trimestre_duas_vezes(casa):
     con = _con(casa)
     with con:
         IBGE.registrar_entrega(con, ano=2026, trimestre=1, teor="ABC",
-                               quantos=1, agora=AGORA, por="mario")
+                               quantos=1, agora=AGORA, por="mario",
+                               canal="IBGE Coleta")
     with pytest.raises(ValueError) as erro:
         with con:
             IBGE.registrar_entrega(con, ano=2026, trimestre=1, teor="XYZ",
-                                   quantos=1, agora=AGORA, por="mario")
+                                   quantos=1, agora=AGORA, por="mario",
+                                   canal="IBGE Coleta")
     assert "já está registrado" in str(erro.value)
 
 
@@ -221,7 +224,8 @@ def test_trimestre_fora_da_faixa_recusa(casa):
         with pytest.raises(ValueError):
             with con:
                 IBGE.registrar_entrega(con, ano=2026, trimestre=t, teor="ABC",
-                                       quantos=1, agora=AGORA, por="mario")
+                                       quantos=1, agora=AGORA, por="mario",
+                                       canal="IBGE Coleta")
 
 
 # ------------------------------------------------ o painel volta a contar

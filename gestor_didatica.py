@@ -35,6 +35,11 @@ TELA = {
     "CRC": ("Registro Civil → CRC", "/rcpn/crc"),
     "OBITO_MENSAL": ("Registro Civil → Comunicações", "/rcpn/comunicacoes"),
     "IBGE": ("Registro Civil → IBGE", "/rcpn/ibge"),
+    "SIRC_ALTERACAO_ACERVO": ("Administrativo → Envios às Centrais",
+                              "/administrativo/gestor/envios"),
+    "RCPN_AVERIGUACAO_REMESSA": ("Registro Civil → ficha do assento", "/rcpn/assentos"),
+    "RCPN_ALTERACAO_PRENOME": ("Registro Civil → Alteração de prenome",
+                               "/rcpn/alteracoes-prenome"),
     "PLD_COAF": ("Administrativo → PLD/COAF", "/administrativo/pld"),
     "IDENTIDADE_DOS_ROBOS": ("Administrativo → Usuários", "/usuarios"),
     "ENVIOS": ("Administrativo → Envios às Centrais", "/administrativo/gestor/envios"),
@@ -103,6 +108,26 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "atraso tem multa de 1 a 5 salários mínimos (art. 224).",
         ["Abra Registro Civil → IBGE, gere o mapa do trimestre e entregue.",
          "Registre a entrega na mesma tela."]),
+    "SIRC_ALTERACAO_ACERVO": (
+        "A averbação, a anotação e a retificação lavradas aqui também vão ao SIRC "
+        "em 1 dia útil (art. 225), mesmo quando o assento é do acervo. O arquivo "
+        "do dia ainda não as leva (o conserto é outra tarefa); até lá, cada item "
+        "fica nesta lista.",
+        ["Suba pelo SIRC-Web como «Alteração» do registro, com o registro inteiro.",
+         "Registre o envio, com o protocolo, em Administrativo → Envios às Centrais.",
+         "Se o ato não é devido ao SIRC, dispense ali mesmo, com o motivo escrito."]),
+    "RCPN_AVERIGUACAO_REMESSA": (
+        "O termo de alegação de paternidade vai ao juiz (Lei 8.560/1992, art. 2º); "
+        "a casa tem 30 dias.",
+        ["Na ficha do assento, anexe a via assinada do termo, se faltar.",
+         "Abra a remessa, remeta pelo PJe e registre o processo e a data."]),
+    "RCPN_ALTERACAO_PRENOME": (
+        "Cada alteração de prenome a pedido se comunica à identificação, à "
+        "Receita, à Justiça Eleitoral e à Polícia Federal (LRP, art. 56, § 3º; "
+        "CNN, arts. 515-G e 522).",
+        ["Na ficha do assento, gere o ofício do órgão e envie.",
+         "Registre o envio (meio, data e protocolo ou comprovante), ou a dispensa "
+         "com o motivo."]),
     "CENSEC": (
         "Escrituras, procurações e atas da quinzena se informam à CENSEC "
         "(Provimento CNJ 18/2012).",

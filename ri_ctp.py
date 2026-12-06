@@ -199,7 +199,7 @@ _PISTAS_DO_DIVORCIO = ("divorci", "separacao", "dissolucao", "uniao estavel")
 
 def _partilha_da_sucessao(ato: dict) -> bool:
     texto = _sem_acento(f"{ato.get('natureza_titulo') or ''} "
-                        f"{re.sub(r'<[^>]+>', ' ', str(ato.get('teor') or ''))}")
+                        f"{re.sub(r'<[^<>]+>', ' ', str(ato.get('teor') or ''))}")
     return (any(p in texto for p in _PISTAS_DA_SUCESSAO)
             and not any(p in texto for p in _PISTAS_DO_DIVORCIO))
 
@@ -427,7 +427,7 @@ def avisos_do_cadastro(m: dict) -> list[str]:
     if urbano and "ha" not in unidade and area < 20:
         avisos.append(f"a área do imóvel é {m.get('area_valor')} m², menor que 20 m²: confira "
                       "se não entrou só uma das medidas")
-    texto = re.sub(r"<[^>]+>", " ", f"{m.get('descricao_perimetro') or ''} {m.get('teor') or ''}")
+    texto = re.sub(r"<[^<>]+>", " ", f"{m.get('descricao_perimetro') or ''} {m.get('teor') or ''}")
     frente = _FRENTE.search(texto)
     if frente and _decimal(frente.group(1) or frente.group(2)) == area:
         avisos.append(f"a área do imóvel ({m.get('area_valor')}) é igual à medida da frente "
@@ -475,7 +475,7 @@ _DATA_DO_TITULO = re.compile(
 
 def data_do_titulo(teor: Any) -> str:
     """A data do título lida do teor, em AAAA-MM-DD. Vazio quando não há."""
-    texto = _sem_acento(re.sub(r"<[^>]+>", " ", str(teor or "")))
+    texto = _sem_acento(re.sub(r"<[^<>]+>", " ", str(teor or "")))
     for achado in _DATA_DO_TITULO.finditer(texto):
         try:
             if achado.group(1):

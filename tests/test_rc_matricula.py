@@ -302,3 +302,16 @@ def test_a_ficha_do_assento_nao_diz_que_o_sistema_nao_gera_a_matricula():
     assert "não gera nem valida" not in corrido
     assert "não foi decifrado" not in corrido
     assert "o sistema a compõe" in corrido
+
+
+def test_compor_descarta_letra_do_termo():
+    """Anexo IV: os 7 dígitos do termo são só numéricos — «4321-A» = 4321.
+
+    Por isso o termo com letra e o sem letra da mesma folha dão a MESMA
+    matrícula: o que fazer com ela é decisão do titular (ver o PR)."""
+    com_letra = M.compor(cns="000000", ano=1980, livro_tipo="1", livro=1,
+                         folha=12, termo="4321-A")
+    so_numero = M.compor(cns="000000", ano=1980, livro_tipo="1", livro=1,
+                         folha=12, termo=4321)
+    assert com_letra == so_numero
+    assert com_letra == "00000001551980100001012000432156"

@@ -48,7 +48,7 @@ if "civil" not in areas_pedidas():
 
 #: O que espera ação, e o endereço que o botão dele tem de levar.
 TERMO = ("Termo assinado ainda não digitalizado", "termo-digitalizado")
-PATERNIDADE = ("Termo de alegação de paternidade ainda não remetido ao juiz", "paternidade")
+PATERNIDADE = ("Termo de paternidade sem a via assinada anexada", "paternidade")
 REGISTRO_SEM_SELO = ("Registro lavrado e sem selo", r"selar-registro-\d+")
 AVERBACAO_SEM_SELO = ("Averbação lavrada e sem selo", r"selar-averbacao-\d+")
 AMARRAR = ("Falta amarrar este assento na habilitação", "habilitacao-do-assento")
@@ -100,13 +100,14 @@ ASSENTOS = {
         espera=[TERMO],
         contagem={"anotacoes": 1, "retificacoes": 1}, alerta={"termo": 1}),
     # O CPF por averbar abre a aba das averbações sem averbação nenhuma, e o pai ignorado abre a dos
-    # documentos: é o termo de paternidade que mora lá.
+    # documentos: é o termo de paternidade que mora lá. Sem a via assinada, a ficha pede o anexo, e a
+    # remessa só aparece depois dele (RC014).
     "nascimento_pai_ignorado": dict(
         fatos=dict(averbacoes=0, certidoes=0, sem_selo=0, digitalizado=0, cpf=0),
         abas=("assento", "filiacao", "averbacoes", "certidoes", "termo", "documentos"),
         espera=[PATERNIDADE, TERMO], contagem={"averbacoes": 0}, alerta={"documentos": 1, "termo": 1},
         formularios=[("averbacoes", r"/rcpn/{id}/averbar-cpf"),
-                     ("documentos", r"/rcpn/{id}/paternidade/remessa")]),
+                     ("documentos", r"/rcpn/{id}/paternidade/assinado")]),
     "nascimento_sem_selo": dict(
         fatos=dict(averbacoes=1, certidoes=0, sem_selo=2, digitalizado=0, cpf=0),
         abas=("assento", "filiacao", "averbacoes", "certidoes", "termo", "documentos"),

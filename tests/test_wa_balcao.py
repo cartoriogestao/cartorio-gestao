@@ -1107,10 +1107,13 @@ def test_a_janelinha_abre_pela_seta_e_tem_so_os_campos_pedidos(s):
     recolhidos. O nome deixou de ser botão."""
     cid = _chegar(s, "5511900000121", "Mario Exemplo dos Santos", "oi", "wamid.menu-1")
     html = s["c"].get(f"/whatsapp/{cid}").get_data(as_text=True)
-    seta = re.search(r'<button type="button" class="wa-abrir-detalhes" data-wa-detalhes[^>]*>', html)
+    # 06/12/2026: a tela virou a de um aplicativo de mensagem, e o botão («⋮») foi para
+    # o canto do cabeçalho; a janelinha segue abrindo por cima das mensagens.
+    seta = re.search(r'<button type="button" class="[^"]*\bwa-abrir-detalhes\b[^"]*" data-wa-detalhes[^>]*>', html)
     assert seta and 'aria-label="detalhes da conversa"' in seta.group(0)
     assert 'aria-expanded="false"' in seta.group(0)
-    assert html.index("</header>") < seta.start() < html.index('id="wa-mensagens"')
+    cabecalho = html.index('<header class="wa-cabecalho">')
+    assert cabecalho < seta.start() < html.index("</header>", cabecalho)
     assert '<strong class="wa-nome">' in html and "data-wa-detalhes-nome" not in html
     janela = _janelinha(html)
     assert f'action="/whatsapp/{cid}/detalhes"' in janela
@@ -1624,7 +1627,10 @@ def test_a_etiqueta_do_tab_fica_na_caixa_e_faz_o_mesmo_que_o_tab(s):
     assert 'avisoDaSugestao.addEventListener("click", aceitarSugestao)' in js
     assert "aceitarSugestao();" in js and "innerHTML" not in _corpo_da_funcao(js, "aceitarSugestao")
     css = (RAIZ / "static" / "app.css").read_text(encoding="utf-8")
-    assert "padding-bottom:30px" in css and ".wa-caixa-campo{position:relative}" in css
+    # 06/12/2026: a caixa tem uma linha; com a etiqueta à vista, o texto em cinza
+    # deixa espaço à direita para ela, em vez de embaixo.
+    assert ".wa-caixa-campo{position:relative" in css
+    assert ".wa-caixa-campo:has(.wa-sugestao-aviso:not([hidden])) textarea{padding-right:" in css
 
 
 def test_o_caminho_do_modelo_vem_no_molde_do_balao(s):

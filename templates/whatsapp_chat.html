@@ -10,20 +10,26 @@
     etiquetas embaixo (o responsável primeiro). -#}
 {% block title %}WhatsApp{% if c %} · {{ c.nome or c.wa_id }}{% endif %}{% endblock %}
 {% block content %}
-<p class="small wa-links">
-  <a href="{{ url_for('whatsapp_painel') }}">Painel do prazo</a>
-  · <a href="{{ url_for('whatsapp_atendente') }}">Atendente com IA</a>
-  · <a href="{{ url_for('whatsapp_config') }}">Configuração Meta</a>
-  · <button type="button" class="wa-ligar-avisos" data-wa-ligar-avisos>🔔 Ligar os avisos do Windows</button>
-  <span class="muted" data-wa-avisos-situacao></span>
-  {% if rotina and rotina.horario_descrito %}· <span class="muted">atendimento {{ rotina.horario_descrito }}</span>{% endif %}
-</p>
 
 <div class="wa-chat{% if c %} wa-com-conversa{% endif %}" data-wa-usuario="{{ usuario_id or '' }}">
 
   <section class="wa-painel wa-coluna-lista" aria-label="Conversas">
     <div class="wa-lista-topo">
       <h1>Conversas</h1>
+      <span class="wa-topo-acoes">
+      {#- OS ATALHOS DA FILA (06/12/2026): eram uma linha acima da tela, que roubava altura
+          da conversa; agora ficam no «⋯» do cabeçalho da lista. -#}
+      <details class="wa-pop wa-mais">
+        <summary class="wa-icone" title="painel, atendente, configuração e avisos" aria-label="mais opções">⋯</summary>
+        <div class="wa-pop-corpo wa-mais-corpo small">
+          <a href="{{ url_for('whatsapp_painel') }}">Painel do prazo</a>
+          <a href="{{ url_for('whatsapp_atendente') }}">Atendente com IA</a>
+          <a href="{{ url_for('whatsapp_config') }}">Configuração Meta</a>
+          <button type="button" class="wa-ligar-avisos" data-wa-ligar-avisos>🔔 Ligar os avisos do Windows</button>
+          <span class="muted" data-wa-avisos-situacao></span>
+          {% if rotina and rotina.horario_descrito %}<span class="muted">atendimento {{ rotina.horario_descrito }}</span>{% endif %}
+        </div>
+      </details>
       {#- O BOTÃO DE ATUALIZAR SÓ APARECE COM A BUSCA AUTOMÁTICA DESLIGADA: ligada,
           a automação busca de 2 em 2 minutos e a tela se atualiza sozinha. -#}
       {% if not busca_automatica %}
@@ -33,6 +39,7 @@
                 title="A busca automática está desligada: clique para buscar agora">⟳</button>
       </form>
       {% endif %}
+      </span>
     </div>
 
     <nav class="wa-abas" aria-label="Abas da lista">
@@ -99,8 +106,13 @@
       </p>
     </div>
   {% else %}
+    {#- A CONVERSA COMO NUM APLICATIVO DE MENSAGEM (06/12/2026, o oficial: «tem que ficar
+        mexendo pra cima e pra baixo, não aproveita toda a página»): três faixas fixas —
+        o cabeçalho, as mensagens, que ocupam todo o meio e são a única coisa que rola, e
+        a caixa de escrever numa linha só. O que não é conversa (quem é, o pedido, o
+        arquivo, os detalhes) abre por cima das mensagens e não empurra nada. -#}
     <header class="wa-cabecalho">
-      <a class="wa-voltar" href="{{ url_for('whatsapp_lista', **filtro_url) }}">← conversas</a>
+      <a class="wa-voltar" href="{{ url_for('whatsapp_lista', **filtro_url) }}" aria-label="voltar às conversas">←</a>
       {#- QUEM É (29/10/2026): a Meta não manda a foto do cliente. A foto que
           aparece é a do CARTÃO DE FIRMA com o mesmo telefone, se houver;
           sem ela, as iniciais, como na lista. -#}
@@ -111,26 +123,29 @@
         {%- else -%}{{ c.iniciais }}{%- endif -%}
       </span>
       <div class="wa-quem">
-        <strong class="wa-nome">{{ c.nome or c.wa_id }}</strong>{% if c.nome %} <span class="muted">· {{ c.wa_id }}</span>{% endif %}
-        <div class="small muted">
-          setor <strong>{{ setores[c.setor] }}</strong>
+        <div class="wa-quem-nome"><strong class="wa-nome">{{ c.nome or c.wa_id }}</strong>{% if c.nome %} <span class="muted small">{{ c.wa_id }}</span>{% endif %}
+          <details class="wa-pop wa-quem-e">
+              <summary>{% if q.cartoes or q.protocolos %}quem é ({{ (q.cartoes|length) + (q.protocolos|length) }}){% else %}quem é{% endif %}</summary>
+                <div class="wa-pop-corpo small wa-contato">
+                  {% if q.cartoes or q.protocolos %}
+                  {% if q.cartoes %}<div>Cartão de firma:
+                    {% for k in q.cartoes %}<a href="{{ url_for('notas_cartao', cartao_id=k.id) }}">nº {{ k.numero }} — {{ k.nome }}</a>{% if k.nota %} <span class="muted">({{ k.nota }})</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
+                  </div>{% endif %}
+                  {% if q.protocolos %}<div>Protocolos:
+                    {% for p in q.protocolos %}<a href="{{ url_for('caixa_protocolo', protocolo_id=p.id) }}" title="{{ p.assunto or '' }}">{{ p.numero }}</a> <span class="muted">({{ p.interessado or 'sem nome' }}{% if p.atribuicao %}, {{ p.atribuicao }}{% endif %}{% if p.situacao %}, {{ p.situacao|lower }}{% endif %})</span>{% if not loop.last %} · {% endif %}{% endfor %}
+                  </div>{% endif %}
+                  <div class="muted">Achados pelo telefone: confira com o cliente antes de tratar do ato.</div>
+                  {% else %}
+                  <span class="muted">Nenhum cartão de firma nem protocolo com este telefone. O WhatsApp só informa o número e o nome do perfil.</span>
+                  {% endif %}
+                </div>
+            </details></div>
+        <div class="small muted wa-quem-linha">
+          <span>setor <strong>{{ setores[c.setor] }}</strong></span>
           · <span data-wa-status>{{ c.status }}</span>
           · <span data-wa-modo data-modo="{{ c.modo }}"
                   data-texto-pessoa="com pessoa"
                   data-texto-ia="{% if ia.ia_ligada %}com IA{% else %}atendente com IA desligado{% endif %}">{% if c.modo == 'pessoa' %}<strong>com pessoa</strong>{% elif ia.ia_ligada %}com IA{% else %}atendente com IA desligado{% endif %}</span>
-        </div>
-        <div class="small wa-contato">
-          {% if q.cartoes or q.protocolos %}
-          {% if q.cartoes %}<div>Cartão de firma:
-            {% for k in q.cartoes %}<a href="{{ url_for('notas_cartao', cartao_id=k.id) }}">nº {{ k.numero }} — {{ k.nome }}</a>{% if k.nota %} <span class="muted">({{ k.nota }})</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
-          </div>{% endif %}
-          {% if q.protocolos %}<div>Protocolos:
-            {% for p in q.protocolos %}<a href="{{ url_for('caixa_protocolo', protocolo_id=p.id) }}" title="{{ p.assunto or '' }}">{{ p.numero }}</a> <span class="muted">({{ p.interessado or 'sem nome' }}{% if p.atribuicao %}, {{ p.atribuicao }}{% endif %}{% if p.situacao %}, {{ p.situacao|lower }}{% endif %})</span>{% if not loop.last %} · {% endif %}{% endfor %}
-          </div>{% endif %}
-          <div class="muted">Achados pelo telefone: confira com o cliente antes de tratar do ato.</div>
-          {% else %}
-          <span class="muted">Nenhum cartão de firma nem protocolo com este telefone. O WhatsApp só informa o número e o nome do perfil.</span>
-          {% endif %}
         </div>
       </div>
       <div class="wa-acoes">
@@ -150,70 +165,12 @@
           <button class="button secondary">Reativar conversa</button>
         </form>
         {% endif %}
+        {#- OS DETALHES (setor, responsável, «Usa IA», o que a IA fez, o histórico) abrem
+            por cima das mensagens, presos ao canto do cabeçalho. -#}
+        <button type="button" class="wa-icone wa-abrir-detalhes" data-wa-detalhes
+                aria-label="detalhes da conversa" aria-expanded="false"
+                aria-controls="wa-detalhes" title="setor, responsável, IA e histórico">⋮</button>
       </div>
-    </header>
-
-    {#- O RESUMO PARA QUEM ATENDE (30/10/2026): por que a conversa veio para uma pessoa.
-        Nunca vai ao cliente. O texto pode ter vindo do modelo: sai pelo escape normal. -#}
-    {% if c.modo == 'pessoa' and c.passagem_motivo %}
-    <p class="wa-resumo-passagem small" data-wa-resumo><strong>Resumo:</strong> {{ c.passagem_motivo }}</p>
-    {% endif %}
-    {#- O PEDIDO NÃO TOMA A CONVERSA (relato 171, 02/12/2026): «opção de salvar anexos e
-        outras informações estão obstando completamente de ler o teor da mensagem».
-        O quadro do pedido repetia uma linha de botões por arquivo, sem limite de
-        altura, e a coluna tem altura fixa: as mensagens ficavam sem espaço. Agora é
-        uma linha que se abre, e aberto rola por dentro (`.wa-pedidos-corpo`). -#}
-    {% set pedidos_abertos = (c.pedidos or [])|selectattr('situacao', 'equalto', 'aberto')|list %}
-    {% if pedidos_abertos %}
-    <details class="wa-pedidos small" data-wa-pedidos>
-      <summary><strong>{% if pedidos_abertos|length == 1 %}Pedido {{ pedidos_abertos[0].numero }} para o escrevente{% else %}{{ pedidos_abertos|length }} pedidos para o escrevente{% endif %}:</strong>
-        {{ pedidos_abertos|map(attribute='servico_nome')|join(', ') }}
-        {% if pedidos_abertos|selectattr('cobrado_em')|list %}<span class="badge alta">parado</span>{% endif %}
-        <span class="muted">· abrir para ligar o protocolo{% if c.arquivos %}, anexar arquivos{% endif %} ou dar como feito</span></summary>
-      <div class="wa-pedidos-corpo">
-      {% for ped in pedidos_abertos %}
-      <div class="wa-pedido">
-      <p><strong>Pedido {{ ped.numero }} para o escrevente:</strong> {{ ped.servico_nome }} ({{ ped.setor_nome }}).
-        {{ ped.resumo }}
-        O serviço se faz em <a href="{{ url_for('at_lista') }}">Atendimentos</a>.
-      </p>
-      {% if ped.cobrado_em %}<p><strong>Parado:</strong> passou do prazo de resposta sem ninguém atender.</p>{% endif %}
-      <form method="post" action="{{ url_for('whatsapp_pedido_protocolo', pedido_id=ped.id) }}" class="wa-pedido-linha" data-wa-pedido-protocolo>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="volta" value="{{ c.id }}">
-        <label>protocolo do Caixa <input type="text" name="numero" size="12" value="{{ ped.protocolo_numero or '' }}" placeholder="2026.11.7"></label>
-        <button class="button secondary">ligar</button>
-      </form>
-      {% for arq in c.arquivos %}
-      <form method="post" action="{{ url_for('whatsapp_midia_anexar', mensagem_id=arq.id) }}" class="wa-pedido-linha" data-wa-anexar>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="volta" value="{{ c.id }}">
-        <input type="hidden" name="pedido_id" value="{{ ped.id }}">
-        <span class="wa-pedido-arquivo">{{ arq.arquivo_nome or 'arquivo' }} →</span>
-        <button class="button secondary" name="destino" value="tarefa">anexar à tarefa</button>
-        {% if ped.protocolo_numero %}<button class="button secondary" name="destino" value="protocolo">anexar ao protocolo {{ ped.protocolo_numero }}</button>{% endif %}
-      </form>
-      {% endfor %}
-      <form method="post" action="{{ url_for('whatsapp_pedido_feito', pedido_id=ped.id) }}" class="wa-pedido-linha">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="volta" value="{{ c.id }}">
-        <button class="button secondary">o escrevente fez</button>
-      </form>
-      </div>
-      {% endfor %}
-      </div>
-    </details>
-    {% endif %}
-
-    {#- OS DETALHES NUMA JANELINHA FLUTUANTE (segunda revisão do #73, 27/10/2026):
-        a seta no centro do topo da conversa abre um cartão por cima das
-        mensagens, que não empurra nada. Só o que se muda aqui: setor,
-        responsável e «Usa IA», aplicados de uma vez pelo «OK», que só liga
-        quando algum campo muda (o JS compara com o `data-inicial`). -#}
-    <div class="wa-puxador">
-      <button type="button" class="wa-abrir-detalhes" data-wa-detalhes
-              aria-label="detalhes da conversa" aria-expanded="false"
-              aria-controls="wa-detalhes" title="detalhes da conversa">▾</button>
       <div class="wa-menu" id="wa-detalhes" data-wa-painel hidden aria-label="Detalhes da conversa">
         <form method="post" action="{{ url_for('whatsapp_detalhes', conversa_id=c.id) }}"
               class="wa-menu-campos" data-wa-detalhes-form>
@@ -270,66 +227,109 @@
           </div>
         </details>
       </div>
+    </header>
+
+    {#- O RESUMO PARA QUEM ATENDE (30/10/2026): por que a conversa veio para uma pessoa.
+        Nunca vai ao cliente. O texto pode ter vindo do modelo: sai pelo escape normal. -#}
+    {% set mostra_resumo = c.modo == 'pessoa' and c.passagem_motivo %}
+    {% set pedidos_abertos = (c.pedidos or [])|selectattr('situacao', 'equalto', 'aberto')|list %}
+    {% if mostra_resumo or pedidos_abertos %}
+    <div class="wa-faixas">
+      {% if mostra_resumo %}
+      <p class="wa-faixa-resumo small" data-wa-resumo title="{{ c.passagem_motivo }}"><strong>Resumo:</strong> {{ c.passagem_motivo }}</p>
+      {% endif %}
+      {% if pedidos_abertos %}
+      <details class="wa-pop wa-pedidos" data-wa-pedidos>
+        <summary class="wa-faixa-chip"><strong>{% if pedidos_abertos|length == 1 %}Pedido {{ pedidos_abertos[0].numero }} para o escrevente{% else %}{{ pedidos_abertos|length }} pedidos para o escrevente{% endif %}:</strong>
+          {{ pedidos_abertos|map(attribute='servico_nome')|join(', ') }}
+          {% if pedidos_abertos|selectattr('cobrado_em')|list %}<span class="badge alta">parado</span>{% endif %}
+          <span class="muted wa-chip-dica">· protocolo{% if c.arquivos %}, anexos{% endif %}, feito</span></summary>
+        <div class="wa-pop-corpo wa-pedidos-corpo small">
+        {% for ped in pedidos_abertos %}
+        <div class="wa-pedido">
+        <p><strong>Pedido {{ ped.numero }} para o escrevente:</strong> {{ ped.servico_nome }} ({{ ped.setor_nome }}).
+          {{ ped.resumo }}
+          O serviço se faz em <a href="{{ url_for('at_lista') }}">Atendimentos</a>.
+        </p>
+        {% if ped.cobrado_em %}<p><strong>Parado:</strong> passou do prazo de resposta sem ninguém atender.</p>{% endif %}
+        <form method="post" action="{{ url_for('whatsapp_pedido_protocolo', pedido_id=ped.id) }}" class="wa-pedido-linha" data-wa-pedido-protocolo>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="volta" value="{{ c.id }}">
+          <label>protocolo do Caixa <input type="text" name="numero" size="12" value="{{ ped.protocolo_numero or '' }}" placeholder="2026.11.7"></label>
+          <button class="button secondary">ligar</button>
+        </form>
+        {% for arq in c.arquivos %}
+        <form method="post" action="{{ url_for('whatsapp_midia_anexar', mensagem_id=arq.id) }}" class="wa-pedido-linha" data-wa-anexar>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="volta" value="{{ c.id }}">
+          <input type="hidden" name="pedido_id" value="{{ ped.id }}">
+          <span class="wa-pedido-arquivo">{{ arq.arquivo_nome or 'arquivo' }} →</span>
+          <button class="button secondary" name="destino" value="tarefa">anexar à tarefa</button>
+          {% if ped.protocolo_numero %}<button class="button secondary" name="destino" value="protocolo">anexar ao protocolo {{ ped.protocolo_numero }}</button>{% endif %}
+        </form>
+        {% endfor %}
+        <form method="post" action="{{ url_for('whatsapp_pedido_feito', pedido_id=ped.id) }}" class="wa-pedido-linha">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="volta" value="{{ c.id }}">
+          <button class="button secondary">o escrevente fez</button>
+        </form>
+        </div>
+        {% endfor %}
+        </div>
+      </details>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="wa-mensagens" id="wa-mensagens" data-wa-mensagens
+         data-ultimo="{{ vista.ultimo }}"
+         data-novas-url="{{ url_for('whatsapp_novas', conversa_id=c.id, historico=1) if vista.historico else url_for('whatsapp_novas', conversa_id=c.id) }}">
+      {#- O ATENDIMENTO RETOMADO (27/10/2026): o anterior fica oculto, e nada
+          se apaga. `?historico=1` mostra tudo, com o separador. -#}
+      {% if vista.desde and (vista.ocultas or vista.historico) %}
+      <p class="wa-historico small">
+        {% if vista.historico %}
+        <a href="{{ url_for('whatsapp_conversa', conversa_id=c.id, **filtro_url) }}">Ocultar histórico</a>
+        {% else %}
+        <a href="{{ url_for('whatsapp_conversa', conversa_id=c.id, historico=1, **filtro_url) }}">Ver histórico</a>
+        {% endif %}
+        {% if vista.retomada_em %}<span class="muted">· atendimento retomado em {{ vista.retomada_em }}</span>{% endif %}
+      </p>
+      {% endif %}
+      {% if c.mensagens %}
+      {% with mensagens=c.mensagens %}{% include "_whatsapp_baloes.html" %}{% endwith %}
+      {% else %}
+      <p class="small muted wa-sem-mensagem">{% if vista.ocultas %}Nenhuma mensagem neste atendimento ainda.{% else %}Nenhuma mensagem nesta conversa.{% endif %}</p>
+      {% endif %}
     </div>
 
-    <div class="wa-corpo">
-      <div class="wa-conversa">
-        <div class="wa-mensagens" id="wa-mensagens" data-wa-mensagens
-             data-ultimo="{{ vista.ultimo }}"
-             data-novas-url="{{ url_for('whatsapp_novas', conversa_id=c.id, historico=1) if vista.historico else url_for('whatsapp_novas', conversa_id=c.id) }}">
-          {#- O ATENDIMENTO RETOMADO (27/10/2026): o anterior fica oculto, e nada
-              se apaga. `?historico=1` mostra tudo, com o separador. -#}
-          {% if vista.desde and (vista.ocultas or vista.historico) %}
-          <p class="wa-historico small">
-            {% if vista.historico %}
-            <a href="{{ url_for('whatsapp_conversa', conversa_id=c.id, **filtro_url) }}">Ocultar histórico</a>
-            {% else %}
-            <a href="{{ url_for('whatsapp_conversa', conversa_id=c.id, historico=1, **filtro_url) }}">Ver histórico</a>
-            {% endif %}
-            {% if vista.retomada_em %}<span class="muted">· atendimento retomado em {{ vista.retomada_em }}</span>{% endif %}
-          </p>
-          {% endif %}
-          {% if c.mensagens %}
-          {% with mensagens=c.mensagens %}{% include "_whatsapp_baloes.html" %}{% endwith %}
-          {% else %}
-          <p class="small muted wa-sem-mensagem">{% if vista.ocultas %}Nenhuma mensagem neste atendimento ainda.{% else %}Nenhuma mensagem nesta conversa.{% endif %}</p>
-          {% endif %}
-        </div>
-
-        {#- Só fora da janela, como antes: dentro dela não há botão de reabrir. Se
-            o cliente responder com a tela aberta, o JS esconde o aviso; a janela
-            que vence com a tela aberta aparece na próxima carga. -#}
-        {% if janela.fora %}
-        <div class="wa-janela small" data-wa-janela>
-          <p><span class="badge media">fora da janela de 24 h</span>
-            A última mensagem do cliente tem mais de 24 horas (ou ele ainda não escreveu):
-            a Meta recusa texto livre agora. O que você escrever fica guardado como
-            rascunho, e não sai até o cliente responder.</p>
-          {% if janela.ligado and not janela.falta %}
-          <form method="post" action="{{ url_for('whatsapp_reabrir', conversa_id=c.id) }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="button secondary">Reabrir com o modelo</button>
-            <span class="muted">Manda o modelo <code>{{ janela.modelo }}</code> («temos uma resposta
-              para a sua mensagem»). Quando o cliente responder, a janela reabre e o rascunho
-              pode ser enviado.</span>
-          </form>
-          {% elif janela.ligado %}
-          <p class="muted">O modelo de retomar não pode sair: {{ janela.falta }}.</p>
-          {% else %}
-          <p class="muted">O modelo de retomar (<code>{{ janela.modelo }}</code>) ainda não foi
-            marcado como aprovado na <a href="{{ url_for('whatsapp_config') }}">configuração</a>:
-            até lá não há como reabrir a conversa daqui. Marcar só ele não liga o aviso
-            automático nem a pesquisa.</p>
-          {% endif %}
-        </div>
+    <div class="wa-rodape">
+      {#- FORA DA JANELA DE 24 H: uma faixa só, logo acima da caixa. Dentro da janela não
+          há o que mostrar; se o cliente responder com a tela aberta, o JS a esconde. -#}
+      {% if janela.fora %}
+      <div class="wa-janela small" data-wa-janela>
+        <span class="badge media">fora da janela de 24 h</span>
+        <span class="wa-janela-texto" title="A última mensagem do cliente tem mais de 24 horas (ou ele ainda não escreveu): a Meta recusa texto livre agora. O que você escrever fica guardado como rascunho, e não sai até o cliente responder.">o que você escrever fica no rascunho até o cliente responder.</span>
+        {% if janela.ligado and not janela.falta %}
+        <form method="post" action="{{ url_for('whatsapp_reabrir', conversa_id=c.id) }}"
+              title="Manda o modelo {{ janela.modelo }} («temos uma resposta para a sua mensagem»). Quando o cliente responder, a janela reabre e o rascunho pode ser enviado.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button secondary">Reabrir com o modelo</button>
+        </form>
+        {% elif janela.ligado %}
+        <span class="muted">O modelo de retomar não pode sair: {{ janela.falta }}.</span>
+        {% else %}
+        <span class="muted">O modelo de retomar não está aprovado na
+          <a href="{{ url_for('whatsapp_config') }}">configuração</a>
+          <abbr title="O modelo {{ janela.modelo }} ainda não foi marcado como aprovado: até lá não há como reabrir a conversa daqui. Marcar só ele não liga o aviso automático nem a pesquisa.">(?)</abbr></span>
         {% endif %}
+      </div>
+      {% endif %}
 
-        {#- UM FORMULÁRIO, DOIS BOTÕES: «Enviar» manda o que está na caixa (a rota
-            guarda como rascunho e envia); «guardar rascunho» só guarda. O campo
-            é o `rascunho` das duas rotas. O BALÃO SOBE NA HORA (30/10/2026): com
-            JavaScript, o Enviar entra na fila da conversa (`data-wa-fila`), e o balão
-            provisório sai do `<template>`; sem JavaScript, tudo funciona como antes. -#}
-        <template data-wa-molde-balao>
+      {#- O BALÃO SOBE NA HORA (30/10/2026): com JavaScript, o Enviar entra na fila da
+          conversa (`data-wa-fila`), e o balão provisório sai do `<template>`; sem
+          JavaScript, tudo funciona como antes. -#}
+      <template data-wa-molde-balao>
           <div class="wa-balao wa-provisorio wa-out" data-wa-provisorio>
             <div class="wa-texto" data-wa-prov-texto></div>
             <div class="wa-hora">
@@ -344,12 +344,31 @@
             </div>
           </div>
         </template>
+      <div class="wa-compor">
+        {#- MANDAR UM ARQUIVO (29/10/2026): formulário próprio, porque leva o arquivo
+            (multipart); abre por cima, a partir do clipe. -#}
+        <details class="wa-pop wa-pop-cima wa-anexar">
+          <summary class="wa-icone" title="mandar arquivo" aria-label="mandar arquivo">📎</summary>
+          <div class="wa-pop-corpo">
+            <form method="post" action="{{ url_for('whatsapp_enviar_arquivo', conversa_id=c.id) }}"
+                  enctype="multipart/form-data" class="wa-anexar-form" data-wa-envio-unico>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="file" name="arquivo" required aria-label="arquivo a mandar">
+              <input type="text" name="legenda" maxlength="1000" placeholder="legenda (opcional)"
+                     aria-label="legenda do arquivo">
+              <button class="button primary" {% if not pode_enviar %}disabled{% endif %}>Mandar</button>
+              <p class="small muted">Aceitos: {{ aceitos_no_envio }}. Foto até 5 MB; áudio e vídeo
+                até 16 MB; documento até 25 MB. A casa guarda uma cópia do que mandou.</p>
+            </form>
+          </div>
+        </details>
+        {#- UM FORMULÁRIO, DOIS BOTÕES: «Enviar» manda o que está na caixa; «guardar» só
+            guarda o rascunho. AS RESPOSTAS PRONTAS (29/10/2026) põem o texto na caixa, com
+            {nome} trocado, e não enviam. A SUGESTÃO (30/10/2026) aparece em cinza, e só
+            o TAB a torna texto. -#}
         <form method="post" action="{{ url_for('whatsapp_enviar', conversa_id=c.id) }}"
               class="wa-escrever" data-wa-fila data-wa-conversa="{{ c.id }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          {#- AS RESPOSTAS PRONTAS (29/10/2026, `wa_rotina`): escolher uma põe o
-              texto na caixa, com {nome} trocado pelo primeiro nome do cliente.
-              Não envia: quem atende confere e aperta Enviar. -#}
           {% if respostas %}
           <select class="wa-respostas" data-wa-respostas aria-label="respostas prontas"
                   data-nome="{{ (c.nome or '').split(' ')[0] }}">
@@ -357,51 +376,25 @@
             {% for r in respostas %}<option value="{{ loop.index0 }}" data-texto="{{ r.texto }}">{{ r.atalho }}</option>{% endfor %}
           </select>
           {% endif %}
-          {#- A SUGESTÃO NÃO É TEXTO ESCRITO (30/10/2026): a caixa nasce com o que
-              uma pessoa guardou, e a sugestão aparece em cinza, como `placeholder`.
-              Só o TAB, ou o clique na etiqueta do canto, a torna texto de verdade
-              (`whatsapp_chat.js`). A etiqueta fica fora da ordem do TAB, porque com a
-              caixa vazia o próprio TAB já faz o que ela faz. -#}
           <div class="wa-caixa-campo">
-            <textarea name="rascunho" rows="3" data-wa-caixa aria-label="mensagem" autocomplete="off"
+            <textarea name="rascunho" rows="1" data-wa-caixa aria-label="mensagem" autocomplete="off"
                       data-wa-sugestao="{{ c.sugestao_na_caixa }}"
                       data-wa-placeholder="escreva a mensagem…"
                       placeholder="{{ c.sugestao_na_caixa or 'escreva a mensagem…' }}">{{ c.rascunho or '' }}</textarea>
             <button type="button" class="wa-sugestao-aviso" data-wa-sugestao-aviso tabindex="-1" hidden><kbd>Tab ⇥</kbd> usar sugestão</button>
           </div>
-          <div class="wa-escrever-botoes">
-            <button class="button primary" data-wa-enviar {% if not pode_enviar %}disabled{% endif %}>Enviar</button>
-            <button class="button secondary"
-                    formaction="{{ url_for('whatsapp_salvar_rascunho', conversa_id=c.id) }}">guardar rascunho</button>
-          </div>
-          <p class="small muted wa-escrever-nota">
-            <strong>Enter</strong> envia; <strong>Shift+Enter</strong> pula linha. Guardar o rascunho
-            <strong>não envia</strong> à Meta. A IA só responde sozinha nos quatro casos
-            que o oficial liberou (ver <a href="{{ url_for('whatsapp_atendente') }}">atendente</a>).
-          </p>
-          {% if not pode_enviar %}
-          <p class="small muted">Falta token: grave <code>access_token</code> e
-          <code>phone_number_id</code> em
-          <a href="{{ url_for('whatsapp_config') }}">configuração</a>.</p>
-          {% endif %}
+          <button class="button secondary wa-guardar" title="guarda o rascunho, sem enviar à Meta"
+                  formaction="{{ url_for('whatsapp_salvar_rascunho', conversa_id=c.id) }}">guardar rascunho</button>
+          <button class="button primary wa-enviar" data-wa-enviar {% if not pode_enviar %}disabled{% endif %}>Enviar</button>
         </form>
-        {#- MANDAR UM ARQUIVO (29/10/2026): formulário próprio, porque leva o
-            arquivo (multipart). A legenda vai junto na foto, no vídeo e no
-            documento. -#}
-        <details class="wa-anexar">
-          <summary class="small">📎 mandar arquivo</summary>
-          <form method="post" action="{{ url_for('whatsapp_enviar_arquivo', conversa_id=c.id) }}"
-                enctype="multipart/form-data" class="wa-anexar-form" data-wa-envio-unico>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="file" name="arquivo" required aria-label="arquivo a mandar">
-            <input type="text" name="legenda" maxlength="1000" placeholder="legenda (opcional)"
-                   aria-label="legenda do arquivo">
-            <button class="button primary" {% if not pode_enviar %}disabled{% endif %}>Mandar</button>
-            <p class="small muted">Aceitos: {{ aceitos_no_envio }}. Foto até 5 MB; áudio e vídeo
-              até 16 MB; documento até 25 MB. A casa guarda uma cópia do que mandou.</p>
-          </form>
-        </details>
       </div>
+      <p class="small muted wa-escrever-nota">
+        <strong>Enter</strong> envia; <strong>Shift+Enter</strong> pula linha. Guardar o rascunho
+        <strong>não envia</strong>. A IA só responde sozinha nos casos que o oficial liberou
+        (<a href="{{ url_for('whatsapp_atendente') }}">atendente</a>).{% if not pode_enviar %}
+        <strong>Falta token:</strong> grave <code>access_token</code> e <code>phone_number_id</code> em
+        <a href="{{ url_for('whatsapp_config') }}">configuração</a>.{% endif %}
+      </p>
     </div>
   {% endif %}
   </section>

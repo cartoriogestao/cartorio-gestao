@@ -1130,20 +1130,25 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
    `--balao-enviado`, no `:root`). O lado também separa os dois, e o enviado
    leva «enviada» ou «(IA)» na hora: a diferença não está só na cor.
    ======================================================================== */
-.wa-links{margin:0 0 10px}
 /* A LISTA FINAL (27/10/2026): os protótipos A + B que o oficial escolheu.
    Dois painéis separados, alinhados à esquerda, perto do menu; a conversa não
    passa da largura que tinha. O painel, as abas em controle segmentado e a busca
    são do A (o menu do sistema); cada conversa é um cartão do B, com as iniciais
    tingidas da cor do setor (`--cor-setor`, a do módulo) e as etiquetas embaixo. */
-.wa-chat{display:grid;grid-template-columns:340px minmax(0,960px);gap:16px;justify-content:start;
-  height:calc(100vh - 170px);min-height:460px}
+/* A TELA INTEIRA (06/12/2026, o oficial: «não aproveita toda a página»): a conversa
+   ocupa a largura que sobra da lista e a altura até o pé da janela (o JS mede e
+   grava `--wa-alto`; sem JS, a conta aproximada). A página não rola: só a lista e
+   as mensagens rolam, cada uma por dentro. */
+.wa-chat{display:grid;grid-template-columns:340px minmax(0,1fr);gap:12px;
+  height:var(--wa-alto,calc(100vh - 150px));min-height:440px}
+.content:has(.wa-chat),.cg-rolagem .content:has(.wa-chat){padding-bottom:10px}
 .wa-painel{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--panel);
   border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-card);overflow:hidden}
 .wa-coluna-lista{background:var(--panel)}
 .wa-lista-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 14px 6px}
 .wa-lista-topo h1{font-size:18px;margin:0;font-weight:650}
 .wa-lista-topo form{margin:0}
+.wa-topo-acoes{display:flex;align-items:center;gap:6px}
 /* O botão de atualizar é um círculo perfeito: o `button` do sistema tem
    padding e altura mínima, e por isso ele saía oval. */
 .wa-atualizar{width:32px;height:32px;min-width:32px;min-height:32px;padding:0;border-radius:50%;
@@ -1210,19 +1215,14 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
   border-radius:999px;padding:3px 12px}
 .wa-retomada span{font-weight:600;color:var(--text)}
 .wa-coluna-conversa{display:flex;flex-direction:column;min-width:0;min-height:0}
-/* OS DETALHES NUMA JANELINHA FLUTUANTE (segunda revisão do #73): a seta no
-   centro do topo da conversa abre um cartão por cima das mensagens, centrado
-   nela, sem empurrar nada. As listas têm a largura da opção mais longa (a regra
-   geral dá 100% e 40 px a todo select). */
+/* OS DETALHES NUMA JANELINHA FLUTUANTE (revisão do #73; 06/12/2026 no canto): o «⋮»
+   do cabeçalho abre um cartão por cima das mensagens, preso à direita, sem empurrar
+   nada. As listas têm a largura da opção mais longa (a regra geral dá 100% e 40 px a
+   todo select). */
 .wa-coluna-conversa{position:relative}
-.wa-puxador{position:relative;height:0;display:flex;justify-content:center;z-index:15}
-.wa-abrir-detalhes{position:absolute;top:-1px;width:30px;height:18px;min-height:0;padding:0;
-  border:1px solid var(--border);border-top:0;border-radius:0 0 10px 10px;background:var(--panel);
-  color:var(--muted);font-size:11px;line-height:1;cursor:pointer;box-shadow:0 2px 4px rgba(0,0,0,.06)}
-.wa-abrir-detalhes:hover{color:var(--accent);background:var(--panel)}
-.wa-abrir-detalhes[aria-expanded="true"]{color:var(--accent)}
-.wa-menu{position:absolute;top:22px;left:50%;transform:translateX(-50%);width:max-content;
-  max-width:min(380px,92%);max-height:min(70vh,520px);overflow-y:auto;padding:12px 14px;
+.wa-abrir-detalhes[aria-expanded="true"]{color:var(--accent);background:var(--bg)}
+.wa-menu{position:absolute;top:calc(100% + 4px);right:10px;z-index:30;width:max-content;
+  max-width:min(400px,92vw);max-height:min(70vh,520px);overflow-y:auto;padding:12px 14px;
   background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-small);
   box-shadow:var(--shadow-float)}
 .wa-menu[hidden]{display:none}
@@ -1242,15 +1242,54 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
 .wa-chat input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;padding:0;flex:none}
 .wa-coluna-conversa .wa-mensagens{background:var(--bg)}
 .wa-escolha{margin:auto;max-width:520px;padding:24px;text-align:center}
-.wa-cabecalho{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--border)}
-.wa-quem{flex:1;min-width:0}
-.wa-acoes{display:flex;gap:6px;flex-wrap:wrap}
+/* A CONVERSA COMO NUM APLICATIVO DE MENSAGEM (06/12/2026): cabeçalho de uma faixa,
+   as mensagens com todo o meio e a caixa de escrever numa linha, que cresce com o
+   texto. Nada fora das mensagens rola. */
+.wa-cabecalho{position:relative;z-index:20;display:flex;align-items:center;gap:10px;padding:8px 12px;
+  background:var(--panel);border-bottom:1px solid var(--border);flex:none}
+.wa-quem{flex:1;min-width:0;display:grid;gap:1px}
+.wa-quem-nome{display:flex;align-items:baseline;gap:8px;min-width:0;white-space:nowrap}
+.wa-quem-nome .wa-nome{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.wa-quem-linha{display:flex;flex-wrap:wrap;align-items:center;gap:0 5px;line-height:1.5}
+.wa-acoes{display:flex;gap:6px;align-items:center;flex:none}
 .wa-acoes form{margin:0}
-.wa-acoes .button{padding:6px 10px}
-.wa-voltar{display:none}
-.wa-corpo{flex:1;display:flex;min-height:0}
-.wa-conversa{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
-.wa-mensagens{flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:6px}
+.wa-acoes .button{min-height:32px;padding:4px 12px}
+.wa-voltar{display:none;font-size:20px;line-height:1;text-decoration:none;padding:4px 6px}
+.wa-icone{display:inline-grid;place-items:center;width:34px;height:34px;min-width:34px;min-height:34px;
+  padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:18px;
+  line-height:1;cursor:pointer;list-style:none}
+.wa-icone::-webkit-details-marker{display:none}
+.wa-icone:hover,.wa-pop[open]>.wa-icone{background:var(--bg);color:var(--accent)}
+/* O QUE ABRE POR CIMA (`details.wa-pop`): o corpo flutua sob o botão (ou acima, na
+   caixa de escrever) e não empurra a conversa. O JS fecha com Esc e com clique fora. */
+.wa-pop{position:relative}
+.wa-pop>summary{cursor:pointer}
+.wa-pop>summary::-webkit-details-marker{display:none}
+.wa-pop-corpo{position:absolute;top:calc(100% + 6px);left:0;z-index:30;width:max-content;
+  max-width:min(460px,80vw);max-height:min(55vh,460px);overflow:auto;padding:10px 12px;
+  background:var(--panel);color:var(--text);border:1px solid var(--border);
+  border-radius:var(--radius-small);box-shadow:var(--shadow-float);white-space:normal;
+  font-weight:400;text-align:left}
+.wa-pop-cima>.wa-pop-corpo{top:auto;bottom:calc(100% + 8px)}
+.wa-mais>.wa-pop-corpo{left:auto;right:-40px;display:grid;gap:8px;width:250px}
+.wa-quem-e{display:inline}
+.wa-quem-e>summary{display:inline;color:var(--accent);font-weight:600;font-size:12.5px}
+.wa-quem-e>summary:hover{text-decoration:underline}
+.wa-contato{display:grid;gap:4px;line-height:1.5}
+/* O «quem é» abre preso ao cabeçalho (e não ao link), para caber na coluna. */
+.wa-cabecalho .wa-quem-e{position:static}
+.wa-quem-e>.wa-pop-corpo{top:calc(100% + 2px);left:12px;width:min(460px,calc(100% - 24px))}
+/* AS FAIXAS (o resumo da passagem e o pedido ao escrevente): uma linha fina sob o
+   cabeçalho; o pedido abre por cima das mensagens. */
+.wa-faixas{position:relative;z-index:15;display:flex;align-items:center;gap:8px;flex:none;min-width:0;
+  padding:5px 12px;background:#fef7e6;border-bottom:1px solid var(--border)}
+.wa-faixa-resumo{flex:1 1 0;min-width:30%;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wa-faixa-chip{display:block;max-width:100%;padding:2px 10px;border-radius:999px;font-size:13px;
+  background:var(--panel);border:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wa-pedidos{flex:0 1 auto;min-width:0;max-width:50%;margin-left:auto}
+.wa-pedidos[open]>.wa-faixa-chip{border-color:var(--accent)}
+.wa-pedidos>.wa-pop-corpo{left:auto;right:0;width:min(560px,80vw)}
+.wa-mensagens{flex:1 1 0;min-height:0;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:6px}
 .wa-dia{align-self:center;margin:8px 0;font-size:12px;color:var(--muted)}
 .wa-dia span{background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:2px 10px}
 .wa-balao{max-width:min(72%,620px);padding:8px 11px;border-radius:12px;line-height:1.4;overflow-wrap:anywhere}
@@ -1262,17 +1301,22 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
 .wa-marca{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;margin-bottom:3px;background:rgba(0,0,0,.07)}
 .wa-out .wa-marca{background:rgba(255,255,255,.2)}
 .wa-transcricao{font-style:italic;white-space:normal}
-.wa-janela{padding:8px 14px;background:var(--panel);border-top:1px solid var(--border)}
-.wa-janela p{margin:4px 0}
-.wa-janela form{margin:4px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.wa-escrever{padding:10px 14px;background:var(--panel);border-top:1px solid var(--border);margin:0}
-.wa-escrever textarea{resize:vertical;min-height:62px;max-height:40vh}
-.wa-escrever-botoes{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
-.wa-escrever-nota{margin:6px 0 0}
-.wa-resumo-passagem{margin:0;padding:6px 14px;background:#fef7e6;border-bottom:1px solid var(--border)}
-.wa-caixa-campo{position:relative}
-.wa-caixa-campo textarea{display:block;min-height:90px;padding-bottom:30px}
-.wa-sugestao-aviso{position:absolute;right:8px;bottom:6px;width:auto;max-width:calc(100% - 16px);min-height:0;margin:0;padding:1px 6px;font-size:11px;font-weight:400;line-height:1.5;white-space:nowrap;color:var(--muted);background:var(--panel);border:1px solid var(--border);border-radius:4px;cursor:pointer}
+.wa-rodape{flex:none;background:var(--panel);border-top:1px solid var(--border);padding:8px 12px 6px}
+.wa-janela{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 8px;padding:5px 10px;
+  border-radius:var(--radius-small);background:#fef7e6}
+.wa-janela form{margin:0}
+.wa-janela-texto{flex:1 1 auto;min-width:0}
+.wa-janela abbr{cursor:help;text-decoration:none;border-bottom:1px dotted currentColor}
+.wa-janela .button{min-height:28px;padding:2px 10px}
+.wa-compor{display:flex;align-items:flex-end;gap:6px}
+.wa-escrever{flex:1;min-width:0;display:flex;align-items:flex-end;gap:6px;margin:0}
+.wa-escrever .button{min-height:40px;padding:6px 14px;flex:none}
+.wa-escrever-nota{margin:4px 2px 0;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wa-caixa-campo{position:relative;flex:1;min-width:0}
+.wa-caixa-campo textarea{display:block;width:100%;min-height:40px;max-height:160px;resize:none;
+  padding:9px 12px;line-height:1.4;border-radius:20px;overflow-y:auto}
+.wa-caixa-campo:has(.wa-sugestao-aviso:not([hidden])) textarea{padding-right:126px}
+.wa-sugestao-aviso{position:absolute;right:10px;bottom:9px;width:auto;max-width:calc(100% - 16px);min-height:0;margin:0;padding:1px 6px;font-size:11px;font-weight:400;line-height:1.5;white-space:nowrap;color:var(--muted);background:var(--panel);border:1px solid var(--border);border-radius:4px;cursor:pointer}
 .wa-sugestao-aviso kbd{font:inherit;font-weight:600}
 .wa-provisorio .wa-entrega{letter-spacing:0;font-weight:400}
 .wa-prov-acoes{display:flex;gap:6px;margin-top:6px}
@@ -1292,28 +1336,23 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
 .wa-entrega[data-wa-entrega="read"]{color:#53bdeb}
 .wa-entrega[data-wa-entrega="failed"]{letter-spacing:0;color:#fecdca}
 .wa-in .wa-entrega[data-wa-entrega="failed"]{color:#b42318}
-.wa-respostas{width:auto;max-width:100%;min-height:0;padding:4px 8px;margin-bottom:6px;font-size:13px}
-.wa-anexar{padding:0 14px 10px;background:var(--panel)}
-.wa-anexar summary{cursor:pointer;color:var(--accent)}
-.wa-anexar-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 0}
+.wa-respostas{width:118px;flex:none;min-height:40px;height:40px;padding:4px 6px;margin:0;font-size:12.5px}
+.wa-anexar{flex:none}
+.wa-anexar>.wa-pop-corpo{width:min(440px,80vw)}
+.wa-anexar-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0}
 .wa-anexar-form input[type=text]{flex:1;min-width:180px}
 .wa-anexar-form p{flex-basis:100%;margin:0}
-/* O PEDIDO NÃO TOMA A CONVERSA (relato 171, 02/12/2026): o quadro do pedido é uma
-   linha que se abre, e aberto rola por dentro; as mensagens guardam um mínimo de
-   altura, e o que não couber faz a coluna rolar, em vez de espremer a conversa. */
-.wa-pedidos{margin:0;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--border)}
-.wa-pedidos>summary{cursor:pointer;line-height:1.5}
-.wa-pedidos-corpo{max-height:30vh;overflow-y:auto;margin-top:6px}
-.wa-pedido{padding:4px 0;border-top:1px solid var(--border)}
+/* O PEDIDO NÃO TOMA A CONVERSA (relato 171, 02/12/2026): abre por cima das mensagens
+   e rola por dentro (`.wa-pop-corpo`). */
+.wa-pedido{padding:6px 0;border-top:1px solid var(--border)}
+.wa-pedido:first-child{border-top:0;padding-top:0}
 .wa-pedido p{margin:4px 0}
 .wa-pedido-linha{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0}
 .wa-pedido-linha label{display:flex;flex-direction:row;align-items:center;gap:6px;font-weight:500}
 .wa-pedido-linha input[type=text]{width:auto;min-height:30px;padding:3px 8px}
 .wa-pedido-linha .button{min-height:30px;padding:3px 10px}
 .wa-pedido-arquivo{overflow-wrap:anywhere}
-.wa-coluna-conversa{overflow-y:auto}
-.wa-mensagens{flex:1 0 min(320px,45vh)}
-.wa-ligar-avisos{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit}
+.wa-ligar-avisos{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-align:left}
 .wa-cartao-aviso{position:fixed;right:18px;bottom:190px;z-index:920;max-width:320px;display:flex;flex-direction:column;gap:2px;
   padding:10px 34px 10px 12px;border-radius:10px;background:var(--panel);color:var(--text);border:1px solid var(--border);
   border-left:5px solid var(--accent);box-shadow:0 6px 24px rgba(0,0,0,.18);text-decoration:none}
@@ -1322,12 +1361,22 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
 .wa-cartao-fechar{position:absolute;top:4px;right:6px;background:none;border:0;font-size:18px;line-height:1;cursor:pointer;color:var(--muted);padding:2px 6px}
 @media print{.wa-cartao-aviso{display:none!important}}
 @media(max-width:768px){
-  .wa-chat{grid-template-columns:minmax(0,1fr);height:auto;min-height:calc(100vh - 150px)}
+  /* No celular a página rola até a conversa, e a conversa tem a altura da tela, menos
+     a barra de baixo; a medida do JS não vale aqui. */
+  .wa-chat{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 96px);min-height:420px}
+  .wa-cabecalho{flex-wrap:wrap;row-gap:6px}
+  .wa-quem{flex:1 1 170px}
+  .wa-acoes{margin-left:auto}
+  .wa-faixas{flex-wrap:wrap}
+  .wa-faixa-resumo{flex-basis:100%}
+  .wa-pedidos{max-width:100%;margin-left:0}
   .wa-com-conversa .wa-coluna-lista{display:none}
   .wa-chat:not(.wa-com-conversa) .wa-coluna-conversa{display:none}
   .wa-voltar{display:inline-block}
-  .wa-mensagens{max-height:60vh}
   .wa-balao{max-width:88%}
+  .wa-acoes .button{padding:4px 8px}
+  .wa-respostas{width:40px}
+  .wa-escrever-nota{display:none}
 }
 .detail>.span2{grid-column:1/-1}
 

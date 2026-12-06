@@ -6561,66 +6561,99 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                             "conferido_por": r["conferido_por"],
                             "conferido_em": r["conferido_em"]})
         flash("Via assinada anexada"
-              + (". Agora gere o ofício e remeta ao juiz pelo PJe."
+              + (". Agora abra a remessa ao juízo, emita a certidão de inteiro teor "
+                 "selada e gere o ofício."
                  if r["tipo"] == RP.ALEGACAO else
                  ". O termo negativo fica arquivado na serventia."), "success")
+        return redirect(volta)
+
+    @app.route("/rcpn/<int:assento_id>/paternidade/abrir-remessa", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_paternidade_abrir_remessa(assento_id: int):
+        """Abre a remessa ao juízo na trava do inteiro teor. ESCREVE, com auditoria.
+
+        A linha REMESSA_JUDICIAL é o «requerimento» que a certidão de inteiro
+        teor SELADA atende na emissão da ficha (decisão do titular de
+        06/12/2026). O juízo em branco é o Juízo Corregedor Permanente da
+        comarca da serventia (`AV.juizo_sugerido`).
+        """
+        import rc_averiguacao_oficiosa as AV
+        volta = url_for("rcpn_assento", assento_id=assento_id) + "#paternidade"
+        juizo = _campo("oficio_juizo") or AV.juizo_sugerido(sv())
+        try:
+            with db.transaction() as con:
+                p = AV.abrir_remessa(con, assento_id, juizo=juizo, agora=agora(),
+                                     usuario=usuario_nome())
+        except AV.AveriguacaoError as erro:
+            flash(str(erro), "danger")
+            return redirect(volta)
+        if p["nova"]:
+            audit("RCPN_REQUERIMENTO_IT_REMESSA", "rc_requerimentos_inteiro_teor",
+                  p["remessa"]["id"], {"assento_id": assento_id,
+                                       "tipo": "REMESSA_JUDICIAL", "juizo": juizo,
+                                       "termo_paternidade_id": p["termo"]["id"],
+                                       "reservas": [x["chave"] for x in p["reservas"]]})
+            flash(f"Remessa ao juízo aberta ({juizo}). Agora emita na aba Certidões a "
+                  "certidão de inteiro teor selada, escolhendo esta remessa como o "
+                  "requerimento que ela atende.", "success")
+        else:
+            flash("A remessa ao juízo já estava aberta.", "info")
         return redirect(volta)
 
     @app.route("/rcpn/<int:assento_id>/paternidade/oficio", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_paternidade_oficio(assento_id: int):
-        """O ofício ao juiz, com o termo e a certidão integral. PDF ou ODT.
+        """O ofício ao juiz, que cita a certidão selada. PDF ou ODT.
 
-        ESCREVE só a passagem pela trava do inteiro teor (a linha da remessa,
-        na primeira vez) e o último ofício gerado — com auditoria. A certidão
-        vai como documento de remessa: não é selada nem emitida (RC014).
+        ESCREVE o número do ofício na série da casa (`oficios_expedidos`, na
+        primeira vez) e o último ofício gerado — com auditoria. Só sai depois
+        da certidão de inteiro teor SELADA, emitida pela ficha com a linha da
+        remessa (decisão do titular de 06/12/2026).
         """
         import impressao_pdf as PDFIMP
         import rc_averiguacao_oficiosa as AV
         volta = url_for("rcpn_assento", assento_id=assento_id) + "#paternidade"
-        # O juízo em branco é a comarca da serventia (`AV.juizo_sugerido`).
-        numero = _campo("oficio_numero")
-        juizo = _campo("oficio_juizo") or AV.juizo_sugerido(sv())
         try:
             with db.transaction() as con, TEXTOS.lendo_da_casa(con):
-                p = AV.preparar_remessa(con, assento_id, juizo=juizo,
-                                        agora=agora(), usuario=usuario_nome())
+                termo = AV.conferir_para_o_oficio(con, assento_id)
+                certidao = AV.conferir_certidao(con, termo)
+                juizo = termo.get("oficio_juizo") or AV.juizo_sugerido(sv())
+                oficio = AV.numerar_oficio(con, termo, juizo=juizo, agora=agora(),
+                                           usuario=usuario_nome())
                 assento = dict(banco(con).um(
                     "SELECT * FROM rc_assentos WHERE id=%s", (assento_id,)))
+                sexo = banco(con).valor(
+                    "SELECT sexo FROM rc_pessoas WHERE assento_id=%s "
+                    "AND papel='REGISTRADO' ORDER BY id LIMIT 1", (assento_id,))
                 lugar = RCE.lugar_do_assento(con, assento_id)
                 texto = AV.texto(AV.claros(
-                    termo=p["termo"], assento=assento, lugar=lugar, sv=sv(),
-                    numero=numero, juizo=juizo, data_extenso=hoje_extenso()))
-                certidao = AV.certidao_de_remessa(con, assento_id, sv=sv())
-                aviso = TEXTOS.texto(AV.PECA_DOCUMENTO_DE_REMESSA).strip()
+                    termo=termo, assento=assento, lugar=lugar, sv=sv(),
+                    numero=oficio["numero"], juizo=juizo,
+                    data_extenso=hoje_extenso(), certidao=certidao, sexo=sexo))
                 impressao = AV.registrar_oficio(
-                    con, assento_id, numero=numero, juizo=juizo,
+                    con, assento_id, oficio=oficio, juizo=juizo,
                     texto_do_oficio=texto, agora=agora(),
                     usuario=usuario_nome())
-                arquivo = AV.odt(texto, teor_do_termo=p["termo"]["teor"],
-                                 certidao=certidao, aviso_de_remessa=aviso,
-                                 sv=sv(), titulo=f"Ofício — averiguação de "
-                                                 f"paternidade — assento {assento_id}")
+                arquivo = AV.odt(texto, titulo=f"Ofício n.º {oficio['numero']} — "
+                                               f"averiguação oficiosa de paternidade")
         except AV.AveriguacaoError as erro:
             flash(str(erro), "danger")
             return redirect(volta)
-        # A AUDITORIA VEM ANTES DO PDF: a linha da remessa já foi gravada, e o
-        # PDF que não sai (sem o LibreOffice) não a desfaz.
-        if p["nova"]:
-            audit("RCPN_REQUERIMENTO_IT_REMESSA", "rc_requerimentos_inteiro_teor",
-                  p["remessa"]["id"], {"assento_id": assento_id,
-                                       "tipo": "REMESSA_JUDICIAL", "juizo": juizo,
-                                       "termo_paternidade_id": p["termo"]["id"]})
+        # A AUDITORIA VEM ANTES DO PDF: o número já foi dado, e o PDF que não
+        # sai (sem o LibreOffice) não o devolve à série.
         audit("RCPN_AVERIGUACAO_OFICIO_GERADO", "rc_termos_paternidade",
-              p["termo"]["id"], {"assento_id": assento_id, "numero": numero or None,
-                                 "juizo": juizo,
-                                 "formato": _campo("formato") or "padrão",
-                                 "remessa_requerimento_id": p["remessa"]["id"],
-                                 "reservas": [x["chave"] for x in p["reservas"]],
-                                 "hash": impressao})
+              termo["id"], {"assento_id": assento_id, "numero": oficio["numero"],
+                            "numero_novo": oficio["novo"],
+                            "oficio_expedido_id": oficio["id"], "juizo": juizo,
+                            "certidao_id": certidao["id"],
+                            "certidao_selo": certidao["selo"],
+                            "formato": _campo("formato") or "padrão",
+                            "remessa_requerimento_id": termo["remessa_requerimento_id"],
+                            "hash": impressao})
         try:
             conteudo, tipo, nome, entrega = PDFIMP.papel_para_baixar(
-                arquivo, nome=f"oficio-averiguacao-paternidade-{assento_id}",
+                arquivo, nome=f"oficio-{oficio['numero'].replace('/', '-')}"
+                              f"-averiguacao-paternidade",
                 formato=_campo("formato") or None, get_setting=db.get_setting)
         except PDFIMP.PdfError as erro:
             flash(f"O PDF do ofício não saiu: {erro} Peça em ODT.", "danger")
@@ -6712,6 +6745,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 con, assento_id)
             import rc_paternidade as RP
             termo_paternidade = RP.do_assento(con, assento_id)
+            # A CERTIDÃO SELADA QUE VAI COM O OFÍCIO (RC014, 06/12/2026).
+            if termo_paternidade and termo_paternidade.get("remessa_requerimento_id"):
+                import rc_averiguacao_oficiosa as AV
+                termo_paternidade["certidao_selada"] = AV.certidao_selada(
+                    con, termo_paternidade)
             # EM QUE SE APOIA O NOME DO PAI (RC013): dado interno da serventia.
             import rc_fundamento_paternidade as RFP
             fundamento_paternidade = RFP.do_assento(con, assento_id)
@@ -10394,6 +10432,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         "danger")
                     return redirect(volta)
 
+        # A REMESSA DE OFÍCIO AO JUÍZO (RC014; decisão do titular de 06/12/2026): a
+        # certidão selada que vai com o ofício da averiguação de paternidade não
+        # foi pedida por ninguém — a lei mandou. A introdução diz «de ofício…»
+        # (a peça do ofício, lida da casa) no lugar de «a pedido de parte
+        # interessada».
+        de_oficio = None
+        if modo != RCIT.RESUMO and RCRIT.e_remessa(requerimento):
+            import rc_averiguacao_oficiosa as AV
+            with db.connect() as _con_of, TEXTOS.lendo_da_casa(_con_of):
+                de_oficio = TEXTOS.texto(AV.PECA_DE_OFICIO).strip()
         try:
             with db.transaction() as con:
                 r = RCE.emitir(
@@ -10418,6 +10466,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         "imagem_margem_esq_cm", RCIT.MARGEM_ESQ_CM_PADRAO),
                     imagem_margem_sup_cm=_float_campo(
                         "imagem_margem_sup_cm", RCIT.MARGEM_SUP_CM_PADRAO),
+                    de_oficio=de_oficio,
                 )
                 if digi_congelada:
                     RCDIGI.marcar_certidao(con, r["certidao_id"],

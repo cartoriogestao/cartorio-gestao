@@ -154,8 +154,9 @@
     remessa ao juiz: não houve suposto pai indicado.</small></p>
   {% else %}
   <p style="padding:14px 14px 0">{{ tp.teor }}</p>
-  {# RC014 (05/12/2026): os passos da averiguação, na ordem — imprimir, colher
-     a assinatura e anexar a via assinada; na alegação, o ofício e a remessa. #}
+  {# RC014 (05 e 06/12/2026): os passos da averiguação, na ordem — imprimir, colher
+     a assinatura e anexar a via assinada; na alegação, abrir a remessa, emitir a
+     certidão de inteiro teor selada, gerar o ofício numerado e registrar a remessa. #}
   <ol class="small" style="padding:0 14px 0 34px" id="paternidade-passos">
     <li>Termo impresso para a mãe e o oficial assinarem
       — <a href="{{ url_for('rcpn_paternidade_termo', assento_id=assento.id) }}">imprimir (.odt)</a></li>
@@ -165,8 +166,18 @@
         <a href="{{ url_for('attachment_view', attachment_id=tp.assinado_anexo_id) }}" target="_blank">ver a via</a>
       {% else %}<strong>falta</strong> — o termo fica pendente no painel até o anexo{% endif %}</li>
     {% if tp.tipo == 'ALEGACAO' %}
-    <li>Ofício ao juiz, com o termo e a certidão integral:
-      {% if tp.oficio_gerado_em %}gerado por {{ tp.oficio_gerado_por }} em {{ tp.oficio_gerado_em[:10] }}{% if tp.oficio_numero %} (n.º {{ tp.oficio_numero }}){% endif %}{% else %}ainda não gerado{% endif %}</li>
+    {% set cs = tp.certidao_selada %}
+    <li>Remessa ao juízo aberta:
+      {% if tp.remessa_requerimento_id %}<strong>sim</strong>{% if tp.oficio_juizo %} — {{ tp.oficio_juizo }}{% endif %}
+      {% else %}ainda não{% endif %}</li>
+    <li>Certidão de inteiro teor selada, para ir com o ofício:
+      {% if cs %}<strong>n.º {{ cs.numero }}/{{ cs.ano }}</strong>, selo {{ cs.selo }}
+      {% elif tp.remessa_requerimento_id %}<strong>falta</strong> — emita na aba Certidões
+        (<a href="#requerimento-it-na-emissao">inteiro teor</a>), escolhendo a remessa ao juízo
+        como o requerimento que ela atende
+      {% else %}depois de aberta a remessa{% endif %}</li>
+    <li>Ofício ao juiz:
+      {% if tp.oficio_gerado_em %}<strong>n.º {{ tp.oficio_numero }}</strong>, gerado por {{ tp.oficio_gerado_por }} em {{ tp.oficio_gerado_em[:10] }}{% else %}ainda não gerado{% endif %}</li>
     <li>Remessa pelo PJe:
       {% if tp.remetido_em %}<strong>remetido</strong> em {{ tp.remetido_em }}, processo {{ tp.remessa_processo }}{% if tp.remetido_por %}, por {{ tp.remetido_por }}{% endif %}
       {% else %}ainda não remetido (prazo de 30 dias){% endif %}</li>
@@ -193,23 +204,34 @@
   {% endif %}
   {% if tp.tipo == 'ALEGACAO' %}
     {% if tp.assinado and user.role in ['ADMIN','MANAGER','USER'] and assento.situacao != 'CANCELADO' %}
+      {% if not tp.remessa_requerimento_id %}
+      <form method="post" class="grid2" style="padding:0 14px 14px"
+            id="form-paternidade-abrir-remessa"
+            action="{{ url_for('rcpn_paternidade_abrir_remessa', assento_id=assento.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p style="grid-column:1/-1;margin:0"><strong>Abrir a remessa ao juízo</strong>
+          <small>— registra na trava do inteiro teor, com auditoria, a remessa de ofício que a
+          Lei n.º 8.560/1992, art. 2º, manda fazer. Ela é o «requerimento» da certidão de
+          inteiro teor <strong>selada</strong> que vai com o ofício, emitida na aba Certidões.</small></p>
+        <label>Juízo <input name="oficio_juizo" value="{{ tp.oficio_juizo or '' }}"
+               placeholder="em branco, o Juízo Corregedor Permanente da comarca"></label>
+        <div class="actions"><button class="button">Abrir a remessa</button></div>
+      </form>
+      {% elif tp.certidao_selada %}
       <form method="post" class="grid2" target="_blank" style="padding:0 14px 14px"
             id="form-paternidade-oficio"
             action="{{ url_for('rcpn_paternidade_oficio', assento_id=assento.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <p style="grid-column:1/-1;margin:0"><strong>Ofício ao juiz</strong>
-          <small>— leva o termo de alegação e a certidão de inteiro teor do registro como
-          documento de remessa, <strong>sem selo</strong> (não é certidão emitida). A certidão passa
-          pela trava do inteiro teor como remessa ao juízo, com auditoria. O texto é o papel
+          <small>— cita a certidão selada n.º {{ tp.certidao_selada.numero }}/{{ tp.certidao_selada.ano }}
+          e o termo assinado. O número {% if tp.oficio_numero %}é o {{ tp.oficio_numero }}{% else %}sai da
+          série única dos ofícios da casa{% endif %}; reimprimir não gasta número. O texto é o papel
           «Ofício ao juiz — averiguação oficiosa de paternidade», editável em Modelos.</small></p>
-        <label>Número do ofício <input name="oficio_numero" value="{{ tp.oficio_numero or '' }}"
-               placeholder="em branco, sai uma linha para preencher"></label>
-        <label>Juízo <input name="oficio_juizo" value="{{ tp.oficio_juizo or '' }}"
-               placeholder="em branco, a comarca da serventia"></label>
         <label>Formato <select name="formato"><option value="pdf">PDF</option>
           <option value="odt">ODT (para editar)</option></select></label>
         <div class="actions"><button class="button">Gerar o ofício</button></div>
       </form>
+      {% endif %}
     {% endif %}
     {% if not tp.remetido_em and tp.assinado and user.role in ['ADMIN','MANAGER','USER'] %}
       <form method="post" class="grid2" style="padding:0 14px 14px"
@@ -217,7 +239,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <p style="grid-column:1/-1"><small><strong>Ainda não remetido ao juiz.</strong>
           O prazo é de 30 dias. Remeta pelo PJe, com o ofício, o termo assinado e a certidão
-          integral do registro, e registre aqui.</small></p>
+          de inteiro teor selada, e registre aqui.</small></p>
         <label>Número do processo no PJe <input name="remessa_processo"></label>
         <label>Data da remessa <input type="date" name="remessa_data"></label>
         <div class="actions"><button class="button">Registrar a remessa</button></div>

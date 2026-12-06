@@ -1262,7 +1262,9 @@ def test_o_lancamento_a_margem_sai_selado_e_entra_na_certidao(
     p = _abrir_protocolo(balcao, interessado="BEATRIZ EXEMPLO DE SOUZA",
                          codigos=(codigo, "14.5.1"))
     teor = (f"{tipo.capitalize()} de teste: consta que o registrado PEDRO "
-            f"EXEMPLO DOS SANTOS teve o assento alterado por mandado.")
+            # Por mandado, com o trânsito em julgado (CN-MA art. 342; C004).
+            f"EXEMPLO DOS SANTOS teve o assento alterado por mandado, "
+            f"transitado em julgado.")
     livro_antes = _livro(balcao, _ato)
     numero_antes = _um(balcao, "SELECT proximo FROM nu_numeracao WHERE serie = "
                                "'RC_A'")

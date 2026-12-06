@@ -35,6 +35,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -52,8 +53,10 @@ SERVENTIA = {"escrevente": QUEM_ASSINA, "funcao": "Tabelião"}
 # O mínimo que a tela do nascimento cobra para lavrar.
 NASCIMENTO = {
     "pessoa_nome": "CRIANÇA DA SILVA", "pessoa_sexo": "F",
-    "data_fato": "2026-09-15", "local_fato_nome": "Hospital Municipal",
+    "data_fato": (date.today() - timedelta(days=20)).isoformat(),   # perto de hoje: a tela lavra com o relógio (C004)
+    "local_fato_nome": "Hospital Municipal",
     "ibge_local": "1",                 # relato #130: o SIRC exige
+    "dnv": "30-00000000-1",            # CN-MA art. 236 (C004)
     "filiacao1_nome": "MARIA DA SILVA", "filiacao2_nome": "IGNORADO",
     "declarante_nome": "MARIA DA SILVA",
     "paternidade_tipo": "NEGATIVO",   # pai ignorado: termo (23/10/2026)

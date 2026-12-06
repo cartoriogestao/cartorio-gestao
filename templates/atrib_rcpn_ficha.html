@@ -92,6 +92,25 @@
     <a href="{{ url_for('rcpn_assento', assento_id=dados.mantido_assento_id) }}">assento {{ dados.mantido_assento_id }}</a>.{% endif %}
     {% if dados.get('cancelado_motivo') %}<br><small>{{ dados.cancelado_motivo }}</small>{% endif %}</p>
   {% endif %}
+  {% if assento.situacao == 'BLOQUEADO' %}
+  {# CN-MA art. 361 (C004): bloqueado, não recebe ato nem dá certidão. #}
+  <p class="notice">Registro <strong>bloqueado</strong> por ordem judicial — não recebe
+    ato nem dá certidão, salvo autorização judicial (art. 361).
+    {% if assento.bloqueio_ordem %}<br><small>{{ assento.bloqueio_ordem }}</small>{% endif %}</p>
+  {% endif %}
+  {% if assento.situacao in ('ATIVO', 'BLOQUEADO') and user.role == 'ADMIN' %}
+  <details style="padding:0 14px 14px">
+    <summary><small>{{ 'Desbloquear' if assento.situacao == 'BLOQUEADO' else 'Bloquear' }}
+      por ordem judicial (arts. 360 e 361)</small></summary>
+    <form method="post" class="grid2" action="{{ url_for('rcpn_bloqueio', assento_id=assento.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="acao" value="{{ 'desbloquear' if assento.situacao == 'BLOQUEADO' else 'bloquear' }}">
+      <label style="grid-column:1/-1">Referência da ordem judicial <small>(juízo, processo e data)</small>
+        <input name="ordem_judicial" required></label>
+      <button class="button">{{ 'Desbloquear' if assento.situacao == 'BLOQUEADO' else 'Bloquear' }}</button>
+    </form>
+  </details>
+  {% endif %}
   <table class="table">
     <tr><th>Espécie</th><td>{{ assento.especie }}</td>
         <th>Livro</th><td>{{ assento.livro_volume or assento.serie }}

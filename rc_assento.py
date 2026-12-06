@@ -223,7 +223,10 @@ TIPOS_ATO = ("REGISTRO", "AVERBACAO", "ANOTACAO", "RETIFICACAO")
 # Os três que se lançam no espaço do próprio assento, sem folha nova.
 TIPOS_NO_PROPRIO_ASSENTO = ("AVERBACAO", "ANOTACAO", "RETIFICACAO")
 
-SITUACOES = ("ATIVO", "CANCELADO")
+#: BLOQUEADO — CN-MA arts. 360 e 361 (C004, 06/12/2026): por ordem do juiz o
+#: registro não recebe ato nem dá certidão, salvo autorização judicial. Ver
+#: `bloquear` e `desbloquear`.
+SITUACOES = ("ATIVO", "CANCELADO", "BLOQUEADO")
 
 
 # --------------------------------------------------------------- consultas
@@ -386,7 +389,11 @@ CAMPOS_DA_LEI_POR_ESPECIE: dict[str, tuple[str, ...]] = {
               "obito_herdeiros_menores",
               # Os sinais do desconhecido (LRP art. 81; ensaio de atos, item 8, 02/11/2026).
               "obito_desconhecido_estatura", "obito_desconhecido_idade_presumida",
-              "obito_desconhecido_sinais", "obito_desconhecido_vestuario"),
+              "obito_desconhecido_sinais", "obito_desconhecido_vestuario",
+              # A DETERMINAÇÃO JUDICIAL DO ÓBITO FORA DO PRAZO (CN-MA art. 258;
+              # C004, 06/12/2026): juízo, processo e data. Sem ela, a
+              # lavratura recusa o óbito fora do prazo.
+              "obito_determinacao_judicial"),
     "CASAMENTO": ("nubente1_conjuge_anterior", "nubente1_dissolucao_data",
                   "nubente2_conjuge_anterior", "nubente2_dissolucao_data",
                   "proclamas_data", "documentos_apresentados",
@@ -1171,13 +1178,18 @@ def registrar_pessoa(con: Any, assento_id: int, *,
 
 
 def _sexo_da_pessoa(v: Any) -> str | None:
-    """`Masculino`, `M`, `m` -> `M`. O que nao for M nem F fica vazio.
+    """`Masculino`, `M`, `m` -> `M`; `Ignorado`, `I` -> `I`. O resto fica vazio.
 
     O SISTEMA GUARDA `M`/`F` — medido no banco de producao —, e o acervo guarda
     `Masculino`/`Feminino`. Guardar as duas formas faria a busca achar metade.
+
+    **O `I` DE IGNORADO TAMBÉM SE GUARDA (C004, 06/12/2026).** A DNV com o sexo
+    «ignorado» lavra o assento com o sexo ignorado (CN-MA art. 233, § 2º, e
+    art. 239), e a CRC tem o `I` no enum (`crc_carga.SEXO`). Zerado aqui, a
+    trava das centrais recusava o nascimento por «falta o sexo do registrado».
     """
     letra = str(v or "").strip().upper()[:1]
-    return letra if letra in ("M", "F") else None
+    return letra if letra in ("M", "F", "I") else None
 
 
 def pessoas_do_assento(con: Any, assento_id: int,
@@ -1340,6 +1352,105 @@ def regra_das_testemunhas_do_tardio(assento: dict, pessoas: list | None) -> dict
             "idade": idade, "tem_dnv": tem_dnv}
 
 
+# ------------------------------------------- a DNV e os prazos (C004, 06/12/2026)
+#
+# A DNV TEM 11 ALGARISMOS. É o que a CRC confere («Número da DNV inválido»,
+# relato de 11/09/2026 — ver `crc_carga`, tag DNV) e o `string11` do XSD do
+# SIRC (`schemas/sirc/MovimentoNascimentoTO.xsd`). O art. 233, X fala em
+# «controle do dígito verificador», mas o algoritmo do dígito não está em
+# nenhum documento desta casa (manual da CRC, XSD do SIRC, layout do IBGE): a
+# régua confere só os 11 algarismos, e não inventa conta de dígito.
+_SEPARADORES_DA_DNV = re.compile(r"[\s./-]")
+DIGITOS_DA_DNV = 11
+
+
+def dnv_bem_formada(valor: Any) -> bool:
+    """A DNV tem os 11 algarismos? Tira espaço, ponto, barra e hífen — a ficha
+    grava «30-12345678-9». Só calcula."""
+    digitos = _SEPARADORES_DA_DNV.sub("", str(valor or "").strip())
+    return digitos.isdigit() and len(digitos) == DIGITOS_DA_DNV
+
+
+def _somar_meses(dia: date, meses: int) -> date:
+    import calendar
+    ano, mes = divmod(dia.month - 1 + meses, 12)
+    ano, mes = dia.year + ano, mes + 1
+    return date(ano, mes, min(dia.day, calendar.monthrange(ano, mes)[1]))
+
+
+def ultimo_dia_do_prazo_do_nascimento(data_fato: Any) -> date | None:
+    """O último dia em que o nascimento AINDA PODE estar no prazo. Só calcula.
+
+    É a leitura mais larga da LRP, art. 50 e art. 52, 2º (CN-MA arts. 229 e
+    231): quinze dias, ampliados em até três meses para o lugar a mais de
+    trinta quilômetros da sede, e mais 45 dias de prorrogação quando falta ou
+    está impedido um dos pais. Somados — de propósito: a trava só pega o que
+    está fora do prazo em qualquer leitura, e o que cai dentro de uma delas
+    fica com quem atende, que sabe a distância e quem declara.
+    """
+    fato = _data_iso(data_fato)
+    if not fato:
+        return None
+    from datetime import timedelta
+    return _somar_meses(fato, 3) + timedelta(days=15 + 45)
+
+
+def _conferir_o_prazo_do_nascimento(assento: dict) -> None:
+    """Recusa o nascimento certamente fora do prazo lavrado como registro
+    comum — arts. 229 e 249 do CN-MA, art. 46 da LRP. SÓ LÊ."""
+    if e_tardio(assento.get("registro_tardio")):
+        return
+    limite = ultimo_dia_do_prazo_do_nascimento(assento.get("data_fato"))
+    ato = _data_iso(assento.get("data_ato"))
+    if not limite or not ato or ato <= limite:
+        return
+    raise RcError(
+        f"O nascimento de {_data_iso(assento.get('data_fato')).strftime('%d/%m/%Y')} "
+        f"está fora do prazo legal (art. 50 da Lei nº 6.015/1973 e art. 229 do "
+        f"Código de Normas) — nem com a ampliação pela distância e a "
+        f"prorrogação de 45 dias ele chega a {ato.strftime('%d/%m/%Y')}. Não se "
+        f"lavra como registro comum: use o rito do registro tardio (art. 249 do "
+        f"Código de Normas e art. 46 da Lei nº 6.015/1973) — marque «registro "
+        f"tardio», informe o número do requerimento autuado e as duas "
+        f"testemunhas que o assinam.")
+
+
+def _conferir_o_prazo_do_obito(assento: dict) -> list[dict]:
+    """O óbito fora do prazo só se lavra por determinação judicial — art. 258
+    do CN-MA. SÓ LÊ. Recusa o que está fora do prazo em qualquer leitura (o
+    prazo largo, de lugar distante) e não diz qual é a determinação; devolve
+    o aviso do que só passou do prazo curto.
+
+    A régua é a de `rc_obito_tardio`, que até aqui só a tela lia: o robô e o
+    script lavravam o óbito de um ano atrás sem aviso nenhum.
+    """
+    import rc_obito_tardio as OT
+    fato = _data_iso(assento.get("data_fato"))
+    ato = _data_iso(assento.get("data_ato"))
+    if not fato or not ato:
+        return []
+    if _texto_preenchido(assento.get("obito_determinacao_judicial"),
+                         aceita_ignorado=False):
+        return []
+    if OT.esta_fora_do_prazo(fato.isoformat(), ato.isoformat(), distante=True):
+        raise RcError(
+            f"O óbito de {fato.strftime('%d/%m/%Y')} está fora do prazo legal "
+            f"(art. 78 c/c art. 50 da Lei nº 6.015/1973: mais de "
+            f"{OT.PRAZO_DIAS_DISTANTE} dias, mesmo para lugar distante). "
+            f"Excedido o prazo, o assento de óbito só se lavra por "
+            f"determinação judicial (art. 258 do Código de Normas). Informe a "
+            f"referência da determinação judicial — juízo, processo e data.")
+    s = OT.situacao(fato.isoformat(), ato.isoformat())
+    if s["fora_do_prazo"]:
+        return [{"gravidade": "AVISA", "codigo": "OBITO_FORA_DO_PRAZO",
+                 "campo": "obito_determinacao_judicial",
+                 "mensagem": (f"{s['aviso']} Só não se recusa porque o lugar "
+                              f"pode ser dos distantes (prazo de "
+                              f"{OT.PRAZO_DIAS_DISTANTE} dias). "
+                              f"{s['o_que_o_pedido_leva']}")}]
+    return []
+
+
 def conferir_requisitos_legais(especie: Any, assento: dict | None = None,
                                pessoas: list | None = None) -> None:
     """Recusa lavrar em branco o que a Lei nº 6.015/1973 exige.
@@ -1395,6 +1506,14 @@ def conferir_requisitos_legais(especie: Any, assento: dict | None = None,
                     "filiação 2 (pai) — preencha ou declare ignorado",
                     faltas)
         _falta_nome(pessoas, "DECLARANTE", "declarante", faltas)
+        # A DNV É OBRIGATÓRIA NO NASCIMENTO, ressalvado o tardio (CN-MA art.
+        # 236; LRP art. 54, 10º) — C004, 06/12/2026. «Ignorado» não é número.
+        if (especie == "NASCIMENTO"
+                and not e_tardio(assento.get("registro_tardio"))
+                and not _texto_preenchido(assento.get("dnv"),
+                                          aceita_ignorado=False)):
+            faltas.append("o número da DNV (art. 236 do Código de Normas — só "
+                          "o registro tardio a dispensa)")
         if especie == "NASCIMENTO" and e_tardio(assento.get("registro_tardio")):
             artigo += " e art. 249 do Código de Normas (registro tardio)"
             regra = regra_das_testemunhas_do_tardio(assento, pessoas)
@@ -1456,13 +1575,27 @@ def conferir_requisitos_legais(especie: Any, assento: dict | None = None,
             faltas.append("lugar do sepultamento ou da cremação — preencha ou "
                           "declare ignorado")
 
-    if not faltas:
-        return
-    lista = "; ".join(faltas)
-    raise RcError(
-        f"Não se lavra o assento em branco. {artigo} exige, e falta: {lista}. "
-        f"O que não existir se declara ignorado no formulário — vazio não é "
-        f"declaração.")
+    if faltas:
+        lista = "; ".join(faltas)
+        raise RcError(
+            f"Não se lavra o assento em branco. {artigo} exige, e falta: "
+            f"{lista}. O que não existir se declara ignorado no formulário — "
+            f"vazio não é declaração.")
+
+    # O FORMATO DA DNV E OS PRAZOS — C004, 06/12/2026. Só depois do que falta:
+    # a recusa de cada um diz a sua regra.
+    if especie == "NASCIMENTO":
+        dnv = assento.get("dnv")
+        if (_texto_preenchido(dnv, aceita_ignorado=False)
+                and not dnv_bem_formada(dnv)):
+            raise RcError(
+                f"O número da DNV «{str(dnv).strip()}» não tem os "
+                f"{DIGITOS_DA_DNV} algarismos da Declaração de Nascido Vivo "
+                f"(art. 233, X, do Código de Normas; a CRC e o SIRC recusam "
+                f"outro tamanho). Confira o número na DNV.")
+        _conferir_o_prazo_do_nascimento(assento)
+    elif especie == "OBITO":
+        _conferir_o_prazo_do_obito(assento)
 
 
 def numero_sem_dono(con: Any, serie: str) -> None:
@@ -1564,23 +1697,28 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
         dados = {**(dados or {}), NATIMORTO_SEM_NOME: True}
     # A LAVRATURA DO BALCAO (origem MANUAL) recusa o que a lei exige e veio
     # em branco. Carga / E-Oficio / SISTEMA trazem o papel que ja existe.
+    avisos_do_prazo: list[dict] = []
     if (origem or "MANUAL").strip().upper() == "MANUAL":
-        conferir_requisitos_legais(
-            especie,
-            {"nome": nome, "data_fato": data_fato,
-             "sexo": (dados or {}).get("sexo") if isinstance(dados, dict) else None,
-             "dados": dados or {},
-             "local_fato_nome": (termo_dados or {}).get("local_fato_nome"),
-             "local_fato_endereco": (termo_dados or {}).get("local_fato_endereco"),
-             "regime_bens": regime_bens,
-             "numero_do": (ibge or {}).get("numero_do"),
-             "local_sepultamento": (termo_dados or {}).get("local_sepultamento"),
-             # O LIVRO E confere o título com os campos dele (13/10/2026).
-             **{k: v for k, v in (termo_dados or {}).items()
-                if k.startswith("livro_e_")
-                or k in ("registro_tardio", "tardio_requerimento")},
-             "dnv": (ibge or {}).get("dnv")},
-            pessoas)
+        requisitos = {
+            "nome": nome, "data_fato": data_fato,
+            # O DIA DO ATO mede os prazos do nascimento e do óbito (C004).
+            "data_ato": agora,
+            "sexo": (dados or {}).get("sexo") if isinstance(dados, dict) else None,
+            "dados": dados or {},
+            "local_fato_nome": (termo_dados or {}).get("local_fato_nome"),
+            "local_fato_endereco": (termo_dados or {}).get("local_fato_endereco"),
+            "regime_bens": regime_bens,
+            "numero_do": (ibge or {}).get("numero_do"),
+            "local_sepultamento": (termo_dados or {}).get("local_sepultamento"),
+            # O LIVRO E confere o título com os campos dele (13/10/2026).
+            **{k: v for k, v in (termo_dados or {}).items()
+               if k.startswith("livro_e_")
+               or k in ("registro_tardio", "tardio_requerimento",
+                        "obito_determinacao_judicial")},
+            "dnv": (ibge or {}).get("dnv")}
+        conferir_requisitos_legais(especie, requisitos, pessoas)
+        if especie == "OBITO":
+            avisos_do_prazo = _conferir_o_prazo_do_obito(requisitos)
     if not (nome or "").strip():
         raise RcError("O assento precisa do nome de quem é o registro.")
     # O NASCIMENTO SEM O PAI EXIGE O TERMO (23/10/2026), de alegação ou
@@ -1871,6 +2009,9 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
         avisos_da_conferencia += aviso_da_naturalidade(naturalidade_do_termo)
     # AS JANELAS DO ART. 1.597 E A CERTIDÃO DO DIA DO NASCIMENTO: só avisam.
     avisos_da_conferencia += avisos_do_fundamento
+    # O ÓBITO QUE SÓ PASSOU DO PRAZO CURTO (art. 258; C004): avisa quem lavra,
+    # da tela ou do robô — antes, só a tela dizia.
+    avisos_da_conferencia += avisos_do_prazo
 
     return {"assento_id": assento_id, "ato_id": ato_id, "serie": serie,
            "reaproveitado": False, "matricula": matricula_composta,
@@ -1965,6 +2106,52 @@ def termo_lavrado_trancado(con: Any, assento_id: int) -> bool:
 # ------------------------------------------------- a divisao tripartite
 
 
+# O TRÂNSITO EM JULGADO DA RETIFICAÇÃO JUDICIAL — CN-MA art. 342 (e art. 341,
+# IV), C004, 06/12/2026: «nenhuma averbação de retificação judicial será feita
+# se do mandado ou carta de sentença não constar referência ao trânsito em
+# julgado». O que torna a retificação JUDICIAL é o título: sentença, mandado,
+# acórdão, decisão/ordem/determinação judicial, juízo. A retificação
+# administrativa (LRP art. 110) não cita nenhum deles e não é alcançada.
+_TITULO_JUDICIAL = re.compile(
+    r"\bsentenca\b|\bmandado\b|\bacordao\b|\bjuizo\b"
+    r"|\b(?:decisao|ordem|determinacao)\s+judicial\b")
+_TRANSITO_EM_JULGADO = re.compile(r"\btransit\w*\s+em\s+julgado\b")
+
+
+def _sem_acento(texto: Any) -> str:
+    t = " ".join(str(texto or "").lower().split())
+    return "".join(c for c in unicodedata.normalize("NFD", t)
+                   if unicodedata.category(c) != "Mn")
+
+
+def exigir_transito_em_julgado(*, teor: Any, fundamento: Any = None,
+                               natureza: Any = None,
+                               origem: str = "MANUAL") -> None:
+    """Recusa a retificação judicial sem a referência ao trânsito em julgado.
+    SÓ LÊ. Vale para o balcão (origem MANUAL): a averbação que vem do acervo
+    traz o que o livro já tem.
+
+    É retificação quando a natureza é `retificacao` ou o teor diz «retific…»;
+    é judicial quando o teor ou o fundamento cita o título judicial. A
+    referência ao trânsito («transitada em julgado em 05/11/2026», «trânsito
+    em julgado certificado em …») vai no teor ou no fundamento.
+    """
+    if (origem or "MANUAL").strip().upper() != "MANUAL":
+        return
+    texto = _sem_acento(f"{teor or ''} {fundamento or ''}")
+    retificacao = (str(natureza or "").strip().lower() == "retificacao"
+                   or "retific" in texto)
+    if not retificacao or not _TITULO_JUDICIAL.search(texto):
+        return
+    if _TRANSITO_EM_JULGADO.search(texto):
+        return
+    raise RcError(
+        "Retificação por sentença ou mandado só se averba com a referência ao "
+        "trânsito em julgado da decisão (art. 342 do Código de Normas). Diga "
+        "no teor ou no fundamento quando a decisão transitou em julgado — por "
+        "exemplo, «transitada em julgado em dd/mm/aaaa».")
+
+
 def _lancar_no_assento(con: Any, assento_id: int, tipo: str, *,
                        teor: str, agora: str, fundamento: str | None,
                        teor_formato: str, usuario: str | None,
@@ -1985,6 +2172,12 @@ def _lancar_no_assento(con: Any, assento_id: int, tipo: str, *,
                 (int(assento_id),))
     if not ass:
         raise RcError(f"Assento {assento_id} não encontrado.")
+    if ass["situacao"] == "BLOQUEADO":
+        raise RcError(
+            "O registro está BLOQUEADO por ordem judicial "
+            f"({(dict(ass).get('bloqueio_ordem') or '').strip() or 'ordem sem referência'})"
+            " — bloqueado, o oficial não pratica ato nenhum, salvo autorização "
+            "judicial (art. 361 do Código de Normas).")
     if ass["situacao"] != "ATIVO":
         raise RcError(
             f"O assento está com situação {ass['situacao']} — não recebe "
@@ -2018,6 +2211,8 @@ def averbar(con: Any, assento_id: int, *, teor: str,
 
     `natureza` é a da tela (`ato_selado.NATUREZAS_AVERBACAO_CIVIL`), e fica no ato: é ela que diz à
     certidão o que não se transcreve (`NATUREZAS_SIGILOSAS`)."""
+    exigir_transito_em_julgado(teor=teor, fundamento=fundamento,
+                               natureza=natureza, origem=origem)
     r = _lancar_no_assento(con, assento_id, "AVERBACAO", teor=teor,
                            agora=agora, fundamento=fundamento,
                            teor_formato=teor_formato, usuario=usuario,
@@ -2097,10 +2292,72 @@ def retificar(con: Any, assento_id: int, *, teor: str,
         raise RcError(
             "A retificação exige o fundamento — a ordem, o pedido ou a lei "
             "que autoriza corrigir o assento.")
+    exigir_transito_em_julgado(teor=teor, fundamento=fundamento,
+                               natureza="retificacao", origem=origem)
     return _lancar_no_assento(con, assento_id, "RETIFICACAO", teor=teor,
                               agora=agora, fundamento=fundamento,
                               teor_formato=teor_formato, usuario=usuario,
                               origem=origem)
+
+
+# ------------------------------------------------- o bloqueio do registro
+#
+# CN-MA arts. 360 e 361 (C004, 06/12/2026): o juiz pode bloquear o registro, e
+# bloqueado o oficial não pratica ato nem expede certidão, salvo autorização
+# judicial. Aqui está o mínimo: a situação BLOQUEADO, com a ordem que a pôs e
+# a que a tirou. O lançamento (`_lancar_no_assento`) e a certidão
+# (`rc_certidao.emitir`) recusam o registro bloqueado. O bloqueio PARCIAL
+# (art. 360) não está aqui: bloqueado é o registro inteiro.
+
+def _referencia_da_ordem(ordem: Any, o_que: str) -> str:
+    texto = " ".join(str(ordem or "").split())
+    if len(texto) < 10:
+        raise RcError(
+            f"{o_que} só por ordem judicial (arts. 360 e 361 do Código de "
+            f"Normas). Informe a referência da ordem — juízo, processo e data.")
+    return texto
+
+
+def bloquear(con: Any, assento_id: int, *, ordem_judicial: str, agora: str,
+             usuario: str | None = None) -> dict:
+    """Bloqueia o registro por ordem do juiz (art. 360). ESCREVE."""
+    ordem = _referencia_da_ordem(ordem_judicial, "O bloqueio do registro")
+    bd = banco(con)
+    bd._escrita()
+    ass = bd.um("SELECT situacao FROM rc_assentos WHERE id = %s FOR UPDATE",
+                (int(assento_id),))
+    if not ass:
+        raise RcError(f"Assento {assento_id} não encontrado.")
+    if ass["situacao"] != "ATIVO":
+        raise RcError(f"O assento está com situação {ass['situacao']} — só o "
+                      f"registro ativo se bloqueia.")
+    bd.escrever(
+        "UPDATE rc_assentos SET situacao = 'BLOQUEADO', bloqueio_ordem = %s, "
+        "bloqueio_em = %s, bloqueio_por = %s WHERE id = %s",
+        (ordem, agora, usuario, int(assento_id)))
+    return {"assento_id": int(assento_id), "situacao": "BLOQUEADO",
+            "ordem": ordem}
+
+
+def desbloquear(con: Any, assento_id: int, *, ordem_judicial: str, agora: str,
+                usuario: str | None = None) -> dict:
+    """Desbloqueia o registro por ordem do juiz. ESCREVE."""
+    ordem = _referencia_da_ordem(ordem_judicial, "O desbloqueio do registro")
+    bd = banco(con)
+    bd._escrita()
+    ass = bd.um("SELECT situacao FROM rc_assentos WHERE id = %s FOR UPDATE",
+                (int(assento_id),))
+    if not ass:
+        raise RcError(f"Assento {assento_id} não encontrado.")
+    if ass["situacao"] != "BLOQUEADO":
+        raise RcError(f"O assento está com situação {ass['situacao']} — não "
+                      f"está bloqueado.")
+    bd.escrever(
+        "UPDATE rc_assentos SET situacao = 'ATIVO', desbloqueio_ordem = %s, "
+        "desbloqueio_em = %s, desbloqueio_por = %s WHERE id = %s",
+        (ordem, agora, usuario, int(assento_id)))
+    return {"assento_id": int(assento_id), "situacao": "ATIVO",
+            "ordem": ordem}
 
 
 # ---------------------------------------------------- corrigir a ficha

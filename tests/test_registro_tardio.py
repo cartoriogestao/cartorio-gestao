@@ -76,8 +76,10 @@ def test_menor_de_12_com_dnv_dispensa_as_testemunhas_e_sem_dnv_nao():
 
 
 def test_registro_no_prazo_nao_pede_a_segunda_testemunha():
+    # No prazo, a DNV é obrigatória (CN-MA art. 236).
     RC.conferir_requisitos_legais(
-        "NASCIMENTO", dict(ADULTO, registro_tardio=""), PESSOAS)
+        "NASCIMENTO", dict(ADULTO, registro_tardio="", dnv="30-00000000-1"),
+        PESSOAS)
 
 
 def test_a_segunda_testemunha_tem_rotulo_prefixo_e_ordem():

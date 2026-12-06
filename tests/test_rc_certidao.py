@@ -209,10 +209,12 @@ def test_averbacao_entra_no_teor():
     """Certidao que esconde averbacao e certidao que engana."""
     con = banco()
     aid = assento_completo(con)
-    RC.averbar(con, aid, teor="Retificado o nome do pai por sentença.",
-               agora=AGORA)
+    # Art. 342 do CN-MA: a retificação judicial cita o trânsito em julgado.
+    texto = ("Retificado o nome do pai por sentença transitada em julgado em "
+             "30/10/2026.")
+    RC.averbar(con, aid, teor=texto, agora=AGORA)
     teor = CE.emitir(con, aid, sv=SV, hoje=HOJE, agora=AGORA)["teor"]
-    assert "Retificado o nome do pai por sentença." in teor
+    assert texto in teor
 
 
 def test_sem_averbacao_o_teor_diz_nada_consta():

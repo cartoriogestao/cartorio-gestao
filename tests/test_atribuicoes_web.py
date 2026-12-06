@@ -20,6 +20,7 @@ import glob
 import re
 import sqlite3
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,14 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 from prova_de_intimacao import juntar_prova  # noqa: E402
 from navegador_de_teste import postar_e_seguir  # noqa: E402
+
+
+# O FATO A POUCOS DIAS DE HOJE (C004, 06/12/2026). A tela lavra com o relógio
+# de verdade, e o nascimento ou o óbito de data fixa sai do prazo legal com o
+# passar dos meses (arts. 229 e 258 do Código de Normas) — o teste apodreceria.
+def _dias_atras(dias: int) -> str:
+    return (date.today() - timedelta(days=dias)).isoformat()
+
 
 SENHA = "Senha#12345"
 
@@ -1372,7 +1381,7 @@ def test_assento_novo_vai_para_o_livro_da_especie_e_nao_para_o_escolhido(s):
     # A ESPECIE MANDA NA SERIE. Deixar o balcao escolher o livro e deixar
     # lancar obito em livro de nascimento — e a tela nem pergunta.
     html = _post_novo(s, "/rcpn/novo", especie="OBITO",
-                      nome="MARIA DAS DORES", data_fato="2026-08-01",
+                      nome="MARIA DAS DORES", data_fato=_dias_atras(5),
                       pessoa_nome="MARIA DAS DORES",
                       local_fato_nome="Hospital Municipal",
                       numero_do="98765",
@@ -1445,9 +1454,10 @@ def test_abrir_registro_novo_com_selo_de_outra_serventia_nao_deixa_registro(s):
     # sobra registro lavrado com selo que o sistema nao aceitou.
     html = _post_novo(s, "/rcpn/novo", especie="NASCIMENTO", nome="ANA",
                       pessoa_nome="ANA", pessoa_sexo="F",
-                      data_fato="2026-08-20",
+                      data_fato=_dias_atras(20),
                       local_fato_nome="Hospital Municipal",
                       ibge_local="1",       # relato #130: o SIRC exige
+                      dnv="30-00000000-1",  # art. 236 (C004)
                       filiacao1_nome="MARIA", filiacao2_nome="IGNORADO",
                       declarante_nome="MARIA",
                       paternidade_tipo="NEGATIVO",   # termo (23/10/2026)

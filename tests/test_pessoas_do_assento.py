@@ -31,6 +31,7 @@ O QUE O ENSAIO CONTRA O ACERVO REAL ACHOU, E OS TESTES DE REGRA NÃO ACHARIAM
 from __future__ import annotations
 
 import sqlite3
+from datetime import date, timedelta
 import sys
 from pathlib import Path
 
@@ -48,6 +49,18 @@ from nucleo_schema import init_nucleo_schema     # noqa: E402
 from rc_schema import init_rc_schema             # noqa: E402
 
 AGORA = "2026-08-28T12:00:00"
+
+
+# O FATO A POUCOS DIAS DE HOJE (C004, 06/12/2026). A tela lavra com o relógio
+# de verdade, e o nascimento ou o óbito de data fixa sai do prazo legal com o
+# passar dos meses (arts. 229 e 258 do Código de Normas) — o teste apodreceria.
+def _dias_atras(dias: int) -> str:
+    return (date.today() - timedelta(days=dias)).isoformat()
+
+
+NASCEU = _dias_atras(20)
+FALECEU = _dias_atras(5)
+DNV = "30-00000000-1"     # fictícia, com os 11 dígitos (art. 236)
 PAPEIS = ("REGISTRADO", "NUBENTE1", "NUBENTE2", "FALECIDO")
 
 
@@ -189,7 +202,7 @@ def _semear_folha(casa) -> str:
 def _minimo_legal(especie="NASCIMENTO"):
     if especie in ("NASCIMENTO", "NATIMORTO"):
         d = {"pessoa_nome": "FULANO DE TAL", "pessoa_sexo": "M",
-             "data_fato": "2026-08-20",
+             "data_fato": NASCEU,
              "local_fato_nome": "Hospital Municipal",
              "filiacao1_nome": "MARIA DA SILVA",
              "filiacao2_nome": "IGNORADO",
@@ -198,6 +211,7 @@ def _minimo_legal(especie="NASCIMENTO"):
             d["numero_do"] = "12345"
         else:
             d["ibge_local"] = "1"     # relato #130: o SIRC exige «onde nasceu»
+            d["dnv"] = DNV            # art. 236 (C004)
             d["paternidade_tipo"] = "NEGATIVO"   # pai ignorado: termo (23/10/2026)
         return d
     if especie in ("CASAMENTO", "CASAMENTO_RELIGIOSO"):
@@ -211,7 +225,7 @@ def _minimo_legal(especie="NASCIMENTO"):
                 # sem ela o termo do modelo sai «apresentando ____» (D12)
                 "documentos_apresentados": "certidões de nascimento"}
     if especie == "OBITO":
-        return {"pessoa_nome": "FULANO DE TAL", "data_fato": "2026-08-01",
+        return {"pessoa_nome": "FULANO DE TAL", "data_fato": FALECEU,
                 "local_fato_nome": "Hospital Municipal",
                 "numero_do": "98765",
                 "local_sepultamento": "Cemitério Municipal",
@@ -227,7 +241,7 @@ def _lavrar(casa, **extra):
     especie = extra.get("especie", "NASCIMENTO")
     dados = {"csrf_token": _token(html), "especie": especie,
              "acao": "lavrar", "folha_seguranca": _semear_folha(casa),
-             "nome": "FULANO DE TAL", "data_fato": "2026-08-20"}
+             "nome": "FULANO DE TAL", "data_fato": NASCEU}
     dados.update(_minimo_legal(especie))
     dados.update(extra)
     r = casa["cliente"].post("/rcpn/novo", data=dados, follow_redirects=True)
@@ -292,9 +306,10 @@ def test_a_url_fixa_a_especie_mesmo_se_o_post_for_adulterado(casa):
         "csrf_token": _token(html), "especie": "OBITO",
         "acao": "lavrar", "folha_seguranca": _semear_folha(casa),
         "pessoa_nome": "CRIANÇA DA SILVA", "pessoa_sexo": "F",
-        "data_fato": "2026-08-31",
+        "data_fato": NASCEU,
         "local_fato_nome": "Hospital Municipal",
         "ibge_local": "1",            # relato #130: o SIRC exige
+        "dnv": DNV,                   # art. 236 (C004)
         "filiacao1_nome": "MARIA DA SILVA",
         "filiacao2_nome": "IGNORADO",
         "declarante_nome": "MARIA DA SILVA",
@@ -307,7 +322,7 @@ def test_a_url_fixa_a_especie_mesmo_se_o_post_for_adulterado(casa):
 
 def test_o_nascimento_grava_o_registrado(casa):
     aid, _ = _lavrar(casa, pessoa_sexo="M",
-                     pessoa_data_nascimento="2026-08-20",
+                     pessoa_data_nascimento=NASCEU,
                      pessoa_naturalidade_cidade="Cidade Exemplo",
                      pessoa_naturalidade_uf="MA")
     p = _con(casa).execute(
@@ -373,8 +388,8 @@ def test_data_de_nascimento_impossivel_derruba_o_lancamento(casa):
     dá para perguntar — e não meses depois, numa certidão já assinada."""
     antes = _con(casa).execute(
         "SELECT COUNT(*) n FROM rc_assentos").fetchone()["n"]
-    _, html = _lavrar(casa, data_fato="2026-08-20",
-                      pessoa_data_nascimento="2026-09-01")
+    _, html = _lavrar(casa, data_fato=NASCEU,
+                      pessoa_data_nascimento=_dias_atras(8))
     assert "posterior ao próprio ato" in html
     assert _con(casa).execute(
         "SELECT COUNT(*) n FROM rc_assentos").fetchone()["n"] == antes

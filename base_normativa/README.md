@@ -137,3 +137,28 @@ fundamento), e nunca para o valor.
   oficial.** O Planalto e o texto do normas.leg.br não responderam a esta
   máquina. Cada arquivo traz o link da fonte no cabeçalho; até a conferência,
   cite pela fonte, e não por aqui.
+
+## Conferência de atualização do Código do TJMA (06/12/2026)
+
+Procurados na fonte oficial os provimentos que alteraram o Código depois de
+23/04/2026 (tarefa C004 do compliance).
+
+- **Achado: o Provimento COGEX nº 49, de 22/09/2026** («Altera e acresce
+  dispositivos ao Provimento nº 28, de 23 de abril de 2026», situação
+  «Vigente» na listagem «Provimentos COGEX» do site do TJMA). A notícia
+  oficial do TJMA de 21/10/2026 («COGEX publica alterações no Código de
+  Normas Extrajudicial do Maranhão») diz que ele foi publicado em 30/09 e
+  resume os temas: tramitação dos relatórios de correição; comunicação de
+  operações suspeitas à UIF, com relatório anual à COGEX; plantão de óbitos;
+  registro e certidão de óbito de pessoa não identificada ou identificada não
+  reclamada (Resolução CNJ nº 684/2026); revogação do Provimento CGJ nº 51/2021.
+- **O texto NÃO foi incorporado aqui.** As páginas de atos da COGEX
+  (`tjma.jus.br/atos/extrajudicial/...`) respondem 403 a acesso automatizado e
+  pedem verificação anti-robô; o PDF do Provimento 49 não foi achado no
+  repositório público de arquivos. Sem a redação literal, nenhum artigo foi
+  mudado: `estadual_ma/codigo_de_normas_tjma.md` continua com a redação
+  ORIGINAL do Provimento 28/2026. Nos temas acima, confira a redação vigente
+  na página do Provimento 49 (ato 524529) ou no texto compilado do Provimento
+  28 (ato 521432) antes de citar.
+- Nenhum outro provimento COGEX posterior a 23/04/2026 que altere o Código foi
+  achado. Os provimentos do CNJ de 2026 alteram o Código Nacional, e não este.

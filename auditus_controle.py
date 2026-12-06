@@ -33,6 +33,7 @@ A LISTA DO AUDITUS, COLADA
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from datetime import date
 from pathlib import Path
@@ -365,11 +366,16 @@ def registrar(con: Any, codigo: str, competencia: str, *, agora: str,
         if pasta is None:
             raise AuditusError("Sem pasta para guardar o arquivo.")
         sha = hashlib.sha256(conteudo).hexdigest()
-        destino = Path(pasta) / codigo.lower() / competencia
-        destino.mkdir(parents=True, exist_ok=True)
-        alvo = destino / f"{sha[:12]}-{Path(nome).name}"
-        alvo.write_bytes(conteudo)
-        caminho = str(alvo)
+        # O caminho não leva o nome que veio do navegador (esse fica só em arquivo_nome): a pasta
+        # é a da obrigação e a da competência, já conferidas, e o arquivo se chama pelo sha. E o
+        # alvo, com `..` e atalho desfeitos, tem de ficar dentro da pasta (CodeQL).
+        base = os.path.realpath(str(pasta))
+        alvo = os.path.realpath(os.path.join(base, ob["codigo"].lower(), competencia, f"{sha[:12]}.pdf"))
+        if not alvo.startswith(base + os.sep):
+            raise AuditusError("Competência inválida.")
+        os.makedirs(os.path.dirname(alvo), exist_ok=True)
+        Path(alvo).write_bytes(conteudo)
+        caminho = alvo
     linha = banco(con).escrever(
         """INSERT INTO au_envios
                (obrigacao, competencia, situacao, status_auditus,

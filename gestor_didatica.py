@@ -53,6 +53,7 @@ TELA = {
     "ONR_PAINEL_DIVERGENCIA": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
     "ONR_PAINEL_OBRIGACAO": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
     "ONR_PAINEL_PENDENCIA": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
+    "AUDITUS": ("Administrativo → Auditus (COGEX)", "/administrativo/auditus"),
 }
 
 FECHA_SOZINHA = ("Cada item sai desta lista sozinho na conferência seguinte (07:30, "
@@ -107,6 +108,16 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "(Provimento CNJ 18/2012).",
         ["Abra Notas → Remessa às centrais, gere a remessa da quinzena e envie.",
          "Marque a remessa como enviada / registre em Envios às Centrais."]),
+    "AUDITUS": (
+        "A rotina do agente lança no Auditus da COGEX o Monitoramento (DOI), os "
+        "Fundos do FIC, as certidões do trimestre e o COAF do ano. Esta tarefa só "
+        "existe porque ela não registrou o lançamento dos itens abaixo até a data "
+        "em que a casa costuma lançar.",
+        ["Entre no Auditus pelo Sentinela (o login é do oficial) e lance o item.",
+         "Registre o lançamento em Administrativo → Auditus (COGEX), com o mesmo "
+         "PDF — ou cole a lista do Auditus em «Conferir com a lista do Auditus».",
+         "Se a competência não precisa ser lançada, registre como «dispensado», "
+         "com o motivo."]),
     "DOI": (
         "Todo mês deve uma DOI à Receita, ou a declaração negativa.",
         ["Abra a tela da DOI, gere o arquivo do mês e envie pelo programa da Receita.",

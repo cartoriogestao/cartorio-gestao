@@ -566,6 +566,33 @@ def regra_doi(con, hoje: date) -> list[dict]:
     return saida
 
 
+def regra_auditus(con, hoje: date) -> list[dict]:
+    """O lançamento no Auditus da COGEX que a rotina do agente não fez.
+
+    Só a falha vira achado (ordem do titular, 04/12/2026): a competência que já
+    passou da data em que a casa costuma lançar, ou está a `AVISO_DIAS` dela,
+    sem registro na tela do Auditus. A conta mora em `auditus_controle.cobrar`.
+    Sem a tabela `au_envios`, a consulta quebra e a regra vira `NAO_MEDIU`.
+    """
+    import auditus_controle as AU
+    linha = banco(con).um("SELECT value FROM settings WHERE key = %s",
+                          ("auditus_controle_desde",))
+    desde = str((linha or {}).get("value") or "").strip()
+    if not (len(desde) >= 4 and desde[:4].isdigit()):
+        desde = AU.DESDE_PADRAO
+    return [_achado(
+        f"AUDITUS:{p['codigo']}:{p['competencia']}", "AUDITUS", p["gravidade"],
+        "GESTAO",
+        f"Auditus: {p['titulo']} — {p['rotulo']} não lançado",
+        "A rotina do agente não registrou este lançamento. Lance no Auditus "
+        "(Sentinela, login do oficial) e registre em Administrativo → Auditus "
+        "(COGEX), com o mesmo PDF; se não couber, registre como «dispensado» "
+        "com o motivo. Data de referência é a prática da casa, não prazo "
+        "confirmado da COGEX.",
+        p["data_de_referencia"], p["fundamento"])
+        for p in AU.cobrar(con, hoje, desde)]
+
+
 # ------------------------------------------------------------------- selos
 
 #: Quem responde pelo selo é quem responde pelo ato que ele sela. A divisão é a
@@ -2127,6 +2154,7 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("CENSEC", regra_censec),
     ("CENSEC_AUTOMATICO", regra_censec_automatico),
     ("DOI", regra_doi),
+    ("AUDITUS", regra_auditus),
     ("ATO_SEM_SELO", regra_atos_sem_selo),
     ("SELO_CANCELADO_LOCAL", regra_selo_cancelado_so_no_sistema),
     ("SELO_TOTAL_DIVERGE_DO_COBRADO", regra_selo_total_diverge_do_cobrado),

@@ -447,9 +447,77 @@ def painel(con: Any, hoje: date, desde: str = DESDE_PADRAO) -> list[dict]:
     return saida
 
 
-def total_pendente(con: Any, hoje: date, desde: str = DESDE_PADRAO) -> int:
-    """Quantas competências faltam lançar ou estão indeferidas — para avisos."""
-    return sum(len(p["faltam"]) + len(p["problemas"]) for p in painel(con, hoje, desde))
+# ------------------------------------------------------------ a cobrança
+
+#: A COBRANÇA SÓ QUANDO A ROTINA FALHA — ordem do titular em 04/12/2026 (A028):
+#: «garanta que ele so gere tarefa se a automaçao falhar, nao quero tarefa para
+#: o que nao precisa ser feito». Por isso o Auditus NÃO entrou nas obrigações
+#: recorrentes (elas abrem tarefa todo período, feito ou não). Quem lança é a
+#: rotina do agente; a conferência diária do gestor (`regra_auditus`) só abre
+#: tarefa quando a competência chega perto da data de referência sem registro
+#: aqui — nem «enviado», nem «dispensado».
+#:
+#: O PASSADO NÃO VIRA TAREFA: competência cuja data de referência é anterior a
+#: este corte se põe em dia pela tela («Conferir com a lista do Auditus»).
+COBRANCA_DESDE = "2026-12-01"
+#: Quantos dias antes da data de referência a falta vira tarefa. Curto de
+#: propósito: a rotina lança nos primeiros dias do mês, e a tarefa é para o
+#: caso de ela não ter lançado.
+AVISO_DIAS = 3
+#: Os meses além do período seguinte até a data de referência. Mensal: o FIC do
+#: mês M se paga até o fim de M+1 (circular da COGEX) e a DOI de M vence no
+#: último dia útil de M+1; o Auditus vem depois, no M+2. Trimestral e anual: no
+#: mês seguinte ao período (certidões até ~10 de jan/abr/jul/out; COAF em
+#: janeiro).
+_FOLGA_EM_MESES = {MENSAL: 1, TRIMESTRAL: 0, ANUAL: 0}
+
+
+def data_de_referencia(ob: dict, competencia: str) -> date | None:
+    """Até quando a casa costuma lançar a competência — ou None, sem prática medida.
+
+    É a prática observada, e não prazo confirmado: sem `dia_da_pratica` (LGPD,
+    Investimento em TI) não há data, e a competência fica só na tela.
+    """
+    dia = ob.get("dia_da_pratica")
+    if not dia:
+        return None
+    per = ob["periodicidade"]
+    ano, n = _indice(per, competencia)
+    # O primeiro mês depois do período, mais a folga.
+    ultimo_mes = {MENSAL: n, TRIMESTRAL: 3 * n, ANUAL: 12}[per]
+    total = ano * 12 + (ultimo_mes - 1) + 1 + _FOLGA_EM_MESES[per]
+    return date(total // 12, total % 12 + 1, int(dia))
+
+
+def cobrar(con: Any, hoje: date, desde: str = DESDE_PADRAO) -> list[dict]:
+    """As competências que a rotina deixou de lançar e já pedem gente.
+
+    Uma por obrigação e competência, com a data de referência e a gravidade
+    («VENCIDO» depois dela, «PRAZO» a até `AVISO_DIAS` dias). O resto — a
+    competência ainda longe, a já registrada, a dispensada, a de antes do corte
+    e a obrigação sem prática medida — não aparece.
+    """
+    lancados = _lancados(con)
+    saida = []
+    for ob in CATALOGO:
+        feitos = lancados.get(ob["codigo"], {})
+        for c in competencias_cobradas(ob, hoje, desde):
+            if c in feitos:
+                continue
+            ref = data_de_referencia(ob, c)
+            if ref is None or ref.isoformat() < COBRANCA_DESDE:
+                continue
+            if hoje > ref:
+                gravidade = "VENCIDO"
+            elif (ref - hoje).days <= AVISO_DIAS:
+                gravidade = "PRAZO"
+            else:
+                continue
+            saida.append({"codigo": ob["codigo"], "titulo": ob["titulo"],
+                          "competencia": c, "rotulo": rotulo(ob, c),
+                          "data_de_referencia": ref, "gravidade": gravidade,
+                          "fundamento": ob["fundamento"]})
+    return saida
 
 
 def codigos() -> Iterable[str]:

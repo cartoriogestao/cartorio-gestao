@@ -144,6 +144,7 @@ ROTULOS = {
     "CENSEC": "CENSEC — quinzenas não enviadas",
     "CENSEC_AUTOMATICO": "CENSEC — envio automático com pendência",
     "DOI": "DOI — competências sem recibo",
+    "AUDITUS": "Auditus (COGEX) — lançamento que a rotina não fez",
     "ATO_SEM_SELO": "Atos sem selo",
     "SELO_CANCELADO_LOCAL": "Selos cancelados: confirmar no Portal do Selo",
     "SELO_TOTAL_DIVERGE_DO_COBRADO": "Selo com Total diferente do item pago",

@@ -1,0 +1,34 @@
+{% extends 'base.html' %}
+{% block heading %}<h1>Editar teor — matrícula {{ m.numero }}</h1>{% endblock %}
+{% block content %}
+<div class="actions"><a class="button" href="{{ url_for('ri_ficha', matricula_id=m.id) }}">&larr; Ficha</a></div>
+
+{% if not pode_editar %}
+<div class="notice danger">
+  <strong>Esta matrícula já tem selo de abertura ou ato lavrado.</strong>
+  Teor e atos lavrados não podem ser editados — corrigir ato se faz por averbação.
+</div>
+{% else %}
+<div class="notice warning">
+  <strong>Só o teor desta ficha muda.</strong> Número, livro, CNM, atos e selos
+  ficam como estão. Só dá para editar enquanto não houver selo de abertura e
+  nenhum ato lavrado. Motivo obrigatório — a auditoria guarda teor anterior,
+  novo e motivo.
+</div>
+
+<section class="panel">
+  <form method="post" class="form-grid" action="{{ url_for('ri_editar_teor', matricula_id=m.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="span2">Teor da ficha
+      <textarea name="teor" rows="18" required>{{ teor_digitado if teor_digitado is defined else (m.teor or '') }}</textarea>
+    </label>
+    <label class="span2">Motivo da correção
+      <input name="motivo" required minlength="10"
+             placeholder="Envio duplicado do lote, teor trocado na abertura..."
+             {% if motivo_digitado %} value="{{ motivo_digitado }}"{% endif %}>
+    </label>
+    <div class="span2"><button class="primary">Salvar teor</button></div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

@@ -170,12 +170,18 @@ def test_setor_invalido_nao_segue_a_rota_da_natureza(con, textos, tmp_path, monk
     assert len(_tarefas(con, eid)) == 1
 
 
-def test_setor_invalido_na_ciencia_tambem_aparece(con, textos, tmp_path):
+def test_setor_invalido_na_ciencia_tambem_aparece(con, cg_casa, textos, tmp_path):
+    """Desde a S012 (04/12/2026) a ciência é aviso ao oficial, e não tarefa: a
+    etiqueta do setor vai no título e no texto do aviso."""
+    cg_casa["db"].create_user("robo_avisos", "ROBO DE AVISOS EXEMPLO", "Senha#12345", "USER",
+                              eh_robo=1)
     eid = _exp(con, "Circular")
     GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta(tipo="CIENCIA", setor="XYZ")))
-    [tarefa] = _tarefas(con, eid)
-    assert tarefa["title"].startswith(f"[{GX.SO_CIENCIA}] [Conferir setor] ")
-    assert "CONFERIR O SETOR" in tarefa["description"]
+    assert _tarefas(con, eid) == []
+    [aviso] = con.execute("SELECT titulo, texto FROM cm_avisos WHERE id = ?",
+                          (_triagem(con, eid)["aviso_id"],)).fetchall()
+    assert aviso["titulo"].startswith(f"[{GX.SO_CIENCIA}] [Conferir setor] ")
+    assert "CONFERIR O SETOR" in aviso["texto"]
 
 
 def test_setor_valido_nao_ganha_aviso(con, textos, tmp_path):

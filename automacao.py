@@ -1439,6 +1439,43 @@ def database_leve(caminho: Path):
     return db
 
 
+def carimbo(quando: datetime | None = None) -> str:
+    """A data e a hora que o compliance sabe ler (`compliance._CARIMBO`)."""
+    return f"{(quando or datetime.now()):%Y-%m-%d %H:%M:%S}"
+
+
+def tique_no_log(db, pasta: Any, *, saida: Any = None,
+                 rodar: Callable[..., dict] | None = None) -> int:
+    """O tique do Agendador e o que ele escreve no log do lançador.
+
+    O LOG DO DESPACHANTE NÃO TEM RODADAS (G018, 03/12/2026): o lançador só faz
+    `>>` a cada minuto, sem separador, e o compliance o lê inteiro. Até aqui a
+    linha do resumo saía com `dd/mm` (sem o ano, que o compliance não lê) e o
+    erro saía como traceback cru, sem data — o de 29/10 foi CRITICO todo dia
+    até 03/12. Agora toda linha começa com a data inteira, e o erro diz a
+    dele na mesma linha do «ERRO».
+
+    A TRAVA ÚNICA QUE NÃO VEM EM 15 s não é erro do despachante: outra gravação
+    segurava o banco, e o tique do minuto seguinte refaz tudo. Fica uma linha
+    datada, sem «ERRO»; o despachante parado de verdade o compliance acusa
+    pela batida (`AUTOMACAO_CENTRAL`)."""
+    saida = saida or sys.stdout
+    try:
+        resumo = (rodar or tique)(db, pasta_dados=pasta)
+    except Exception as erro:                   # noqa: BLE001 — vira linha datada no log
+        if "database is locked" in str(erro):
+            print(f"{carimbo()} tique adiado: o banco ficou ocupado por outra gravação por "
+                  "mais de 15 s; o próximo minuto tenta de novo", file=saida, flush=True)
+            return 0
+        print(f"ERRO {carimbo()} tique: {type(erro).__name__}: {erro}", file=saida)
+        traceback.print_exc(file=saida)
+        saida.flush()
+        return 1
+    if resumo.get("lancadas") or resumo.get("recuperadas") or resumo.get("erros"):
+        print(f"{carimbo()} {_dump(resumo)}", file=saida, flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """`--tique` (o Agendador), `--executar ID` (o corredor), `--trabalho ID` (o trabalho)."""
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1449,10 +1486,7 @@ def main(argv: list[str] | None = None) -> int:
     pasta = pasta_de_dados()
     db = database_leve(pasta / "cartorio_gestao.sqlite3")
     if not argv or argv[0] == "--tique":
-        resumo = tique(db, pasta_dados=pasta)
-        if resumo.get("lancadas") or resumo.get("recuperadas") or resumo.get("erros"):
-            print(f"{datetime.now():%d/%m %H:%M:%S} {_dump(resumo)}")
-        return 0
+        return tique_no_log(db, pasta)
     if argv[0] == "--executar" and len(argv) > 1:
         executar(db, int(argv[1]), pasta_dados=pasta)
         return 0

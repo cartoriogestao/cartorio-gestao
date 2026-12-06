@@ -1896,3 +1896,34 @@ def test_rodar_agora_no_ligado_age_como_sempre():
     desligado = {"ativo": 0, "pode_agir": 1}
     assert AU.processo_da_rodada(desligado, {"disparo": SCH.AGENDA}) is desligado
     assert AU.processo_da_rodada(desligado, {"disparo": SCH.MANUAL})["pode_agir"] == 0
+
+
+# ---------------------------- G018: o log do despachante, com data que o compliance lê
+
+
+def test_o_tique_escreve_no_log_do_lancador_com_a_data_inteira():
+    """Tarefa 859 (03/12/2026): o resumo saía com `dd/mm` e o erro como
+    traceback cru, sem data; o compliance não sabia de quando era."""
+    import io
+    import banco_pg
+    import compliance as CP
+    log = io.StringIO()
+    feito = {"lancadas": [3], "recuperadas": [], "erros": []}
+    assert AU.tique_no_log(None, None, saida=log, rodar=lambda db, **k: feito) == 0
+
+    def travado(db, **k):
+        raise banco_pg.OperationalError("database is locked")
+
+    def quebrado(db, **k):
+        raise KeyError("processo")
+
+    assert AU.tique_no_log(None, None, saida=log, rodar=travado) == 0
+    assert AU.tique_no_log(None, None, saida=log, rodar=quebrado) == 1
+    linhas = log.getvalue().splitlines()
+    assert re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \{", linhas[0])
+    assert "tique adiado" in linhas[1] and not linhas[1].startswith(("ERRO", "Traceback"))
+    assert re.match(r"ERRO \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} tique: KeyError", linhas[2])
+    assert "Traceback (most recent call last)" in log.getvalue()
+    quando = CP.quando_do_erro_no_log(log.getvalue())
+    assert quando is not None and abs((datetime.now() - quando).total_seconds()) < 60
+    assert CP.gravidade_do_erro_do_servico(log.getvalue(), datetime.now())[0] == "CRITICO"

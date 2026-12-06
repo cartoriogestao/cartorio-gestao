@@ -73,6 +73,7 @@ from typing import Any
 
 import pix_credito as PC
 import protesto as PT
+import protesto_grupo as PG
 from bd_nativo import banco
 from caixa_schema import centavos, reais
 
@@ -379,6 +380,12 @@ def registrar(con, titulo_id: int, *, valor: Any, data_pix: Any,
     tit = PT.titulo_para_gravar(con, titulo_id)
     if not tit:
         raise PixError(f"Título {titulo_id} não encontrado.")
+    # O PIX DO TÍTULO COM MAIS DE UM DEVEDOR É DO PRINCIPAL (T049, 04/12/2026):
+    # o pagamento quita o título todo e se lança lá. Registrado no devedor
+    # seguinte, o crédito não teria pagamento que o levasse.
+    do_grupo = PG.acessorio(con, titulo_id)
+    if do_grupo:
+        raise PixError(PG.frase_do_acessorio(do_grupo, "o PIX"))
     PT._recusar_se_sustado(con, titulo_id, "o pagamento")
     PT.recusar_pagamento_na_situacao(tit)
     ativo = ativo_do_titulo(con, titulo_id)
@@ -646,6 +653,7 @@ def titulos_em_aberto(con, *, hoje: date) -> list[dict]:
                                  AND COALESCE(a.cancelado, 0) = 0)
                AND NOT EXISTS (SELECT 1 FROM pt_pix p WHERE p.titulo_id = t.id
                                  AND p.situacao <> 'NAO_CONFIRMADO')
+               AND NOT {PG.SQL_E_ACESSORIO}
              ORDER BY t.id""", list(SITUACOES_EM_ABERTO))]
     vigencia = _vigencia(con, hoje)
     for t in titulos:
@@ -660,8 +668,9 @@ def titulos_em_aberto(con, *, hoje: date) -> list[dict]:
             {"documento": "".join(c for c in str(d["documento_numero"] or "")
                                   if c.isdigit()),
              "nome": normalizar_nome(d["nome"]) or ""}
-            for d in bd.ler("SELECT documento_numero, nome FROM pt_devedores "
-                            "WHERE titulo_id = %s", (int(t["id"]),))]
+            # O CRÉDITO DE QUALQUER DEVEDOR DO TÍTULO casa com o principal (T049):
+            # o devedor seguinte não entra na lista, e os devedores dele vêm aqui.
+            for d in PG.devedores(bd, int(t["id"]), "documento_numero, nome")]
     return titulos
 
 

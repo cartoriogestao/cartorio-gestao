@@ -412,6 +412,13 @@ def _atos(con: Any, desde: str):
                 texto_plano(r["teor"]), "", None, None, None
 
 
+def _sem_copia(bd: Any) -> str:
+    """A cópia do pagamento no devedor seguinte do mesmo título (T049) não é
+    outro pagamento: o dinheiro entrou uma vez."""
+    import protesto_grupo as PG
+    return PG.sem_copia(bd)
+
+
 def _pagamentos_do_protesto(con: Any, desde: str) -> list[dict]:
     """O pagamento recebido EM ESPÉCIE no balcão do Protesto (CNN, art. 159).
 
@@ -428,8 +435,9 @@ def _pagamentos_do_protesto(con: Any, desde: str) -> list[dict]:
             """SELECT a.id, a.data_ato, a.detalhe_json, t.valor_centavos
                  FROM pt_atos a JOIN pt_titulos t ON t.id = a.titulo_id
                 WHERE a.tipo = 'PAGAMENTO' AND COALESCE(a.cancelado, 0) = 0
-                  AND a.data_ato >= %s
-                ORDER BY a.id""", (desde,)):
+                  AND a.data_ato >= %s{sem_copia}
+                ORDER BY a.id""".replace("{sem_copia}", _sem_copia(bd)),
+            (desde,)):
         try:
             detalhe = json.loads(r["detalhe_json"] or "{}")
         except (TypeError, ValueError):

@@ -51,6 +51,7 @@ from typing import Any
 import boleto_api as BAPI
 import protesto as PT
 import protesto_aviso as AV
+import protesto_grupo as PG
 import protesto_integracoes as INTEG
 from bd_nativo import banco
 from caixa_schema import centavos
@@ -216,6 +217,16 @@ def _porque_nao(bd: Any, titulo: dict | None, *, hoje: str,
     """Por que este título não pode ter boleto agora, ou vazio. SÓ LÊ."""
     if not titulo:
         return "o título não existe"
+    # A COBRANÇA DO TÍTULO COM MAIS DE UM DEVEDOR É DO PRINCIPAL (T049,
+    # 04/12/2026): o pagamento quita o título todo e se lança lá; a baixa de um
+    # boleto do devedor seguinte não teria onde entrar.
+    do_grupo = PG.acessorio(bd, int(titulo["id"]))
+    if do_grupo:
+        return (f"é o devedor seguinte do título "
+                f"{do_grupo.get('numero_titulo') or '—'}, protocolo "
+                f"{do_grupo.get('protocolo') or '—'}; a cobrança sai na ficha do "
+                f"título principal (id {do_grupo['principal_id']}) e vale para "
+                f"todos os devedores")
     if titulo.get("situacao") not in SITUACOES_QUE_ACEITAM_BOLETO:
         return f"o título está {str(titulo.get('situacao') or '').lower()}"
     if PT.sustacao_em_vigor(bd, int(titulo["id"])):
@@ -657,6 +668,14 @@ def _assentar(con: Any, liq: dict, *, cfg: dict, sv: dict, data_extenso: str,
             f" — pagamento diferente do cobrado é decisão do oficial")
     if tit is None:
         raise BoletoDominioError("o título do boleto não existe mais")
+    # O BOLETO DO DEVEDOR SEGUINTE (T049) não se baixa nele: o pagamento é do
+    # título todo, no principal. Vira pendência com a frase que diz onde lançar.
+    do_grupo = PG.acessorio(bd, int(b["titulo_id"]))
+    if do_grupo:
+        raise BoletoDominioError(
+            f"o boleto {b['nosso_numero']}, pago em {quando}, é do devedor "
+            f"seguinte de um título com mais de um devedor — "
+            + PG.frase_do_acessorio(do_grupo, "o pagamento"))
     # A BAIXA É O PAGAMENTO DO BALCÃO, com a forma BOLETO. Quem recusa título
     # sustado, pago ou desistido é `lancar_pagamento` — e a recusa dele vira a
     # frase da pendência (o `except` de `conciliar`).

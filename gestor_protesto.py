@@ -886,9 +886,12 @@ def _atos_sem_selo(con, hoje: date) -> list[dict]:
     Desde a virada, e sem o acervo do E-Ofício. SÓ LÊ."""
     if not (_tem_tabela(con, "pt_atos") and _tem_tabela(con, "pt_titulos")):
         return []
+    import protesto_grupo as PG
     import protesto_selo_previo as PSP
     bd = banco(con)
     tipos = PSP.TIPOS_QUE_SELAM
+    # A CÓPIA DO ATO DO PRINCIPAL NO DEVEDOR SEGUINTE (T049) não pede selo.
+    sem_copia = PG.sem_copia(bd)
     sem_razao = ("""AND NOT EXISTS (SELECT 1 FROM sd_selos s WHERE s.tabela = 'pt_atos'
                         AND s.ato_id = a.id AND s.cancelado_em IS NULL)"""
                  if _tem_tabela(con, "sd_selos") else "")
@@ -904,7 +907,7 @@ def _atos_sem_selo(con, hoje: date) -> list[dict]:
                    AND a.tipo IN ({','.join(['%s'] * len(tipos))})
                    AND COALESCE(a.origem, '') NOT IN ('EOFICIO', 'ACERVO', 'IMPORTACAO')
                    AND COALESCE(a.selo, '') = ''
-                   {sem_razao} {sem_cobertura}
+                   {sem_razao} {sem_cobertura} {sem_copia}
                  ORDER BY a.id""", tipos):
         r = dict(r)
         dia = _d(r["data_ato"])

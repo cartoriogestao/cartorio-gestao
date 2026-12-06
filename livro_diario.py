@@ -35,7 +35,7 @@ A RECEITA SAI DO SELO, E NÃO DO CAIXA
     percentual configurado (`custas.percentual_ferj`).
 
 A RECEITA LÍQUIDA É EMOLUMENTOS MENOS FERJ, COMO NO PORTAL (06/12/2026)
-    Ordem do titular, ao conferir o livro de novembro com o Portal do Selo:
+    Ordem do titular, ao conferir o livro do mês com o Portal do Selo:
     «o portal do selo diz emolumentos - FERJ = receita liquida» e «quero que o
     livro caixa diga exatamente o valor tributavel». O FERJ sai de dentro do
     emolumento e vai para o Tribunal por guia: não fica com o titular. Por
@@ -44,15 +44,17 @@ A RECEITA LÍQUIDA É EMOLUMENTOS MENOS FERJ, COMO NO PORTAL (06/12/2026)
         receita bruta (emolumentos) − FERJ = receita líquida
         receita líquida − despesas = resultado do mês
 
-    e o resultado é o valor tributável pelo livro-caixa. O transporte diário
+    e o resultado é o valor tributável pelo livro-caixa. O FERJ descontado é o
+    dos selos do mês, como no portal — também o do selo «a receber pela CRA»,
+    cuja coluna de fundos só entra no mês da baixa (T041); o FERJ da baixa de
+    selo de outro mês não se desconta de novo. O transporte diário
     (art. 190, III, h) é esse resultado acumulado até o dia. Até 06/12/2026 a
     «receita líquida» era a bruta menos as despesas, e o FERJ só aparecia na
     coluna — as versões geradas antes guardam a conta de antes.
 
 O SELO EMITIDO FORA DO SISTEMA VEM DO PORTAL (06/12/2026)
-    Novembro de 2026 teve 26 certidões do RCPN seladas direto no Portal do
-    Selo, por outro programa: o razão (`sd_selos`) não as tem, e o livro saía
-    R$ 1.380,93 abaixo do portal. Ordem do titular: «recebiveis é o que consta
+    Selo emitido direto no Portal do Selo, fora do sistema, não está no razão
+    (`sd_selos`), e o livro saía abaixo do portal. Ordem do titular: «recebiveis é o que consta
     no portal. Tentar que o nosso sistema chegue o mais proximo da verdade e
     dele». O analítico do portal importado na conferência mensal
     (`conferencia_selos`) entra no livro para o selo que o razão NÃO conhece:
@@ -558,7 +560,7 @@ def apurar(con, comp: str, *, com_portal: bool = True) -> dict:
                 for d in despesas_do_mes(con, comp)]
     dias = sorted({r["dia"] for r in receitas} | {d["dia"] for d in despesas}
                   | {r["dia"] for r in recebidos})
-    acumulada_receita = acumulada_despesa = 0
+    acumulada_receita = acumulada_despesa = acumulado_ferj = 0
     acumulados_fundos = {f: 0 for f, _ in FUNDOS}
     livro = []
     for dia in dias:
@@ -571,6 +573,9 @@ def apurar(con, comp: str, *, com_portal: bool = True) -> dict:
                              if r["tipo"] == NORMAL and "fundos_na_baixa" not in r)
                       for f, _ in FUNDOS}
         despesa_dia = sum(d["valor"] for d in des)
+        # O FERJ que sai da receita líquida: o dos selos usados no dia, como
+        # no portal, e não o da coluna (que leva o «a receber» para a baixa).
+        acumulado_ferj += sum((r["fundos"][FERJ] or 0) for r in rec if r["tipo"] == NORMAL)
         acumulada_receita += receita_dia
         acumulada_despesa += despesa_dia
         for f in acumulados_fundos:
@@ -586,8 +591,7 @@ def apurar(con, comp: str, *, com_portal: bool = True) -> dict:
             # «Transporte dos valores diários para o dia seguinte» (art. 190,
             # III, h): o resultado do mês até aqui — emolumentos menos FERJ
             # menos despesas (06/12/2026).
-            "transporte": (acumulada_receita - acumulados_fundos[FERJ]
-                           - acumulada_despesa),
+            "transporte": acumulada_receita - acumulado_ferj - acumulada_despesa,
         })
     por_especialidade: dict[str, int] = {}
     for r in receitas:
@@ -609,12 +613,11 @@ def apurar(con, comp: str, *, com_portal: bool = True) -> dict:
         "despesas": acumulada_despesa,
         # Emolumentos − FERJ, como no Portal do Selo; e o resultado, que é o
         # tributável pelo livro-caixa (ordem do titular, 06/12/2026).
-        "ferj": acumulados_fundos[FERJ],
-        "receita_liquida": acumulada_receita - acumulados_fundos[FERJ],
-        "resultado": acumulada_receita - acumulados_fundos[FERJ] - acumulada_despesa,
+        "ferj": acumulado_ferj,
+        "receita_liquida": acumulada_receita - acumulado_ferj,
+        "resultado": acumulada_receita - acumulado_ferj - acumulada_despesa,
         "fora_do_sistema": sum(1 for r in receitas if r.get("fora_do_sistema")),
-        "portal": _conferencia_com_o_portal(portal, acumulada_receita,
-                                            acumulados_fundos[FERJ]),
+        "portal": _conferencia_com_o_portal(portal, acumulada_receita, acumulado_ferj),
     }
 
 

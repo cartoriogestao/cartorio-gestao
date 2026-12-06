@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import unicodedata
 from collections import Counter
@@ -286,8 +287,12 @@ def gravar_backup_teor_anterior(
     # O número vem da rota: só letras, dígitos e hífen entram no nome do
     # arquivo, para nada sair da pasta nem trocar a extensão.
     numero_arquivo = re.sub(r"[^0-9A-Za-z-]", "_", str(numero or ""))[:40] or "sem_numero"
-    base = pasta / f"{carimbo_do_backup(agora)}_PRE_WORD_{numero_arquivo}"
-    html_path = Path(str(base) + ".html")
+    # E o caminho, com `..` e atalho desfeitos, tem de ficar dentro da pasta (CodeQL).
+    raiz = os.path.realpath(str(pasta))
+    base = os.path.realpath(os.path.join(raiz, f"{carimbo_do_backup(agora)}_PRE_WORD_{numero_arquivo}"))
+    if not base.startswith(raiz + os.sep):
+        raise ValueError("número de matrícula inválido para o nome do arquivo")
+    html_path = Path(base + ".html")
     conteudo = teor or ""
     html_path.write_text(conteudo, encoding="utf-8")
     sha = sha_do_teor(conteudo)
@@ -301,7 +306,7 @@ def gravar_backup_teor_anterior(
     }
     if meta:
         linha.update(meta)
-    json_path = Path(str(base) + ".linha.json")
+    json_path = Path(base + ".linha.json")
     json_path.write_text(json.dumps(linha, ensure_ascii=False, indent=2) + "\n",
                          encoding="utf-8")
     return {"caminho": str(html_path), "linha_json": str(json_path),

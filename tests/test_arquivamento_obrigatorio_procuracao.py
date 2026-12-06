@@ -17,6 +17,7 @@ import json
 import re
 import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,11 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 import notas_arquivamento as NARQ  # noqa: E402
+
+# O RASCUNHO NASCE COM A DATA DE HOJE (S012, 04/12/2026): a lavratura recusa
+# ato com data de quinzena da CENSEC já fechada, e uma data fixa no passado
+# viraria essa recusa — que não é o que este arquivo mede.
+HOJE = date.today().isoformat()
 
 SENHA = "Senha#12345"
 TIPOS = ("PROCURACAO", "SUBSTABELECIMENTO", "REVOGACAO",
@@ -70,11 +76,11 @@ def _ato(casa, tipo: str) -> int:
             """INSERT INTO nt_atos (tipo, serie, data, hora, situacao,
                    natureza, interessado, teor, teor_formato, lavrado_nome,
                    origem, criado_em)
-               VALUES (?, 'LIVRO', '2026-10-15', '10:00', 'EM_LAVRATURA',
+               VALUES (?, 'LIVRO', ?, '10:00', 'EM_LAVRATURA',
                        'OUTRA', 'MARIO EXEMPLO', ?, 'html',
                        'CARLA EXEMPLO LIMA', 'MANUAL',
                        '2026-10-15T10:00:00')""",
-            (tipo, "<p>MARIO EXEMPLO nomeia e constitui sua procuradora "
+            (tipo, HOJE, "<p>MARIO EXEMPLO nomeia e constitui sua procuradora "
                    "BEATRIZ EXEMPLO, a quem confere poderes.</p>"))
         aid = int(cur.lastrowid)
         # As duas pontas com o cadastro inteiro: a trava da procuração

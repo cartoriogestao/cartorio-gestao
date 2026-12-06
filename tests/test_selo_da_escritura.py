@@ -27,6 +27,7 @@ import json
 import re
 import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,11 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 import ato_selado as AS  # noqa: E402
+
+# O RASCUNHO NASCE COM A DATA DE HOJE (S012, 04/12/2026): a lavratura recusa
+# ato com data de quinzena da CENSEC já fechada, e uma data fixa no passado
+# viraria essa recusa — que não é o que este arquivo mede.
+HOJE = date.today().isoformat()
 
 SENHA = "Senha#12345"
 
@@ -156,11 +162,11 @@ def _ato(casa, tipo="ESCRITURA", **campos) -> int:
             """INSERT INTO nt_atos (tipo, serie, data, hora, situacao,
                    natureza, interessado, teor, teor_formato, lavrado_nome,
                    origem, criado_em)
-               VALUES (?, 'LIVRO', '2026-09-17', '10:22', 'EM_LAVRATURA',
+               VALUES (?, 'LIVRO', ?, '10:22', 'EM_LAVRATURA',
                        'Compra e venda', 'MARIA DA SILVA',
                        '<p>Teor da escritura.</p>', 'html',
                        'CARLA EXEMPLO LIMA', 'MANUAL',
-                       '2026-09-17T10:22:35')""", (tipo,))
+                       '2026-09-17T10:22:35')""", (tipo, HOJE))
         aid = int(cur.lastrowid)
         con.execute(
             """INSERT INTO nt_ato_partes (ato_id, nome, nome_norm, documento,

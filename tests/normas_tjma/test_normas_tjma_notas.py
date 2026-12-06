@@ -219,16 +219,16 @@ def test_art_795_p8_retificacao_de_erro_material_sem_selo(con):
 
 # =============================================== arts. 796 e 799 — ato sem efeito/incompleto
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA arts. 796, § 2º, e 799, IV: notas_certidao.ato aceita certificar ato "
-    "SEM_EFEITO (declarado incompleto) sem ordem judicial"))
 def test_art_799_iv_certidao_de_escritura_incompleta_e_recusada(con):
     """Arts. 796, § 2º, e 799, IV: é vedada a extração de traslado e certidão de ato
     incompleto/sem efeito, a não ser por ordem judicial."""
     a = _ato(con, situacao="SEM_EFEITO", teor="<p>escritura exemplo</p>", livro="1",
              folha="3", sem_efeito_motivo="incompleta: falta a assinatura do comprador")
-    with pytest.raises(NCE.CertidaoNotasError):
+    with pytest.raises(NCE.CertidaoNotasError, match="ordem judicial"):
         NCE.ato(con, a)
+    # o breve relato também é certidão
+    with pytest.raises(NCE.CertidaoNotasError, match="ordem judicial"):
+        NCE.ato(con, a, exige_teor=False)
 
 
 def test_art_851_certidao_de_ato_fora_do_livro_e_recusada(con):
@@ -442,10 +442,6 @@ def test_art_811_iii_inventario_sem_autor_da_heranca_nao_lavra(con):
     assert any("autor da herança" in i.motivo for i in imps)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA arts. 822, § 5º, e 823, III: divórcio/separação (CESDI 1, 3, 4) sem ADVOGADO lavra — "
-    "TIPOS_CESDI_QUE_EXIGEM_ADVOGADO só cobre inventário/partilha, e a exigência "
-    "do layout é descartada por impedimentos_cesdi_corrigiveis"))
 @pytest.mark.parametrize("tipo_cesdi, papel", [(4, "DIVORCIAND"), (1, "SEPARAND")],
                          ids=["divorcio_art_822", "separacao_art_823"])
 def test_art_822_p5_e_823_divorcio_ou_separacao_sem_advogado_nao_lavra(con, tipo_cesdi,
@@ -459,26 +455,41 @@ def test_art_822_p5_e_823_divorcio_ou_separacao_sem_advogado_nao_lavra(con, tipo
     _parte(con, a, "BELTRANA EXEMPLO", papel + "A", CPF_B, ordem=2, sexo_parte="F", **comuns)
     _parte(con, a, "CICLANO EXEMPLO", "INTERVENIENTE", CPF_D, ordem=3, sexo_parte="M", **comuns)
     imps = NC.impedimentos_para_lavrar(con, _ato_dict(con, a))
-    assert any("ADVOGAD" in i.motivo.upper() for i in imps)
+    assert any("ADVOGAD" in i.motivo.upper() and "822" in i.motivo for i in imps)
+    # com o advogado (e a OAB) a trava sai
+    _parte(con, a, "PEDRO EXEMPLO ADVOGADO", "ADVOGADO", CPF_C, ordem=4,
+           oab_numero="00001", oab_uf="MA")
+    imps = NC.impedimentos_para_lavrar(con, _ato_dict(con, a))
+    assert not any("ADVOGAD" in i.motivo.upper() for i in imps)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 880: o RCDUV está em CENTRAIS, mas fora de CENTRAIS_COM_REMESSA — "
-    "a escritura de DAV não gera comunicação obrigatória à CENSEC"))
-def test_art_880_dav_e_comunicada_ao_rcduv():
+def test_art_880_dav_e_comunicada_ao_rcduv(con):
     """Art. 880: a escritura de Diretiva Antecipada de Vontade é comunicada, de forma
-    obrigatória, gratuita e sigilosa, ao RCDUV da CENSEC."""
+    obrigatória, gratuita e sigilosa, ao RCDUV da CENSEC.
+
+    A DAV lavrada faz nascer a pendência (achado RCDUV da conferência), que só sai
+    com o envio registrado, com protocolo. O sistema não monta a carga do RCDUV —
+    por isso ele segue fora de CENTRAIS_COM_REMESSA (`test_notas_modelos`)."""
+    import gestor_conferencia as GC
+    import gestor_envios as GE
+    from gestor_schema import init_gestor_schema
+    init_gestor_schema(con)
     assert "RCDUV" in NS.CENTRAIS
-    assert "RCDUV" in NS.CENTRAIS_COM_REMESSA
+    dav = _ato(con, situacao="LAVRADO", teor="<p>dav</p>", livro="1", folha="5",
+               natureza_censec=GC.NATUREZA_CENSEC_DAV)
+    _ato(con, situacao="LAVRADO", teor="<p>compra e venda</p>", livro="1", folha="6",
+         natureza_censec=1)
+    _ato(con, situacao="EM_LAVRATURA", teor="<p>dav</p>", natureza_censec=55)
+    achados = GC.regra_rcduv(con, date(2026, 11, 12))
+    assert [a["chave"] for a in achados] == [f"RCDUV:nt_atos:{dav}"]
+    assert "880" in achados[0]["fundamento"]
+    GE.registrar(con, "RCDUV", protocolo="RCDUV-EXEMPLO-1", registrado_por="TESTE",
+                 referencias=[f"nt_atos:{dav}"])
+    assert GC.regra_rcduv(con, date(2026, 11, 12)) == []
 
 
 # ==================================================== arts. 789, 798 — representação
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG arts. 789, § 1º, e 798, VI: o claro que notas_teor._falta_instrumento "
-    "escreve tem 128 caracteres, e o detector de campo em branco da lavratura "
-    "(ri_modelos_atos._MARCADOR, limite de 120) não o enxerga — a escritura com "
-    "representante sem instrumento vai ao livro com o colchete"))
 def test_art_789_p1_representacao_sem_instrumento_deixa_campo_em_branco_que_trava():
     """Arts. 789, § 1º, e 798, VI: a escritura menciona livro, folha e serventia da
     procuração — sem o instrumento, o teor sai com o claro, que a lavratura recusa."""
@@ -643,9 +654,6 @@ def test_art_862_p2_cartao_so_autenticidade_nao_reconhece_por_semelhanca(cg_casa
     assert _sql(casa, "SELECT COUNT(*) AS n FROM nt_reconhecimentos")[0]["n"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA arts. 796, § 2º, e 799, IV: a rota do traslado só recusa ato EM_LAVRATURA "
-    "— ato SEM_EFEITO (incompleto) sai em traslado sem ordem judicial"))
 def test_art_799_iv_traslado_de_escritura_incompleta_e_recusado(cg_casa_logada):
     """Art. 799, IV: é vedada a extração de traslado de ato incompleto, salvo ordem
     judicial."""

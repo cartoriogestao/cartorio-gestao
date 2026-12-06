@@ -132,7 +132,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             operacoes=sorted(CRA.OPERACOES),
             sem_sentido_medido=sorted(CRA.OPERACOES_SEM_SENTIDO_MEDIDO),
             custas=quadro_das_custas(filtro_custas),
-            nome_do_tipo=CUSTAS.NOME_DO_TIPO)
+            nome_do_tipo=CUSTAS.NOME_DO_TIPO,
+            como_liberar_custas=CUSTAS.COMO_LIBERAR)
 
     @app.route("/protesto/cra/api/custas/previa")
     @roles_required(*QUEM_FALA_COM_A_CRA)

@@ -11,6 +11,16 @@
 # Saída: 0 suíte verde; 1 suíte vermelha; 3 o PR muda dependência ou a própria
 # CI (a imagem não se monta a partir de PR: exige revisão humana); outro, falha
 # da infraestrutura.
+#
+# Suíte órfã (04/12/2026): rodada cancelada no GitHub deixava o contêiner vivo.
+# O executor matava o passo, mas este roteiro e o `docker run` ficavam (pai = 1),
+# e a suíte seguia até o fim dividindo a VM com a próxima: no bloco #684 eram
+# 4 suítes juntas, e a rodada que levava 35 min passou de 2 h. Três guardas:
+#   a) ao começar, para toda suíte que ainda esteja rodando: o executor roda um
+#      job por vez, então a que sobrou é sempre de rodada morta;
+#   b) se o passo que chamou este roteiro morre (cancelamento, tempo-limite), um
+#      vigia para o contêiner desta rodada;
+#   c) se este roteiro recebe INT/TERM/HUP, para o contêiner antes de sair.
 set -euo pipefail
 MAIN="$(cd "$1" && pwd)"
 PR="$(cd "$2" && pwd)"
@@ -20,6 +30,8 @@ SAIDA="$(cd "$SAIDA" && pwd)"
 CONTEXTO_DOCKER="${CG_DOCKER_CONTEXTO:-colima-ci}"
 PROCESSOS="${CG_SUITE_PROCESSOS:-12}"
 docker_() { docker --context "$CONTEXTO_DOCKER" "$@"; }
+PAI=$PPID
+NOME="cg-suite-${GITHUB_RUN_ID:-local}-$$"
 
 # 1. O PR muda dependência ou a própria CI? Então ele não roda aqui sozinho.
 #    Depois que o proprietário revisa e põe o rótulo `ci-revisado`, a imagem se
@@ -46,7 +58,7 @@ done
 
 # 2. A imagem, pelo conteúdo: o mesmo conteúdo, a mesma imagem.
 CONTEXTO="$(mktemp -d)"
-trap 'rm -rf "$CONTEXTO"' EXIT
+trap 'rm -rf "$CONTEXTO"' EXIT   # trocado por `encerrar` no passo 4
 cp "$ORIGEM_DA_IMAGEM/ci/suite/Dockerfile" "$ORIGEM_DA_IMAGEM/ci/suite/dentro_do_conteiner.sh" \
    "$ORIGEM_DA_IMAGEM/ci/suite/fontes-segoe.conf" \
    "$ORIGEM_DA_IMAGEM/requirements.txt" "$ORIGEM_DA_IMAGEM/requirements-test.txt" "$CONTEXTO/"
@@ -56,12 +68,42 @@ if ! docker_ image inspect "$ETIQUETA" >/dev/null 2>&1; then
   docker_ build --pull -t "$ETIQUETA" "$CONTEXTO"
 fi
 
-# 3. A suíte, sem rede, sem privilégio, com o código em somente leitura.
+# 3. Suíte órfã de rodada cancelada para antes desta começar (guarda «a»). Toda
+#    suíte nasce da imagem `cartorio-suite:*`; esta, ainda não criada, não entra.
+for orfa in $(docker_ ps --format '{{.ID}} {{.Image}}' | awk '$2 ~ /^cartorio-suite:/ {print $1}'); do
+  echo "Parando a suíte órfã $orfa (de rodada cancelada): ela dividiria a máquina com esta."
+  docker_ kill "$orfa" >/dev/null 2>&1 || true
+done
+
+# 4. A suíte, sem rede, sem privilégio, com o código em somente leitura. Roda em
+#    segundo plano para que o `wait` atenda ao sinal na hora (guarda «c»); o
+#    bash adiaria o trap até o fim de um filho em primeiro plano.
+parar_a_suite() { docker_ kill "$NOME" >/dev/null 2>&1 || true; }
+VIGIA=""
+encerrar() {
+  [ -n "$VIGIA" ] && kill "$VIGIA" 2>/dev/null
+  rm -rf "$CONTEXTO"
+}
+trap encerrar EXIT
+trap 'echo "Rodada interrompida: parando a suíte $NOME."; parar_a_suite; exit 143' INT TERM HUP
 set +e
-docker_ run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+docker_ run --rm --name "$NOME" --label cg-suite=1 \
+  --network none --cap-drop ALL --security-opt no-new-privileges \
   --pids-limit 8192 --shm-size 2g --memory "${CG_SUITE_MEMORIA:-16g}" \
   -e CG_SUITE_PROCESSOS="$PROCESSOS" \
-  -v "$PR:/codigo:ro" -v "$SAIDA:/saida" "$ETIQUETA"
+  -v "$PR:/codigo:ro" -v "$SAIDA:/saida" "$ETIQUETA" </dev/null &
+SUITE=$!
+# Guarda «b»: o passo do GitHub morreu (este roteiro foi adotado pelo PID 1)?
+# Então ninguém espera mais esta suíte: ela para.
+(
+  while kill -0 "$PAI" 2>/dev/null && kill -0 "$SUITE" 2>/dev/null; do sleep 5; done
+  if kill -0 "$SUITE" 2>/dev/null; then
+    echo "O passo que chamou a suíte morreu: parando a suíte $NOME."
+    parar_a_suite
+  fi
+) &
+VIGIA=$!
+wait "$SUITE"
 rc=$?
 set -e
 [ "$rc" -le 1 ] || echo "A suíte não chegou ao fim (código $rc): falha da infraestrutura, e não do PR."

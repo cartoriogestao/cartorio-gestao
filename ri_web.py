@@ -5190,6 +5190,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if indisponivel:
             flash(indisponivel["mensagem"], "warning")
 
+        # O ÔNUS QUE IMPEDE O ATO (Código TJMA, arts. 643 e 713; C004, 06/12/2026): a incorporação
+        # com penhora, inalienabilidade ou indisponibilidade, e a adjudicação compulsória
+        # extrajudicial com inalienabilidade, bem de família, hipoteca do SFH ou penhora da Fazenda
+        # Nacional se barram antes de gastar número.
+        with db.connect() as con_onus:
+            impeditivo = RIONUS.conferir_onus_impeditivo(
+                con_onus, matricula_id, request.form.get("natureza_titulo"), teor)
+        if impeditivo and impeditivo["barra"]:
+            flash(impeditivo["mensagem"] + " O ato NÃO foi lavrado — nada se perdeu.", "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id,
+                                    **({"minuta": minuta_pedida}
+                                       if minuta_pedida else {})))
+        if impeditivo:
+            flash(impeditivo["mensagem"], "warning")
+
         # A PRIORIDADE (decisão do oficial, 03/11/2026, «d1»): com prenotação ANTERIOR aberta sobre a
         # matrícula, o ato só se lavra confirmando, com o motivo — antes de gastar número.
         with db.connect() as con_pri:

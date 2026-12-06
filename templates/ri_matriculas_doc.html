@@ -62,8 +62,9 @@
   <strong>O que entra, entra como não conferido.</strong> O texto vai para a ficha exatamente
   como estava no Word, sem interpretação. Isso resolve o acesso à informação, não a fé pública:
   a conferência contra o livro físico continua sendo obrigatória, matrícula por matrícula.
-  <br><strong>Divergente não se traz daqui.</strong> Quando os dois lados têm texto e eles se
-  contradizem, quem decide é o registrador — o sistema mostra os dois e para por aí.
+  <br><strong>Divergente não entra no lote.</strong> Quando os dois lados têm texto e eles se
+  contradizem, o registrador (ADMIN/MANAGER) abre a comparação lado a lado e traz um a um,
+  com motivo escrito e declaração de responsabilidade.
   <br><strong>Ampliada, sim.</strong> Nessas, tudo o que o sistema já tinha reaparece dentro do
   texto digitado, que segue adiante com o título aquisitivo, o fecho e as averbações. Substituir
   acrescenta e não apaga. A matrícula volta a constar como não conferida.
@@ -105,6 +106,8 @@
         <tr>
           <td>{% if l.situacao in ['NOVA','SO_NO_DOC','AMPLIADA'] %}
                 <input type="checkbox" name="numero" value="{{ l.numero }}" checked>
+              {% elif l.situacao == 'DIVERGENTE' and user.role in ['ADMIN','MANAGER'] %}
+                <a class="small" href="{{ url_for('ri_matriculas_doc_divergente', numero=l.numero) }}">trazer com responsabilidade</a>
               {% endif %}</td>
           <td><strong>{{ l.numero }}</strong>
               {% if l.matricula_id %}<br><a class="small" href="{{ url_for('ri_ficha', matricula_id=l.matricula_id) }}">ver ficha</a>{% endif %}</td>
@@ -131,7 +134,8 @@
       <button class="primary" name="acao" value="importar">
         Trazer as marcadas para o sistema</button>
       <span class="small muted">Entram as que não existem, as que existem sem teor e as
-        ampliadas. As que se contradizem, não.</span>
+        ampliadas. As que se contradizem ficam de fora deste lote — o registrador traz
+        uma a uma pela comparação.</span>
     </div>
   </section>
 </form>

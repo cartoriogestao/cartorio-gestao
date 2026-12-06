@@ -46,6 +46,9 @@ SEM_SEMENTE: dict[str, str] = {
                                 "(`ri_qualificacao_ia_ver`)"),
     "onr_cobranca_ficha": ("a ficha é montada com a resposta ao vivo da API do ONR, pelo hash que ele devolve ao gerar a "
                            "cobrança: sem rede e sem credencial não há hash nem linha local que a sustente"),
+    "ri_matriculas_doc_divergente": ("só abre com uma matrícula DIVERGENTE do lote de Word (`ri_doc`), que nasce "
+                                     "da leitura de um .doc/.docx pelo conversor; a semente do RI não carrega Word. "
+                                     "A lista `ri_matriculas_doc`, sem número, entra na varredura"),
 }
 
 CPF = "00000000191"

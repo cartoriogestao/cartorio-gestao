@@ -4307,7 +4307,7 @@ def _notificar_na_retificacao(con, confrontante_id: int) -> str:
     import retificacao as RT
     with con:
         RT.notificar(con, confrontante_id, forma="CORREIO", quando=OURO_G.HOJE,
-                     agora=OURO_G.AGORA, prazo_ate="2026-11-09",
+                     agora=OURO_G.AGORA, prazo_ate="2026-11-10",
                      serventia=OURO_G.SERVENTIA,
                      hoje_extenso=OURO_G.HOJE_EXTENSO)
     return con.execute(

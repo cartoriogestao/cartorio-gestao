@@ -846,6 +846,15 @@ ACHADAS_EM_02_12_2026: dict[str, str] = {
                    "cuja porta é o catálogo da central de automação",
 }
 
+# O RETORNO À CRA GERADO SOZINHO, SÓ COM ATO SELADO (PR012, fase 2, PR7): a
+# porta é a mesma do PR5, o catálogo da central de automação. A tela é a da
+# central e a do retorno; test_protesto_retorno_automacao guarda.
+_CATALOGO = ("a porta é o catálogo da central de automação "
+             "(`automacao_processos.MODULOS_COM_PROCESSOS`)")
+ACHADAS_EM_04_12_2026: dict[str, str] = {
+    "gerar_os_retornos": f"protesto_retorno_automacao — {_CATALOGO}",
+}
+
 
 def _conhecidas() -> set[str]:
     """As medições datadas que formam o piso do varredor."""
@@ -869,7 +878,8 @@ def _conhecidas() -> set[str]:
             | set(ACHADAS_EM_16_11_2026) | set(ACHADAS_EM_23_11_2026)
             | set(ACHADAS_EM_26_11_2026)
             | set(ACHADAS_EM_27_11_2026)
-            | set(ACHADAS_EM_02_12_2026))
+            | set(ACHADAS_EM_02_12_2026)
+            | set(ACHADAS_EM_04_12_2026))
 
 
 def test_nenhuma_funcao_nova_fica_sem_tela():

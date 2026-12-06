@@ -171,7 +171,7 @@ Decisões do módulo de RCPN aplicáveis a qualquer serventia: assento, termo e 
 - O primeiro a usar a série é o ofício da averiguação oficiosa de paternidade.
 - Os demais ofícios do sistema passam a pedir o número aqui, um a um: FUNAI, entes da usucapião, cancelamento de selos e comunicação de anotação.
 
-**No código.** `oficios_expedidos.py` (`numerar`, `formatar`, `cancelar`).
+**No código.** `oficios_expedidos.py` (`numerar`, `formatar`). A lista da série e o cancelamento vêm com a tela dos ofícios expedidos, quando os demais ofícios passarem a usá-la.
 
 ### Assentos anteriores ao Provimento 63/2017: CPF se averba, demais documentos se anotam
 **Regra.** O sistema lista assentos anteriores a 14/11/2017 sem CPF. CPF entra por averbação; DNI ou RG (um basta), título de eleitor e outros dados por anotação; gratuito, lança com valor zero. Não busca CPF em base externa (teste impede chamadas de rede no módulo).

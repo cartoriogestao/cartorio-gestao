@@ -18,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import oficios_expedidos as OF  # noqa: E402
+from bd_nativo import banco  # noqa: E402
 
 
 def test_o_formato_e_tres_algarismos_barra_ano():
@@ -39,22 +40,17 @@ def test_a_serie_e_da_casa_e_o_numero_e_do_documento(cg_casa):
     assert (b["numero"], b["novo"]) == ("002/2026", True)        # outra atribuição, mesma série
     assert (de_novo["numero"], de_novo["novo"]) == ("001/2026", False)
     assert a["numerado_por"] == "CARLA EXEMPLO" and a["destinatario"] == "Juízo Exemplo"
-    with db.connect() as con:
-        assert [o["numero"] for o in OF.do_ano(con, 2026)] == ["001/2026", "002/2026"]
 
 
 def test_o_cancelado_nao_volta_a_serie(cg_casa):
+    """O cancelamento virá com a tela; a regra já vale: o número cancelado fica ocupado."""
     db = cg_casa["db"]
     with db.transaction() as con:
         a = OF.numerar(con, origem="x", origem_id=1, assunto="Teste",
                        agora="2026-12-06T09:00:00")
-        with pytest.raises(OF.OficioError, match="motivo"):
-            OF.cancelar(con, a["id"], motivo=" ", agora="2026-12-06T09:01:00", usuario="C")
-        OF.cancelar(con, a["id"], motivo="saiu com erro", agora="2026-12-06T09:01:00",
-                    usuario="CARLA EXEMPLO")
-        with pytest.raises(OF.OficioError, match="já foi cancelado"):
-            OF.cancelar(con, a["id"], motivo="de novo", agora="2026-12-06T09:02:00",
-                        usuario="C")
+        banco(con).escrever("UPDATE oficios_expedidos SET cancelado_em=%s, "
+                            "cancelado_motivo='saiu com erro' WHERE id=%s",
+                            ("2026-12-06T09:01:00", a["id"]))
         b = OF.numerar(con, origem="x", origem_id=1, assunto="Teste",
                        agora="2026-12-06T09:03:00")
         assert OF.do_documento(con, "x", 1)["id"] == b["id"]

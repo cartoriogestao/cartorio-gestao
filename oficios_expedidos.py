@@ -13,10 +13,11 @@ O PADRÃO
 UM DOCUMENTO, UM NÚMERO
     O número pertence ao documento de origem (`origem`, `origem_id`), e não à
     impressão: reimprimir o mesmo ofício devolve o mesmo número
-    (`numerar` é idempotente). Um número dado não volta à série. O ofício que
-    não seguiu se cancela com o motivo (`cancelar`), e o número continua
-    ocupado. Assim o controle da correspondência expedida não tem buraco nem
-    repetição.
+    (`numerar` é idempotente). Um número dado não volta à série: o ofício que
+    não seguir se cancelará com o motivo (colunas `cancelado_*`), e o número
+    continuará ocupado. Assim o controle da correspondência expedida não tem
+    buraco nem repetição. A lista da série e o cancelamento vêm com a tela dos
+    ofícios expedidos, junto com os outros ofícios do sistema.
 
 QUEM USA
     Hoje, o ofício da averiguação oficiosa de paternidade
@@ -132,27 +133,3 @@ def anotar_impressao(con: Any, oficio_id: int, *, hash_do_texto: str,
     banco(con).escrever(
         "UPDATE oficios_expedidos SET impresso_em=%s, hash=%s WHERE id=%s",
         (agora, hash_do_texto, int(oficio_id)))
-
-
-def cancelar(con: Any, oficio_id: int, *, motivo: Any, agora: str,
-             usuario: str | None) -> dict:
-    """Cancela o ofício que não seguiu. ESCREVE. O número não volta à série."""
-    motivo = _limpo(motivo)
-    if not motivo:
-        raise OficioError("Escreva o motivo do cancelamento do ofício.")
-    linhas = banco(con).escrever(
-        """UPDATE oficios_expedidos
-              SET cancelado_em=%s, cancelado_por=%s, cancelado_motivo=%s
-            WHERE id=%s AND cancelado_em IS NULL
-        RETURNING *""",
-        (agora, usuario, motivo, int(oficio_id)))
-    if not linhas:
-        raise OficioError("O ofício não existe ou já foi cancelado.")
-    return dict(linhas[0])
-
-
-def do_ano(con: Any, ano: int) -> list[dict]:
-    """Os ofícios do ano, na ordem da série. Só lê."""
-    return [dict(r) for r in banco(con).ler(
-        "SELECT * FROM oficios_expedidos WHERE ano=%s ORDER BY sequencial",
-        (int(ano),))]

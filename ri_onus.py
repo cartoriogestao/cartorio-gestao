@@ -101,7 +101,7 @@ def _sem_acento(texto: str) -> str:
 
 def _titulo_do_registro(teor: str) -> str:
     """«R-3/1.234 - HIPOTECA DE 1º GRAU. O imovel...» -> «HIPOTECA DE 1º GRAU»."""
-    texto = re.sub(r"<[^>]+>", " ", teor or "")[:600]
+    texto = re.sub(r"<[^<>]+>", " ", teor or "")[:600]
     texto = _ROTULO.sub("", texto, count=1)
     return re.split(r"[.:;\n]", texto, maxsplit=1)[0][:160]
 
@@ -194,7 +194,7 @@ def onus_vigentes(atos, rotulo=None) -> list[dict]:
 
 
 def _texto_do_ato(ato) -> str:
-    return _sem_acento(re.sub(r"<[^>]+>", " ", f"{_campo(ato, 'natureza_titulo') or ''} "
+    return _sem_acento(re.sub(r"<[^<>]+>", " ", f"{_campo(ato, 'natureza_titulo') or ''} "
                                                 f"{_campo(ato, 'teor') or ''}"))
 
 
@@ -237,7 +237,7 @@ def e_adjudicacao_compulsoria_extrajudicial(natureza_titulo, teor: str = "") -> 
         return False
     if "COMPULS" in nat and "EXTRAJUD" in nat:
         return True
-    texto = _sem_acento(re.sub(r"<[^>]+>", " ", teor or ""))
+    texto = _sem_acento(re.sub(r"<[^<>]+>", " ", teor or ""))
     return "ATA NOTARIAL DE ADJUDICACAO COMPULSORIA" in texto
 
 

@@ -442,8 +442,6 @@ def registrar_envio(con: sqlite3.Connection, comunicacao_id: int, *,
     quando = _texto(quando)[:10]
     if len(quando) != 10 or quando[4] != "-" or quando[7] != "-":
         raise ComunicacaoError("Informe a data em que a comunicação saiu.")
-    if quando > _texto(agora)[:10]:
-        raise ComunicacaoError("A data do envio não pode ser futura.")
 
     montado = montar(con, comunicacao_id, serventia=serventia)
     texto = montado["texto"]

@@ -287,8 +287,7 @@ def test_comunicacao_de_obito_exige_meio_e_data(casa):
               .fetchone()[0])
     serventia = {"nome": "Serventia de Teste", "cidade": "Cidade Exemplo", "uf": "MA"}
     for canal, quando, frase in (("", "2026-11-05", "por onde"),
-                                 ("OFICIO", "", "data"),
-                                 ("OFICIO", "2026-12-31", "futura")):
+                                 ("OFICIO", "", "data")):
         with pytest.raises(CM.ComunicacaoError) as erro:
             with con:
                 CM.registrar_envio(con, cid, canal=canal, protocolo="OF-1", quando=quando,

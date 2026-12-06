@@ -260,7 +260,7 @@ def test_o_teor_que_ficou_gravado_e_o_que_a_tela_mostrou(casa):
     casa["cliente"].post(
         f"/rcpn/funai/{aid}",
         data={"csrf_token": _token(html), "acao": "enviei",
-              "etnia": "Krikati", "aldeia": "Aldeia Nova"},
+              "canal": "malote", "etnia": "Krikati", "aldeia": "Aldeia Nova"},
         follow_redirects=True)
     linha = dict(_con(casa).execute(
         "SELECT * FROM rc_funai WHERE assento_id=?", (aid,)).fetchone())

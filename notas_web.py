@@ -2177,9 +2177,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 if c["cobre_tudo"]:
                     c["faltam"] = []
             lista.sort(key=lambda c: (not c["pre_marcado"], not c["cobre_tudo"],
+                                      bool(c.get("outra_atribuicao")),
                                       -c["protocolo_id"]))
-            # Aberto como RI (a primeira opção antiga do caixa) paga o item e
-            # mesmo assim ficava invisível. Mostra o motivo; não vira escolha.
+            # O protocolo em atendimento que não serve (encerrado, sem item do
+            # grupo, sem saldo) aparece com o motivo e não vira escolha. Aberto
+            # como RI com o item da firma pago, ele serve (03/12/2026).
             lista = CXP.acrescentar_o_atendimento_de_fora(
                 con, lista, protocolo_id=pre, pedidos=PEDIDOS_DA_FIRMA,
                 atribuicoes=AS.atribuicoes_do_ato("nt_reconhecimentos"))

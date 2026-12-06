@@ -465,9 +465,6 @@ def test_art_922_p1_protesto_por_edital_so_depois_do_primeiro_dia_util(con):
 # ============================================================ Seção VI — pagamento
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 925, § 1º: o pagamento em espécie se lança em qualquer valor; "
-    "não há teto de dois salários-mínimos"))
 def test_art_925_p1_pagamento_em_especie_acima_de_dois_salarios_minimos_e_recusado(con):
     """Art. 925, § 1º: o pagamento em dinheiro só é facultado quando o título
     não ultrapassa o equivalente a dois salários-mínimos."""
@@ -477,9 +474,6 @@ def test_art_925_p1_pagamento_em_especie_acima_de_dois_salarios_minimos_e_recusa
         pagar(con, tid, valor_pago="20.000,00", forma_pagamento="ESPECIE")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 925, §§ 9º e 10: o valor pago não se confere contra o saldo; "
-    "recebe-se acima do principal (juros) sem recusa nem aviso"))
 def test_art_925_p10_valor_recebido_acima_do_principal_e_recusado(con):
     """Art. 925, §§ 9º e 10: não compete ao tabelião receber juros; o valor
     recebido se limita ao principal indicado no título, mais emolumentos."""
@@ -625,10 +619,6 @@ def test_art_943_cancelamento_por_motivo_diverso_do_pagamento_sem_ordem_e_recusa
     assert PT.titulo(con, tid)["situacao"] == "PROTESTADO"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 942, § 2º: o cancelamento pela anuência do credor se lavra sem "
-    "a declaração anexada nem a identificação do anuente e a firma reconhecida; "
-    "basta escrever o fundamento"))
 def test_art_942_p2_cancelamento_por_anuencia_sem_a_declaracao_e_recusado(con):
     """Art. 942, § 2º: a anuência é firmada pelo credor originário (ou
     endossatário), com identificação completa e firma reconhecida."""

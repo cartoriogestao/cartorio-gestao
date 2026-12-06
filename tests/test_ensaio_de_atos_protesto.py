@@ -210,7 +210,8 @@ def test_dois_protestos_do_mesmo_devedor_cancelado_um_a_certidao_traz_so_o_outro
     assert primeiro["situacao"] == segundo["situacao"] == "PROTESTADO"
     p = F._protocolo(s, F.CANCELAMENTO)
     r = F._lancar(s, primeiro["id"], "CANCELAMENTO", p, p["itens"][0], hipotese="ANUENCIA_CREDOR",
-                  fundamento="Carta de anuência do credor, com firma reconhecida.")
+                  fundamento="Carta de anuência do credor, com firma reconhecida.",
+                  **F.ANUENCIA)
     assert F._lancado(r), F._avisos(r)
     cert = _emitir(s, nome=F.DEVEDOR, documento=F.CPF_DEVEDOR)
     assert cert["tipo"] == "POSITIVA", cert

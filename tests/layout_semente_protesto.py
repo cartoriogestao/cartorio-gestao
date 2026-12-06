@@ -262,7 +262,9 @@ class _Semeador:
         self.lancar(cancelado, "PROTESTO", motivo_atraso="Comprovante da intimação devolvido depois do prazo.")
         self.lancar(cancelado, "CANCELAMENTO", **self.pago_no_caixa(*CANCELAMENTO_NO_CAIXA, "JOÃO MODELO"),
                     hipotese="ANUENCIA_CREDOR",
-                    fundamento="Anuência do credor, com firma reconhecida, trazida ao balcão.")
+                    fundamento="Anuência do credor, com firma reconhecida, trazida ao balcão.",
+                    anuente_nome="CREDORA EXEMPLO LTDA", anuente_documento="11222333000181",
+                    anuente_qualidade="CREDOR", anuencia_autenticacao="FIRMA_RECONHECIDA")
         casa.ids["protesto_cancelado"] = cancelado
 
         # A ordem judicial não muda a situação, e muda o que a ficha oferece: sai o que a ordem

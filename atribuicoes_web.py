@@ -3854,7 +3854,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         fundamento=_campo("fundamento"), agora=agora(),
                         usuario=usuario_nome(),
                         modelo_do_termo=_modelo_do_termo(
-                            con, PTERMO.CHAVE_DO_CANCELAMENTO))
+                            con, PTERMO.CHAVE_DO_CANCELAMENTO),
+                        # A DECLARAÇÃO DE ANUÊNCIA (CN-MA art. 942, § 2º,
+                        # 06/12/2026): o domínio a exige na ANUENCIA_CREDOR.
+                        anuente_nome=_campo("anuente_nome") or None,
+                        anuente_documento=_campo("anuente_documento") or None,
+                        anuente_qualidade=_campo("anuente_qualidade") or None,
+                        anuencia_autenticacao=_campo("anuencia_autenticacao") or None)
                 elif ato == "SUSTACAO":
                     # A ORDEM JUDICIAL QUE IMPEDE O PROTESTO — Lei 9.492/1997,
                     # art. 17. Ela nao sela e nao cobra: nao e ato da

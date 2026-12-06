@@ -311,6 +311,9 @@ def conferir_participacoes(partes: list[dict], papel: str) -> list[Impedimento]:
 NAO_E_PARTE_DO_NEGOCIO = (
     "PROCURADOR", "TESTEMUNHA", "REPRESENTANTE", "ASSISTENTE", "INTERPRETE",
     "ASSINA A ROGO", "ANUENTE", "INTERVENIENTE",
+    # o advogado assiste as partes no inventário e não transmite nem recebe: sem esta
+    # palavra ele caía em dúvida, e desde 04/12/2026 a dúvida trava a lavratura
+    "ADVOGAD",
 )
 
 # As duas listas: primeiro as palavras MEDIDAS no acervo desta casa, depois a
@@ -323,7 +326,24 @@ QUEM_ADQUIRE = ("COMPRADOR", "OUTORGADO", "DONATARIO",                # medidas
                 # o feminino que não contém o masculino — «COMPRADORA» já contém «COMPRADOR», e
                 # «OUTORGADA», «DONATARIA» e «CESSIONARIA» não: caíam em dúvida e paravam a
                 # declaração (ensaio de atos das Notas, 03/11/2026, item 13)
-                "OUTORGADA", "DONATARIA", "CESSIONARIA")
+                "OUTORGADA", "DONATARIA", "CESSIONARIA",
+                # escritura 786 (04/12/2026): a beneficiária ficava em dúvida, nos dois gêneros
+                "BENEFICIARIO", "BENEFICIARIA")
+
+# O HERDEIRO ADQUIRE, MAS SÓ QUANDO A QUALIFICAÇÃO NÃO DIZ OUTRA COISA — 04/12/2026.
+# No inventário quem herda recebe o quinhão do espólio: é adquirente. Mas o acervo tem
+# `HERDEIRO(A) CEDENTE`, que CEDE. Por isso esta lista não entra na `QUEM_ADQUIRE`, onde
+# o herdeiro cedente bateria nos dois lados e cairia em dúvida: ela só decide quando
+# nenhuma das duas listas acima bateu. «HERDEIRA CESSIONÁRIA» já era adquirente pela
+# outra lista; «HERDEIRA» sozinha deixa de parar a declaração.
+QUEM_HERDA = ("HERDEIRO", "HERDEIRA")
+
+# O AUTOR DA HERANÇA ALIENA, PELO ESPÓLIO — escritura 786, 04/12/2026: o falecido,
+# qualificado «FALECIDO», ficava em dúvida e a DOI do inventário saía sem alienante.
+# A palavra tem de ABRIR a qualificação: «VIÚVA DO FALECIDO» e «HERDEIRA DO DE CUJUS»
+# contêm a palavra e não são o falecido — a armadilha do «procurador do vendedor».
+_AUTOR_DA_HERANCA = re.compile(
+    r"^\W*(FALECID[OA]S?|DE\s+CUJUS|AUTOR\s*(?:\(\s*A\s*\)|A)?\s+DA\s+HERANCA)\b")
 
 # QUATRO PALAVRAS FICARAM DE FORA DE PROPOSITO, e cada uma por um motivo:
 #
@@ -339,8 +359,9 @@ QUEM_ADQUIRE = ("COMPRADOR", "OUTORGADO", "DONATARIO",                # medidas
 #
 #   `HERDEIRO` — o acervo tem `HERDEIRO(A) CEDENTE`, que e quem CEDE. Se
 #   `HERDEIRO` estivesse na lista de quem adquire, essa linha bateria nas duas
-#   e o herdeiro que cedeu entraria como quem comprou. A palavra sozinha nao
-#   diz o lado; `CEDENTE`, que esta ali do lado, diz.
+#   e o herdeiro que cedeu entraria como quem comprou. `CEDENTE`, que esta ali
+#   do lado, diz o lado. Desde 04/12/2026 o herdeiro sem outra palavra e
+#   adquirente, pela `QUEM_HERDA`, que so decide depois das duas listas.
 #
 #   `DECLARANTE` — nas duas linhas em que aparece o ato e dissolucao de uniao
 #   estavel, onde quem transfere depende do que foi partilhado.
@@ -372,6 +393,11 @@ def _sem_acento_maiusculo(texto) -> str:
     return "".join(c for c in cru if not unicodedata.combining(c)).upper()
 
 
+def autor_da_heranca(qualificacao) -> bool:
+    """A qualificação é a do falecido: «FALECIDO», «de cujus», «autor(a) da herança»."""
+    return bool(_AUTOR_DA_HERANCA.match(_sem_acento_maiusculo(qualificacao)))
+
+
 def lado_da_parte(qualificacao) -> str:
     """ALIENANTE, ADQUIRENTE, FORA (nao e parte do negocio) ou DUVIDA."""
     q = _sem_acento_maiusculo(qualificacao)
@@ -379,6 +405,8 @@ def lado_da_parte(qualificacao) -> str:
         return "DUVIDA"
     if any(x in q for x in NAO_E_PARTE_DO_NEGOCIO):
         return "FORA"
+    if autor_da_heranca(q):
+        return "ALIENANTE"
     aliena = any(x in q for x in QUEM_ALIENA)
     adquire = any(x in q for x in QUEM_ADQUIRE)
     if aliena and adquire:
@@ -386,7 +414,11 @@ def lado_da_parte(qualificacao) -> str:
         # qualificacao que o balcao escreveu e estas listas nao sabem ler.
         # Deixar a ordem decidir daria uma resposta com cara de certa.
         return "DUVIDA"
-    return "ALIENANTE" if aliena else ("ADQUIRENTE" if adquire else "DUVIDA")
+    if aliena:
+        return "ALIENANTE"
+    if adquire or any(x in q for x in QUEM_HERDA):
+        return "ADQUIRENTE"
+    return "DUVIDA"
 
 
 def lado_da_parte_no_ato(parte: dict) -> str:
@@ -749,6 +781,37 @@ def declaracoes_da_escritura(ato: dict, partes: list[dict], imoveis: list[dict],
     return saida
 
 
+def problemas_das_declaracoes(declaracoes: list[dict]) -> list[dict]:
+    """Os problemas de todas as declarações da escritura, numa lista só.
+
+    Com mais de um imóvel, cada motivo diz de que matrícula é. É a lista que a
+    tela da DOI mostra na escritura parada (`ri_web.ri_doi`).
+    """
+    varias = len(declaracoes) > 1
+    return [dict(x, motivo=(f"matrícula {d['imovel'].get('matricula') or '?'}: "
+                            f"{x['motivo']}" if varias else x["motivo"]))
+            for d in declaracoes for x in d["problemas"]]
+
+
+def faltas_da_doi(con: Any, ato: dict, cns: str = "", codigo_ibge: str = "",
+                  partes: list[dict] | None = None) -> list[dict]:
+    """O que falta na DOI da escritura com imóvel. Lista vazia = a declaração sai.
+
+    É O MESMO DETECTOR DA TELA DA DOI — 04/12/2026. A escritura 786 foi ao livro
+    com a operação faltando e duas partes sem lado, e a régua da ficha marcava a
+    DOI como feita: a ficha conferia três campos, e a tela da DOI conferia a
+    declaração inteira. Agora a trava da lavratura (`notas_web`), a régua
+    (`notas_fases`) e a tela leem esta mesma lista. Só LÊ.
+    """
+    if partes is None:
+        from bd_nativo import banco
+        partes = [dict(x) for x in banco(con).ler(
+            "SELECT * FROM nt_ato_partes WHERE ato_id = %s ORDER BY id", (ato["id"],))]
+    imoveis = imoveis_da_escritura(con, ato)
+    return problemas_das_declaracoes(
+        declaracoes_da_escritura(ato, partes, imoveis, cns, codigo_ibge))
+
+
 def declaracao_da_escritura(ato: dict, partes: list[dict], cns: str,
                             codigo_ibge: str, *, natureza_titulo: Any = 2,
                             tipo_servico: str = "1",
@@ -812,6 +875,10 @@ def declaracao_da_escritura(ato: dict, partes: list[dict], cns: str,
     # «VENDEDOR» e o CPF de quem so assinou por outro iria a Receita
     # como o de quem vendeu.
     alienantes, adquirentes, duvidas = lados_das_partes(partes_e)
+    # O FALECIDO ALIENA PELO ESPÓLIO (04/12/2026): o DOI-Web tem `indicadorEspolio`
+    # para isso, e o CPF que vai é o do autor da herança.
+    alienantes = [dict(x, espolio=True) if autor_da_heranca(x.get("qualificacao")) else x
+                  for x in alienantes]
     if not partes_e:
         problemas.append({"campo": "partes",
                           "motivo": "falta lançar as partes da escritura"})

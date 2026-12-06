@@ -614,3 +614,66 @@ def test_ato_de_protesto_vivo_sem_selo_nem_cobertura_e_achado(casa_con):
     assert "PROTESTO_ATO_SEM_SELO" not in GR.REGRAS_SEM_TAREFA
     assert "PROTESTO_ATO_SEM_SELO" not in GC.RETIRADAS_DO_ATO_LAVRADO
     assert GC.so_o_essencial(con, achados) == achados
+
+
+# ------------------------- S012 (04/12/2026): as regras que mediam errado
+
+def test_protesto_indevido_compara_a_data_do_ato_e_nao_o_id():
+    """A intimação de 14/09 entrou depois, na importação do E-Ofício, com id
+    maior que o do protesto de 18/09. Ela é anterior ao protesto: pela data
+    do ato não há achado. O protesto realmente sem intimação continua."""
+    con = _banco()
+    importado = _titulo(con, "2609140001", "PROTESTADO")
+    _ato(con, importado, "APONTAMENTO", "2026-09-14")
+    p_ok = _ato(con, importado, "PROTESTO", "2026-09-18")
+    intim = _ato(con, importado, "INTIMACAO", "2026-09-14", '{"modo":"PESSOAL"}')
+    assert intim > p_ok                      # o id maior, como na importação
+    sem = _titulo(con, "2610070001", "PROTESTADO")
+    _ato(con, sem, "APONTAMENTO", "2026-10-07")
+    p_sem = _ato(con, sem, "PROTESTO", "2026-10-13")
+    r = _regras(GP._regras_do_sistema(con, DEPOIS, set()))
+    assert [a["chave"] for a in r["PROTESTO_INDEVIDO"]] == [f"PT_INDEVIDO_ATO:{p_sem}"]
+    assert "não há intimação" in r["PROTESTO_INDEVIDO"][0]["detalhe"].lower()
+    assert "PROTESTO_FORA_DO_TRIDUO" not in r
+
+
+def test_no_mesmo_dia_o_id_desempata():
+    """Intimação e protesto no mesmo dia: o id diz quem veio antes — e, de
+    todo modo, protesto no dia da intimação é indevido."""
+    con = _banco()
+    tid = _titulo(con, "2609210001", "PROTESTADO")
+    _ato(con, tid, "APONTAMENTO", "2026-09-21")
+    p = _ato(con, tid, "PROTESTO", "2026-09-24")
+    _ato(con, tid, "INTIMACAO", "2026-09-24", '{"modo":"PESSOAL"}')
+    [a] = _regras(GP._regras_do_sistema(con, HOJE, set()))["PROTESTO_INDEVIDO"]
+    assert a["chave"] == f"PT_INDEVIDO_ATO:{p}"
+    assert "não há intimação lavrada antes" in a["detalhe"].lower()
+
+
+def test_titulo_com_desistencia_pendente_nao_esta_parado():
+    """Os títulos com desistência (DP) pendente da CRA — ou pedido registrado
+    na ficha — estão travados: não se intima nem se protesta. Quem os cobra é
+    PROTESTO_DESISTENCIA_SEM_BAIXA (ou _DA_FICHA), não o «parado»."""
+    con = _banco()
+    com_dp = _titulo_da_cra(con, "2611109901", "APONTADO", nosso="P1")
+    _ato(con, com_dp, "APONTAMENTO", "2026-11-10")
+    _pedido(con, "DP", "PENDENTE", "2026-11-13T13:16:00", com_dp, "2611109901")
+    da_ficha = _titulo_da_cra(con, "2611109902", "INTIMADO", nosso="P2")
+    _ato(con, da_ficha, "APONTAMENTO", "2026-11-10")
+    con.execute("""INSERT INTO pt_desistencias_recebidas(titulo_id, recebido_em,
+                       quem_pediu, canal, estado, registrado_em)
+                   VALUES (?, '2026-11-12', 'Credor Exemplo', 'BALCAO', 'PENDENTE',
+                           '2026-11-12T10:00:00')""", (da_ficha,))
+    dp_aplicada = _titulo_da_cra(con, "2611109903", "APONTADO", nosso="P3")
+    _ato(con, dp_aplicada, "APONTAMENTO", "2026-11-10")
+    _pedido(con, "DP", "APLICADO", "2026-11-13T13:16:00", dp_aplicada, "2611109903")
+    ad = _titulo_da_cra(con, "2611109904", "APONTADO", nosso="P4")
+    _ato(con, ad, "APONTAMENTO", "2026-11-10")
+    _pedido(con, "AD", "PENDENTE", "2026-11-13T13:16:00", ad, "2611109904")
+    r = _regras(GP._regras_do_sistema(con, DEPOIS, set()))
+    # a DP já aplicada não trava, e a AD também não («Só o DP trava»)
+    assert {a["chave"] for a in r["PROTESTO_TITULO_PARADO"]} == {
+        f"PT_PARADO:{dp_aplicada}", f"PT_PARADO:{ad}"}
+    # e a desistência da CRA continua cobrada pela regra dela
+    assert [a["chave"] for a in _cra(con)["PROTESTO_DESISTENCIA_SEM_BAIXA"]] == [
+        "PT_DESIST:2611109901"]

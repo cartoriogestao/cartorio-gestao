@@ -69,9 +69,11 @@ class RcError(ValueError):
 
 # O papel antigo às vezes marca o termo com letra («1537-A»). A matrícula CRC
 # só tem 7 dígitos numéricos; o sufixo mora em `numero_sufixo` e só distingue
-# o assento na ficha e no `conferir` do lote.
+# o assento na ficha e no `conferir` do lote. O separador é hífen ou barra (com
+# espaço em volta ou não) ou só espaço: sem dois `\s*` seguidos, a conferência
+# não se arrasta num texto cheio de espaços (CodeQL, regex polinomial).
 _TERMO_COM_SUFIXO = re.compile(
-    r"^(\d{1,7})\s*[-/\s]?\s*([A-Za-z]{1,4})?$"
+    r"^(\d{1,7})(?:\s*[-/]\s*|\s+)?([A-Za-z]{1,4})?$"
 )
 
 

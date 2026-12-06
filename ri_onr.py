@@ -53,6 +53,22 @@ TIPO_IMOVEL_ONR = {
 DOC_DESCONHECIDO = "00000000000"
 
 
+def documento_para_onr(valor) -> str:
+    """O CNPJCPF do arquivo: o CPF ou CNPJ que fecha o dígito, ou o zerado.
+
+    **DOCUMENTO COM DÍGITO ERRADO VAI ZERADO (RI022, 04/12/2026).** O complemento
+    de 02/12 levou 594 vínculos e o ONR recusou 27, todos com CPF ou CNPJ de
+    dígito verificador errado (a maioria lida de ficha digitalizada, que o
+    sistema já marcava `documento_valido = 0`). O ONR recusa o vínculo inteiro e
+    a pessoa some da pesquisa. O zerado passa, como já passam os sem documento,
+    e a pessoa entra pelo nome e pela matrícula. O número errado continua na
+    ficha, à espera de quem tem o livro na frente.
+    """
+    from cpf_cnpj import documento_valido
+    doc = _so_digitos(valor)
+    return doc if documento_valido(doc) else DOC_DESCONHECIDO
+
+
 def _data_onr(iso: str | None) -> str:
     """'2024-03-18' -> '18032024'. Vazio quando nao ha data."""
     if not iso:
@@ -80,9 +96,7 @@ def gerar_indicador_pessoal(vinculos: list[dict], cns: str = "") -> str:
     """
     linhas = ['<?xml version="1.0" encoding="utf-8"?>', "<BANCOLIGHT>"]
     for v in vinculos:
-        doc = _so_digitos(v.get("documento"))
-        if len(doc) not in (11, 14):
-            doc = DOC_DESCONHECIDO
+        doc = documento_para_onr(v.get("documento"))
         linhas += [
             "  <INDIVIDUO>",
             f"    <NOME>{escape(str(v.get('nome') or '').strip())}</NOME>",

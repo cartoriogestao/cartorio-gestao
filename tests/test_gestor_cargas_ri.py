@@ -365,6 +365,22 @@ def test_complemento_leva_a_parte_acrescida_depois_a_ato_antigo(casa):
     assert [v["nome"] for v in lista] == ["ACRESCIDA DEPOIS"]
 
 
+def test_complemento_manda_zerado_o_documento_de_digito_errado(casa):
+    """RI022 (04/12/2026): o ONR recusa o vínculo com CPF de dígito errado; zerado, entra."""
+    con = casa["con"]
+    mid = _matricula(con)
+    _parte(con, mid, "FULANO DE TAL")
+    _completa_levada(casa)
+    ato = _ato(con, mid, numero=3, lavrado_em="2030-01-01T09:00:00")
+    con.execute("UPDATE ri_atos SET acervo=1 WHERE id=?", (ato,))
+    con.commit()
+    _parte(con, mid, "DOCUMENTO LIDO ERRADO", ato_id=ato, documento="00000000192")
+    r = G.gerar_complemento(con, date(2030, 1, 2))
+    assert r["vinculos"] == 1 and r["sem_documento"] == 1
+    xml = Path(r["arquivo"]).read_bytes()
+    assert b"00000000192" not in xml and b"<CNPJCPF>00000000000</CNPJCPF>" in xml
+
+
 # -------------------------------------------------------------- as imagens
 
 def _pdf(caminho: Path, paginas: int = 2) -> str:

@@ -30,6 +30,9 @@ SEM_SEMENTE: dict[str, str] = {
         "o PDF do boleto mora em `centrais_cred.pasta_de_dados()`, que é `%PROGRAMDATA%\\CartorioGestao`, a pasta da "
         "instalação real: a trava barra ler e gravar ali, e a semente não pode pôr arquivo na pasta da produção. "
         "Sem o arquivo, a rota só devolve o aviso «ainda não foi baixado»."),
+    "auditus_arquivo": (
+        "não é tela: devolve o PDF do envio ao Auditus (`send_file`), guardado em `archive_root()/auditus`; a "
+        "semente não grava arquivo no acervo e, sem ele, a rota só responde 404. A tela é `auditus_controle`."),
 }
 
 ESTADOS_DO_PROTOCOLO = ("aberto", "a_pagar", "pago", "encerrado", "com_exigencia", "orcamento", "ri")

@@ -32,7 +32,7 @@ def arquivo(registros=None, periodo='01/10/2026 até 31/10/2026'):
     # A dimensao incorreta do exportador nao pode esconder linhas.
     SubElement(sheet, 'dimension', ref='A1:A1')
     data = SubElement(sheet, 'sheetData')
-    headers = list(registro())
+    headers = list(registros[0]) if registros else list(registro())
     rows = [['RELATÓRIO DE FISCALIZAÇÃO DE SELOS'], ['Período: ' + periodo], headers]
     rows += [[r[n] for n in headers] for r in registros]
     for i, values in enumerate(rows, 1):
@@ -241,3 +241,10 @@ def test_tela_upload_csrf_permissoes_e_confirmacao(cg_casa_logada):
     cg_login(outro, 'gerente', 'Senha#12345')
     assert outro.get(BASE).status_code == 403
     assert outro.post(BASE+'/quantidades', data={'csrf_token': _token(outro, '/administrativo/despesas/nova')}).status_code == 403
+
+
+def test_ler_guarda_os_outros_fundos_quando_o_analitico_os_traz():
+    com = [registro(**{'FADEP': '6.16', 'FERC': '4.62', 'FEMP': '6.16', 'FERRFIS': '-'})]
+    r = CS.ler(arquivo(com), cns='000000')['registros'][0]
+    assert r['fundos'] == {'FERC': 462, 'FADP': 616, 'FEMP': 616, 'FERRFIS': None}
+    assert 'fundos' not in CS.ler(arquivo(), cns='000000')['registros'][0]

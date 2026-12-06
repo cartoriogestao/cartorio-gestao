@@ -566,6 +566,33 @@ def regra_doi(con, hoje: date) -> list[dict]:
     return saida
 
 
+def regra_auditus(con, hoje: date) -> list[dict]:
+    """O lançamento no Auditus da COGEX que a rotina do agente não fez.
+
+    Só a falha vira achado (ordem do titular, 04/12/2026): a competência que já
+    passou da data em que a casa costuma lançar, ou está a `AVISO_DIAS` dela,
+    sem registro na tela do Auditus. A conta mora em `auditus_controle.cobrar`.
+    Sem a tabela `au_envios`, a consulta quebra e a regra vira `NAO_MEDIU`.
+    """
+    import auditus_controle as AU
+    linha = banco(con).um("SELECT value FROM settings WHERE key = %s",
+                          ("auditus_controle_desde",))
+    desde = str((linha or {}).get("value") or "").strip()
+    if not (len(desde) >= 4 and desde[:4].isdigit()):
+        desde = AU.DESDE_PADRAO
+    return [_achado(
+        f"AUDITUS:{p['codigo']}:{p['competencia']}", "AUDITUS", p["gravidade"],
+        "GESTAO",
+        f"Auditus: {p['titulo']} — {p['rotulo']} não lançado",
+        "A rotina do agente não registrou este lançamento. Lance no Auditus "
+        "(Sentinela, login do oficial) e registre em Administrativo → Auditus "
+        "(COGEX), com o mesmo PDF; se não couber, registre como «dispensado» "
+        "com o motivo. Data de referência é a prática da casa, não prazo "
+        "confirmado da COGEX.",
+        p["data_de_referencia"], p["fundamento"])
+        for p in AU.cobrar(con, hoje, desde)]
+
+
 # ------------------------------------------------------------------- selos
 
 #: Quem responde pelo selo é quem responde pelo ato que ele sela. A divisão é a
@@ -662,6 +689,110 @@ def regra_selo_cancelado_so_no_sistema(con, hoje: date) -> list[dict]:
             f"Selo {r['numero']} cancelado no sistema: confirmar no Portal do Selo",
             f"Cancelado em {str(r['cancelado_em'])[:10]} por {r['cancelado_por']}: "
             f"{r['motivo_cancelamento']}", None, "Portal do Selo — TJMA"))
+    return saida
+
+
+#: Diferença tolerada entre o Total do selo e o item que o pagou (R$ 1,00).
+TOLERANCIA_DO_TOTAL_DO_SELO = 100  # a mesma de `ato_selado.TOLERANCIA_DO_TOTAL`
+#: Prazo da restituição do selo retificado (art. 28-A da Lei 9.109/2009): até
+#: 180 dias da geração do selo.
+PRAZO_DA_RESTITUICAO_DO_SELO = 180
+
+
+def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
+    """O Total declarado no selo contra o valor do item que o cobriu, ato a ato.
+
+    O selo 27717 (AV-5 da matrícula 2874, 17/11/2026) declarou R$ 11.977,56
+    ao Tribunal com um item pago de R$ 2.795,50, e isso só apareceu no
+    fechamento do mês. As travas de antes do selo (`ato_selado`) barram o que
+    elas enxergam; esta é o alarme do que escapar, no mesmo dia. Só o selo do
+    Registro de Imóveis com valor declarado, vivo, coberto por item de
+    protocolo; o selo que está sendo retificado já tem quem cuide dele.
+    """
+    import ato_selado as AS
+    from caixa_schema import reais
+    bd = banco(con)
+    if not all(bd.tem_tabela(t) for t in ("sd_selos", "cx_selo_coberturas",
+                                          "cx_protocolo_atos")):
+        return []
+    em_retificacao = ""
+    if bd.tem_tabela("sd_selos_retificacoes"):
+        em_retificacao = """ AND NOT EXISTS (SELECT 1 FROM sd_selos_retificacoes r
+                                 WHERE r.selo_antigo = s.numero
+                                   AND r.situacao IN ('EMITINDO',
+                                       'A_RETIFICAR_NO_PORTAL', 'RETIFICADO'))"""
+    saida = []
+    for r in bd.ler(
+            f"""SELECT s.numero, s.texto, s.tabela, s.ato_id, s.obtido_em,
+                       i.id AS item_id, i.codigo_ato, i.valor_total, i.quantidade,
+                       i.protocolo_id
+                  FROM sd_selos s
+                  JOIN cx_selo_coberturas c ON c.referencia = s.referencia
+                  JOIN cx_protocolo_atos i ON i.id = c.item_id
+                 WHERE s.cancelado_em IS NULL AND s.atribuicao = 'IMOVEL'
+                   AND s.caminho LIKE %s AND s.obtido_em >= %s{em_retificacao}
+                 ORDER BY s.id""", ("%com-valor%", IMPLANTACAO)):
+        item = {k: r[k] for k in ("codigo_ato", "valor_total", "quantidade",
+                                  "protocolo_id")} | {"id": r["item_id"]}
+        # A comparação mora em `ato_selado.total_do_selo_contra_o_item` (a
+        # ficha usa a mesma): o cabeçalho de R$ 0,00 conta pela faixa irmã, e
+        # o Total que bate com OUTRO item do protocolo é ligação trocada
+        # (revisão do #685, atos 4815/4817) — retificador não resolve.
+        diverge = AS.total_do_selo_contra_o_item(con, r["texto"], item)
+        if not diverge:
+            continue
+        declarado, pago, trocado = (diverge["declarado"], diverge["pago"],
+                                    diverge["trocado"])
+        if trocado:
+            o_que_fazer = (
+                f"O Total do selo bate com outro item do mesmo protocolo "
+                f"({trocado.get('codigo_ato') or ''} de R$ "
+                f"{reais(AS.valor_do_item_por_selo(trocado))}): confira a ligação do "
+                f"pagamento (qual item cobre qual ato). O selo parece certo; não "
+                f"emita retificador por isso.")
+        else:
+            o_que_fazer = (
+                "Confira a base de cálculo do ato e o item do caixa. Se a base do "
+                "selo está errada, emita o selo retificador na ficha do ato e "
+                "retifique no Portal do Selo.")
+        saida.append(_achado(
+            f"SELO_TOTAL:{r['numero']}", "SELO_TOTAL_DIVERGE_DO_COBRADO", "CRITICO",
+            setor_da_tabela(r["tabela"]),
+            f"Selo {r['numero']} declarou R$ {reais(declarado)} e o item "
+            f"{r['codigo_ato'] or ''} que o pagou é de R$ {reais(pago)}",
+            f"{r['tabela']} {r['ato_id']}, selo de {_d(r['obtido_em'])}. O Tribunal "
+            f"recebeu um Total diferente do que o cliente pagou (diferença de R$ "
+            f"{reais(abs(declarado - pago))}). {o_que_fazer}",
+            None, "Lei 9.109/2009 (tabela de emolumentos) — selo de fiscalização"))
+    return saida
+
+
+def regra_selo_retificador_pendente(con, hoje: date) -> list[dict]:
+    """O selo retificador emitido que ainda espera a retificação no Portal do Selo.
+
+    Até a confirmação, o selo antigo continua nas contas (`selo_retificador`).
+    O prazo que conta é o da restituição: 180 dias da geração do selo antigo.
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("sd_selos_retificacoes"):
+        return []
+    saida = []
+    for r in bd.ler(
+            """SELECT r.*, s.obtido_em AS antigo_obtido_em
+                 FROM sd_selos_retificacoes r
+                 LEFT JOIN sd_selos s ON s.numero = r.selo_antigo
+                WHERE r.situacao = 'A_RETIFICAR_NO_PORTAL' ORDER BY r.id"""):
+        gerado = _dia(r["antigo_obtido_em"])
+        prazo = (gerado + timedelta(days=PRAZO_DA_RESTITUICAO_DO_SELO)) if gerado else None
+        saida.append(_achado(
+            f"SELO_RETIFICADOR:{r['selo_antigo']}", "SELO_RETIFICADOR_PENDENTE",
+            "ATENCAO", setor_da_tabela(r["tabela"]),
+            f"Selo {r['selo_antigo']}: retificar no Portal do Selo pelo selo "
+            f"{r['selo_novo']}",
+            f"Retificador emitido em {_d(r['emitido_em'])} ({r['tabela']} "
+            f"{r['ato_id']}). Retifique no Portal do Selo e confirme na ficha do ato "
+            f"(«Retificação confirmada no portal»); até lá o selo antigo continua nas "
+            f"contas.", prazo, "Lei 9.109/2009, art. 28-A — restituição do selo"))
     return saida
 
 
@@ -1730,6 +1861,47 @@ def regra_caixa(con, hoje: date) -> list[dict]:
     return saida
 
 
+def regra_baixa_informada_sem_compensacao(con, hoje: date) -> list[dict]:
+    """A baixa do boleto informada à mão que a compensação não confirmou.
+
+    «garanta que seja possível informar manualmente que um boleto da parcela
+    foi pago para agilizar a lavratura do ato. caso a compensação não confirme,
+    cria aviso vermelho para escrevente e admin resolver» — o titular,
+    03/12/2026. A baixa fica ligada à cobrança (`cobranca.ligar_baixa_informada`);
+    se a cobrança acaba sem pagamento, ou passa do prazo de compensação, o
+    aviso é CRÍTICO — a janela de avisos da casa — para quem informou e para o
+    administrador, com o protocolo, o valor, a data e os atos já selados.
+    """
+    import cobranca as CB
+    saida = []
+    for b in CB.baixas_sem_compensacao(con, hoje):
+        c = b["cobranca"]
+        numero = " / ".join(str(x.get("seu_numero") or x["id"]) for x in b["cobrancas"])
+        dia = b["informada"]
+        situacoes = ", ".join(sorted({CB.SITUACOES.get(x["situacao"], x["situacao"]).lower()
+                                      for x in b["cobrancas"]}))
+        motivo = (f"a cobrança não pode mais ser paga ({situacoes})" if b["acabou"]
+                  else f"o banco não confirmou o pagamento até {b['limite']:%d/%m}")
+        titulo = (f"Boleto {numero} informado como pago em {dia:%d/%m} e não compensado "
+                  f"— protocolo {c.get('protocolo_numero') or '?'}, "
+                  f"R$ {CB.reais(b['valor_informado'])}")
+        detalhe = (f"A baixa foi informada à mão por {c.get('baixa_informada_por') or '?'} "
+                   f"em {dia:%d/%m/%Y}, e {motivo}. Lançamentos da baixa: "
+                   f"{', '.join(str(i) for i in b['lancamentos'])}. Atos já selados com "
+                   f"este pagamento: {', '.join(b['atos_selados']) or 'nenhum'}. "
+                   f"Confira o extrato da instituição: se o dinheiro entrou, a baixa "
+                   f"fica; se não entrou, estorne a baixa e cobre o cliente.")
+        pessoa = _pessoa_do_operador(con, c.get("baixa_informada_por"))
+        if pessoa != "GESTAO":
+            saida.append(_achado(f"BAIXA_INFORMADA:{c['id']}", "BAIXA_SEM_COMPENSACAO",
+                                 "CRITICO", pessoa, titulo, detalhe, dia,
+                                 "ajuste do titular de 03/12/2026"))
+        saida.append(_achado(f"BAIXA_INFORMADA_ADM:{c['id']}", "BAIXA_SEM_COMPENSACAO",
+                             "CRITICO", "GESTAO", titulo, detalhe, dia,
+                             "ajuste do titular de 03/12/2026"))
+    return saida
+
+
 _GRUPO_DO_SELO = {"IMOVEL": "RI", "RI": "RI", "LIVRO3": "RI", "RCPN": "RCPN",
                   "CIVIL": "RCPN", "NOTAS": "Notas", "RCPJ": "RTD/PJ",
                   "RCPJ_RTD": "RTD/PJ", "RTDPJ": "RTD/PJ", "PROTESTO": "Protesto"}
@@ -1866,12 +2038,22 @@ def regra_fechamento_do_mes(con, hoje: date) -> list[dict]:
         import rc_materializacao_repasse as RMR
         devolucoes = RMR.ids_de_devolucao(con)
         for lanc in banco(con).ler(
-                """SELECT id, valor, sentido, natureza, protocolo_id FROM cx_lancamentos
+                """SELECT id, valor, sentido, natureza, protocolo_id, descricao FROM cx_lancamentos
                     WHERE data ILIKE %s AND data >= %s
                       AND COALESCE(estornado,0) = 0 AND COALESCE(excluido,0) = 0
                     ORDER BY id""",
                 (comp + "%", IMPLANTACAO)):
             if lanc["natureza"] == RMR.NATUREZA or int(lanc["id"]) in devolucoes:
+                continue
+            # O DEPÓSITO PRÉVIO NÃO É O ATO (G020 § 7; verificação do #686,
+            # 04/12/2026): o que o selo declara é o USO do depósito, que tem o
+            # seu lançamento (o «usar» do caixa e o uso pela cobrança). Somado
+            # o cadastro do depósito também, o mesmo dinheiro contava duas
+            # vezes — em novembro/2026, +R$ 53,6 mil. A devolução do saldo
+            # do depósito sai junto, pela mesma razão.
+            if str(lanc["natureza"] or "").upper() == "DEPOSITO_PREVIO" or (
+                    str(lanc["natureza"] or "").upper() == "DEVOLUCAO"
+                    and str(lanc["descricao"] or "").startswith("Devolução do depósito prévio")):
                 continue
             v, sentido, prot = lanc["valor"], lanc["sentido"], lanc["protocolo_id"]
             caixa += _reais(v) * (1 if (sentido or "ENTRADA") == "ENTRADA" else -1)
@@ -1927,8 +2109,14 @@ def regra_identidade_dos_robos(con, hoje: date) -> list[dict]:
         return []
     saida = []
     if c["total_sem_identificacao"]:
-        origens = "; ".join(f"{s['action']}{' / ' + s['entity_type'] if s['entity_type'] else ''}: "
-                            f"{s['n']}" for s in c["sem_identificacao"][:8])
+        def _como(s):
+            nome = " ".join(str(s.get("gravado_como") or "").split())[:60]
+            if not nome:
+                return ""
+            mais = int(s.get("nomes") or 1) - 1
+            return f" (gravado como «{nome}»{f' e mais {mais}' if mais > 0 else ''})"
+        origens = "; ".join(f"{s['action']}{' / ' + s['entity_type'] if s['entity_type'] else ''}"
+                            f"{_como(s)}: {s['n']}" for s in c["sem_identificacao"][:8])
         saida.append(_achado(
             "IDENTIDADE:sem_identificacao", "IDENTIDADE_DOS_ROBOS", "ATENCAO", "GESTAO",
             f"{c['total_sem_identificacao']} linha(s) da auditoria sem usuário e sem "
@@ -1966,8 +2154,11 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("CENSEC", regra_censec),
     ("CENSEC_AUTOMATICO", regra_censec_automatico),
     ("DOI", regra_doi),
+    ("AUDITUS", regra_auditus),
     ("ATO_SEM_SELO", regra_atos_sem_selo),
     ("SELO_CANCELADO_LOCAL", regra_selo_cancelado_so_no_sistema),
+    ("SELO_TOTAL_DIVERGE_DO_COBRADO", regra_selo_total_diverge_do_cobrado),
+    ("SELO_RETIFICADOR_PENDENTE", regra_selo_retificador_pendente),
     ("PRENOTACAO_VENCIDA", regra_prenotacao_vencida),
     ("PRENOTACAO_A_VENCER", regra_prenotacao_a_vencer),
     ("DIGITALIZACAO_DA_FICHA", regra_digitalizacao_da_ficha),
@@ -1993,6 +2184,7 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("LEITURA_DO_TEXTO", regra_leitura_do_texto),
     # camada 3 — o dinheiro
     ("CAIXA", regra_caixa),
+    ("BAIXA_SEM_COMPENSACAO", regra_baixa_informada_sem_compensacao),
     ("FECHAMENTO_DO_MES", regra_fechamento_do_mes),
     ("REPASSE_DE_TERCEIRO", regra_repasse_de_terceiro),
     # o agente de cargas do RI (09/10/2026)

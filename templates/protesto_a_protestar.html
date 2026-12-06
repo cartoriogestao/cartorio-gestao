@@ -75,7 +75,7 @@
     revogação</strong>. A coluna conta os dias corridos desde ele; quem diz se
     o prazo venceu é você.
   </div>
-  <table class="table">
+  <div class="table-wrap"><table class="table">
     <thead><tr>
       <th>Título</th><th>Devedor</th><th>Revogação recebida</th>
       <th>Dias</th><th>Juízo / processo</th><th></th>
@@ -95,7 +95,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   <p style="padding:0 14px 14px"><small>
     Eles não entram no lote abaixo de propósito: cada um vem de uma ordem
     judicial, e merece a ficha aberta antes do ato.
@@ -113,7 +113,7 @@
     <span>Fora do lote — o irmão de vencimento posterior está pago</span>
     <small>{{ travados | length }}</small>
   </div>
-  <table class="table">
+  <div class="table-wrap"><table class="table">
     <thead><tr><th>Título</th><th>Devedor</th><th>Por que saiu do lote</th><th></th></tr></thead>
     <tbody>
     {% for t in travados %}
@@ -126,7 +126,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   <p style="padding:0 14px 14px"><small>
     O protesto destes só se lavra pela ficha, com afirmação expressa — ela fica
     gravada no ato e no registro de auditoria, com o nome de quem afirmou.
@@ -150,7 +150,7 @@
 
   <form method="post" action="{{ url_for('protesto_a_protestar_lavrar') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <table class="table">
+    <div class="table-wrap"><table class="table">
       <thead>
         <tr>
           <th style="width:38px"></th>
@@ -206,7 +206,7 @@
         {% endif %}
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
 
     <div style="padding:14px">
       <p><small>
@@ -250,7 +250,7 @@
     cima de propósito — e aparecem aqui porque título à disposição do Juízo
     que ninguém enxerga é título esquecido.
   </small></p>
-  <table class="table">
+  <div class="table-wrap"><table class="table">
     <thead><tr>
       <th>Título</th><th>Devedor</th><th>Ordem recebida</th>
       <th>Juízo / processo</th>
@@ -266,7 +266,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 {% endblock %}

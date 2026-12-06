@@ -243,6 +243,19 @@ def test_triagem_que_manda_prazo_para_ciencia(con):
     assert [a["chave"] for a in achados] == ["TRIAGEM:1"]
 
 
+def test_ciencia_ja_dada_nao_fica_acusando_o_prazo(con):
+    quem = con.execute("SELECT min(id) FROM users").fetchone()[0] or 1
+    eid = con.execute(
+        """INSERT INTO expedientes (internal_protocol, source, sender, subject, category,
+               received_at, stage, created_by, created_at, updated_at)
+           VALUES ('EXP-1', 'Malote Digital', 'x', 'y', 'Ofícios', '2026-10-09', 'ARQUIVADO', ?,
+                   '2026-10-09', '2026-10-09')""", (quem,)).lastrowid
+    con.execute("""INSERT INTO ge_triagens (expediente_id, hash_dossie, lido_em, resultado_json)
+                   VALUES (?, 'h', '2026-10-09T08:00:00', ?)""",
+                (eid, json.dumps({"tipo": "CIENCIA", "resumo": "prazo de 5 dias"})))
+    assert CP.regra_triagem_duvidosa(_ctx(con)) == []
+
+
 def test_servidor_com_versao_diferente(con):
     achados = CP.regra_servidor(_ctx(con, saude=lambda: {"ok": True, "version": "3.6.287"}))
     assert [a["chave"] for a in achados] == ["SERVIDOR:versao"]
@@ -407,23 +420,23 @@ def test_regra_que_quebra_vira_nao_mediu_e_nao_resolve_o_que_ela_achou(con, monk
     assert resumo["resolvidos"] == 0
 
 
-def test_a_rodada_grava_relata_e_abre_uma_tarefa_so_com_critico(con, tmp_path, monkeypatch):
+def test_a_rodada_grava_relata_e_nao_abre_tarefa_nem_com_critico(con, tmp_path, monkeypatch):
+    """CONTRATO MUDADO EM 04/12/2026 (S012, ordem do titular): o relatório do dia
+    não abre mais tarefa — vai ao oficial como aviso de ciência
+    (`tests/test_s012_aviso_nao_tarefa.py`). Esta casa não tem conta de robô para
+    assinar o aviso: ele não sai, diz por quê, e nem assim vira tarefa."""
     critico = [CP._achado("X:1", "AGENTES", "X", "CRITICO", "Algo crítico", "detalhe",
                           o_que_fazer="fazer isto")]
     monkeypatch.setattr(CP, "REGRAS", (("X", lambda ctx: list(critico)),))
     resumo = CP.rodar(con, _ctx(con), tmp_path)
-    assert resumo["tarefa"]
+    assert resumo["aviso"] is None and "robô" in resumo["aviso_recusado"]
     html = Path(resumo["relatorio"]).read_text(encoding="utf-8")
     assert "Algo crítico" in html and "O que o compliance ainda não mede" in html
-    tarefa = con.execute("SELECT title, status, assigned_user_id FROM tasks WHERE id=?",
-                         (resumo["tarefa"],)).fetchone()
-    assert tarefa[1] == "ABERTA" and "[Compliance]" in tarefa[0] and tarefa[2]
-    # sem crítico: a tarefa fecha, e nenhuma nova se abre
+    assert con.execute("SELECT count(*) FROM tasks WHERE source_type='COMPLIANCE'"
+                       ).fetchone()[0] == 0
     monkeypatch.setattr(CP, "REGRAS", (("X", lambda ctx: []),))
     resumo2 = CP.rodar(con, _ctx(con), tmp_path)
-    assert resumo2["tarefa"] is None
-    assert con.execute("SELECT status FROM tasks WHERE id=?", (resumo["tarefa"],)).fetchone()[0] \
-        == "CONCLUIDA"
+    assert resumo2["aviso"] is None and resumo2["aviso_recusado"] is None
     assert con.execute("SELECT count(*) FROM cp_execucoes WHERE terminada_em IS NOT NULL"
                        ).fetchone()[0] == 2
 
@@ -661,3 +674,49 @@ def test_erro_antigo_no_log_do_servico_e_atencao_e_o_recente_e_critico():
     sem_data = "Traceback (most recent call last):\nKeyError: x\n"
     gravidade, titulo = CP.gravidade_do_erro_do_servico(sem_data, agora)
     assert gravidade == "ATENCAO" and "não tem data" in titulo
+
+
+# ---- G018: o log contínuo do despachante (tem próxima execução e nunca recebe separador)
+
+_DESPACHANTE = {"nome": "CartorioGestao-Automacao", "estado": "Ready", "resultado": 0,
+                "proxima": "2026-12-03T08:01:00", "diario": False}
+
+
+def test_traceback_velho_no_log_do_despachante_nao_e_critico_e_o_novo_e():
+    """Tarefa 859 (03/12/2026): o traceback de 29/10, sem data, era «a última
+    rodada registrou erro» em todo relatório — o log do despachante é um só,
+    e o trecho mostrado era sempre o do primeiro erro."""
+    velho = ('28/10 23:58:13 {"lancadas": [1]}\n'
+             "Traceback (most recent call last):\n"
+             '  File "banco_pg.py", line 1748, in _comecar\n'
+             '    self._cru("SELECT pg_advisory_xact_lock(%s)", (self._chave_trava,))\n'
+             "sqlite3.OperationalError: database is locked\n"
+             '29/10 00:05:13 {"lancadas": [2]}\n'
+             '2026-12-03 07:59:13 {"lancadas": [5]}\n')
+    agora = datetime(2026, 12, 3, 8, 0, 0)
+    achados = CP.achados_do_log("CartorioGestao-Automacao", velho, _DESPACHANTE, agora)
+    assert [(a["chave"], a["gravidade"]) for a in achados] == [
+        ("LOG:CartorioGestao-Automacao:erro", "ATENCAO")]
+    assert "erro antigo no log contínuo" in achados[0]["titulo"]
+    recente = (velho + "ERRO 2026-12-03 07:30:02 tique: KeyError: 'x'\n"
+               "Traceback (most recent call last):\nKeyError: 'x'\n")
+    [achado] = CP.achados_do_log("CartorioGestao-Automacao", recente, _DESPACHANTE, agora)
+    assert achado["gravidade"] == "CRITICO"
+    assert "registrou erro às 03/12 07:30" in achado["titulo"]
+    assert "KeyError" in achado["detalhe"] and "pg_advisory" not in achado["detalhe"]
+
+
+def test_rotina_diaria_continua_lida_pela_ultima_rodada():
+    sep = "=" * 64 + "\n"
+    texto = sep + "Conferência 09/10\nTraceback (most recent call last):\nKeyError: x\n"
+    diaria = {"nome": "CartorioGestao-X", "proxima": "2026-10-10T07:30:00", "diario": True}
+    agora = datetime(2026, 10, 9, 8, 0)
+    [a] = CP.achados_do_log("CartorioGestao-X", texto, diaria, agora)
+    assert a["gravidade"] == "CRITICO" and a["titulo"].startswith("A última rodada")
+    # a diária sem separador também continua como antes
+    [a] = CP.achados_do_log("CartorioGestao-X", texto.replace(sep, ""), diaria, agora)
+    assert a["gravidade"] == "CRITICO" and a["titulo"].startswith("A última rodada")
+    # e o serviço (sem próxima) segue a regra da C003
+    servico = dict(diaria, proxima=None, diario=False)
+    [a] = CP.achados_do_log("CartorioGestao-X", texto, servico, agora)
+    assert a["gravidade"] == "ATENCAO" and a["titulo"].startswith("O serviço")

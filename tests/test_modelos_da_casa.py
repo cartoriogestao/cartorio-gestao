@@ -708,13 +708,10 @@ def test_deep_link_editar_sem_atribuicao_filtra_e_mostra_editor(casa):
     assert "textarea" in html
     html_ficha = _tela(casa, editar="RI_FICHA")
     assert "Ficha da matrícula" in html_ficha
-    if 'data-layout="novo"' in html:
-        # No layout novo, editando, só o editor aparece (30/10/2026): sem a lista, sem o filtro.
-        assert "filtrada" not in html and "Ficha da matrícula" not in html
-    else:
-        assert "filtrada" in html
-        assert html.count("<h2>") == 2
-        assert html_ficha.count("<h2>") == 2
+    # Editando, só o editor aparece (30/10/2026): sem a lista, sem o filtro. O
+    # layout antigo, que mostrava a lista filtrada, saiu do código em 04/12/2026.
+    assert 'data-layout="novo"' in html
+    assert "filtrada" not in html and "Ficha da matrícula" not in html
 
 
 # ------------------------------------------------ os papéis consultam mesmo
@@ -5294,6 +5291,15 @@ import re as _re_pais  # noqa: E402
 
 _PAIS_CASADOS = _re_pais.compile(r", casados entre si(?: em [^,\"]*)?(?:, com registro em [^,\".]*)?")
 _FUNCAO_PURA = ("pais.vazio", "pais.so_lugar", "pais.so_cartorio", "pais.os_dois")
+
+# ------------------------------- 03/12/2026 — a função do casamento dos pais saiu (RC013)
+#
+#   `frase_do_casamento_dos_pais` e as peças `RC_TERMO_NASCIMENTO__pais_casados_*` não eram chamadas
+#   desde 02/11/2026 (acima), e saíram: o termo antigo se reproduz do teor congelado. As quatro saídas
+#   de `_FUNCAO_PURA` passam a ser o erro de quem chama a função que não existe — e só elas mudam.
+_SEM_A_FUNCAO_DOS_PAIS = {"erro": "AttributeError: module 'rc_modelos_do_livro' has no attribute "
+                                  "'frase_do_casamento_dos_pais'"}
+MUDARAM_DE_PROPOSITO["termos"].update({nome: _SEM_A_FUNCAO_DOS_PAIS for nome in _FUNCAO_PURA})
 _VARRE_NASCIMENTO_SEM_OS_PAIS = {"ok": {"erros": 0, "n": 3968, "sha256": (
     "870bc5aaeffdaae316edf64fdaa7fc0ae8ec90a96261ff9236d075e17f077959")}}
 
@@ -5827,7 +5833,9 @@ def test_os_papeis_novos_do_civil_tem_conferidor_e_nao_herdam_o_rodape_dos_termo
     um edital ou uma certidão, sairiam no papel errado. E todo papel novo tem
     o conferidor de claros, que aprova o próprio padrão."""
     # (+ o requerimento do inteiro teor, RC011: `PAPEIS_DO_RC011`, no fim.)
-    assert set(TEXTOS.CLAROS_FECHADOS) == set(OURO_C.PAPEIS_NOVOS) | PAPEIS_DO_RC011
+    # (+ o ofício da averiguação de paternidade, RC014: `PAPEIS_DO_RC014`.)
+    assert set(TEXTOS.CLAROS_FECHADOS) == (set(OURO_C.PAPEIS_NOVOS) | PAPEIS_DO_RC011
+                                           | PAPEIS_DO_RC014)
     conferidores = casa["app"].extensions["conferidores_de_modelo"]
     for chave in OURO_C.PAPEIS_NOVOS:
         assert MOD.POR_CHAVE[chave].get("elementos_comuns") is False, chave
@@ -5973,3 +5981,40 @@ def test_o_requerimento_do_inteiro_teor_esta_no_catalogo(casa):
         assert set(TEXTOS.claros_de(MOD.padrao_de(chave))) == set(claros)
         # O nome antigo responde o mesmo texto que o papel imprime.
         assert RCRIT.MODELO_REQUERIMENTO == MOD.padrao_de(chave)
+
+
+# ------------------------------- 05/12/2026 — o ofício da averiguação oficiosa (RC014)
+#
+# **O CATÁLOGO GANHOU 1 PAPEL**: o ofício que remete ao juiz o termo de alegação
+# de paternidade e a certidão integral do registro só com a maternidade (Lei
+# 8.560/1992, art. 2º; o titular aprovou em 05/12/2026). Em chaves, como os
+# demais papéis do civil; as três peças (a troca do «a pedido de parte
+# interessada», o aviso de documento de remessa e o título da cópia do termo)
+# são deste papel. Nenhum papel antigo mudou de texto.
+PAPEIS_DO_RC014 = {"RC_OFICIO_AVERIGUACAO_PATERNIDADE"}
+NOVOS_NO_CATALOGO_RC014 = 1
+
+
+def test_o_oficio_da_averiguacao_de_paternidade_esta_no_catalogo(casa):
+    import rc_averiguacao_oficiosa as AV
+    import rc_textos as TEXTOS
+    assert len(PAPEIS_DO_RC014) == NOVOS_NO_CATALOGO_RC014
+    assert PAPEIS_DO_RC014 <= set(MOD.POR_CHAVE)
+    for chave in PAPEIS_DO_RC014:
+        assert MOD.formato_de(chave) == MOD.CHAVES
+        assert MOD.POR_CHAVE[chave]["elementos_comuns"] is False
+        assert MOD.POR_CHAVE[chave]["atribuicao"] == "Registro Civil das Pessoas Naturais"
+        assert chave in TEXTOS.CLAROS_FECHADOS
+        assert TEXTOS.conferir_claros(chave, MOD.padrao_de(chave)) == ""
+        assert TEXTOS.conferir_claros(chave, "{nome_do_juiz}")
+        assert casa["app"].extensions["conferidores_de_modelo"][chave](
+            MOD.padrao_de(chave)) == ""
+        # Os claros do padrão são exatamente os que o módulo preenche.
+        claros = AV.claros(termo={}, assento={}, lugar={}, sv={})
+        assert set(MOD.POR_CHAVE[chave]["campos"]) == set(claros)
+        assert set(TEXTOS.claros_de(MOD.padrao_de(chave))) == set(claros)
+        # O nome antigo responde o mesmo texto que o papel imprime.
+        assert AV.MODELO_OFICIO == MOD.padrao_de(chave)
+    for peca in (AV.PECA_DE_OFICIO, AV.PECA_DOCUMENTO_DE_REMESSA,
+                 AV.PECA_COPIA_DO_TERMO):
+        assert MOD.padrao_de(peca).strip(), peca

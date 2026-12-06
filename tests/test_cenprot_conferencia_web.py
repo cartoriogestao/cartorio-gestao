@@ -105,7 +105,11 @@ def test_a_tela_abre_sem_falar_com_a_rede_e_esta_no_menu(s, monkeypatch):
     r = s["c"].get("/protesto/cenprot/conferencia")
     assert r.status_code == 200
     html = r.get_data(as_text=True)
-    assert "Conferência CENPROT × sistema" in html          # o item do menu
+    # o item do menu: desde que o menu antigo saiu do código (#717), ele mora no registro
+    # da barra (`navegacao.py`), na seção «Dia da CENPROT», e o nome antigo vale na busca
+    import navegacao
+    [item] = [e for e in navegacao.entradas("ADMIN") if e["endpoint"] == "protesto_cenprot_conferencia"]
+    assert item["secao"] == "Dia da CENPROT" and item["antigo"] == "Conferência CENPROT × sistema"
     assert "a Central ainda não foi consultada" in html
     formularios = re.findall(r"<form[^>]*method=[\"']post[\"'].*?</form>",
                              html, re.DOTALL | re.IGNORECASE)

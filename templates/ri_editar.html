@@ -14,7 +14,7 @@
    seguir, porque quem corrige vem atrás de um campo: por isso as partes não têm número, como na
    correção do assento. O motivo é obrigatório e o botão de salvar grava tudo, e por isso os dois
    ficam fora das partes, na barra presa ao pé da tela, sempre à vista. #}
-{% set cg_passos = [('identificacao', 'Identificação'), ('imovel', 'Imóvel'), ('fiscais', 'Rurais e fiscais'), ('observacao', 'Observação')] if layout_novo else none %}
+{% set cg_passos = [('identificacao', 'Identificação'), ('imovel', 'Imóvel'), ('fiscais', 'Rurais e fiscais'), ('observacao', 'Observação')] %}
 {% if cg_passos %}
 {{ preparar(VERSION) }}
 <style>

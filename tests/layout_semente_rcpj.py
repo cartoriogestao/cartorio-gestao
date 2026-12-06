@@ -358,7 +358,7 @@ def _processo_fiduciario(casa, c) -> int:
 
 
 def semear(casa) -> None:
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     _tabela_de_emolumentos(casa)
 
     # O título de uma notificação foi apresentado antes da primeira diligência, e a diligência não se

@@ -47,12 +47,12 @@ def jornada(casa,aparelho,monkeypatch):
     return casa
 
 
-@pytest.mark.parametrize('layout',['novo','antigo'])
-def test_jornada_atendimento_nota_reingresso_caixa_e_entrega(jornada,layout):
-    casa=jornada;casa['db'].set_settings({'layout_padrao':layout})
+# Até 04/12/2026 a jornada corria nas duas molduras; a antiga saiu do código.
+def test_jornada_atendimento_nota_reingresso_caixa_e_entrega(jornada):
+    casa=jornada
     b=Balcao(casa['app'],'elisa',casa);mid=_matricula(casa)
     registros=[];problemas=[]
-    saida=Path(os.environ['CG_JORNADA_OUT'])/layout if os.environ.get('CG_JORNADA_OUT') else None
+    saida=Path(os.environ['CG_JORNADA_OUT']) if os.environ.get('CG_JORNADA_OUT') else None
     if saida:saida.mkdir(parents=True,exist_ok=True)
     def ver(nome,url):
         r=b.get(url,follow_redirects=True);assert r.status_code==200,(nome,r.status_code)

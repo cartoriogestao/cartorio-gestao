@@ -230,6 +230,21 @@ def _decimal(valor: Any) -> float | None:
         return None
 
 
+def codigo_de_tabela(valor: Any) -> str:
+    """O código de uma tabela de domínio SEMPRE como texto: 69 -> «69».
+
+    O layout do DOI-Web declara toda tabela (`tipoImovel`, `formaPagamento`…)
+    como string, e o validador da Receita recusa o número: «/tipoImovel:
+    integer encontrado, string esperado» (DOI de 11/2026, escritura de imóvel
+    rural). A coluna `nt_ato_imoveis.tipo_imovel` é INTEGER e devolve o número.
+    """
+    if valor is None or isinstance(valor, bool):
+        return ""
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    return str(valor).strip()
+
+
 def _area(valor: Any) -> float | None:
     v = _decimal(valor)
     return v if v and v > 0 else None
@@ -237,6 +252,36 @@ def _area(valor: Any) -> float | None:
 
 def _bool(valor: Any) -> bool:
     return str(valor).strip().lower() in ("1", "true", "on", "sim", "s")
+
+
+# «NÃO CONSTA» NA PARTICIPAÇÃO — 04/12/2026.
+#
+#   O título que não diz a fração de cada vendedor (a R-3 de uma compra e
+#   venda de 01/2026, declarada com atraso) travava a declaração: a
+#   conferência pedia um percentual, e o único jeito de passar era inventar
+#   um. O layout do DOI-Web tem a saída honesta,
+#   `indicadorNaoConstaParticipacaoOperacao`, e `_pessoa` já a emitia quando
+#   faltava o número. Faltava a tela poder DIZER «não consta» — que é
+#   diferente de «ninguém digitou».
+#
+#   O valor guardado é este texto, no mesmo campo do percentual: quem lê a
+#   ficha vê o que foi decidido, e nenhum número sai daqui.
+NAO_CONSTA = "NÃO CONSTA"
+
+
+def participacao_nao_consta(valor: Any) -> bool:
+    """O campo da participação diz «não consta» (com ou sem acento e caixa)."""
+    s = _sem_acento(valor).strip().replace("_", " ")
+    return s in ("nao consta", "n/c", "nc")
+
+
+def participacao_da_parte(parte: dict, dados: dict | None = None) -> Any:
+    """O que vale como participação da parte: o «não consta» marcado na tela
+    ganha de tudo; senão o percentual gravado na parte, senão o da tela."""
+    da_tela = (dados or {}).get(f"participacao_{parte.get('id')}")
+    if participacao_nao_consta(da_tela):
+        return NAO_CONSTA
+    return parte.get("participacao") or da_tela
 
 
 # ------------------------------------------------------------ conferencia
@@ -348,8 +393,8 @@ def _pessoa(parte: dict, dados: dict) -> dict:
     # A PARTICIPAÇÃO DIGITADA NA TELA TAMBÉM VALE — `notas_doi.conferir_do_ctp`
     # já a aceitava (`participacao_<id>`), e o arquivo saía com «não consta»:
     # a conferência aprovava o que o papel não levava (21/10/2026).
-    participacao = _decimal(parte.get("participacao")
-                            or dados.get(f"participacao_{parte.get('id')}"))
+    bruto = participacao_da_parte(parte, dados)
+    participacao = None if participacao_nao_consta(bruto) else _decimal(bruto)
     if participacao:
         reg["participacao"] = participacao
         reg["indicadorNaoConstaParticipacaoOperacao"] = False
@@ -393,6 +438,10 @@ def montar_registro(ato: dict, m: dict, partes: list[dict], dados: dict,
         "folha": (m.get("folha") or ""),
         "matricula": numero.rjust(7, "0")[:15],
     }
+    # O CNM SÓ VALE NO RI COM O LIVRO 2 — e quem tira é o DOI-Web: ver
+    # `ri_doi.SO_QUANDO`. A escritura da DOI de 11/2026 saiu com ele, e o
+    # DOI-Web a recusou («não deve estar preenchido, quando o campo
+    # tipoServico não for 2»). Aqui fica, porque a CTP também usa este montador.
     cnm = so_digitos(m.get("cnm"))
     if len(cnm) == 16:
         reg["codigoNacionalMatricula"] = cnm
@@ -463,7 +512,8 @@ def montar_registro(ato: dict, m: dict, partes: list[dict], dados: dict,
         reg["localizacao"] = (dados.get("localizacao") or m.get("bairro") or
                               m.get("descricao_perimetro") or "")[:200]
         # DOI-Web / sample Livro 30 fls 184-192: rural leva tipoImovel (69 = fazenda/sitio/chacara).
-        reg["tipoImovel"] = dados.get("tipo_imovel") or TIPO_IMOVEL_PADRAO_RURAL
+        reg["tipoImovel"] = (codigo_de_tabela(dados.get("tipo_imovel"))
+                            or TIPO_IMOVEL_PADRAO_RURAL)
     else:
         if (m.get("inscricao_municipal") or "").strip():
             reg["inscricaoMunicipal"] = m["inscricao_municipal"][:45]
@@ -472,7 +522,8 @@ def montar_registro(ato: dict, m: dict, partes: list[dict], dados: dict,
         if construida is not None:
             reg["areaConstruida"] = construida
         reg["indicadorAreaConstruidaNaoConsta"] = construida is None
-        reg["tipoImovel"] = dados.get("tipo_imovel") or TIPO_IMOVEL_PADRAO_URBANO
+        reg["tipoImovel"] = (codigo_de_tabela(dados.get("tipo_imovel"))
+                            or TIPO_IMOVEL_PADRAO_URBANO)
         reg["tipoLogradouro"] = (dados.get("tipo_logradouro") or "Rua")[:30]
         reg["nomeLogradouro"] = (m.get("logradouro") or "n/c")[:255]
         reg["numeroImovel"] = (m.get("numero_predial") or "S/N")[:10]

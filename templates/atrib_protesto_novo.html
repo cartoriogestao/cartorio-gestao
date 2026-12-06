@@ -19,19 +19,18 @@
 {% set o_rascunho %}{{ salvar_rascunho('protesto_titulo_novo', url_for('protesto_titulo_novo'),
                    'Título de protesto', csrf_token,
                    nome_em='devedor_nome,cedente_nome', rascunho_id=rascunho_id) }}{% endset %}
-<div class="actions"><a class="button" href="{{ url_for('protesto_titulos') }}">&larr; Títulos</a>{% if layout_novo %}{{ o_rascunho }}{% endif %}</div>
+<div class="actions"><a class="button" href="{{ url_for('protesto_titulos') }}">&larr; Títulos</a>{{ o_rascunho }}</div>
 
 <div class="notice">
   <strong>93% dos títulos desta casa entram pelo arquivo da CRA</strong> — 7 em seis
   anos foram digitados. Se este título veio em arquivo, traga-o pelo arquivo: o que
   se digita à mão é o que sai diferente do que a Central tem.
-  <br>{% if not layout_novo %}<br>{% endif %}
+  <br>
   O título entra como <strong>RECEBIDO</strong>. O apontamento é o ato seguinte, e
   sai na ficha dele — com lugar no Livro de Apontamento, número de ordem, selo e
   custas próprios.
 </div>
 
-{% if not layout_novo %}{{ o_rascunho }}{% endif %}
 
 {# OS PASSOS SÓ EXISTEM NO LAYOUT NOVO — 30/10/2026. Ver `_passos_e_gravar.html`. Eles seguem o papel
    na mão de quem atende: o título, de quem se cobra, e quem o trouxe. Este formulário não tem selo
@@ -39,7 +38,7 @@
    escrito no formulário só para o passo guardado ser o desta tela, e não o de outra.
    A BARRA AVISA DO APRESENTANTE VAZIO só quando o resto já está pronto para gravar (`:valid`): ele não é
    obrigatório, e quem grava do segundo passo nem o veria. Sem ele, o aviso sai «não informado». #}
-{% set cg_passos = [('titulo', 'O título'), ('devedor', 'Devedor'), ('apresentante', 'Apresentante e cedente')] if layout_novo else none %}
+{% set cg_passos = [('titulo', 'O título'), ('devedor', 'Devedor'), ('apresentante', 'Apresentante e cedente')] %}
 {% if cg_passos %}
 {{ preparar(VERSION) }}
 <style>

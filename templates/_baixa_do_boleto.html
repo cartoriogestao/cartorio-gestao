@@ -1,0 +1,15 @@
+{# A BAIXA À MÃO DO BOLETO DA COBRANÇA (G020, tarefa 846, e o ajuste do
+   titular de 03/12/2026). A baixa do boleto pode ser informada à mão, para o
+   ato não esperar a compensação: ela fica ligada à cobrança, «informada,
+   aguardando compensação», e a cobrança a reconhece quando o banco confirmar.
+   Só o boleto se liga: Pix e cartão também chegam por fora da cobrança, e lá
+   o banco, quando confirma, pede o vínculo com o recebimento do mesmo dia. #}
+{% if cobrancas_do_protocolo %}
+<div class="small" style="flex-basis:100%;max-width:42rem">
+  <p>Este protocolo tem cobrança no banco
+    ({% for c in cobrancas_do_protocolo %}{{ c.seu_numero or c.id }}{% if not loop.last %}, {% endif %}{% endfor %}).
+    Quitar como <strong>boleto</strong> informa que o boleto dela foi pago: a baixa fica
+    ligada à cobrança, aguardando a compensação, e não se cadastra depósito. Se o banco não
+    confirmar, sobe um aviso vermelho para você e para o administrador.</p>
+</div>
+{% endif %}

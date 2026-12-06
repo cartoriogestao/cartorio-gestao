@@ -7,7 +7,6 @@
    lado a lado: é como o balcão os atende. É UM FORMULÁRIO SÓ: o que está escondido vai junto, e
    `static/fases.js` mostra o passo aberto. Sem o script, o formulário sai inteiro. A observação vai para o
    primeiro passo, e o botão de abrir fica na barra do último. No layout antigo nada muda de lugar. #}
-{% if layout_novo %}
 <style>
   .cg-hab-topo{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 8px}
   .cg-hab-topo .actions{margin:0}
@@ -40,7 +39,6 @@
   }
 </style>
 <div class="cg-hab-topo">
-{% endif %}
 <div class="actions">
   <a class="button" href="{{ url_for('rcpn_habilitacoes') }}">&larr; Habilitações</a>
 </div>
@@ -55,12 +53,11 @@
   agora.</span>
 </div>
 {% endset %}
-{% if not layout_novo %}{{ sobre_o_checklist }}{% endif %}
 
 {{ salvar_rascunho('rcpn_habilitacao_nova', url_for('rcpn_habilitacao_nova'),
                    'Habilitação de casamento', csrf_token,
                    nome_em='nubente1_nome,nubente2_nome', rascunho_id=rascunho_id) }}
-{% if layout_novo %}</div>{% endif %}
+</div>
 
 {% from '_leitura_dos_anexos.html' import juntar, conferencia %}
 {% if leitura_origem %}{{ conferencia(leitura_origem) }}
@@ -83,7 +80,6 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% if leitura_origem %}<input type="hidden" name="leitura_id" value="{{ leitura_origem.id }}">{% endif %}
 
-  {% if layout_novo %}
   <script defer src="{{ url_for('static', filename='fases.js') }}?v={{ VERSION }}"></script>
   <nav class="cg-passos" data-cg-passos="form-do-ato" data-inicial="casamento" aria-label="Passos desta habilitação">
     <button type="button" class="cg-passo" data-passo-ir="casamento"><span class="cg-fase-n" aria-hidden="true">1</span>O casamento</button>
@@ -91,10 +87,9 @@
   </nav>
   <div class="cg-passo-bloco" data-passo="casamento">
   {{ sobre_o_checklist }}
-  {% endif %}
   <section class="panel">
     <div class="panel-head"><span>O casamento pretendido</span></div>
-    <div class="form-grid{% if layout_novo %} cg-hab-casamento{% endif %}" style="padding:14px">
+    <div class="form-grid cg-hab-casamento" style="padding:14px">
       <label>Data de entrada
         <input type="date" name="data_entrada" value="{{ v.get('data_entrada') or hoje }}"></label>
       <label>Tipo
@@ -110,10 +105,10 @@
           <option value="{{ chave }}"{% if v.get('regime') == chave %} selected{% endif %}>{{ rotulo }}</option>
           {% endfor %}
         </select></label>
-      {% if layout_novo %}{{ campo_observacao }}{% endif %}
+      {{ campo_observacao }}
     </div>
   </section>
-  {% if layout_novo %}</div>{% endif %}
+  </div>
 
   {#
     OS DOIS NUBENTES LADO A LADO, com os mesmos campos. É como o balcão os
@@ -123,7 +118,7 @@
   {% for lado, titulo in [('nubente1', 'Primeiro nubente'), ('nubente2', 'Segundo nubente')] %}
     <section class="panel">
       <div class="panel-head"><span>{{ titulo }}</span></div>
-      <div class="form-grid{% if layout_novo %} cg-hab-pessoa{% endif %}" style="padding:14px">
+      <div class="form-grid cg-hab-pessoa" style="padding:14px">
         <label class="span2">Nome<input name="{{ lado }}_nome" value="{{ v.get(lado ~ '_nome', '') }}" required></label>
         <label class="span2">Como passa a assinar
           <input name="{{ lado }}_nome_pos" value="{{ v.get(lado ~ '_nome_pos', '') }}"
@@ -154,20 +149,11 @@
   {% endfor %}
   </div>
 
-  {% if layout_novo %}
   <div class="cg-passos-fim" data-cg-passos-fim>
     <button type="button" class="button" data-passo-voltar hidden>&larr; Voltar</button>
     <button type="button" class="button primary" data-passo-avancar hidden>Avançar</button>
     <button class="primary" data-passo="nubentes">Abrir habilitação</button>
   </div>
-  {% else %}
-  <section class="panel">
-    <div class="form-grid" style="padding:14px">
-{{ campo_observacao }}
-      <div class="span2"><button class="primary">Abrir habilitação</button></div>
-    </div>
-  </section>
-  {% endif %}
 </form>
 {{ script_do_rascunho() }}
 {% endblock %}

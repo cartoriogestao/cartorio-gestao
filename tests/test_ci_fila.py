@@ -15,7 +15,7 @@ DONO = "dono-exemplo"
 def pr(n, **kw):
     base = dict(numero=n, criado_em=f"2026-11-10T10:{n:02d}:00Z", rascunho=False, autor=DONO,
                 mesmo_repositorio=True, estado_merge="clean", suite="success", anti_leak="success",
-                head=f"sha{n}", branch=f"b{n}")
+                head=f"sha{n}", branch=f"bloco-2026120{n % 10}")
     base.update(kw)
     return F.Pr(**base)
 
@@ -246,3 +246,54 @@ def test_completar_com_unstable_apura_as_pendencias_e_julga_o_teste():
     assert p.pendencias == {F.VERIFICACAO_DA_SUITE}
     assert p.teste_vencido is False
     assert F.decidir([p], DONO) == [("mesclar", 1)]
+
+
+def test_pr_comum_nao_anda_na_fila_so_o_bloco_do_dia():
+    """02/12/2026: a suíte só roda no bloco das 20h; PR comum espera o bloco."""
+    comum = pr(1, branch="feat/qualquer", suite=None, anti_leak=None)
+    assert F.decidir([comum], DONO) == []
+    verde_comum = pr(2, branch="fix/outro")
+    assert F.decidir([verde_comum], DONO) == []
+    assert F.decidir([comum, pr(3, suite=None)], DONO) == [("disparar", 3)]
+
+
+def test_so_o_nome_exato_do_bloco_do_dia_anda_na_fila():
+    """Revisão do 07, S1: um ramo `bloco-x` de sessão, ou um bloco montado à mão, não
+    é mesclado pela fila."""
+    for ramo in ("bloco-ajuste", "bloco-i-20261202", "bloco-20261202-x", "bloco-2026120", "bloco-٢٠٢٦١٢٠٢"):
+        assert F.decidir([pr(1, branch=ramo)], DONO) == [], ramo
+    assert F.decidir([pr(1, branch="bloco-20261203")], DONO) == [("mesclar", 1)]
+
+
+def test_bloco_que_toca_na_ci_nunca_e_mesclado_pela_fila():
+    """Revisão do 07, S1/S2: um conserto do Auto-fix que mexe na CI não vai à main
+    sozinho, com ou sem `ci-revisado`."""
+    for rotulos in (set(), {"ci-revisado"}):
+        assert F.decidir([pr(1, toca_ci=True, rotulos=rotulos)], DONO) == [("recusar_ci", 1)]
+    # O que toca na CI sai antes de o outro bloco verde entrar; depois, com o
+    # `nao-mesclar`, já não é elegível.
+    assert F.decidir([pr(2), pr(1, toca_ci=True)], DONO) == [("recusar_ci", 1)]
+    assert F.decidir([pr(1, toca_ci=True, rotulos={"nao-mesclar"})], DONO) == []
+
+
+def test_completar_ve_a_ci_pelos_arquivos_e_pela_origem_do_renome():
+    def gh_com(arquivos):
+        return _GitHubDeEnsaio({
+            "/pulls/1/files": arquivos,
+            "/pulls/1": {"mergeable_state": "clean", "head": {"sha": "sha1"}},
+            "/commits/sha1/statuses": [],
+            "/commits/sha1/check-runs": {"check_runs": []},
+        })
+    for arquivos, toca in (([{"filename": "civil.py"}], False),
+                           ([{"filename": ".gitleaks.toml"}], True),
+                           ([{"filename": "docs/regra.txt", "previous_filename": "ci/regra.txt"}], True),
+                           ([{"filename": f"x{i}.py"} for i in range(100)], True)):   # 30 páginas cheias
+        p = pr(1, suite=None, anti_leak=None)
+        gh_com(arquivos).completar(p)
+        assert p.toca_ci is toca, arquivos
+
+
+def test_recusar_ci_poe_o_nao_mesclar_e_comenta():
+    gh = _GitHubDeEnsaio({"/issues/1/": {}})
+    gh.recusar_ci(pr(1))
+    assert gh.pedidos == ["/issues/1/labels", "/issues/1/comments"]

@@ -213,11 +213,11 @@ def test_celebrar_vem_da_ficha_do_assento_e_cai_no_registro():
     assert "{% if not f or vencida %} id=\"celebracao\"{% endif %}" in FICHA
 
 
-def test_quem_continua_no_layout_antigo_nao_recebe_nada():
-    assert "{% set f = fases_da_ficha() if layout_novo else none %}" in FICHA
-    # o quadro só se divide no layout novo
+def test_o_quadro_se_divide_com_as_fases():
+    assert "{% set f = fases_da_ficha() %}" in FICHA
+    # o quadro só se divide com as fases e fora da habilitação vencida
     assert "{% if f and not vencida %}</div></section>" in FICHA
-    # e a abertura do quadro novo nunca sai sem o fecho do antigo
+    # e a abertura do segundo quadro nunca sai sem o fecho do primeiro
     assert FICHA.count("</div></section>") == 1
     assert "{% if f %}{{ travas_e_barras(f) }}</div>{% endif %}" in FICHA
 
@@ -241,11 +241,6 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
 def _abrir(app) -> int:
     import habilitacao as HAB
     d = app.extensions["db"]
@@ -255,15 +250,10 @@ def _abrir(app) -> int:
             "data_entrada": "2026-10-30"}, agora=d.now(), usuario="Operador Exemplo"))
 
 
-def test_as_duas_molduras_oferecem_o_mesmo(cg_app):
+def test_a_ficha_vem_com_a_regua_e_as_acoes(cg_app):
     c = _entrar(cg_app, "hab_a")
     endereco = f"/rcpn/habilitacoes/{_abrir(cg_app)}"
     acoes = lambda html: sorted(re.findall(r'name="acao" value="([a-z_]+)"', html))  # noqa: E731
-    _layout(c, "antigo")
-    antigo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" not in antigo
-    _layout(c, "novo")
-    novo = c.get(endereco).get_data(as_text=True)
-    assert "data-cg-regua" in novo
-    assert acoes(antigo) == acoes(novo)
-    assert len(acoes(novo)) >= 4, "o varredor deixou de achar as ações"
+    html = c.get(endereco).get_data(as_text=True)
+    assert "data-cg-regua" in html
+    assert len(acoes(html)) >= 4, "o varredor deixou de achar as ações"

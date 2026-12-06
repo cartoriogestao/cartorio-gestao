@@ -378,7 +378,12 @@ def _trocar_agenda_de_fabrica(bd, semente: dict, agora_txt: str) -> bool:
 #: O E-MAIL ENTRA DESMARCADO desde 28/10/2026 — «não precisa me avisar cada
 #: detalhe», o oficial: o e-mail é o resumo do dia (`_resumo_do_dia`), e o
 #: e-mail na hora é escolha por processo, na tela dele.
-CANAIS_PADRAO = {SCH.PAINEL: True, SCH.TAREFA: True, SCH.EMAIL: False, SCH.WHATSAPP: True}
+#: A TAREFA ENTRA DESMARCADA desde 04/12/2026 (S012) — «avisos e possíveis
+#: falhas futuras [...] não deveriam estar lá», o titular, sobre a lista de
+#: tarefas: o processo novo avisa no painel (e no resumo do dia), e tarefa é
+#: escolha por processo, na tela dele — e, mesmo marcada, só para o alerta
+#: que pede gente (`automacao_avisos.pede_tarefa`).
+CANAIS_PADRAO = {SCH.PAINEL: True, SCH.TAREFA: False, SCH.EMAIL: False, SCH.WHATSAPP: True}
 
 #: O que a tela de edição pode mudar. `pode_agir` e `ativo` NÃO estão aqui:
 #: cada um tem a sua função, e `pode_agir` é do ADMIN, com auditoria.
@@ -520,10 +525,22 @@ def salvar(con, processo_id: int, campos: dict, *, usuario: str,
 
 def definir_ativo(con, processo_id: int, ativo: bool, *, usuario: str,
                   agora: datetime | None = None) -> dict:
-    """Liga ou desliga. Ligar carimba `ativado_em`: os horários de antes não rodam."""
-    if not obter(con, processo_id):
+    """Liga ou desliga. Ligar carimba `ativado_em`: os horários de antes não rodam.
+
+    Desligar encerra o alerta que estava aberto (S012, ordem do titular de
+    04/12/2026): desligado não roda e nunca normaliza, e a tarefa e o aviso do
+    painel ficavam abertos para sempre. As tarefas se cancelam com a nota
+    «processo desligado na tela — o alerta deixou de valer»
+    (`automacao_avisos.encerrar_por_desligamento`).
+    """
+    antes = obter(con, processo_id)
+    if not antes:
         raise AutomacaoError("Esse processo não existe.")
-    momento = _iso(agora or datetime.now())
+    quando = agora or datetime.now()
+    momento = _iso(quando)
+    if not ativo:
+        import automacao_avisos as AV
+        AV.encerrar_por_desligamento(con, antes, agora=quando)
     banco(con).escrever(
         """UPDATE au_processos SET ativo=%s, ativado_em=CASE WHEN %s=1 THEN %s ELSE ativado_em END,
                alterado_por=%s, alterado_em=%s WHERE id=%s""",
@@ -1110,12 +1127,23 @@ def finalizar(db, execucao_id: int, resultado: dict, *, agora: datetime | None =
             bd.escrever("UPDATE au_processos SET estado=%s WHERE id=%s",
                         (_dump(r["estado"]), e["processo_id"]))
         processo = obter(con, e["processo_id"])
+        anterior = bd.um("""SELECT erro FROM au_execucoes WHERE processo_id=%s AND id<%s
+                               AND situacao NOT IN (%s,%s) ORDER BY id DESC LIMIT 1""",
+                         (e["processo_id"], int(execucao_id), SCH.PULADA, SCH.RODANDO))
+        esperava_o_codigo = bool(anterior) and anterior["erro"] == SCH.ERRO_ESPERA_DO_CODIGO
     execucao_final = None
     with db.connect() as con:
         execucao_final = execucao(con, execucao_id)
     import automacao_avisos as AV
+    para_avisar = processo
+    if r.get("sem_tarefa"):
+        para_avisar = _sem_o_canal_da_tarefa(processo)
+    elif esperava_o_codigo and r["situacao"] in SCH.PROBLEMAS:
+        # A espera não abriu tarefa: o problema de verdade que vem depois dela não pode
+        # esperar o prazo do lembrete para ganhar a sua.
+        para_avisar = {**processo, "alertado_em": None}
     try:
-        AV.tratar(db, processo, execucao_final, agora=agora, pasta_dados=pasta_dados)
+        AV.tratar(db, para_avisar, execucao_final, agora=agora, pasta_dados=pasta_dados)
     except Exception as erro:                # noqa: BLE001 — aviso que falha não desfaz a rodada
         with db.transaction() as con:
             banco(con).escrever(
@@ -1170,7 +1198,18 @@ def normalizar_resultado(bruto: Any) -> dict:
             "achados": achados if isinstance(achados, list) else [achados],
             "acoes": acoes if isinstance(acoes, list) else [acoes],
             "erro": bruto.get("erro"), "estado": bruto.get("estado"),
-            "detalhe_tecnico": bruto.get("detalhe_tecnico")}
+            "detalhe_tecnico": bruto.get("detalhe_tecnico"),
+            "sem_tarefa": bruto.get("sem_tarefa") is True}
+
+
+def _sem_o_canal_da_tarefa(processo: dict) -> dict:
+    """O processo, só para os avisos desta rodada, sem o canal da tarefa.
+
+    Canais vazios valem «todos» (`automacao_avisos.tratar`): por isso o vazio é
+    aberto antes de desmarcar a tarefa. Nada disto volta para o cadastro.
+    """
+    canais = processo.get("canais") or {c: True for c in SCH.CANAIS}
+    return {**processo, "canais": {**canais, SCH.TAREFA: False}}
 
 
 # ------------------------------------------------------------------ o corredor
@@ -1439,6 +1478,43 @@ def database_leve(caminho: Path):
     return db
 
 
+def carimbo(quando: datetime | None = None) -> str:
+    """A data e a hora que o compliance sabe ler (`compliance._CARIMBO`)."""
+    return f"{(quando or datetime.now()):%Y-%m-%d %H:%M:%S}"
+
+
+def tique_no_log(db, pasta: Any, *, saida: Any = None,
+                 rodar: Callable[..., dict] | None = None) -> int:
+    """O tique do Agendador e o que ele escreve no log do lançador.
+
+    O LOG DO DESPACHANTE NÃO TEM RODADAS (G018, 03/12/2026): o lançador só faz
+    `>>` a cada minuto, sem separador, e o compliance o lê inteiro. Até aqui a
+    linha do resumo saía com `dd/mm` (sem o ano, que o compliance não lê) e o
+    erro saía como traceback cru, sem data — o de 29/10 foi CRITICO todo dia
+    até 03/12. Agora toda linha começa com a data inteira, e o erro diz a
+    dele na mesma linha do «ERRO».
+
+    A TRAVA ÚNICA QUE NÃO VEM EM 15 s não é erro do despachante: outra gravação
+    segurava o banco, e o tique do minuto seguinte refaz tudo. Fica uma linha
+    datada, sem «ERRO»; o despachante parado de verdade o compliance acusa
+    pela batida (`AUTOMACAO_CENTRAL`)."""
+    saida = saida or sys.stdout
+    try:
+        resumo = (rodar or tique)(db, pasta_dados=pasta)
+    except Exception as erro:                   # noqa: BLE001 — vira linha datada no log
+        if "database is locked" in str(erro):
+            print(f"{carimbo()} tique adiado: o banco ficou ocupado por outra gravação por "
+                  "mais de 15 s; o próximo minuto tenta de novo", file=saida, flush=True)
+            return 0
+        print(f"ERRO {carimbo()} tique: {type(erro).__name__}: {erro}", file=saida)
+        traceback.print_exc(file=saida)
+        saida.flush()
+        return 1
+    if resumo.get("lancadas") or resumo.get("recuperadas") or resumo.get("erros"):
+        print(f"{carimbo()} {_dump(resumo)}", file=saida, flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """`--tique` (o Agendador), `--executar ID` (o corredor), `--trabalho ID` (o trabalho)."""
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1449,10 +1525,7 @@ def main(argv: list[str] | None = None) -> int:
     pasta = pasta_de_dados()
     db = database_leve(pasta / "cartorio_gestao.sqlite3")
     if not argv or argv[0] == "--tique":
-        resumo = tique(db, pasta_dados=pasta)
-        if resumo.get("lancadas") or resumo.get("recuperadas") or resumo.get("erros"):
-            print(f"{datetime.now():%d/%m %H:%M:%S} {_dump(resumo)}")
-        return 0
+        return tique_no_log(db, pasta)
     if argv[0] == "--executar" and len(argv) > 1:
         executar(db, int(argv[1]), pasta_dados=pasta)
         return 0

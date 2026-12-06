@@ -10,7 +10,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-MOLDES = sorted((Path(__file__).resolve().parent.parent / "templates").glob("base*.html"))
+# As molduras que desenham os avisos. Desde o #717 o `base.html` só estende a casca
+# (`base_novo.html`) e não desenha aviso nenhum: entra quem chama `get_flashed_messages`.
+MOLDES = sorted(m for m in (Path(__file__).resolve().parent.parent / "templates").glob("base*.html")
+                if "get_flashed_messages" in m.read_text(encoding="utf-8-sig"))
 
 
 def test_todo_aviso_passa_pelo_filtro():

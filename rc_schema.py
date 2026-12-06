@@ -431,6 +431,35 @@ CREATE TABLE IF NOT EXISTS rc_termos_paternidade (
     remessa_processo TEXT,                  -- o número no PJe
     remetido_por TEXT
 );
+
+-- O FUNDAMENTO DA PATERNIDADE (RC013, 03/12/2026) — em que se apoia o nome do
+-- pai quando quem declara não é ele (LRP art. 54, § 2º; CNN art. 488, §§ 3º e
+-- 4º). É PROVA guardada na serventia, e por isso mora fora de `rc_assentos`:
+-- nada daqui vai ao termo, à certidão ou à CRC (Lei 8.560/1992, arts. 5º e
+-- 6º). Só a lavratura nova o grava (`rc_fundamento_paternidade`); o assento
+-- antigo não tem linha, e não precisa ter.
+CREATE TABLE IF NOT EXISTS rc_fundamento_paternidade (
+    assento_id INTEGER PRIMARY KEY REFERENCES rc_assentos(id),
+    fundamento TEXT NOT NULL,       -- PAI_DECLARA | INSTRUMENTO | PRESUNCAO | OUTRO
+    descricao TEXT,
+    -- a certidão de casamento da presunção (CC art. 1.597; CNN art. 488, § 3º)
+    certidao_matricula TEXT,
+    casamento_cartorio TEXT,
+    casamento_lugar TEXT,
+    certidao_livro TEXT,
+    certidao_folha TEXT,
+    certidao_termo TEXT,
+    casamento_data TEXT,
+    certidao_expedicao TEXT,        -- posterior ao nascimento
+    dissolucao_data TEXT,           -- se a certidão a traz averbada (art. 1.597, II)
+    separacao_de_fato TEXT,         -- NAO; «SIM» recusa a presunção (§ 4º)
+    anexo_id INTEGER,               -- a digitalização, em `attachments` (rc_assento)
+    avisos_json TEXT,               -- as janelas do art. 1.597, I e II: só avisam
+    criado_em TEXT NOT NULL,
+    criado_por TEXT,
+    alterado_em TEXT,
+    alterado_por TEXT
+);
 """
 
 MIGRACOES: tuple[tuple[str, str, str], ...] = (
@@ -787,6 +816,10 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     ("rc_assentos", "pacto_data", "TEXT"),                  # VII
     ("rc_assentos", "pacto_serventia", "TEXT"),             # VII
     # NASCIMENTO — art. 54, 7º: «lugar e cartório onde se casaram» os pais.
+    # DEIXARAM DE SER ESCRITAS em 03/12/2026 (RC013): a Lei 8.560/1992, art.
+    # 5º, veda o dado no registro, e o lugar e o cartório do casamento viraram
+    # parte da PROVA da presunção, em `rc_fundamento_paternidade`. As colunas
+    # ficam para o que já estivesse gravado (0 na produção, RC012).
     ("rc_assentos", "pais_casamento_lugar", "TEXT"),
     ("rc_assentos", "pais_casamento_cartorio", "TEXT"),
     # ------------------------------------------------------------ o LIVRO E
@@ -828,12 +861,32 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     # já existia (o acervo trouxe 100 marcados); faltava o NÚMERO do
     # requerimento, que o art. 249, I manda autuar e numerar.
     ("rc_assentos", "tardio_requerimento", "TEXT"),
+    # A AVERIGUAÇÃO OFICIOSA ATÉ O FIM — RC014, 05/12/2026 (Lei nº 8.560/1992,
+    # art. 2º). O termo de alegação, ou o negativo, só se dá por feito com a
+    # VIA ASSINADA digitalizada (`attachments`, tipo `rc_termo_paternidade`),
+    # com quem a conferiu e quando. E o ofício ao juiz, que leva o termo e a
+    # certidão integral, deixa aqui o que se gerou: número, juízo, quem e
+    # quando, e a linha da remessa na trava do inteiro teor (RC011).
+    ("rc_termos_paternidade", "assinado_anexo_id", "INTEGER"),
+    ("rc_termos_paternidade", "assinado_conferido_em", "TEXT"),
+    ("rc_termos_paternidade", "assinado_conferido_por", "TEXT"),
+    ("rc_termos_paternidade", "assinado_registrado_em", "TEXT"),
+    ("rc_termos_paternidade", "oficio_numero", "TEXT"),
+    ("rc_termos_paternidade", "oficio_juizo", "TEXT"),
+    ("rc_termos_paternidade", "oficio_gerado_em", "TEXT"),
+    ("rc_termos_paternidade", "oficio_gerado_por", "TEXT"),
+    ("rc_termos_paternidade", "oficio_hash", "TEXT"),
+    ("rc_termos_paternidade", "remessa_requerimento_id", "INTEGER"),
     # A MÃE NÃO COMPARECEU — 27/10/2026, decisão do oficial: a terceira saída
     # do nascimento com o pai ignorado (`rc_paternidade.MAE_AUSENTE`), quando
     # quem declara é a avó, o hospital ou o próprio registrado. Guarda POR QUE
     # a mãe não estava (falecida, ausente, registro tardio...); a linha é a
     # mesma tabela dos termos, sem CHECK novo — `tipo` já é texto livre.
     ("rc_termos_paternidade", "motivo_ausencia_mae", "TEXT"),
+    # TERMO COM LETRA NO PAPEL (03/12/2026) — «1537-A». `numero` continua o
+    # inteiro da matrícula CRC (7 dígitos); o sufixo distingue o assento no
+    # livro físico e no `conferir` do lote, sem inventar outro termo numérico.
+    ("rc_assentos", "numero_sufixo", "TEXT"),
 )
 
 #: O INSTANTE A PARTIR DO QUAL O REGISTRO LAVRADO TEM DE TER O TERMO

@@ -333,7 +333,7 @@ def _construir(casa, c, chave: str) -> int:
             _confirmar_as_folhas(casa, c, ato_id)
         if d["tipo"] == "ESCRITURA":
             _valor(casa, c, ato_id, 15000000 if chave == "esc_com_doi" else 0)
-        if chave in ("esc_com_doi", "esc_lavrada_doi_pendente", "esc_lavrada"):
+        if chave == "esc_com_doi":
             _doi(casa, c, ato_id)
     if chave in ("subst_com_origem", "subst_com_oficio"):
         _informar_a_origem(casa, c, ato_id)
@@ -349,6 +349,11 @@ def _construir(casa, c, chave: str) -> int:
         _selar(casa, c, ato_id, d["selo"])
     if ate >= DEGRAUS.index("lavrada") and d["arquivamento"]:
         _selar_o_arquivamento(casa, c, ato_id)
+    if chave in ("esc_lavrada_doi_pendente", "esc_lavrada"):
+        # A DOI DESTAS DUAS ENTRA DEPOIS DO LIVRO (04/12/2026): com o imóvel marcado, a escritura
+        # só lavra com a DOI completa, e o valor, que a DOI exige, não entra antes do lançamento
+        # na casa de ensaio, que não tem tabela de custas (ver logo abaixo).
+        _doi(casa, c, ato_id)
     if chave == "esc_lavrada":
         # o valor entra depois do livro, como na tela das escrituras pendentes: o lançamento
         # com valor pede a tabela de custas, que a casa de ensaio não tem
@@ -386,7 +391,7 @@ def _dados_do_cartao(pessoa: str, sexo: str) -> dict:
 def passo_cartoes(casa) -> None:
     import ato_selado as AS
     import notas_partes as NP
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     admin = _admin(casa)
     agora = casa.db.now()
     cns = casa.db.get_setting("ri_cns", "")
@@ -432,7 +437,7 @@ def passo_cartoes(casa) -> None:
 
 
 def passo_atos(casa) -> None:
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     for chave in ATOS_DO_RITO:
         _construir(casa, c, chave)
 
@@ -463,7 +468,7 @@ def passo_arquivos_dos_atos(casa) -> None:
 
 
 def passo_livros(casa) -> None:
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     # o livro das procurações abriu sozinho no primeiro lançamento
     aberto = casa.um("SELECT id FROM nt_livros WHERE tipo='PROCURACAO' ORDER BY id LIMIT 1")
     assert aberto, "nenhum livro de procurações abriu com os lançamentos"
@@ -492,7 +497,7 @@ def passo_remessas(casa) -> None:
 def passo_sinais(casa) -> None:
     import ato_selado as AS
     from notas_schema import SERVICOS, texto_reconhecimento_sinal
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     admin = _admin(casa)
     agora = casa.db.now()
     # um sinal com o PDF da central, e outro ainda sem ele
@@ -531,9 +536,9 @@ def passo_sinais(casa) -> None:
 
 
 def passo_veiculo(casa) -> None:
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     r = _enviar(casa, c, "/notas/veiculos/nova", "comunicação de venda de veículo",
-                documento="ATPV_E", placa="ABC1D23", renavam="00639884962",
+                documento="ATPV_E", placa="ABC1D23", renavam="00100000002",
                 vendedor_nome="Mario Exemplo", vendedor_documento="00000000191",
                 comprador_nome="Beatriz Exemplo", comprador_documento="00000000272",
                 data_venda=casa.hoje, valor="25.000,00", municipio="Cidade Exemplo", uf="MA")
@@ -545,7 +550,7 @@ def passo_veiculo(casa) -> None:
 
 def passo_reconhecimentos(casa) -> None:
     from notas_schema import SERVICOS, texto_reconhecimento
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     admin = _admin(casa)
     agora = casa.db.now()
     ids = casa.ids
@@ -579,7 +584,7 @@ def passo_autenticacoes(casa) -> None:
     """A autenticação sela sozinha e some se o selo falha: nasce pelo `inserir`. Uma fica sem selo
     (a lista oferece pedi-lo) e a outra recebe o digitado pela tela dela (a lista oferece a etiqueta)."""
     from notas_schema import SERVICOS
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     admin = _admin(casa)
     agora = casa.db.now()
     for com_selo in (False, True):
@@ -620,7 +625,7 @@ FICHA_DO_CCN = {
 
 def passo_ccn(casa) -> None:
     import ccn_consulta as CQ
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     # o lote: todo cartão com CPF e ficha que ainda não foi aceito
     r = _enviar(casa, c, "/notas/ccn/lotes", "lote do CCN", ambiente="HOMOLOGACAO")
     achado = re.search(r"/notas/ccn/lotes/(\d+)$", r.headers.get("Location", ""))
@@ -646,7 +651,7 @@ def passo_ccn(casa) -> None:
 
 
 def passo_certidoes(casa) -> None:
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     # a certidão do ato lavrado, com o selo digitado; e a negativa de uma busca sem achado
     pedidos = (
         ("inteiro teor", {"ato_id": str(casa.ids["notas_ato_proc_lavrada"]),
@@ -780,7 +785,7 @@ def _ia_da_minuta(pasta, *, provedor, sistema, conversa, ferramentas, modelo, ma
 
 def passo_agente_de_minutas(casa) -> None:
     import minuta_ia as MI
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     admin = _admin(casa)
     ato_id = _abrir(casa, c, "NT-PROC-PUBLICA")
     anexo = _anexar(casa, c, ato_id, "Identidade do outorgante", "identidade.pdf", PDF)

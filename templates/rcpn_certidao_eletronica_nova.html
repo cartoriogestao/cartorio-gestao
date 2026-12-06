@@ -62,16 +62,6 @@
       por semelhança seria assinar por quem selou.
     </small></p>
 {% endset %}
-{% if not layout_novo %}
-<form method="post"
-      action="{{ url_for('rcpn_certidao_eletronica_nova', assento_id=assento.id) }}">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <section class="card">
-    <h2>Como a certidão vai</h2>
-    {{ como_vai }}
-  </section>
-</form>
-{% endif %}
 
 {% set em_branco %}
   <ul>{% for a in c.avisos %}<li>{{ a }}</li>{% endfor %}</ul>
@@ -81,12 +71,6 @@
     não declara seria o erro do outro lado.
   </small></p>
 {% endset %}
-{% if c.avisos and not layout_novo %}
-<section class="card warning">
-  <h2>O que vai em branco, e por quê</h2>
-  {{ em_branco }}
-</section>
-{% endif %}
 
 {% set o_registro %}
   <div class="table-wrap">
@@ -100,12 +84,6 @@
     </table>
   </div>
 {% endset %}
-{% if not layout_novo %}
-<section class="card">
-  <h2>O registro, como ele vai</h2>
-  {{ o_registro }}
-</section>
-{% endif %}
 
 
 {# Opção local enquanto a API CRC não está em uso operacional. #}
@@ -124,12 +102,6 @@
     <button class="button" type="submit">Emitir JSON (CRC)</button>
   </form>
 {% endset %}
-{% if not layout_novo %}
-<section class="card">
-  <h2>Emitir JSON (CRC)</h2>
-  {{ o_json }}
-</section>
-{% endif %}
 
 {% set criar %}
 <section class="card">
@@ -160,7 +132,6 @@
   {% endif %}
 </section>
 {% endset %}
-{% if not layout_novo %}{{ criar }}{% endif %}
 
 {# JA SAIU CERTIDAO ELETRONICA DESTE MESMO REGISTRO?
    Um segundo pedido do mesmo assento chega com frequencia, e quem nao ve isso
@@ -213,15 +184,8 @@
     </table>
   </div>
 {% endset %}
-{% if not layout_novo %}
-<section>
-  <h2>Já saíram deste registro</h2>
-  {{ os_que_sairam }}
-</section>
-{% endif %}
 {% endif %}
 
-{% if layout_novo %}
 <style>
   .cg-ce-duas{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;align-items:start;margin-bottom:8px}
   .cg-ce-duas>*{min-width:0;margin:0}
@@ -246,5 +210,4 @@
 {{ abre('ce-registro', 'O registro, como ele vai', (c.registro | length) ~ ' campo(s)') }}<div class="cg-quadro-corpo">{{ o_registro }}</div></details>
 {{ abre('ce-json', 'Emitir JSON (CRC)', 'opção local: não chama a API da CRC') }}<div class="cg-quadro-corpo">{{ o_json }}</div></details>
 {{ ferramentas() }}
-{% endif %}
 {% endblock %}

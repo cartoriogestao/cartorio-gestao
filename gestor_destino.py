@@ -56,6 +56,29 @@ TODA REGRA DE ESCREVENTE VIRA TAREFA («pode» do titular, 25/11/2026)
     titular mandou tirá-las de lá (P1 do G007), e o teste cobra que nenhuma
     regra de escrevente volte a `REGRAS_SEM_TAREFA` calada.
 
+AVISO NÃO VIRA TAREFA — SÓ O QUE PEDE ATO (S012, ordem do titular de 04/12/2026)
+    «Quero uma revisão e baixa de tudo que não é efetivamente uma tarefa
+    necessária. Avisos e possíveis falhas futuras caso alguma conduta vá errado
+    [...] e várias tarefas que a própria IA poderia resolver não deveriam estar
+    lá» — o titular, 04/12/2026. O que fica de fora não volta a
+    `REGRAS_SEM_TAREFA` (o teste acima continua valendo): é um conceito próprio,
+    `abre_tarefa`, que olha a regra E a gravidade do grupo. Um grupo (regra,
+    setor) só vira tarefa se:
+      a) a regra é de ESCREVENTE, ou é de TI_ADMIN e está em
+         `REGRAS_TI_ADMIN_COM_TAREFA` (a gratuidade indeferida, que tem prazo
+         de recurso, e o caixa com ponto, por decisão do titular de
+         30/11/2026); e
+      b) algum achado do grupo pede ato (`GRAVIDADES_DE_ATO`: CRITICO, VENCIDO,
+         PRAZO ou NAO_MEDIU). O grupo só com ATENCAO é aviso — salvo em
+         `REGRAS_EM_QUE_ATENCAO_PEDE_ATO` (o caixa com ponto só sai ATENCAO).
+    E `REGRAS_DE_AVISO` nunca vira tarefa, por grave que seja: é a possível
+    falha futura cujo defeito de origem é pego antes, na revisão (o rascunho
+    das Notas com data de quinzena da CENSEC já fechada é pego na lavratura).
+    O resto de TI_ADMIN (infraestrutura, conciliação, cópia de segurança, a
+    regra que a tabela não conhece) fica na Checklist do dia, que é onde a TI
+    vê. A conferência continua medindo e gravando tudo em `ge_achados`, e a
+    cor não muda: só a tarefa deixa de existir.
+
 SÓ CALCULA
     Nada aqui grava. `tarefas_do_gestor` só lê `tasks`.
 """
@@ -103,6 +126,10 @@ DESTINO: dict[str, tuple[str, str]] = {
     "CENSEC": (TI_ADMIN, _CARGA),
     "CENSEC_AUTOMATICO": (TI_ADMIN, _CARGA),
     "DOI": (TI_ADMIN, _CARGA),
+    # A028 (04/12/2026): o lançamento é da rotina do agente; o achado só existe
+    # quando ela falha, e quem resolve é o oficial (o login do Auditus é dele).
+    "AUDITUS": (TI_ADMIN, "lançamento no Auditus que a rotina do agente não fez: "
+                          "login do oficial"),
     "CARGAS_RCPN_AGENTE_PARADO": (TI_ADMIN, _INFRA),
     "CARGAS_RCPN_DECISAO": (TI_ADMIN, _DECIDE),
     "CARGAS_RCPN_FALTA": (TI_ADMIN, "dado que falta para montar a carga: completar em lote"),
@@ -140,6 +167,8 @@ DESTINO: dict[str, tuple[str, str]] = {
     "SELO_ORFAO": (TI_ADMIN, _CONCILIA),
     # ---- selo, fundos e caixa — o que se faz pela tela, em lote
     "SELO_CANCELADO_LOCAL": (TI_ADMIN, _CONCILIA),
+    "SELO_TOTAL_DIVERGE_DO_COBRADO": (TI_ADMIN, _CONCILIA),
+    "SELO_RETIFICADOR_PENDENTE": (TI_ADMIN, _CONCILIA),
     "FISCAL_CANCELADO_SO_NO_SISTEMA": (TI_ADMIN, _CONCILIA),
     "FISCAL_ISENCAO_DIVERGENTE": (TI_ADMIN, _CONCILIA),
     "FISCAL_ISENTOS_DO_DIA": (TI_ADMIN, _CONCILIA),
@@ -253,6 +282,83 @@ def motivo(regra: str | None) -> str:
     return DESTINO.get(str(regra or "").upper(), (TI_ADMIN, ""))[1]
 
 
+# --------------------------------------------- o aviso não vira tarefa (S012)
+
+#: As gravidades que pedem ato (`gestor_conferencia.GRAVIDADES` menos ATENCAO).
+#: Grupo só com ATENCAO é aviso: a conferência mede, a checklist e o relatório
+#: mostram, e ninguém recebe tarefa por isso (ordem do titular, 04/12/2026).
+GRAVIDADES_DE_ATO = frozenset({"CRITICO", "VENCIDO", "PRAZO", "NAO_MEDIU"})
+
+#: As regras de TI_ADMIN que ainda viram tarefa:
+#:   - FISCAL_GRATUIDADE_INDEFERIDA: decisão do oficial COM PRAZO, que não pode
+#:     esperar alguém abrir a checklist (recorrer ou recolher; setor Gestão);
+#:   - CAIXA_COM_PONTOS: decisão do titular de 30/11/2026 — sem a revisão
+#:     manual do caixa, a tarefa é justamente o aviso de problema que ele pediu
+#:     («quero receber aviso só se aparecer algum problema da verificação
+#:     automática»). O S012 não desfaz essa decisão sem ele.
+REGRAS_TI_ADMIN_COM_TAREFA = frozenset({"FISCAL_GRATUIDADE_INDEFERIDA", "CAIXA_COM_PONTOS"})
+
+#: As regras em que ATENCAO já pede ato. A verificação do caixa só grava
+#: CAIXA_COM_PONTOS como ATENCAO (`gestor_conferencia`), e o caixa que fecha
+#: não gera achado: todo achado dela é o problema que o titular quer ver como
+#: tarefa (30/11/2026). Sem isto, o critério b a calaria.
+REGRAS_EM_QUE_ATENCAO_PEDE_ATO = frozenset({"CAIXA_COM_PONTOS"})
+
+#: As regras que são só aviso, por graves que sejam (S012, 04/12/2026): a
+#: possível falha futura cujo defeito de origem é pego antes, na revisão.
+#: O rascunho das Notas com data de quinzena da CENSEC já fechada não é ato
+#: errado — é rascunho parado; a data é conferida pela revisão antes da
+#: lavratura. A conferência continua medindo-o.
+REGRAS_DE_AVISO = frozenset({"NOTAS_RASCUNHO_QUINZENA_FECHADA"})
+
+#: A nota de quem fecha a tarefa que virou aviso. Não diz «não há mais
+#: pendência»: a pendência pode continuar, medida pela conferência. A de
+#: `REGRAS_DE_AVISO` diz também onde o defeito é pego (`nota_do_aviso`).
+NOTA_DO_AVISO = ("Fechada por ordem do titular (04/12/2026): é aviso, não tarefa — a "
+                 "conferência continua medindo isto (achados, tela da Checklist do dia e "
+                 "relatório).")
+NOTA_DA_REGRA_DE_AVISO = NOTA_DO_AVISO + " O defeito de origem é pego antes, na revisão."
+
+
+def nota_do_aviso(regra: str | None) -> str:
+    """A nota verdadeira de quem fecha a tarefa que virou aviso."""
+    return (NOTA_DA_REGRA_DE_AVISO if str(regra or "").upper() in REGRAS_DE_AVISO
+            else NOTA_DO_AVISO)
+
+
+def regra_com_tarefa(regra: str | None) -> bool:
+    """A regra PODE virar tarefa? (o critério a do S012). Só calcula.
+
+    ESCREVENTE pode; TI_ADMIN só a de `REGRAS_TI_ADMIN_COM_TAREFA`; COMPLIANCE,
+    AVISO e `REGRAS_DE_AVISO` nunca. A regra que a tabela não conhece é
+    TI_ADMIN: fica na checklist, sem tarefa.
+    """
+    r = str(regra or "").upper()
+    if r in REGRAS_DE_AVISO:
+        return False
+    d = destino(r)
+    return d == ESCREVENTE or (d == TI_ADMIN and r in REGRAS_TI_ADMIN_COM_TAREFA)
+
+
+def pede_ato(gravidades) -> bool:
+    """Algum achado do grupo pede ato? (o critério b do S012). Só ATENCAO é aviso."""
+    return any(str(g or "").upper() in GRAVIDADES_DE_ATO for g in gravidades)
+
+
+def abre_tarefa(regra: str | None, gravidades) -> bool:
+    """O grupo (regra, setor) com estas gravidades abre ou mantém tarefa? Só calcula.
+
+    `gestor_rotina.sincronizar_tarefas` pergunta isto a cada grupo, depois de
+    tirar `REGRAS_SEM_TAREFA` (as ordens antigas continuam valendo). O que
+    responde não é aviso: não abre, não reabre, e a aberta fecha com
+    `nota_do_aviso`. Em `REGRAS_EM_QUE_ATENCAO_PEDE_ATO`, todo achado pede ato.
+    """
+    gravidades = list(gravidades)
+    if str(regra or "").upper() in REGRAS_EM_QUE_ATENCAO_PEDE_ATO:
+        return regra_com_tarefa(regra) and bool(gravidades)
+    return regra_com_tarefa(regra) and pede_ato(gravidades)
+
+
 def tarefas_do_gestor(con) -> dict[str, list[dict]]:
     """As tarefas ABERTAS que o gestor mantém, por regra: {regra: [{id, setor}]}. SÓ LÊ.
 
@@ -281,6 +387,10 @@ def fora_da_checklist(achados: dict[str, list[dict]],
     regra e área: quantos, quantos fazem a cor, e as tarefas abertas da regra
     (`tarefas=None` quer dizer «não deu para ler as tarefas», e a linha diz
     isso em vez de «sem tarefa»).
+
+    `aviso` (S012, 04/12/2026) diz que a linha é aviso e não vai virar tarefa
+    (`abre_tarefa` com as gravidades da linha): a tela diz «aviso, sem tarefa»
+    em vez de «a tarefa nasce na próxima rodada», que seria promessa falsa.
     """
     rotulos = rotulos or {}
     linhas: dict[tuple[str, str, str], dict] = {}
@@ -293,10 +403,13 @@ def fora_da_checklist(achados: dict[str, list[dict]],
             linha = linhas.setdefault(chave, {
                 "regra": a["regra"], "area": area,
                 "rotulo": rotulos.get(a["regra"], a["regra"]), "motivo": motivo(a["regra"]),
-                "n": 0, "fazem_a_cor": 0,
+                "n": 0, "fazem_a_cor": 0, "gravidades": set(),
                 "tarefas": None if tarefas is None else tarefas.get(a["regra"], [])})
             linha["n"] += 1
             linha["fazem_a_cor"] += 1 if a.get("faz_a_cor") else 0
+            linha["gravidades"].add(a.get("gravidade"))
+    for linha in linhas.values():
+        linha["aviso"] = not abre_tarefa(linha["regra"], linha.pop("gravidades"))
     saida: dict[str, list[dict]] = {ESCREVENTE: [], COMPLIANCE: [], AVISO: []}
     for (d, _, _), linha in sorted(linhas.items(), key=lambda kv: (kv[0][0], -kv[1]["n"],
                                                                      kv[0][1], kv[0][2])):

@@ -40,6 +40,7 @@ FUNDAMENTO
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from typing import Any
 import unicodedata
@@ -64,6 +65,60 @@ from pt_schema import normalizar_nome
 
 class RcError(ValueError):
     """Impedimento de regra, com mensagem pronta para a tela."""
+
+
+# O papel antigo às vezes marca o termo com letra («1537-A»). A matrícula CRC
+# só tem 7 dígitos numéricos; o sufixo mora em `numero_sufixo` e só distingue
+# o assento na ficha e no `conferir` do lote. O separador é hífen ou barra (com
+# espaço em volta ou não) ou só espaço: sem dois `\s*` seguidos, a conferência
+# não se arrasta num texto cheio de espaços (CodeQL, regex polinomial).
+_TERMO_COM_SUFIXO = re.compile(
+    r"^(\d{1,7})(?:\s*[-/]\s*|\s+)?([A-Za-z]{1,4})?$"
+)
+
+
+def sufixo_do_termo(valor: Any) -> str:
+    """Sufixo normalizado (maiúsculo) ou string vazia."""
+    return str(valor or "").strip().upper()
+
+
+def termo_para_exibir(assento: dict | None) -> str:
+    """Rótulo do termo: «1537» ou «1537-A». Só calcula."""
+    if not assento:
+        return ""
+    numero = assento.get("numero")
+    if numero is None or numero == "":
+        return ""
+    sufixo = sufixo_do_termo(assento.get("numero_sufixo"))
+    return f"{numero}-{sufixo}" if sufixo else str(numero)
+
+
+def parse_termo(valor: Any) -> tuple[int | None, str]:
+    """Aceita «1537» ou «1537-A». Devolve (numero, sufixo).
+
+    Sufixo vazio no termo comum. Recusa o que não for número com letra opcional
+    — não inventa termo de 7 dígitos a partir da letra.
+    """
+    if valor is None:
+        return None, ""
+    if isinstance(valor, bool):
+        raise RcError(
+            f"O número do termo tem de ser um inteiro ou termo com letra "
+            f"(ex.: 1537-A) — veio «{valor}».")
+    if isinstance(valor, int):
+        if valor < 0:
+            raise RcError(
+                f"O número do termo tem de ser um inteiro — veio «{valor}».")
+        return valor, ""
+    bruto = str(valor).strip()
+    if bruto == "":
+        return None, ""
+    m = _TERMO_COM_SUFIXO.fullmatch(bruto)
+    if not m:
+        raise RcError(
+            f"O número do termo tem de ser um inteiro ou termo com letra "
+            f"(ex.: 1537-A) — veio «{valor}».")
+    return int(m.group(1)), sufixo_do_termo(m.group(2))
 
 
 class ConferenciaError(RcError):
@@ -336,7 +391,11 @@ CAMPOS_DA_LEI_POR_ESPECIE: dict[str, tuple[str, ...]] = {
                   "nubente2_conjuge_anterior", "nubente2_dissolucao_data",
                   "proclamas_data", "documentos_apresentados",
                   "pacto_data", "pacto_serventia"),
-    "NASCIMENTO": ("pais_casamento_lugar", "pais_casamento_cartorio",
+    # O LUGAR E O CARTÓRIO DO CASAMENTO DOS PAIS SAÍRAM DAQUI em 03/12/2026
+    # (RC013): a Lei 8.560/1992, art. 5º, veda o dado no registro, e ele virou
+    # parte da prova da presunção de paternidade (`rc_fundamento_paternidade`),
+    # que não vai ao termo, à certidão nem à CRC.
+    "NASCIMENTO": (
                    # O REGISTRO TARDIO (art. 249) — a marca e o número do
                    # requerimento autuado. 21/10/2026.
                    "registro_tardio", "tardio_requerimento",
@@ -1435,6 +1494,14 @@ def numero_sem_dono(con: Any, serie: str) -> None:
             f"falta informar (confira no livro de papel) e lavre em seguida.")
 
 
+def _data_de(agora: Any) -> date | None:
+    """O dia do instante «2026-12-03T10:00:00»; None se não for data."""
+    try:
+        return date.fromisoformat(str(agora or "").strip()[:10])
+    except ValueError:
+        return None
+
+
 def lavrar_assento(con: Any, *, especie: str, nome: str,
                    sv: dict, agora: str, data_extenso: str,
                    data_fato: str | None = None,
@@ -1453,13 +1520,20 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
                    pessoas: list[dict] | None = None,
                    forcar_motivo: str | None = None,
                    marcas_do_obito: dict | None = None,
-                   paternidade: dict | None = None) -> dict:
+                   paternidade: dict | None = None,
+                   fundamento_paternidade: dict | None = None) -> dict:
     """Lavra o assento e o ato de REGISTRO. ESCREVE.
 
     `paternidade` é o termo que o nascimento sem o pai exige — de alegação ou
     negativo (`rc_paternidade`, 23/10/2026). Ele é conferido ANTES de qualquer
     gravação e lavrado depois do lugar no livro, porque o texto cita o livro,
     a folha e o número.
+
+    `fundamento_paternidade` é em que se apoia o nome do pai quando quem
+    declara não é ele (`rc_fundamento_paternidade`, RC013, 03/12/2026): o pai
+    declara, instrumento, presunção do CC art. 1.597 com a certidão de
+    casamento, ou outro. Conferido antes de gravar, como o termo de
+    paternidade, e gravado na mesma transação. Não vai ao termo.
 
     `marcas_do_obito` são as respostas do balcão às perguntas do óbito (era
     eleitor, deixou bens...). Entram AQUI, antes da conferência das centrais,
@@ -1517,6 +1591,15 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
     try:
         pedido_paternidade = RP.conferir(especie, pessoas, origem, paternidade)
     except RP.PaternidadeError as erro:
+        raise RcError(str(erro)) from None
+    # O PAI COM NOME E O DECLARANTE QUE NÃO É ELE (RC013, 03/12/2026): em que
+    # se apoia o nome do pai. A DNV não basta (LRP art. 54, § 2º).
+    import rc_fundamento_paternidade as RFP
+    try:
+        fundamento, avisos_do_fundamento = RFP.conferir(
+            especie, pessoas, origem, fundamento_paternidade,
+            data_fato=data_fato, hoje=_data_de(agora))
+    except RFP.FundamentoError as erro:
         raise RcError(str(erro)) from None
     serie = SERIE_DA_ESPECIE[especie]
     bd = banco(con)
@@ -1708,6 +1791,15 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
                 sv=sv or {}),
             registrado=nome.strip(), mae=mae, agora=agora, usuario=usuario)
 
+    # O FUNDAMENTO DA PATERNIDADE NASCE COM O ASSENTO, na mesma transação, e a
+    # digitalização da certidão de casamento passa a ser documento dele.
+    if fundamento:
+        try:
+            RFP.gravar(con, assento_id, fundamento, avisos_do_fundamento,
+                       agora=agora, usuario=usuario)
+        except RFP.FundamentoError as erro:
+            raise RcError(str(erro)) from None
+
     # A CONFERÊNCIA DOS DADOS — termo × campos × pessoas (11/10/2026).
     #
     #   Roda AQUI, no fim e ainda dentro da transação de quem chama, porque é
@@ -1777,6 +1869,8 @@ def lavrar_assento(con: Any, *, especie: str, nome: str,
             lavratura_forcada = True
         avisos_da_conferencia = travas + CONF.avisos(problemas)
         avisos_da_conferencia += aviso_da_naturalidade(naturalidade_do_termo)
+    # AS JANELAS DO ART. 1.597 E A CERTIDÃO DO DIA DO NASCIMENTO: só avisam.
+    avisos_da_conferencia += avisos_do_fundamento
 
     return {"assento_id": assento_id, "ato_id": ato_id, "serie": serie,
            "reaproveitado": False, "matricula": matricula_composta,
@@ -2096,20 +2190,19 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             mudancas[col] = {"de": antigo, "para": novo}
 
     if numero is not None:
-        bruto = str(numero).strip() if numero not in (None, "") else ""
-        if bruto == "":
-            novo_num = None
-        else:
-            try:
-                novo_num = int(bruto)
-            except (TypeError, ValueError) as exc:
-                raise RcError(
-                    f"O número do termo tem de ser um inteiro — veio "
-                    f"«{numero}».") from exc
+        # «1537-A» grava numero=1537 e numero_sufixo=A. A matrícula CRC segue
+        # só com o inteiro; o sufixo distingue o papel no lote e na ficha.
+        novo_num, novo_suf = parse_termo(numero)
         antigo_num = linha["numero"]
         if novo_num != antigo_num:
             sets["numero"] = novo_num
             mudancas["numero"] = {"de": antigo_num, "para": novo_num}
+        antigo_suf = sufixo_do_termo(
+            linha["numero_sufixo"] if "numero_sufixo" in linha.keys() else "")
+        if novo_suf != antigo_suf:
+            sets["numero_sufixo"] = novo_suf or None
+            mudancas["numero_sufixo"] = {
+                "de": antigo_suf or None, "para": novo_suf or None}
 
     if teor is not None:
         novo_teor = str(teor).strip()
@@ -2155,7 +2248,8 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
     # papel que o declarante assinou; corrigir é averbar ou retificar ao lado
     # (a regra que `rc_termo.congelar` já escrevia). O acervo continua
     # corrigível — ali a ficha é transcrição, e o livro é o de papel.
-    trancados = [c for c in ("teor", "numero", "data_ato") if c in mudancas]
+    trancados = [c for c in ("teor", "numero", "numero_sufixo", "data_ato")
+                 if c in mudancas]
     if folha is not None:
         ato_reg = bd.um(
             "SELECT folha FROM rc_atos WHERE assento_id = %s AND tipo='REGISTRO' "
@@ -2164,6 +2258,7 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             trancados.append("folha")
     if trancados and termo_lavrado_trancado(bd, int(assento_id)):
         nomes = {"teor": "o termo", "numero": "o número do termo",
+                 "numero_sufixo": "o sufixo do termo",
                  "data_ato": "a data do registro", "folha": "a folha"}
         raise RcError(
             "Este assento foi lavrado e selado nesta casa: "
@@ -2267,7 +2362,8 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
 
     # Certidões de acervo leem livro/folha/termo de dados_json quando não há
     # ato REGISTRO — manter alinhado ao que o escrevente acabou de corrigir.
-    if any(k in mudancas for k in ("livro_volume", "numero", "folha")):
+    if any(k in mudancas for k in ("livro_volume", "numero", "numero_sufixo",
+                                   "folha")):
         if "dados_json" in sets:
             try:
                 dados_sync = json.loads(sets["dados_json"] or "{}")
@@ -2286,8 +2382,15 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             dados_sync["livro"] = linha["livro_volume"]
         if "folha" in mudancas:
             dados_sync["folha"] = mudancas["folha"]["para"]
-        if "numero" in mudancas:
-            dados_sync["termo"] = mudancas["numero"]["para"]
+        if "numero" in mudancas or "numero_sufixo" in mudancas:
+            num_exibir = (mudancas["numero"]["para"] if "numero" in mudancas
+                          else linha["numero"])
+            suf_exibir = (mudancas["numero_sufixo"]["para"]
+                          if "numero_sufixo" in mudancas
+                          else (linha["numero_sufixo"]
+                                if "numero_sufixo" in linha.keys() else None))
+            dados_sync["termo"] = termo_para_exibir(
+                {"numero": num_exibir, "numero_sufixo": suf_exibir}) or None
         novo_dj = json.dumps(dados_sync, ensure_ascii=False)
         bd.escrever(
             "UPDATE rc_assentos SET dados_json = %s WHERE id = %s",

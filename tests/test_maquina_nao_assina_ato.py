@@ -112,7 +112,7 @@ def test_robo_abre_cartao_pendente_e_quem_sela_assina(casa):
         html = c.get("/notas/cartoes").get_data(as_text=True)
         c.post("/notas/cartoes",
                data={"acao": "novo", "nome": "ANA ASSINA DEPOIS",
-                     "documento": "39053344705", "csrf_token": _token(html)},
+                     "documento": "00000006203", "csrf_token": _token(html)},
                follow_redirects=True)
         linha = _con(casa).execute(
             "SELECT id, conferente_nome FROM nt_cartoes WHERE nome=?",

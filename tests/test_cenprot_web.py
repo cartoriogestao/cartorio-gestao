@@ -143,17 +143,6 @@ def test_a_tela_da_fila_abre(s):
         assert nome in html, f"«{nome}» não aparece no quadro"
 
 
-@pytest.mark.moldura_antiga
-def test_a_fila_esta_no_menu(s):
-    """**O defeito das seis vezes.** Sem link no menu, a tela existe e ninguém
-    a acha — e o buraco só aparece meses depois no balcão."""
-    html = s["c"].get("/protesto/cenprot/pendencias").get_data(as_text=True)
-    assert "/protesto/cenprot/pendencias" in html
-    painel = s["c"].get("/protesto").get_data(as_text=True)
-    assert "Pendências da CENPROT" in painel, (
-        "o menu do Protesto não oferece a tela nova")
-
-
 def test_toda_funcao_de_transporte_tem_chamador():
     """**O varredor das seis vezes, aplicado a este módulo.**
 

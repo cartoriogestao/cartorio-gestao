@@ -14,6 +14,18 @@ O QUE UMA RODADA FAZ, EM ORDEM
        histórico, uma vez por dia;
     5. escreve o relatório do dia — a fila de revisão do oficial.
 
+AVISO NÃO VIRA TAREFA (S012, ordem do titular de 04/12/2026)
+    «Quero uma revisão e baixa de tudo que não é efetivamente uma tarefa
+    necessária» — o titular. A tarefa do passo 3 só nasce para o grupo (regra,
+    setor) que pede ato (`gestor_destino.abre_tarefa`): regra de escrevente, ou
+    decisão do oficial com prazo (`GDS.REGRAS_TI_ADMIN_COM_TAREFA`), com algum
+    achado CRITICO, VENCIDO, PRAZO ou NAO_MEDIU. O grupo só com ATENCAO, a
+    regra da TI e do administrador (que fica na Checklist do dia) e
+    `GDS.REGRAS_DE_AVISO` são aviso: o achado continua gravado no passo 2 e no
+    relatório, a tarefa que estava aberta fecha com a nota do porquê
+    (`GDS.nota_do_aviso`), e aviso não reabre tarefa. A baixa só no banco não
+    adiantaria: a rodada seguinte reabriria.
+
 POR QUE UMA TAREFA POR REGRA, E NÃO POR ACHADO
     Quinze nascimentos fora do SIRC são um serviço só, de uma pessoa, numa
     sentada. Quinze tarefas afogariam o painel do balcão e esconderiam a única
@@ -38,6 +50,7 @@ import banco_pg
 import gestor_cargas_rcpn as GCRC
 import gestor_cargas_ri as GCR
 import gestor_conferencia as GC
+import gestor_destino as GDS
 import gestor_fiscal as GFI
 import gestor_protesto as GPT
 import gestor_rcpn as GRC
@@ -131,8 +144,11 @@ ROTULOS = {
     "CENSEC": "CENSEC — quinzenas não enviadas",
     "CENSEC_AUTOMATICO": "CENSEC — envio automático com pendência",
     "DOI": "DOI — competências sem recibo",
+    "AUDITUS": "Auditus (COGEX) — lançamento que a rotina não fez",
     "ATO_SEM_SELO": "Atos sem selo",
     "SELO_CANCELADO_LOCAL": "Selos cancelados: confirmar no Portal do Selo",
+    "SELO_TOTAL_DIVERGE_DO_COBRADO": "Selo com Total diferente do item pago",
+    "SELO_RETIFICADOR_PENDENTE": "Selo retificador: retificar no Portal do Selo",
     "PRENOTACAO_VENCIDA": "Prenotações vencidas ainda abertas",
     "REGISTRO_SEM_CNIB": "Registros com ordem de indisponibilidade no CNIB",
     "CNIB_PARADO": "Cópia local do CNIB parada",
@@ -190,6 +206,7 @@ GRC.registrar_na_didatica()
 #: ato ou do selo).
 REGRAS_QUE_SE_REPARTEM = ("CAIXA_ABERTO", "CAIXA_DO_DIA_ABERTO",
                           "ATO_SEM_SELO", "SELO_CANCELADO_LOCAL", "NUMERACAO",
+                          "SELO_TOTAL_DIVERGE_DO_COBRADO", "SELO_RETIFICADOR_PENDENTE",
                           "SELO_ORFAO", "DOCUMENTO_INVALIDO", "TEXTO_CONTRA_CADASTRO",
                           "LEITURA_DO_TEXTO")
 
@@ -212,6 +229,8 @@ REGRAS_SEM_TAREFA = frozenset({
     # do admin: sem tarefa, ninguém os veria. Ver `gestor_destino`.
     # CAIXA_COM_PONTOS saiu desta lista em 30/11/2026: sem a revisão manual, a
     # tarefa é o aviso que o oficial pediu quando a verificação acha problema.
+    # S012 (04/12/2026): continua abrindo tarefa — está em
+    # `GDS.REGRAS_TI_ADMIN_COM_TAREFA` e `GDS.REGRAS_EM_QUE_ATENCAO_PEDE_ATO`.
     "CAIXA_PRONTO_PARA_VISTO",   # extinta em 30/11/2026; fica pelos achados antigos
     "FECHAMENTO_DO_MES",
     "DADO_DE_TESTE",
@@ -244,6 +263,12 @@ REGRAS_QUE_SE_REPARTEM += ("FISCAL_SELO_FORA_DO_PORTAL", "FISCAL_CANCELADO_NO_PO
 #: livro (marcador, texto contra o cadastro, minuta em ficha encerrada). Nas Notas
 #: (18/11/2026), o rascunho com data de quinzena da CENSEC fechada e o ato lavrado
 #: há 30 dias ou mais sem o PDF assinado.
+#: S012 (04/12/2026), por cima desta lista: só abre tarefa o grupo que
+#: `GDS.abre_tarefa` aceita. Backup, disco, corrente do RI e o resto da TI e do
+#: administrador ficam na Checklist do dia (menos a gratuidade indeferida e o caixa
+#: com ponto, `GDS.REGRAS_TI_ADMIN_COM_TAREFA`); a cópia do CNIB parada é a faixa das
+#: cadeias automáticas; o rascunho da quinzena fechada é `REGRAS_DE_AVISO`; e o
+#: grupo só com ATENCAO é aviso.
 
 #: AS CENTRAIS E AS CARGAS NÃO SÃO TAREFA DE ESCREVENTE — ordem do oficial em
 #: 13/10/2026: «as centrais e cargas automático, não crie mais tarefas para os
@@ -257,6 +282,11 @@ REGRAS_DAS_CENTRAIS = frozenset({
     "IBGE", "DOI", "OBITO_MENSAL",
 }) | frozenset(GCR.ROTULOS) | frozenset(GCRC.ROTULOS)
 REGRAS_SEM_TAREFA |= REGRAS_DAS_CENTRAIS
+
+#: AVISO NÃO É TAREFA (S012, 04/12/2026) — o critério mora em `gestor_destino`
+#: (`abre_tarefa`), ao lado da tabela de destinos. Repetido aqui para quem lê a
+#: rotina: estas regras nunca abrem tarefa, por graves que sejam.
+REGRAS_DE_AVISO = GDS.REGRAS_DE_AVISO
 
 PRIORIDADE = {"CRITICO": "CRITICA", "VENCIDO": "CRITICA", "NAO_MEDIU": "CRITICA",
               "PRAZO": "ALTA", "ATENCAO": "MEDIA"}
@@ -527,6 +557,13 @@ def _descricao(itens: list[dict]) -> str:
 
 def sincronizar_tarefas(con, achados: list[dict],
                         responsaveis: dict[str, dict], hoje: date) -> dict:
+    """Uma tarefa por regra e setor que pede ato; fecha a que sobrou ou virou aviso.
+
+    O AVISO NÃO VIRA TAREFA (S012, ordem do titular de 04/12/2026): o grupo
+    que `GDS.abre_tarefa` recusa não abre nem reabre tarefa, e a aberta fecha
+    no laço do fim com `GDS.nota_do_aviso` — que não diz «não há mais
+    pendência», porque o achado continua medido.
+    """
     grupos: dict[tuple[str, str], list[dict]] = {}
     for a in achados:
         if a["regra"] in REGRAS_SEM_TAREFA:
@@ -536,6 +573,11 @@ def sincronizar_tarefas(con, achados: list[dict],
         # pessoa. O achado continua gravado com o setor dele — é o setor que o
         # relatório, o despacho e o semáforo leem.
         grupos.setdefault((a["regra"], a.get("tarefa_para") or a["setor"]), []).append(a)
+    # O AVISO SAI AQUI (S012): o grupo fica de fora, e a tarefa dele, se houver,
+    # cai no laço que fecha as que sobraram — com a nota do aviso.
+    avisos = {f"GESTOR:{regra}:{setor}" for (regra, setor), itens in grupos.items()
+              if not GDS.abre_tarefa(regra, (a["gravidade"] for a in itens))}
+    grupos = {k: v for k, v in grupos.items() if f"GESTOR:{k[0]}:{k[1]}" not in avisos}
 
     bd = _banco(con)
     abertas = {r["source_ref"]: r for r in bd.ler(
@@ -640,7 +682,13 @@ def sincronizar_tarefas(con, achados: list[dict],
         if ref in tocadas or tarefa["status"] in ("CONCLUIDA", "CANCELADA"):
             continue
         regra_da_tarefa = ((ref or "").split(":") + ["", ""])[1]
-        if regra_da_tarefa in seguradas or GC.esta_segurado(padroes, regra_da_tarefa):
+        # A REGRA QUE É SÓ AVISO (S012) fecha mesmo sem medir: a tarefa dela não
+        # existiria de jeito nenhum. O grupo de escrevente que hoje é só ATENCAO
+        # segue a trava de cima — se a regra não mediu, pode haver o grave.
+        regra_de_aviso = (regra_da_tarefa not in REGRAS_SEM_TAREFA
+                          and not GDS.regra_com_tarefa(regra_da_tarefa))
+        if not regra_de_aviso and (regra_da_tarefa in seguradas
+                                   or GC.esta_segurado(padroes, regra_da_tarefa)):
             continue
         bd.escrever(
             """UPDATE tasks SET status='CONCLUIDA', completed_at=%s, updated_at=%s
@@ -658,6 +706,7 @@ def sincronizar_tarefas(con, achados: list[dict],
                          "Fechada por ordem do oficial (06/10/2026): só vira tarefa o que "
                          "pode gerar responsabilidade civil. A conferência continua medindo "
                          "isto no relatório." if sem_tarefa else
+                         GDS.nota_do_aviso(regra_da_tarefa) if regra_de_aviso or ref in avisos else
                          "Fechada pela conferência: não há mais pendência."))
         fechadas += 1
     return {"criadas": criadas, "fechadas": fechadas, "reabertas": reabertas}
@@ -866,9 +915,12 @@ def despacho_do_oficial(con, hoje: date, resumo: dict,
             linhas.append(f"   … e mais {len(do_caixa) - 20}: Administrativo → Caixas para o visto")
         linhas.append("")
     ciencia = GX.para_ciencia(con)
-    linhas.append(f"3. MALOTE PARA CIÊNCIA ({len(ciencia)}) — o agente leu; nada pedem à casa")
-    for c in ciencia[:20]:
+    linhas.append(f"3. MALOTE PARA CIÊNCIA ({len(ciencia)}) — o agente leu; nada pedem à casa"
+                  + ("; dê a ciência em Processos" if ciencia else ""))
+    for c in ciencia[-20:]:                      # as que chegaram por último
         linhas.append(f"   {c['protocolo'] or '#' + str(c['id'])}: {c['resumo'] or c['assunto']}")
+    if len(ciencia) > 20:
+        linhas.append(f"   … e mais {len(ciencia) - 20}, mais antigas: ver em Processos")
     obitos = GX.para_verificar_obito(con)
     if obitos:
         linhas.append(f"   VERIFICAR NO ACERVO RCPN ({len(obitos)}) — comunicação de óbito de "

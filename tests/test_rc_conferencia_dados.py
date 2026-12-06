@@ -85,6 +85,8 @@ def lavrar(con, teor=TEOR, gente=None, dnv="30-12345678-9", hora="08:46"):
         # (14/10/2026) a lavratura também.
         ibge={"dnv": dnv, "local_nascimento": 1},
         termo_dados={"local_fato_nome": "Hospital Municipal", "hora_fato": hora},
+        # RC013: a mãe declara e o pai tem nome — o pai declara junto.
+        fundamento_paternidade={"paternidade_fundamento": "PAI_DECLARA"},
         pessoas=gente if gente is not None else pessoas())
 
 

@@ -81,6 +81,7 @@ from typing import Any
 import escrituracao as ESC
 import protesto_cenprot as PCEN
 import protesto_cra as CRA
+import protesto_grupo as PG
 import protesto_termo as TERMO
 from bd_nativo import banco
 from caixa_schema import centavos
@@ -774,7 +775,7 @@ def _primeiro_devedor(bd, tit: dict) -> dict | None:
             f"{primeiro['numero_titulo']}, que ainda não foi apontado. Aponte "
             f"aquele primeiro: os dois ficam com o mesmo protocolo.")
     ato = bd.um(
-        """SELECT livro_id, folha, verso, numero_ordem, rotulo FROM pt_atos
+        """SELECT id, livro_id, folha, verso, numero_ordem, rotulo FROM pt_atos
             WHERE titulo_id=%s AND tipo='APONTAMENTO' AND cancelado=0
             ORDER BY id LIMIT 1""", (int(primeiro_id),))
     if not ato or not (primeiro["protocolo"] or "").strip():
@@ -955,6 +956,11 @@ def lancar_apontamento(con, titulo_id: int, *, sv: dict,
                               rotulo=%s WHERE id=%s""",
         (lugar["livro_id"], lugar["folha"], int(lugar["verso"]),
          lugar["numero_ordem"], lugar["rotulo"], ato_id))
+    # O APONTAMENTO DO DEVEDOR SEGUINTE RESPONDE PELO DO PRIMEIRO (T049): o
+    # lugar é o dele, e a coluna o diz.
+    if primeiro and bd.tem_coluna("pt_atos", "ato_principal_id"):
+        bd.escrever("UPDATE pt_atos SET ato_principal_id=%s WHERE id=%s",
+                    (int(primeiro["lugar"]["id"]), ato_id))
     bd.escrever("UPDATE pt_titulos SET situacao='APONTADO' WHERE id=%s",
                (titulo_id,))
     return {"ato_id": ato_id, "titulo_id": titulo_id, "chave_cenprot": chave,
@@ -1007,6 +1013,14 @@ def lancar_intimacao(con, titulo_id: int, *, modo: str,
         detalhe["codigo_edital"] = codigo_edital.strip()
     if comprovante:
         detalhe["comprovante"] = comprovante.strip()
+    # O 17.2 É «POR TÍTULO» (T049, 04/12/2026; Tabela XVII, item 17.2, Lei
+    # estadual 9.490/2011): no título com mais de um devedor, cada devedor tem a
+    # sua intimação, mas o item e o selo saem uma vez, no primeiro ato de
+    # intimação do grupo. Este, se não é o primeiro, aponta para ele e não leva
+    # item (`sem_selo_proprio`): a rota não cobra, não difere e não sela.
+    com_o_item = PG.intimacao_com_o_item(bd, titulo_id)
+    if com_o_item:
+        detalhe["item_no_ato"] = int(com_o_item["id"])
 
     ato_id = int(bd.escrever(
         """INSERT INTO pt_atos(titulo_id, tipo, data_ato, detalhe_json,
@@ -1014,9 +1028,13 @@ def lancar_intimacao(con, titulo_id: int, *, modo: str,
            VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
         (titulo_id, "INTIMACAO", agora, json.dumps(detalhe, ensure_ascii=False),
          origem, agora, usuario))[0]["id"])
+    if com_o_item and bd.tem_coluna("pt_atos", "ato_principal_id"):
+        bd.escrever("UPDATE pt_atos SET ato_principal_id=%s WHERE id=%s",
+                    (int(com_o_item["id"]), ato_id))
     bd.escrever("UPDATE pt_titulos SET situacao='INTIMADO' WHERE id=%s",
                (titulo_id,))
-    return {"ato_id": ato_id, "titulo_id": titulo_id, **detalhe}
+    return {"ato_id": ato_id, "titulo_id": titulo_id, **detalhe,
+            "sem_selo_proprio": bool(com_o_item)}
 
 
 # --------------------------------------------------- o protesto e a desistencia
@@ -1056,6 +1074,9 @@ def esperando_protesto(con, *, hoje: str,
               -- CRA (DP em aberto; a AD nao trava) ou registrada na ficha (balcao,
               -- e-mail, CENPROT). A regua e `SQL_SEM_DESISTENCIA_PENDENTE`.
               AND {SEM_DESISTENCIA}
+              -- O DEVEDOR SEGUINTE NAO ENTRA (T049): o protesto e do titulo,
+              -- e se lavra no principal, que traz todos os devedores.
+              AND NOT {ACESSORIO}
               -- O SUSTADO NAO ENTRA NESTA FILA. O `NOT EXISTS` de cima ja o
               -- tiraria quando a ordem chega DEPOIS da intimacao — mas ela
               -- pode chegar antes, e ai o titulo continuaria aqui. Lei
@@ -1070,7 +1091,8 @@ def esperando_protesto(con, *, hoje: str,
                                                AND r.tipo = 'REVOGACAO_SUSTACAO'
                                             ), 0))
             ORDER BY i.data_ato, t.id
-            LIMIT %s""".replace("{SEM_DESISTENCIA}", SQL_SEM_DESISTENCIA_PENDENTE),
+            LIMIT %s""".replace("{SEM_DESISTENCIA}", SQL_SEM_DESISTENCIA_PENDENTE)
+          .replace("{ACESSORIO}", PG.SQL_E_ACESSORIO),
         (int(limite),))
 
     saida = []
@@ -1087,10 +1109,8 @@ def esperando_protesto(con, *, hoje: str,
                                       .get("modo") or "")
         except (TypeError, ValueError):
             d["modo_da_intimacao"] = ""
-        d["devedores"] = [dict(r) for r in bd.ler(
-            "SELECT nome, documento_numero FROM pt_devedores WHERE titulo_id=%s "
-            "ORDER BY id",
-            (d["id"],))]
+        # TODOS OS DEVEDORES DO TÍTULO (T049): os do principal e os seguintes.
+        d["devedores"] = PG.devedores(bd, d["id"], "nome, documento_numero")
         saida.append(d)
     return saida
 
@@ -1313,6 +1333,7 @@ def lancar_sustacao(con, titulo_id: int, *,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    acessorios = _acessorios_do_ato(con, titulo_id, "a ordem de sustação")
     if sustacao_em_vigor(con, titulo_id):
         raise ProtestoError(
             f"O título {tit['numero_titulo']} já está sustado por ordem "
@@ -1334,6 +1355,7 @@ def lancar_sustacao(con, titulo_id: int, *,
                origem, criado_em, criado_por)
            VALUES (%s,'SUSTACAO',%s,%s,%s,%s,%s) RETURNING id""",
         (titulo_id, recebido_em or agora, detalhe, origem, agora, usuario))[0]["id"])
+    PG.espelhar(con, ato_id, _em_aberto(con, acessorios), situacao=None)
     return {"ato_id": ato_id, "titulo_id": titulo_id,
             "juizo": quem, "processo": autos}
 
@@ -1364,6 +1386,7 @@ def lancar_revogacao_sustacao(con, titulo_id: int, *,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    acessorios = _acessorios_do_ato(con, titulo_id, "a revogação da sustação")
     ordem = sustacao_em_vigor(con, titulo_id)
     if not ordem:
         raise ProtestoError(
@@ -1380,6 +1403,8 @@ def lancar_revogacao_sustacao(con, titulo_id: int, *,
                origem, criado_em, criado_por)
            VALUES (%s,'REVOGACAO_SUSTACAO',%s,%s,%s,%s,%s) RETURNING id""",
         (titulo_id, recebido_em or agora, detalhe, origem, agora, usuario))[0]["id"])
+    PG.espelhar(con, ato_id, [a for a in _em_aberto(con, acessorios)
+                              if sustacao_em_vigor(con, a)], situacao=None)
     return {"ato_id": ato_id, "titulo_id": titulo_id,
             "recebido_em": recebido_em or agora}
 
@@ -1439,6 +1464,7 @@ def lancar_efeito_suspensivo(con, titulo_id: int, *,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    acessorios = _acessorios_do_ato(con, titulo_id, "a ordem judicial")
     protestado = banco(con).um(
         """SELECT 1 AS um FROM pt_atos WHERE titulo_id=%s AND tipo='PROTESTO'
             AND cancelado = 0 ORDER BY id LIMIT 1""", (int(titulo_id),))
@@ -1474,6 +1500,8 @@ def lancar_efeito_suspensivo(con, titulo_id: int, *,
         (titulo_id, recebido_em or agora, detalhe, origem, agora, usuario,
          marca, int(bool(manda_negativa)), int(bool(segredo_de_justica)),
          agora, usuario))[0]["id"])
+    PG.espelhar(con, ato_id, [a for a in acessorios if protesto_em_pe(con, a)],
+                situacao=None)
     return {"ato_id": ato_id, "titulo_id": titulo_id,
             "juizo": quem, "processo": autos, "carater": marca}
 
@@ -1568,6 +1596,7 @@ def lancar_revogacao_efeito_suspensivo(
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    acessorios = _acessorios_do_ato(con, titulo_id, "a revogação da ordem")
     ordem = efeito_suspensivo_em_vigor(con, titulo_id)
     if not ordem:
         raise ProtestoError(
@@ -1583,6 +1612,8 @@ def lancar_revogacao_efeito_suspensivo(
                origem, criado_em, criado_por)
            VALUES (%s,'REVOGACAO_EFEITO_SUSPENSIVO',%s,%s,%s,%s,%s) RETURNING id""",
         (titulo_id, recebido_em or agora, detalhe, origem, agora, usuario))[0]["id"])
+    PG.espelhar(con, ato_id, [a for a in acessorios
+                              if efeito_suspensivo_em_vigor(con, a)], situacao=None)
     return {"ato_id": ato_id, "titulo_id": titulo_id}
 
 
@@ -1770,6 +1801,77 @@ def recusar_se_desistencia_pendente(con, titulo_id: int, ato: str, *,
             numero if numero is not None else titulo_id, d, ato))
 
 
+# ------------------------------------------- o título com mais de um devedor
+#
+# T049 (ordem do titular, 04/12/2026, «caminho B»). O devedor seguinte é
+# ACESSÓRIO do principal: o protesto, o pagamento, a desistência, o
+# cancelamento e as ordens judiciais se lançam no principal e valem para o
+# grupo, com um ato, um lugar no livro, um selo e um devido. O acessório
+# recebe a cópia (`protesto_grupo.espelhar`). Lançado direto no acessório, o
+# ato é recusado com a frase que diz onde lançar. Ver `protesto_grupo`.
+
+
+def _acessorios_do_ato(con, titulo_id: int, o_ato: str) -> list[int]:
+    """Recusa o ato lançado no acessório; no principal, prende e devolve os
+    acessórios do grupo (vazio no título de um devedor)."""
+    g = PG.grupo(con, titulo_id)
+    if not g:
+        return []
+    if g["e_acessorio"]:
+        raise ProtestoError(PG.frase_do_acessorio(g, o_ato))
+    for acc in g["acessorios"]:
+        titulo_para_gravar(con, acc)
+    return list(g["acessorios"])
+
+
+def _em_aberto(con, acessorios: list[int]) -> list[int]:
+    """Os acessórios que ainda não chegaram a uma situação final. Só LÊ."""
+    return [a for a in acessorios
+            if (titulo(con, a) or {}).get("situacao") not in SITUACOES_FINAIS]
+
+
+def _nome_do_devedor(con, titulo_id: int) -> str:
+    d = banco(con).um("SELECT nome FROM pt_devedores WHERE titulo_id=%s "
+                      "ORDER BY id LIMIT 1", (int(titulo_id),))
+    return str((d or {}).get("nome") or f"título {titulo_id}")
+
+
+def _conferir_acessorios_para_o_protesto(con, acessorios: list[int], *,
+                                          hoje: str, conferir_triduo: bool) -> None:
+    """O protesto do título nomeia todos os devedores: cada devedor seguinte tem
+    de estar intimado, com a prova, fora do prazo de pagar e sem ordem ou
+    desistência que o impeça. Só LÊ; recusa com a frase do devedor."""
+    import protesto_pix as PIX
+    import protesto_prova as PROVA
+    import protesto_triduo as TRIDUO
+    for acc in acessorios:
+        t = titulo(con, acc) or {}
+        nome = _nome_do_devedor(con, acc)
+        recusar_se_desistencia_pendente(con, acc, "PROTESTO",
+                                        numero=t.get("numero_titulo"))
+        _recusar_se_sustado(con, acc, "o protesto")
+        if t.get("situacao") != "INTIMADO":
+            raise ProtestoError(
+                f"O devedor seguinte deste título, {nome}, está com situação "
+                f"{t.get('situacao')}. O protesto é um só e nomeia todos os "
+                f"devedores (Lei 9.492/1997, art. 21, § 4º): intime-o antes — "
+                f"cada devedor recebe a sua intimação.")
+        PIX.recusar_se_esperando(con, acc, "o protesto")
+        if conferir_triduo:
+            conta = TRIDUO.contar(con, acc)
+            if TRIDUO.situacao(conta, hoje) == TRIDUO.ANTES:
+                raise TRIDUO.TriduoError(
+                    f"O devedor seguinte deste título, {nome}, ainda pode pagar "
+                    f"até o final de {TRIDUO.br(conta['prazo_limite'])}; o "
+                    f"protesto do título só se lavra a partir de "
+                    f"{TRIDUO.br(conta['termo_inicial'])}.")
+        try:
+            PROVA.exigir(con, acc, hoje=hoje)
+        except PROVA.ProvaError as erro:
+            raise PROVA.ProvaError(
+                f"Devedor seguinte, {nome}: {erro}") from erro
+
+
 def lancar_protesto(con, titulo_id: int, *, sv: dict,
                     agora: str, data_extenso: str,
                     usuario: str | None = None,
@@ -1814,6 +1916,8 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    # O TÍTULO COM MAIS DE UM DEVEDOR (T049): o protesto se lavra no principal.
+    acessorios = _acessorios_do_ato(con, titulo_id, "o protesto")
     # QUALQUER DESISTÊNCIA PENDENTE, DA CRA OU REGISTRADA NA FICHA (T040).
     recusar_se_desistencia_pendente(con, titulo_id, "PROTESTO",
                                     numero=tit["numero_titulo"])
@@ -1836,6 +1940,8 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
     # diz primeiro o dia. Nenhuma das duas se vence por afirmação.
     import protesto_prova as PROVA
     prova = PROVA.exigir(con, titulo_id, hoje=str(agora)[:10])
+    _conferir_acessorios_para_o_protesto(con, acessorios, hoje=str(agora)[:10],
+                                         conferir_triduo=conferir_triduo)
     detalhe: dict = {"prova": PROVA.resumo_para_o_ato(prova)}
     if triduo:
         detalhe["triduo"] = triduo
@@ -1860,6 +1966,10 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
     motivo_trocado = _motivo_depois_do_vencimento(con, tit, hoje=str(agora)[:10])
     if motivo_trocado:
         detalhe["motivo_trocado"] = motivo_trocado
+        for acc in acessorios:
+            bd_ = banco(con)
+            bd_.escrever("UPDATE pt_titulos SET motivo_protesto='1' WHERE id=%s",
+                         (int(acc),))
 
     # O TEXTO QUE VAI NO LIVRO, montado dos fatos deste titulo — e ele
     # CONGELA aqui: e o que foi escrito naquele dia. Medido: o E-Oficio o
@@ -1920,9 +2030,13 @@ def lancar_protesto(con, titulo_id: int, *, sv: dict,
     bd.escrever("UPDATE pt_atos SET teor=%s WHERE id=%s", (_termo(), ato_id))
     bd.escrever("UPDATE pt_titulos SET situacao='PROTESTADO' WHERE id=%s",
                (titulo_id,))
+    # UM REGISTRO NO LIVRO, COM TODOS OS DEVEDORES (T049): o devedor seguinte
+    # fica com a cópia do ato, no mesmo lugar, sem selo, item nem devido.
+    copias = PG.espelhar(con, ato_id, acessorios, situacao="PROTESTADO")
     return {"ato_id": ato_id, "titulo_id": titulo_id, **lugar,
             "falimentar_por_edital": falimentar,
-            "motivo_trocado": motivo_trocado}
+            "motivo_trocado": motivo_trocado, "acessorios": acessorios,
+            "copias": copias}
 
 
 def falimentar_por_edital(con, titulo_id: int) -> bool:
@@ -1981,9 +2095,14 @@ def lancar_desistencia(con, titulo_id: int, *,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    # O TÍTULO COM MAIS DE UM DEVEDOR (T049): a desistência é do título todo.
+    acessorios = _em_aberto(con, _acessorios_do_ato(con, titulo_id,
+                                                    "a desistência"))
     # Art. 17, § 1o: sustado so se retira com autorizacao judicial — e a
     # desistencia e a retirada do titulo pelo credor, antes do protesto.
     _recusar_se_sustado(con, titulo_id, "a desistência")
+    for acc in acessorios:
+        _recusar_se_sustado(con, acc, "a desistência")
     if tit["situacao"] not in ("RECEBIDO", "APONTADO", "INTIMADO"):
         raise ProtestoError(
             f"O título {tit['numero_titulo']} está com situação "
@@ -1992,6 +2111,8 @@ def lancar_desistencia(con, titulo_id: int, *,
     # estar na conta; desistir por cima dele o deixaria sem destino.
     import protesto_pix as PIX
     PIX.recusar_se_esperando(con, titulo_id, "a desistência")
+    for acc in acessorios:
+        PIX.recusar_se_esperando(con, acc, "a desistência")
     razao = (motivo or "").strip()
     if len(razao) < 5:
         raise ProtestoError("Escreva o motivo da desistência.")
@@ -2008,14 +2129,17 @@ def lancar_desistencia(con, titulo_id: int, *,
                (titulo_id,))
     # O PEDIDO REGISTRADO NA FICHA SE CUMPRE COM ESTE ATO (T040): fica
     # APLICADO, com o ato ao lado. O da CRA fecha pela situação, na leitura.
+    copias = PG.espelhar(con, ato_id, acessorios, situacao="DESISTIDO")
     if bd.tem_tabela("pt_desistencias_recebidas"):
-        bd.escrever(
-            """UPDATE pt_desistencias_recebidas
-                  SET estado = 'APLICADO', ato_id = %s, tratado_em = %s,
-                      tratado_por = %s
-                WHERE titulo_id = %s AND estado = 'PENDENTE'""",
-            (ato_id, agora, usuario, int(titulo_id)))
-    return {"ato_id": ato_id, "titulo_id": titulo_id, "motivo": razao}
+        for tid in [int(titulo_id), *acessorios]:
+            bd.escrever(
+                """UPDATE pt_desistencias_recebidas
+                      SET estado = 'APLICADO', ato_id = %s, tratado_em = %s,
+                          tratado_por = %s
+                    WHERE titulo_id = %s AND estado = 'PENDENTE'""",
+                (ato_id, agora, usuario, tid))
+    return {"ato_id": ato_id, "titulo_id": titulo_id, "motivo": razao,
+            "acessorios": acessorios, "copias": copias}
 
 
 # ------------------------------------------------------------- o pagamento
@@ -2085,10 +2209,15 @@ def lancar_pagamento(con, titulo_id: int, *, sv: dict,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    # O TÍTULO COM MAIS DE UM DEVEDOR (T049): o pagamento quita o título todo.
+    acessorios = _em_aberto(con, _acessorios_do_ato(con, titulo_id,
+                                                    "o pagamento"))
     # Art. 17, § 1o: sustado so se PAGA com autorizacao judicial.
     # Receber o dinheiro de um titulo que o juiz mandou parar e tao
     # grave quanto lavrar o ato.
     _recusar_se_sustado(con, titulo_id, "o pagamento")
+    for acc in acessorios:
+        _recusar_se_sustado(con, acc, "o pagamento")
     recusar_pagamento_na_situacao(tit)
 
     forma = str(forma_pagamento or "").strip().upper()
@@ -2128,6 +2257,8 @@ def lancar_pagamento(con, titulo_id: int, *, sv: dict,
             "«por PIX».")
     PIX.recusar_se_esperando(con, titulo_id, "outro pagamento",
                              exceto_pix_id=pix["id"] if pix else None)
+    for acc in acessorios:
+        PIX.recusar_se_esperando(con, acc, "o pagamento")
 
     detalhe: dict[str, Any] = {}
     if valor_pago is not None:
@@ -2171,7 +2302,9 @@ def lancar_pagamento(con, titulo_id: int, *, sv: dict,
          lugar["numero_ordem"], lugar["rotulo"], ato_id))
     bd.escrever("UPDATE pt_titulos SET situacao='PAGO' WHERE id=%s",
                (titulo_id,))
-    return {"ato_id": ato_id, "titulo_id": titulo_id, **lugar}
+    copias = PG.espelhar(con, ato_id, acessorios, situacao="PAGO")
+    return {"ato_id": ato_id, "titulo_id": titulo_id, **lugar,
+            "acessorios": acessorios, "copias": copias}
 
 
 # ---------------------------------------------------------- o cancelamento
@@ -2246,6 +2379,10 @@ def lancar_cancelamento(con, titulo_id: int, *,
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
         raise ProtestoError(f"Título {titulo_id} não encontrado.")
+    # O TÍTULO COM MAIS DE UM DEVEDOR (T049): o cancelamento é do registro, que é
+    # um só; o devedor seguinte com protesto em pé sai junto.
+    acessorios = [a for a in _acessorios_do_ato(con, titulo_id, "o cancelamento")
+                  if protesto_em_pe(con, a)]
     cabem = hipoteses_que_cabem(con, tit)
     if not cabem:
         raise ProtestoError(
@@ -2281,5 +2418,7 @@ def lancar_cancelamento(con, titulo_id: int, *,
          usuario))[0]["id"])
     bd.escrever("UPDATE pt_titulos SET situacao='CANCELADO' WHERE id=%s",
                (titulo_id,))
+    copias = PG.espelhar(con, ato_id, acessorios, situacao="CANCELADO")
     return {"ato_id": ato_id, "titulo_id": titulo_id,
-           "fundamento": razao, **detalhe}
+           "fundamento": razao, **detalhe, "acessorios": acessorios,
+           "copias": copias}

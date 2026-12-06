@@ -1,24 +1,35 @@
-# A SUÍTE COMPLETA em todo PR — no executor do servidor reserva, num contêiner sem rede.
+# A SUÍTE COMPLETA no PR do bloco do dia (20h) — no executor do servidor reserva, num contêiner sem rede.
 #
 # SEGURANÇA, POR QUE É ASSIM (10/11/2026):
-# - `pull_request_target`: os PASSOS vêm do `main` (confiável). Um PR não consegue
-#   trocar o que roda no executor; o código dele só roda dentro do contêiner, sem
-#   rede e sem pasta nenhuma do Mac (ci/suite/rodar.sh).
+# - Só `workflow_dispatch` na `main`: os PASSOS vêm do `main` (confiável). Um PR
+#   não consegue trocar o que roda no executor; o código dele só roda dentro do
+#   contêiner, sem rede e sem pasta nenhuma do Mac (ci/suite/rodar.sh). (Até
+#   03/12/2026 era `pull_request_target`, que o GitHub passou a recusar aqui.)
 # - Só PR da conta proprietária, do próprio repositório, pronto. Fork nunca chega aqui.
 # - O código do PR é baixado sem credencial (`persist-credentials: false`).
 # - Permissões mínimas: ler o código, escrever o status `suite` e comentar.
 #
-# O STATUS `suite` vai no commit do PR (o `pull_request_target` registraria a
-# verificação no commit do main, e a regra do main não a veria).
+# O STATUS `suite` vai no commit do PR (a rodada registra a verificação no commit
+# do main, e a regra do main não a veria).
 name: suite
-# O nome da rodada leva o número do PR nos dois gatilhos (11/11/2026): a fila olha as
+# O nome da rodada leva o número do PR (11/11/2026): a fila olha as
 # rodadas que esperam o executor e não pede outra por cima (ci/fila.py, `na_fila`).
-run-name: "suite #${{ github.event.pull_request.number || inputs.pr }}"
+run-name: "suite #${{ inputs.pr }}"
 
+# SÓ O BLOCO DO DIA (02/12/2026, ordem do titular: «as suítes só rodem em um bloco
+# único uma vez por dia às 20h, com autofix ligado e auto merge»). A suíte não
+# roda mais a cada push de PR: às 20h a tarefa agendada do Mac roda ci/bloco.py,
+# que junta os PRs no ramo `bloco-AAAAMMDD` e a pede para o PR do bloco; a fila
+# (ci/fila.py) a pede de novo só quando um conserto é empurrado no bloco. PR de
+# outro ramo é recusado. Um bloco montado à mão (`bloco-<letra>-AAAAMMDD`, que a
+# fila não mescla) também roda aqui.
+#
+# A IMAGEM COM AS DEPENDÊNCIAS DO PR (CG_SUITE_REVISADO, ci/suite/rodar.sh) nunca
+# se monta no bloco automático (revisão do 07, S2, 03/12/2026): o `ci-revisado` não
+# se prende ao código que o titular viu, e o bloco automático não leva CI nem
+# dependência (ci/sensiveis.py). Se um conserto empurrado nele mudar isso, o
+# rodar.sh recusa. Só o bloco montado à mão, com o rótulo, monta a imagem nova.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [main]
   workflow_dispatch:
     inputs:
       pr:
@@ -39,18 +50,12 @@ jobs:
     # dava verde, mas o GitHub travava o merge (PR #408). Com outro nome, só o
     # status que este workflow posta responde pela exigência.
     name: suíte no contêiner
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == github.repository_owner &&
-       (github.event.action != 'labeled' || github.event.label.name == 'ci-revisado'))
     # A CONCORRÊNCIA É DO JOB, e não do workflow (11/11/2026): no workflow, todo
     # evento entrava no grupo — inclusive o rótulo `nao-mesclar`, cujo job é pulado —
     # e cancelava a suíte que já corria no PR. No job, só a rodada que de fato roda
     # (push novo, PR pronto, `ci-revisado`) substitui a anterior.
     concurrency:
-      group: suite-${{ github.event.pull_request.number || inputs.pr }}
+      group: suite-${{ inputs.pr }}
       cancel-in-progress: true
     # Só o rótulo próprio (o executor é registrado com --no-default-labels): nenhum
     # outro trabalho que peça «self-hosted» cai no servidor reserva.
@@ -58,7 +63,7 @@ jobs:
     timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
-      PR: ${{ github.event.pull_request.number || inputs.pr }}
+      PR: ${{ inputs.pr }}
     steps:
       - name: O PR, pela API (vale para os dois gatilhos)
         id: pr
@@ -67,19 +72,29 @@ jobs:
           json=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/pulls/$PR")
           python3 - "$json" <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, sys
+          import json, re, sys
           p = json.loads(sys.argv[1])
+          ramo = p['head']['ref']
+          automatico = re.fullmatch(r'bloco-[0-9]{8}', ramo) is not None
+          rotulo = any(l['name'] == 'ci-revisado' for l in p['labels'])
           print(f"head={p['head']['sha']}")
           print(f"autor={p['user']['login']}")
           print(f"mesmo={str((p['head']['repo'] or {}).get('full_name') == '${{ github.repository }}').lower()}")
           print(f"rascunho={str(p['draft']).lower()}")
-          print(f"revisado={str(any(l['name'] == 'ci-revisado' for l in p['labels'])).lower()}")
+          print(f"revisado={str(rotulo and not automatico).lower()}")
+          print(f"bloco={str(ramo.startswith('bloco-')).lower()}")
           EOF
 
       - name: Recusa o que não é da conta proprietária
         if: steps.pr.outputs.autor != github.repository_owner || steps.pr.outputs.mesmo != 'true' || steps.pr.outputs.rascunho == 'true'
         run: |
           echo "::error::Só PR pronto, da conta proprietária e do próprio repositório roda no executor."
+          exit 1
+
+      - name: Recusa o que não é o bloco do dia
+        if: steps.pr.outputs.bloco != 'true'
+        run: |
+          echo "::error::A suíte só roda no PR do bloco (ramo bloco-AAAAMMDD), às 20h. Este PR entra no bloco de hoje."
           exit 1
 
       - name: Status «suite» pendente no commit do PR

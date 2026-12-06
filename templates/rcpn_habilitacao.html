@@ -16,7 +16,7 @@
    lugar: cada um diz a que fase pertence, e `static/fases.js` mostra os da fase aberta. Os dois
    avisos do alto e o «e agora?» não têm fase, e ficam em todas de propósito. #}
 {% from '_fases.html' import abre_ficha, regua, travas_e_barras %}
-{% set f = fases_da_ficha() if layout_novo else none %}
+{% set f = fases_da_ficha() %}
 {% if f %}{{ abre_ficha(VERSION) }}{{ regua(f, 'hab-' ~ h.id, 'Fases desta habilitação') }}{% endif %}
 <div class="notice" style="margin-bottom:12px;border-left:4px solid #c90">
   <strong>Aviso jurídico-operacional</strong>

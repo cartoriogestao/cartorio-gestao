@@ -1,6 +1,6 @@
 {% if user %}
 <link rel="stylesheet" href="{{ url_for('static',filename='operacao.css') }}?v=1">
-{% if not layout_novo or not (request.endpoint or '').startswith(('at_','tr_')) %}
+{% if not (request.endpoint or '').startswith(('at_','tr_')) %}
 <div class="op-atalhos" aria-label="Trabalho e aprendizagem">
  <a href="{{ url_for('at_meu_trabalho') }}">Meu trabalho</a>
  <a href="{{ url_for('at_lista') }}">Atendimentos</a>

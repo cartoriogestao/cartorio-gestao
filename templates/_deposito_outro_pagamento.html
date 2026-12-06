@@ -1,0 +1,11 @@
+{# O DEPÓSITO À MÃO QUE REPETE A COBRANÇA (G020, tarefa 846, 03/12/2026). Com
+   o valor de uma cobrança do mesmo protocolo, a rota recusa: o pagamento dela
+   entra sozinho, como depósito, quando o banco confirma. Só passa quem afirma
+   que é OUTRO pagamento e diz qual — e o motivo fica na observação. #}
+<details class="span2 small">
+  <summary>É outro pagamento, e não o da cobrança do protocolo?</summary>
+  <label style="display:block"><input type="checkbox" name="outro_pagamento" value="1">
+    Afirmo que este dinheiro NÃO é o pagamento da cobrança (boleto, Pix ou cartão) do mesmo protocolo.</label>
+  <label style="display:block">Qual pagamento é
+    <input name="outro_pagamento_motivo" size="48" placeholder="ex.: Pix direto na conta, comprovante E2E…"></label>
+</details>

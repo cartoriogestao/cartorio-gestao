@@ -43,7 +43,6 @@ import impressao_pdf as IPDF
 import notas_livro as NL
 import notas_familias as NF
 import navegacao as NAV
-import navegacao_web as NAVWEB
 import notas_fases as NFASES
 import notas_modelos as NMOD
 import notas_naturezas as NNAT
@@ -2178,9 +2177,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 if c["cobre_tudo"]:
                     c["faltam"] = []
             lista.sort(key=lambda c: (not c["pre_marcado"], not c["cobre_tudo"],
+                                      bool(c.get("outra_atribuicao")),
                                       -c["protocolo_id"]))
-            # Aberto como RI (a primeira opção antiga do caixa) paga o item e
-            # mesmo assim ficava invisível. Mostra o motivo; não vira escolha.
+            # O protocolo em atendimento que não serve (encerrado, sem item do
+            # grupo, sem saldo) aparece com o motivo e não vira escolha. Aberto
+            # como RI com o item da firma pago, ele serve (03/12/2026).
             lista = CXP.acrescentar_o_atendimento_de_fora(
                 con, lista, protocolo_id=pre, pedidos=PEDIDOS_DA_FIRMA,
                 atribuicoes=AS.atribuicoes_do_ato("nt_reconhecimentos"))
@@ -3597,18 +3598,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                        f"%{NP.normalizar(busca)}%"]
         filtro = " AND ".join(onde)
         contagens = {"": 0, **{k: 0 for k in VISTAS_DA_LISTA}}
-        uid = session.get("user_id")
-        if uid and NAVWEB.layout_de(db, uid) == "novo":
-            for linha in q(f"""SELECT a.situacao, COUNT(*) n FROM nt_atos a WHERE {filtro}
-                                GROUP BY a.situacao""", params):
-                contagens[""] += linha["n"]
-                for chave, situacao in VISTAS_DA_LISTA.items():
-                    if linha["situacao"] == situacao:
-                        contagens[chave] += linha["n"]
-            pediu_algo = ("vista" in request.args or busca or livro_id or livro_q or termo_q
-                          or "pagina" in request.args)
-            if not pediu_algo and (familia or tipo in TIPOS_ATO) and contagens["em_lavratura"]:
-                vista = "em_lavratura"
+        for linha in q(f"""SELECT a.situacao, COUNT(*) n FROM nt_atos a WHERE {filtro}
+                            GROUP BY a.situacao""", params):
+            contagens[""] += linha["n"]
+            for chave, situacao in VISTAS_DA_LISTA.items():
+                if linha["situacao"] == situacao:
+                    contagens[chave] += linha["n"]
+        pediu_algo = ("vista" in request.args or busca or livro_id or livro_q or termo_q
+                      or "pagina" in request.args)
+        if not pediu_algo and (familia or tipo in TIPOS_ATO) and contagens["em_lavratura"]:
+            vista = "em_lavratura"
         ordem = """a.livro, COALESCE(a.folha_inicial_num, 0), a.termo, a.data DESC, a.id DESC"""
         if vista:
             filtro += " AND a.situacao=%s"
@@ -4597,6 +4596,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 percentuais = {
                     p["id"]: (request.form.get(f"participacao_{p['id']}") or "").strip()
                     for p in partes_ato}
+                # «NÃO CONSTA», MARCADO DE PROPÓSITO (04/12/2026): o título que
+                # não diz a fração de cada um não obriga a inventar um número.
+                # O DOI-Web tem o indicador próprio; ver `ri_ctp.NAO_CONSTA`.
+                for p in partes_ato:
+                    if request.form.get(f"participacao_nao_consta_{p['id']}"):
+                        percentuais[p["id"]] = NDOI.NAO_CONSTA
                 if com_imovel:
                     alienantes, adquirentes, _ = NDOI.lados_das_partes(partes_ato)
                     for rotulo, lado in (("alienantes", alienantes),
@@ -4783,6 +4788,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     audit("NT_ATO_TEOR", "NT_ATO", ato_id, {"letras": len(corpo)})
                     flash("Teor guardado. As páginas do livro o sistema conta "
                           "sozinho, no termo, na hora de lançar.", "success")
+
+            elif acao == "data_para_hoje":
+                # A SAÍDA DA TRAVA DA DATA — ordem do titular em 04/12/2026
+                # (S012; ver `notas_censec.trava_da_data_do_rascunho`). A ficha
+                # não tinha onde acertar a data do ato: esta é a MESMA troca
+                # que o selo faz depois do livro (relato #116), feita antes,
+                # para a revisão prévia ler o texto com a data de hoje. Só no
+                # ato em lavratura: o lavrado fica com a data do livro.
+                if (a["situacao"] or "") != "EM_LAVRATURA":
+                    flash("Só o ato em lavratura muda de data: o lançado no "
+                          "livro fica com a data dele.", "danger")
+                    return redirect(url_for("notas_ato", ato_id=ato_id))
+                velha = a["data"]
+                _atualizar_data_teor_antes_do_selo(ato_id)
+                nova = (q1("SELECT data FROM nt_atos WHERE id=%s",
+                           (ato_id,)) or {}).get("data")
+                audit("NT_ATO_DATA_PARA_HOJE", "NT_ATO", ato_id,
+                      {"de": velha, "para": nova})
+                flash("Data do ato trazida para hoje ("
+                      + (date.fromisoformat(str(nova)[:10]).strftime("%d/%m/%Y")
+                         if nova else "?")
+                      + "); a data escrita "
+                      "no teor foi trocada junto quando o sistema a reconheceu. "
+                      "Confira o teor: se ele mudou, a revisão antes da "
+                      "lavratura pede revisão nova.", "success")
+                return redirect(url_for("notas_ato", ato_id=ato_id) + "#lancar")
 
             elif acao == "lancar":
                 # O lançamento no livro. É aqui, e só aqui, que o ato ganha
@@ -5663,7 +5694,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 comunicacao=comunicacao_da_tela["comunicacao"],
                 comunicacao_devida=comunicacao_da_tela["comunicacao_devida"],
                 depositos=depositos, foco=foco,
-                modelo_com_imovel=bool(modelo["com_imovel"]) if modelo else None)
+                modelo_com_imovel=bool(modelo["com_imovel"]) if modelo else None,
+                doi_faltas=_faltas_do_ato())
+
+        def _faltas_do_ato() -> list[dict] | None:
+            """A DOI pelo detector da tela da DOI (`notas_doi.faltas_da_doi`), na régua."""
+            with db.connect() as _c:
+                return _faltas_da_doi(_c, dict(a))
 
         # OS IMÓVEIS DA ESCRITURA, UM POR MATRÍCULA (16/11/2026). Lista vazia
         # é a escritura do quadro antigo, que continua valendo.
@@ -5690,6 +5727,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                paginas_estimadas=paginas_estimadas,
                                paginas_a_mao=bool(request.args.get("paginas_a_mao")),
                                entrelinha=entrelinha, face_em_branco=face_em_branco,
+                               # O aviso da data de quinzena fechada (S012, 04/12/2026).
+                               data_fechada=NC.quinzena_fechada_do_rascunho(
+                                   dict(a), date.today()),
                                anotacoes=anotacoes, anterior=anterior,
                                pede_anotacao=pede_anotacao,
                                busca_anterior=busca_anterior,
@@ -6243,6 +6283,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         # ainda não tem teor».
         if not re.sub(r"<[^>]+>", "", a.get("teor") or "").strip():
             travas.append("o ato não tem teor — monte-o pelo modelo ou escreva-o antes de lavrar")
+        # A DATA DE QUINZENA DA CENSEC JÁ FECHADA — ordem do titular em
+        # 04/12/2026 (S012): o rascunho com data errada se vê antes da
+        # lavratura, e não vira tarefa depois. Ver
+        # `notas_censec.trava_da_data_do_rascunho`.
+        data_fechada = NC.trava_da_data_do_rascunho(a, date.today())
+        if data_fechada:
+            travas.append(data_fechada)
         with db.connect() as con:
             for imp in NC.impedimentos_para_lavrar(con, a):
                 onde = _ONDE_CORRIGIR.get(imp.campo)
@@ -6252,7 +6299,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     "SELECT * FROM nt_ato_partes WHERE ato_id=%s ORDER BY ordem, id",
                     (a["id"],))]
                 travas += _travas_da_procuracao(a, partes)
+            for falta in _faltas_da_doi(con, a) or []:
+                travas.append(f"DOI incompleta: {falta['motivo']} — "
+                              + _ONDE_CORRIGIR_A_DOI.get(falta["campo"],
+                                                         _ONDE_CORRIGIR_A_DOI["*"]))
         return travas
+
+    # A ESCRITURA COM IMÓVEL SÓ LAVRA COM A DOI COMPLETA — 04/12/2026. A escritura 786
+    # (inventário, partilha e cessão onerosa) foi ao livro sem a operação e com duas partes
+    # sem lado, e a régua da ficha dizia «feita». O detector é o da tela da DOI
+    # (`notas_doi.faltas_da_doi`): o que trava aqui é o que a tela mostraria parado.
+    _ONDE_CORRIGIR_A_DOI = {
+        "partes": "inclua ou qualifique as partes no quadro «Partes», ou escolha o "
+                  "«Papel DOI» de cada uma ali",
+        "alienantes": "qualifique quem aliena no quadro «Partes» (vendedor, cedente, "
+                      "doador, falecido) ou escolha o «Papel DOI» da parte",
+        "adquirentes": "qualifique quem adquire no quadro «Partes» (comprador, "
+                       "cessionário, donatário, herdeiro) ou escolha o «Papel DOI» da parte",
+        "*": "corrija no quadro «O imóvel — para a DOI» da ficha",
+    }
+
+    def _faltas_da_doi(con, a: dict) -> list[dict] | None:
+        """O que falta na DOI desta escritura com imóvel; None se ela não declara DOI."""
+        if (a.get("tipo") or "") != "ESCRITURA" or not a.get("com_imovel"):
+            return None
+        return NDOI.faltas_da_doi(con, a, db.get_setting("ri_cns", ""),
+                                  CTP.codigo_ibge_da_casa(db.get_setting))
 
     # A PROCURAÇÃO SÓ LAVRA COM TODOS OS CAMPOS DO ATO PREENCHIDOS — ordem do
     # oficial em 13/10/2026: «coloque revisor de procuracao pelo sonnet,

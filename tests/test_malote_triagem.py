@@ -170,12 +170,24 @@ def test_setor_invalido_nao_segue_a_rota_da_natureza(con, textos, tmp_path, monk
     assert len(_tarefas(con, eid)) == 1
 
 
-def test_setor_invalido_na_ciencia_tambem_aparece(con, textos, tmp_path):
+def test_setor_invalido_na_ciencia_tambem_aparece(con, cg_casa, textos, tmp_path):
+    """Desde a S012 (04/12/2026) a ciência é aviso ao oficial, e não tarefa: a
+    etiqueta do setor vai no título e no texto do aviso."""
+    cg_casa["db"].create_user("robo_avisos", "ROBO DE AVISOS EXEMPLO", "Senha#12345", "USER",
+                              eh_robo=1)
     eid = _exp(con, "Circular")
     GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta(tipo="CIENCIA", setor="XYZ")))
-    [tarefa] = _tarefas(con, eid)
-    assert tarefa["title"].startswith(f"[{GX.SO_CIENCIA}] [Conferir setor] ")
-    assert "CONFERIR O SETOR" in tarefa["description"]
+    assert _tarefas(con, eid) == []
+    [aviso] = con.execute("SELECT titulo, texto FROM cm_avisos WHERE id = ?",
+                          (_triagem(con, eid)["aviso_id"],)).fetchall()
+    assert aviso["titulo"].startswith(f"[{GX.SO_CIENCIA}] [Conferir setor] ")
+    assert "CONFERIR O SETOR" in aviso["texto"]
+
+
+def test_setor_invalido_na_ciencia_tambem_nao_vira_tarefa(con, textos, tmp_path):
+    eid = _exp(con, "Circular")
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta(tipo="CIENCIA", setor="XYZ")))
+    assert _tarefas(con, eid) == [] and r["no_quadro"] == 1
 
 
 def test_setor_valido_nao_ganha_aviso(con, textos, tmp_path):
@@ -184,6 +196,167 @@ def test_setor_valido_nao_ganha_aviso(con, textos, tmp_path):
     [tarefa] = _tarefas(con, eid)
     assert "Conferir setor" not in tarefa["title"]
     assert "CONFERIR" not in tarefa["description"].replace("confira", "")
+
+
+# ------------------------------------------------- uma tarefa por assunto
+
+ASSUNTO = "Encaminho DECISÃO 1234/2026, para cumprimento"
+TJ = "Coordenadoria de Exemplo"
+
+
+def _demanda(**campos) -> dict:
+    return _resposta(setor="RI", resumo="Plano de ação", **campos)
+
+
+def test_mesmo_remetente_e_assunto_com_numero_vira_uma_tarefa(con, textos, tmp_path):
+    a = _exp(con, ASSUNTO, remetente=TJ)
+    b = _exp(con, ASSUNTO, remetente=TJ)
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(
+        _demanda(data_limite="2026-12-18"), _demanda(data_limite="2026-12-14", urgencia="ALTA")))
+    assert (r["tarefas"], r["juntados"]) == (1, 1)
+    [tarefa] = _tarefas(con, a)
+    assert _tarefas(con, b) == []
+    assert tarefa["due_date"] == "2026-12-14" and tarefa["priority"] == "ALTA"
+    assert "OUTRO DOCUMENTO DO MESMO ASSUNTO" in tarefa["description"] and "EXP-2" in tarefa["description"]
+    # o segundo não volta à IA, mesmo com o texto mudado, nem aparece no quadro
+    con.execute("UPDATE expedientes SET notes = 'x' WHERE id = ?", (b,))
+    con.commit()
+    assert GX.candidatos(con) == []
+    import processos as PR
+    assert [e["id"] for e in PR.entradas_sem_processo(con)] == []
+    assert con.execute("SELECT count(*) FROM pr_vinculos WHERE task_id = ? AND item_id = ?",
+                       (tarefa["id"], b)).fetchone()[0] == 1
+
+
+def test_processo_em_comum_junta_e_o_prazo_nunca_se_alonga(con, textos, tmp_path):
+    a = _exp(con, "Decisão", remetente=TJ)
+    b = _exp(con, "Despacho", remetente=TJ)
+    textos[a] = "Processo nº 12345/2025. Cumprir."
+    textos[b] = "Proc. 12345/2025. Consolidar."
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(
+        _demanda(data_limite="2026-12-14"), _demanda(data_limite="2026-12-30")))
+    [tarefa] = _tarefas(con, a)
+    assert _tarefas(con, b) == [] and tarefa["due_date"] == "2026-12-14"
+    assert "processo 12345/2025" in tarefa["description"]
+
+
+@pytest.mark.parametrize("remetente_b,assunto_b,texto_b", [
+    ("Outra Vara de Exemplo", ASSUNTO, ""),                      # outro remetente
+    (TJ, "Outro pedido", "Processo 11111/2026"),                 # outro processo
+    (TJ, "Circular", "Processo 12345/2025 Processo 1000/2026 Processo 2000/2026 Processo 3000/2026"),
+])
+def test_assunto_diferente_continua_com_tarefa_propria(con, textos, tmp_path, remetente_b,
+                                                       assunto_b, texto_b):
+    a = _exp(con, ASSUNTO, remetente=TJ)
+    b = _exp(con, assunto_b, remetente=remetente_b)
+    textos[a], textos[b] = "Processo 12345/2025", texto_b
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda(), _demanda()))
+    assert len(_tarefas(con, a)) == 1 and len(_tarefas(con, b)) == 1
+
+
+def test_o_anexo_ilegivel_do_mesmo_assunto_entra_na_tarefa_mesmo_chegando_antes(con, textos, tmp_path):
+    ilegivel = _exp(con, ASSUNTO, remetente=TJ)
+    legivel = _exp(con, ASSUNTO, remetente=TJ)
+    textos[ilegivel] = "[anexo x.docx: não é PDF, não lido]"
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda()), somente_malote=True)
+    assert _tarefas(con, ilegivel) == []
+    [tarefa] = _tarefas(con, legivel)
+    assert r["juntados"] == 1 and r["pendentes"] == 0
+    assert "NÃO conseguiu ler" in tarefa["description"]
+    assert tarefa["priority"] in ("ALTA", "CRITICA")
+
+
+@pytest.mark.parametrize("texto,esperado", [
+    ("Apresentar em 10 dias.", "2026-11-30"),
+    ("Apresentar em 10 dias úteis.", "2026-12-04"),
+])
+def test_na_duvida_o_prazo_em_dias_e_o_mais_curto(con, textos, tmp_path, texto, esperado):
+    eid = _exp(con, "Ofício")
+    textos[eid] = texto
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(
+        _demanda(prazo_dias=10, dias_uteis=True)))
+    [tarefa] = _tarefas(con, eid)
+    assert tarefa["due_date"] == esperado
+    assert ("DIAS CORRIDOS" in tarefa["description"]) == (esperado == "2026-11-30")
+
+
+@pytest.mark.parametrize("assunto", [
+    "Ofício - Pedido de certidão 2026", "Comunicação - art. 106", "Consulta sobre a Lei 6.015",
+    "Ofício de 04/12/2026",
+])
+def test_ano_lei_artigo_e_data_no_assunto_nao_juntam(con, textos, tmp_path, assunto):
+    a, b = _exp(con, assunto, remetente=TJ), _exp(con, assunto, remetente=TJ)
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda(), _demanda()))
+    assert len(_tarefas(con, a)) == 1 and len(_tarefas(con, b)) == 1
+
+
+def test_dias_uteis_no_rodape_nao_alonga_o_prazo(con, textos, tmp_path):
+    eid = _exp(con, "Ofício")
+    textos[eid] = "Responder em 10 dias. Atendimento em dias úteis, das 8h às 18h."
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(
+        _demanda(prazo_dias=10, dias_uteis=True, data_limite="30/11/2026")))
+    [tarefa] = _tarefas(con, eid)
+    assert tarefa["due_date"] == "2026-11-30"
+
+
+@pytest.mark.parametrize("estrago", [
+    "UPDATE tasks SET title = '[Só ciência — confira] ' || title",
+    "UPDATE tasks SET title = '[PDF sem leitura — confira] ' || title",
+])
+def test_ordem_nova_nao_entra_em_item_de_conferencia(con, textos, tmp_path, estrago):
+    a = _exp(con, ASSUNTO, remetente=TJ)
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda()))
+    con.execute(estrago)
+    con.commit()
+    b = _exp(con, ASSUNTO, remetente=TJ)
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda()))
+    assert r["juntados"] == 0 and len(_tarefas(con, b)) == 1 and len(_tarefas(con, a)) == 1
+
+
+def test_tarefa_suspensa_nao_recebe_documento_novo(con, textos, tmp_path):
+    a = _exp(con, ASSUNTO, remetente=TJ)
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda()))
+    con.execute("UPDATE tasks SET suspensa_desde = '2026-11-20', suspensa_condicao = 'resposta'")
+    con.commit()
+    b = _exp(con, ASSUNTO, remetente=TJ)
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda()))
+    assert r["juntados"] == 0 and len(_tarefas(con, b)) == 1 and len(_tarefas(con, a)) == 1
+
+
+def test_tarefa_cancelada_devolve_ao_quadro_o_que_tinha_sido_juntado(con, textos, tmp_path):
+    import processos as PR
+    a, b = _exp(con, ASSUNTO, remetente=TJ), _exp(con, ASSUNTO, remetente=TJ)
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda(), _demanda()))
+    con.execute("UPDATE tasks SET status = 'CANCELADA'")
+    con.commit()
+    assert [e["id"] for e in PR.entradas_sem_processo(con)] == [b]
+    assert GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA())["triados"] == 0
+    assert _tarefas(con, a)[0]["status"] == "CANCELADA" and _tarefas(con, b) == []
+
+
+def test_documento_novo_lido_como_ciencia_volta_ao_quadro_apesar_da_tarefa_antiga(
+        con, textos, tmp_path):
+    import processos as PR
+    eid = _exp(con, "Ofício")
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_demanda()))
+    con.execute("UPDATE tasks SET status = 'CONCLUIDA', completed_at = '2026-11-23T10:00:00'")
+    con.execute(
+        """INSERT INTO attachments (entity_type, entity_id, original_name, stored_name,
+               stored_path, sha256, size_bytes, uploaded_at)
+           VALUES ('EXPEDIENTE', ?, 'novo.pdf', 'novo.pdf', ?, ?, 10, '2099-01-01T00:00:00')""",
+        (eid, str(tmp_path / "novo.pdf"), "d" * 64))
+    con.commit()
+    textos[eid] = "documento novo"
+    r = GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta(tipo="CIENCIA")))
+    assert r["no_quadro"] == 1
+    assert [e["id"] for e in PR.entradas_sem_processo(con)] == [eid]
+
+
+def test_o_teto_do_dia_nao_deixa_o_ilegivel_sem_ninguem(con, textos, tmp_path):
+    ilegivel, legivel = _exp(con, "Ofício A"), _exp(con, "Ofício B")
+    textos[ilegivel] = "[anexo x.docx: não é PDF, não lido]"
+    GX.triar_pendentes(con, tmp_path, HOJE, conversar=_IA(_resposta()), somente_malote=True, teto=1)
+    assert len(_tarefas(con, ilegivel)) == 1
 
 
 # ---------------------------------------------------------------- óbito

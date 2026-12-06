@@ -1857,6 +1857,11 @@ MOTIVOS_DA_GRATUIDADE_DO_RI: tuple[dict, ...] = (
 # 16.22.4.1 foi selado com baseCalculo = valor total, e o TJ cobrou a faixa
 # cheia. O texto do proprio item manda: emolumentos pela tabela 16.9, com
 # reducao de 1/2 na base de calculo aferida no valor da area total do imovel.
+#
+# O 16.22.8.1 FICA DE FORA POR ORA (03/12/2026): o selo 26486 (ato 3753) foi
+# com a base cheia, e o texto do item pode mandar a metade — o texto em
+# `cx_servicos.descricao` para no caractere 300. Fica para o titular conferir
+# no texto do TJ e entrar num PR próprio, junto com o caixa (emolumentos.py).
 CODIGOS_TJ_BASE_METADE = frozenset({
     "16.22.4.1",
 })
@@ -1901,6 +1906,279 @@ def base_calculo_do_selo_ri(codigo_tj: Any, base_calculo: Any) -> float:
     if _codigo_tj_so_sem_valor_ri(codigo):
         return 0.0
     return valor
+
+
+# ----------------------------------------- a base e o Total antes do selo
+#
+# O SELO 27717 (AV-5 da matrícula 2874, 17/11/2026) saiu de R$ 11.977,56 com
+# um item pago de R$ 2.795,50: a base foi digitada cem vezes maior e nada
+# conferiu a base nem o Total contra o item que pagou o selo. A trava LX16 só
+# perguntava SE havia item pago, e não QUANTO ele pagou. As três conferências
+# abaixo fecham isso: a base digitada contra a base do item (antes do ato), o
+# Total previsto pela faixa contra o valor do item (antes do aparelho) e o
+# Total do selo contra o item (na conferência do gestor, depois).
+
+#: Tolerância das conferências de valor, em centavos (R$ 1,00).
+TOLERANCIA_DO_TOTAL = 100
+
+#: Em que tabela de faixas (`cx_faixas.tabela`, ver `emolumentos.TABELAS_FAIXA`)
+#: o TJ acha o Total do selo do RI com valor declarado, pelo item do envelope.
+#: Os itens de base pela metade vão na 16.9 — a metade já vem cortada na
+#: `baseCalculo` do envelope (`base_calculo_do_selo_ri`).
+_FAIXA_DO_ITEM_DO_RI = (("16.3", 5), ("16.9", 6), ("16.11", 7), ("16.16", 8),
+                        ("16.45", 9))
+
+
+def tabela_da_faixa_do_selo_ri(codigo: Any) -> int | None:
+    """O número da tabela de faixas do item do envelope do RI, ou None. Só calcula."""
+    cod = str(codigo or "").strip()
+    if not cod:
+        return None
+    if cod in CODIGOS_TJ_BASE_METADE:
+        return 6
+    for pai, tabela in _FAIXA_DO_ITEM_DO_RI:
+        if cod == pai or cod.startswith(pai + "."):
+            return tabela
+    return None
+
+
+def _mesmo_item(a: Any, b: Any) -> bool:
+    """O item do caixa e o do selo são o mesmo? A faixa conta (16.45.33 = 16.45)."""
+    import caixa_protocolo as CXP
+
+    def norma(c):
+        c = str(c or "").strip()
+        return CXP.subitem_da_faixa(c) or c
+    return bool(str(a or "").strip()) and norma(a) == norma(b)
+
+
+def itens_que_pagam_o_selo(con, *, tabela: Any = None, ato_id: Any = None,
+                           ids: Any = (), usuario: Any = None,
+                           codigos: Any = ()) -> list[dict]:
+    """Os itens de protocolo que podem pagar o selo deste ato. Só LÊ.
+
+    Os escolhidos na tela (`ids`), os ligados ao ato, o que já cobre um selo
+    dele (`cx_selo_coberturas`) e, sem escolha na tela, os do protocolo em
+    atendimento com o código do selo. É a lista que a base digitada tem de
+    bater (`base_diverge_dos_itens`).
+    """
+    import caixa_protocolo as CXP
+    bd = banco(con)
+    if not bd.tem_tabela("cx_protocolo_atos"):
+        return []
+    achados: dict[int, dict] = {}
+
+    def juntar(linhas):
+        for r in linhas or []:
+            if r and r.get("id") is not None:
+                achados.setdefault(int(r["id"]), dict(r))
+
+    lista = [int(i) for i in (ids or []) if str(i).strip().isdigit()]
+    if lista:
+        juntar(bd.ler(
+            """SELECT i.*, p.numero AS protocolo_numero FROM cx_protocolo_atos i
+                 LEFT JOIN cx_protocolos p ON p.id = i.protocolo_id
+                WHERE i.id = ANY(%s) ORDER BY i.id""", (lista,)))
+    if tabela and ato_id is not None and str(ato_id).strip().isdigit():
+        juntar(CXP.itens_do_ato(bd, str(tabela), int(ato_id)))
+        if bd.tem_tabela("cx_selo_coberturas"):
+            juntar(bd.ler(
+                """SELECT i.*, p.numero AS protocolo_numero
+                     FROM cx_selo_coberturas c
+                     JOIN cx_protocolo_atos i ON i.id = c.item_id
+                     LEFT JOIN cx_protocolos p ON p.id = i.protocolo_id
+                    WHERE c.tabela = %s AND c.ato_id = %s ORDER BY c.id""",
+                (str(tabela), int(ato_id))))
+    if not lista and usuario:
+        atendendo = CXP.em_atendimento(bd, usuario)
+        if atendendo:
+            for codigo in dict.fromkeys(str(c or "").strip() for c in codigos or ()):
+                if codigo:
+                    juntar(CXP.itens_para_o_selo(bd, atendendo["id"], codigo))
+    return list(achados.values())
+
+
+def base_diverge_dos_itens(base_centavos: Any, itens: Any, codigos: Any = ()) -> str:
+    """A base digitada bate com a base do item que vai pagar o selo? Só calcula.
+
+    Devolve o recado da recusa, ou texto vazio. Só pesa o item que tem base
+    (o cobrado por faixa) e que é do mesmo código do selo; havendo vários,
+    basta um bater. Sem item com base, não há com o que conferir.
+    """
+    from caixa_schema import centavos, reais
+    base = int(base_centavos or 0)
+    cods = [str(c or "").strip() for c in (codigos or ()) if str(c or "").strip()]
+    com_base = [it for it in (itens or [])
+                if centavos(it.get("base_calculo")) > 0
+                and (not cods or any(_mesmo_item(it.get("codigo_ato"), c) for c in cods))]
+    if not com_base:
+        return ""
+    if any(abs(centavos(it.get("base_calculo")) - base) <= 1 for it in com_base):
+        return ""
+    quais = "; ".join(
+        f"item {it.get('codigo_ato') or '?'}"
+        + (f" do protocolo {it['protocolo_numero']}" if it.get("protocolo_numero") else "")
+        + f": base R$ {reais(centavos(it.get('base_calculo')))}"
+        for it in com_base)
+    digitada = f"R$ {reais(base)}" if base > 0 else "em branco"
+    return (f"A base de cálculo digitada ({digitada}) não é a base do item que "
+            f"paga este selo ({quais}). O selo vai ao Tribunal com a base "
+            f"digitada, e o Total sai pela faixa dela: confira o valor — "
+            f"vírgula só nos centavos (553.298,87) — ou corrija o item no caixa.")
+
+
+def total_previsto_do_selo(con, *, caminho: Any, dados: Any) -> dict | None:
+    """O Total que o TJ vai declarar no selo do RI com valor. Só LÊ.
+
+    Pela faixa da `baseCalculo` do envelope, na tabela do item
+    (`tabela_da_faixa_do_selo_ri`), na vigência em vigor. None quando o
+    envelope não é do RI com valor, o item não tem tabela de faixa conhecida
+    ou a casa não tem as faixas importadas.
+    """
+    import emolumentos as EMOL
+    from caixa_schema import centavos
+    if not isinstance(dados, dict) or "baseCalculo" not in dados:
+        return None
+    if str(caminho or "").strip() != CAMINHO_DO_ATO_DO_RI_COM_VALOR:
+        return None
+    codigo = str((dados.get("dadosSelo") or {}).get("codigoTipoAto") or "").strip()
+    tabela = tabela_da_faixa_do_selo_ri(codigo)
+    try:
+        base = int(round(float(dados.get("baseCalculo") or 0) * 100))
+    except (TypeError, ValueError):
+        return None
+    bd = banco(con)
+    if tabela is None or base <= 0 or not bd.tem_tabela("cx_faixas"):
+        return None
+    from caixa_schema import reais
+    faixa = EMOL.faixa_por_valor(bd, reais(base), tabela)
+    if not faixa:
+        return None
+    return {"total": centavos(faixa.get("total")), "faixa": faixa.get("codigo_tj"),
+            "tabela": tabela, "base": base, "codigo": codigo,
+            "vigencia": faixa.get("vigencia")}
+
+
+def totais_da_base_em_outras_vigencias(con, previsto: dict) -> list[int]:
+    """O Total da mesma base e tabela nas OUTRAS vigências importadas. Só LÊ.
+
+    A VIRADA DA TABELA DE CUSTAS (revisão do #685, 03/12/2026): o registro pago
+    em dezembro e selado em janeiro tem o item pela tabela velha e o Total
+    previsto pela nova. A trava aceita o Total de qualquer vigência que a casa
+    tenha importado — o que ela barra é a base errada, não a virada.
+    """
+    import emolumentos as EMOL
+    from caixa_schema import centavos, reais
+    bd = banco(con)
+    if not previsto or not bd.tem_tabela("cx_faixas"):
+        return []
+    saida = []
+    for v in bd.ler(
+            """SELECT DISTINCT vigencia FROM cx_faixas
+                WHERE tabela = %s AND vigencia <> %s ORDER BY vigencia""",
+            (previsto["tabela"], previsto.get("vigencia") or -1)):
+        faixa = EMOL.faixa_por_valor(bd, reais(previsto["base"]), previsto["tabela"],
+                                     vigencia=v["vigencia"])
+        if faixa and str(faixa.get("total") or "").strip():
+            saida.append(centavos(faixa.get("total")))
+    return saida
+
+
+def valor_do_item_por_selo(item: Any) -> int:
+    """Quanto o item pagou por UM selo, em centavos. Só calcula."""
+    from caixa_schema import centavos
+    if not item:
+        return 0
+    qtd = max(1, int(item.get("quantidade") or 1))
+    return centavos(item.get("valor_total")) // qtd
+
+
+def valores_que_pagam_o_selo(con, item: Any) -> list[tuple[dict, int]]:
+    """O item que cobre o selo e o valor por selo dele, mais os irmãos de faixa
+    quando ele é o cabeçalho de R$ 0,00. Só LÊ.
+
+    O BALCÃO COBRA O 16.3 PELA FAIXA (16.3.12, R$ 1.173,09) e acrescenta o
+    item «16.3» do catálogo, que vale R$ 0,00, para o selo achar o item do
+    código do envelope — medido na produção em 03/12/2026: 5 dos 13 selos do
+    RI com valor cobertos desde a implantação. O dinheiro está na faixa; é
+    contra ela que o Total se confere, e não contra o zero.
+    """
+    if not item:
+        return []
+    pago = valor_do_item_por_selo(item)
+    saida = [(dict(item), pago)]
+    codigo = str(item.get("codigo_ato") or "").strip()
+    if pago == 0 and codigo and item.get("protocolo_id") is not None:
+        for irmao in banco(con).ler(
+                """SELECT * FROM cx_protocolo_atos
+                    WHERE protocolo_id = %s AND id <> %s AND codigo_ato LIKE %s
+                    ORDER BY id""",
+                (int(item["protocolo_id"]), int(item["id"]), codigo + ".%")):
+            saida.append((dict(irmao), valor_do_item_por_selo(irmao)))
+    return saida
+
+
+def total_do_selo_contra_o_item(con, texto: Any, item: Any) -> dict | None:
+    """O Total que o selo declarou contra o item que o cobriu. Só LÊ.
+
+    None quando bate (ou não há o que comparar). Senão, {declarado, pago,
+    trocado}: `trocado` é OUTRO item do mesmo protocolo cujo valor bate com o
+    Total — a ligação do pagamento é que está trocada (atos 4815/4817), e o
+    retificador não resolve. Usado pelo alarme da conferência
+    (`gestor_conferencia.regra_selo_total_diverge_do_cobrado`) e pela ficha.
+    """
+    import selo as SELO
+    if not item or not str(texto or "").strip():
+        return None
+    total = SELO.ler_texto(texto).get("total")
+    if total is None or str(item.get("valor_total") or "").strip() == "":
+        return None
+    declarado = int(round(float(total) * 100))
+    # O cabeçalho de R$ 0,00 conta pelo item de faixa irmão, onde está o dinheiro.
+    valores = valores_que_pagam_o_selo(con, item)
+    if any(abs(declarado - v) <= TOLERANCIA_DO_TOTAL for _, v in valores):
+        return None
+    trocado = None
+    if item.get("protocolo_id") is not None:
+        for outro in banco(con).ler(
+                """SELECT * FROM cx_protocolo_atos
+                    WHERE protocolo_id = %s AND id <> %s ORDER BY id""",
+                (int(item["protocolo_id"]), int(item["id"]))):
+            if abs(declarado - valor_do_item_por_selo(outro)) <= TOLERANCIA_DO_TOTAL:
+                trocado = dict(outro)
+                break
+    return {"declarado": declarado, "pago": valores[0][1], "trocado": trocado}
+
+
+def total_diverge_do_item(con, *, caminho: Any, dados: Any, item_id: Any) -> str:
+    """O Total previsto do selo bate com o item que o paga? Recado, ou vazio. Só LÊ."""
+    from caixa_schema import reais
+    if item_id is None or not str(item_id).strip().isdigit():
+        return ""
+    previsto = total_previsto_do_selo(con, caminho=caminho, dados=dados)
+    if not previsto:
+        return ""
+    item = banco(con).um(
+        """SELECT i.*, p.numero AS protocolo_numero FROM cx_protocolo_atos i
+             LEFT JOIN cx_protocolos p ON p.id = i.protocolo_id WHERE i.id = %s""",
+        (int(item_id),))
+    if not item or str(item.get("valor_total") or "").strip() == "":
+        return ""
+    valores = valores_que_pagam_o_selo(con, item)
+    if any(abs(previsto["total"] - v) <= TOLERANCIA_DO_TOTAL for _, v in valores):
+        return ""
+    if any(abs(t - v) <= TOLERANCIA_DO_TOTAL
+           for t in totais_da_base_em_outras_vigencias(con, previsto)
+           for _, v in valores):
+        return ""
+    proto = f" do protocolo {item['protocolo_numero']}" if item.get("protocolo_numero") else ""
+    pagos = " ou ".join(f"{it.get('codigo_ato') or ''} de R$ {reais(v)}"
+                        for it, v in valores)
+    return (f"O selo NÃO foi pedido: com a base de R$ {reais(previsto['base'])}, "
+            f"a faixa {previsto['faixa'] or '?'} dá Total de R$ "
+            f"{reais(previsto['total'])}, e o item{proto} que paga este selo é "
+            f"{pagos}. Um dos dois está errado: confira a base digitada (vírgula "
+            f"só nos centavos) ou o item no caixa. Nada foi debitado.")
 
 
 def caminho_do_ato_do_ri(base_calculo: Any = None) -> str:
@@ -3319,6 +3597,16 @@ def obter_selo(db, pasta_de_dados: Any, *, caminho: str, dados: dict,
                 # tentativa anda enquanto o SID só tiver selo cancelado.
                 tentativa = (1 if do_sid else proxima_tentativa(
                     con, cns=cns, atribuicao=atribuicao, referencia=referencia))
+                # O TOTAL PREVISTO CONTRA O ITEM QUE PAGA (03/12/2026, selo
+                # 27717): antes do aparelho, com a reserva na mão. O selo que
+                # já existe (`do_sid`) não se compra de novo, e não se confere.
+                if not do_sid:
+                    diverge = total_diverge_do_item(
+                        con, caminho=caminho, dados=dados,
+                        item_id=(reserva or {}).get("item_id")
+                        or cobertura.get("item_id"))
+                    if diverge:
+                        raise TotalDivergeDoItem(diverge)
                 selos = CL.selar(con, pasta_de_dados, caminho,
                                  dados_para_o_aparelho(dados),
                                  referencia=do_sid or referencia,
@@ -4361,10 +4649,102 @@ def proxima_tentativa(con, *, cns: Any, atribuicao: Any, referencia: Any,
         return 1
     for t in range(1, maximo + 1):
         chave = selador.sid(cns, atribuicao, referencia, t)
-        linhas = bd.ler("SELECT cancelado_em FROM sd_selos WHERE sid = %s", (chave,))
-        if not linhas or any(not r["cancelado_em"] for r in linhas):
+        linhas = bd.ler("SELECT numero, cancelado_em FROM sd_selos WHERE sid = %s",
+                        (chave,))
+        # O SELO A RETIFICAR conta como fora, como o cancelado (03/12/2026):
+        # o selo retificador sai pelo SID seguinte, e o antigo continua vivo
+        # até a retificação ser confirmada no Portal.
+        fora = selos_em_retificacao(bd, [r["numero"] for r in linhas])
+        if not linhas or any(not r["cancelado_em"] and r["numero"] not in fora
+                             for r in linhas):
             return t
     return maximo + 1
+
+
+# --------------------------------------------------- o selo retificador
+#
+# 03/12/2026, o titular, sobre o selo 27717: retificar no Portal do Selo, e o
+# sistema tem de emitir o selo retificador sem a ordem invertida. O Portal
+# pede o número do selo retificador JÁ EMITIDO para retificar; o sistema só
+# emitia selo novo depois de o antigo constar cancelado. Daqui em diante o
+# antigo fica «a retificar no Portal por <selo novo>» — vivo no razão e nas
+# contas — até alguém confirmar a retificação lá. O fluxo é de
+# `selo_retificador.py`; aqui fica o que o caminho do selo precisa saber.
+
+RETIFICACAO_EMITINDO = "EMITINDO"
+RETIFICACAO_A_RETIFICAR = "A_RETIFICAR_NO_PORTAL"
+RETIFICACAO_RETIFICADO = "RETIFICADO"
+RETIFICACAO_FALHOU = "FALHOU"
+#: A retificação em que o selo antigo deixa de ser «o selo do SID».
+RETIFICACAO_ABERTA = (RETIFICACAO_EMITINDO, RETIFICACAO_A_RETIFICAR)
+
+SCHEMA_DA_RETIFICACAO = """
+CREATE TABLE IF NOT EXISTS sd_selos_retificacoes (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    selo_antigo TEXT NOT NULL,
+    selo_novo TEXT,
+    tabela TEXT NOT NULL,
+    ato_id bigint NOT NULL,
+    referencia TEXT,
+    situacao TEXT NOT NULL,
+    motivo TEXT NOT NULL,
+    codigo_tj TEXT,
+    base_antiga_centavos bigint,
+    base_nova_centavos bigint,
+    total_antigo_centavos bigint,
+    total_previsto_centavos bigint,
+    total_novo_centavos bigint,
+    item_id bigint,
+    valor_item_centavos bigint,
+    pedido_por TEXT,
+    pedido_em TEXT NOT NULL,
+    emitido_em TEXT,
+    confirmado_por TEXT,
+    confirmado_em TEXT,
+    nota_confirmacao TEXT,
+    erro TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sd_selos_retificacoes_aberta
+    ON sd_selos_retificacoes (selo_antigo)
+    WHERE situacao IN ('EMITINDO', 'A_RETIFICAR_NO_PORTAL', 'RETIFICADO');
+CREATE INDEX IF NOT EXISTS ix_sd_selos_retificacoes_ato
+    ON sd_selos_retificacoes (tabela, ato_id)
+"""
+
+
+def init_retificacao_schema(con) -> None:
+    """A tabela do selo retificador. Idempotente."""
+    bd = banco(con)
+    for comando in SCHEMA_DA_RETIFICACAO.split(";\n"):
+        if comando.strip():
+            bd.escrever(comando)
+
+
+def selos_em_retificacao(bd, numeros: Any) -> set[str]:
+    """Dos selos dados, os que estão com retificação aberta. Só LÊ."""
+    lista = [str(n) for n in (numeros or []) if str(n or "").strip()]
+    if not lista or not bd.tem_tabela("sd_selos_retificacoes"):
+        return set()
+    return {r["selo_antigo"] for r in bd.ler(
+        """SELECT selo_antigo FROM sd_selos_retificacoes
+            WHERE selo_antigo = ANY(%s) AND situacao = ANY(%s)""",
+        (lista, list(RETIFICACAO_ABERTA)))}
+
+
+def selos_trocados_pelo_retificador(bd, numeros: Any) -> set[str]:
+    """Dos selos dados, os que o retificador já substituiu e esperam o portal. Só LÊ.
+
+    O carimbo (ficha e certidão) mostra só o retificador: o antigo ainda está
+    vivo no razão, mas não é mais o selo do ato. Enquanto o pedido está
+    EMITINDO, o antigo continua sendo o selo do ato.
+    """
+    lista = [str(n) for n in (numeros or []) if str(n or "").strip()]
+    if not lista or not bd.tem_tabela("sd_selos_retificacoes"):
+        return set()
+    return {r["selo_antigo"] for r in bd.ler(
+        """SELECT selo_antigo FROM sd_selos_retificacoes
+            WHERE selo_antigo = ANY(%s) AND situacao = %s""",
+        (lista, RETIFICACAO_A_RETIFICAR))}
 
 
 def registrar_cancelamento_no_portal(con, *, numero: Any, motivo: Any,
@@ -4489,6 +4869,9 @@ def init_trava_do_selo_schema(con) -> None:
     # A RESERVA (LX21a) chegou depois da tabela: quem já a tinha ganha as
     # colunas aqui. O que estava gravado antes saiu na mesma transação do
     # selo, e por isso é «CONFIRMADA» — o padrão da coluna.
+    # O SELO RETIFICADOR (03/12/2026): o caminho do selo lê esta tabela para
+    # saber que selo está a retificar no Portal.
+    init_retificacao_schema(con)
     for coluna, tipo in COLUNAS_DA_RESERVA:
         if not bd.tem_coluna("cx_selo_coberturas", coluna):
             bd.escrever(f"ALTER TABLE cx_selo_coberturas ADD COLUMN {coluna} {tipo}")
@@ -4525,6 +4908,14 @@ class SeloEmAndamento(AtoError):
 
     Deixar o segundo pedido seguir seria selar com a cobertura do primeiro —
     que pode ser estornada no instante seguinte, se o aparelho recusar.
+    """
+
+
+class TotalDivergeDoItem(AtoError):
+    """O Total previsto pela faixa não é o valor do item que paga o selo.
+
+    Sobe antes do aparelho, com a reserva da cobertura estornada: o selo não
+    é pedido (selo 27717, 03/12/2026). Ver `total_diverge_do_item`.
     """
 
 
@@ -4913,8 +5304,12 @@ def _selo_ja_obtido(bd, *, cns: Any, atribuicao: Any,
         if not str(ref or "").strip():
             continue
         chave = selador.sid(cns, atribuicao, ref, 1)
-        if bd.valor("SELECT count(*) AS n FROM sd_selos "
-                    "WHERE sid = %s AND cancelado_em IS NULL", (chave,)):
+        vivos = [r["numero"] for r in bd.ler(
+            "SELECT numero FROM sd_selos WHERE sid = %s AND cancelado_em IS NULL",
+            (chave,))]
+        # O SELO A RETIFICAR não é «o selo deste ato» para pedir de novo: o
+        # retificador sai pela tentativa seguinte (`proxima_tentativa`).
+        if set(vivos) - selos_em_retificacao(bd, vivos):
             return ref
     return None
 
@@ -4976,11 +5371,15 @@ def _gravar_cobertura(bd, *, referencia: str, tabela: Any, ato_id: Any,
             "deposito": (deposito or {}).get("numero")}
 
 
-#: De que atribuição é o protocolo que pode pagar o selo de cada tabela — na
-#: língua de `cx_protocolos.atribuicao` (medido na produção em 22/10/2026:
-#: RCPN, RI, NOTAS, FIRMAS e RTD nos últimos 30 dias). O balcão de firmas abre
-#: protocolo como FIRMAS ou como NOTAS, e os dois valem para ele. Tabela fora
-#: daqui não filtra — melhor mostrar a mais que esconder o pagamento certo.
+#: De que atribuição é o protocolo que vem PRIMEIRO na lista do selo de cada
+#: tabela — na língua de `cx_protocolos.atribuicao` (medido na produção em
+#: 22/10/2026: RCPN, RI, NOTAS, FIRMAS e RTD nos últimos 30 dias). O balcão de
+#: firmas abre protocolo como FIRMAS ou como NOTAS, e os dois são dele.
+#:
+#: NÃO FILTRA MAIS (decisão do titular, 03/12/2026): o protocolo de outra
+#: atribuição que tem o item pedido pago e com saldo também paga o selo — o
+#: protocolo da casa reúne o serviço inteiro. Daqui sai só a ordem e a
+#: informação «protocolo de NOTAS» (`caixa_protocolo.outra_atribuicao`).
 ATRIBUICOES_DO_ATO: dict[str, frozenset] = {
     "pt_atos": frozenset({"PROTESTO"}),
     "pt_certidoes": frozenset({"PROTESTO"}),
@@ -5011,7 +5410,10 @@ ATRIBUICOES_DO_ATO: dict[str, frozenset] = {
 
 
 def atribuicoes_do_ato(tabela: Any) -> frozenset | None:
-    """As atribuições de protocolo que pagam o selo desta tabela, ou None. Só calcula."""
+    """As atribuições de protocolo que são DESTA tabela, ou None. Só calcula.
+
+    Ordenam e informam a lista do selo; não recusam protocolo (03/12/2026).
+    """
     return ATRIBUICOES_DO_ATO.get(str(tabela or "").strip().lower())
 
 
@@ -5056,6 +5458,8 @@ def candidatos_do_ato(con, *, tabela: Any, pedidos: Any,
 
     É `caixa_protocolo.candidatos_para_o_selo` com a atribuição do ato — a
     mesma lista na tela do ato (macro `_protocolo_do_selo.html`) e no quadro.
+    A atribuição só põe o protocolo do ato na frente e marca o de outra
+    (`outra_atribuicao`): quem tem o item pago com saldo entra (03/12/2026).
     """
     import caixa_protocolo as CXP
     return CXP.candidatos_para_o_selo(
@@ -5092,11 +5496,12 @@ def seletor_do_ato(con, *, tabela: Any, usuario: Any, pedidos: Any = None,
                 ja["cobre_tudo"], ja["faltam"] = True, []
     lista = sorted(juntos.values(), key=lambda c: (not c["pre_marcado"],
                                                    not c["cobre_tudo"],
+                                                   bool(c.get("outra_atribuicao")),
                                                    -c["protocolo_id"]))
     pedidos_da_lista = explicitos or [p for g in grupos for p in g]
-    # O protocolo em atendimento que o filtro tirou (atribuição RI numa firma,
-    # saldo zerado, encerrado, item de outro grupo) continua visível, com o
-    # motivo, e sem botão de escolher.
+    # O protocolo em atendimento que o filtro tirou (saldo zerado, encerrado,
+    # item de outro grupo) continua visível, com o motivo, e sem botão de
+    # escolher. A atribuição do protocolo não tira ninguém (03/12/2026).
     lista = CXP.acrescentar_o_atendimento_de_fora(
         con, lista, protocolo_id=pre, pedidos=pedidos_da_lista,
         atribuicoes=atribuicoes_do_ato(tabela))
@@ -5304,7 +5709,10 @@ def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
             "caiu no meio do pedido, o sistema desfaz a reserva sozinho em "
             f"{PRAZO_DA_RESERVA_EM_SEGUNDOS // 60} minutos.")
     if ja:
-        return {"coberto": True, "forma": ja["forma"], "repetido": True}
+        # O item vai junto: o selo novo do mesmo ato (o retificador) é
+        # conferido contra o que o item pagou (`total_diverge_do_item`).
+        return {"coberto": True, "forma": ja["forma"], "repetido": True,
+                "item_id": ja.get("item_id")}
     if _selo_ja_obtido(bd, cns=cns, atribuicao=atribuicao, referencias=grafias):
         return {"coberto": True, "forma": "JA_OBTIDO"}
     if item_proprio and tabela is not None and ato_id is not None:
@@ -5847,7 +6255,8 @@ def quadro_para_selar(con, *, tabela: Any, ato_id: Any, usuario: Any = None,
                                   "pendente."))
     pode = all(i["ok"] for i in itens[:2]) or bool(liberado)
     # OS CANDIDATOS E O QUE FALTA (22/10/2026): o quadro passa a mostrar os
-    # protocolos pagos da atribuição do ato, para o escrevente escolher um e
+    # protocolos pagos com o item do ato — de qualquer atribuição desde
+    # 03/12/2026, a do ato primeiro —, para o escrevente escolher um e
     # pedir o selo de novo — em vez de mandá-lo procurar o «Atender» noutra
     # tela. E `faltam` diz, por código, quantas unidades pagas faltam.
     codigo = codigo_do_envelope(dados)

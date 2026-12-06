@@ -25,6 +25,7 @@ Ler não grava nada.
 from __future__ import annotations
 
 from datetime import date
+import json
 from typing import Any
 
 from bd_nativo import banco
@@ -225,24 +226,73 @@ def contagem(con: Any, usuario_id: int | None, hoje: date | None = None) -> dict
             for v in ("COMIGO", "PASSOU_POR_MIM", "PEDIRAM_RESPOSTA", "ABERTOS", "VENCIDOS")}
 
 
+def _ultima_leitura(con: Any, expediente_id: int) -> tuple[dict, int | None]:
+    """(o que a IA leu, a tarefa anotada) da última triagem válida. Só lê."""
+    linha = banco(con).um("""SELECT resultado_json, tarefa_id FROM ge_triagens
+                              WHERE expediente_id = %s AND erro IS NULL
+                              ORDER BY id DESC LIMIT 1""", (expediente_id,))
+    if not linha:
+        return {}, None
+    return json.loads(linha["resultado_json"] or "{}"), linha["tarefa_id"]
+
+
+def _para_o_quadro(r: dict, prazo_anotado: str | None) -> dict | None:
+    """O resumo e os avisos da entrada. Os avisos não dependem de haver resumo."""
+    so_ciencia = r.get("tipo") == "CIENCIA" and not r.get("destino")
+    avisos = []
+    # Ciência que se contradiz não vira tarefa, mas não pode passar por circular comum.
+    prazo = prazo_anotado or r.get("data_limite")
+    if so_ciencia and (prazo or r.get("prazo_dias")):
+        quando = (f"até {str(prazo)[8:10]}/{str(prazo)[5:7]}" if prazo and len(str(prazo)) >= 10
+                  else f"de {r.get('prazo_dias')} dia(s)")
+        avisos.append(f"há prazo anotado ({quando}): confira antes de dar ciência")
+    if so_ciencia and r.get("comunicacao_obito") is True:
+        avisos.append("pode ser comunicação de óbito: verifique no acervo do RCPN")
+    if r.get("lido_por_imagem"):
+        avisos.append("documento em imagem, lido pela IA: confira no original")
+    if r.get("possivel_copia"):
+        avisos.append(f"possível cópia de {r['possivel_copia']}")
+    if not r.get("resumo") and not avisos:
+        return None
+    return {"so_ciencia": so_ciencia, "resumo": str(r.get("resumo") or "—"), "avisos": avisos}
+
+
 def entradas_sem_processo(con: Any) -> list[dict]:
     """O que chegou pelo malote e ainda não virou processo nem recebeu «só
-    ciência». Só lê."""
+    ciência». Só lê.
+
+    A última leitura da IA decide os casos sem tarefa própria aberta: a CIÊNCIA
+    aparece mesmo que o expediente já tenha tido tarefa (documento novo); o
+    documento JUNTADO à tarefa de outro só volta se aquela tarefa for cancelada."""
     marcas = ",".join(["%s"] * len(ESTAGIOS_ENCERRADOS))
-    linhas = banco(con).ler(
+    bd = banco(con)
+    com_triagem = bd.tem_tabela("ge_triagens")
+    linhas = bd.ler(
         f"""SELECT e.id, e.internal_protocol, e.subject, e.sender, e.received_at, e.category, e.sector,
                    e.deadline_date, e.stage,
                    (SELECT COUNT(*) FROM attachments a WHERE a.entity_type='EXPEDIENTE'
-                       AND a.entity_id = e.id) AS documentos
+                       AND a.entity_id = e.id) AS documentos,
+                   (SELECT COUNT(*) FROM tasks t WHERE t.linked_expediente_id = e.id) AS tarefas
               FROM expedientes e
              WHERE e.stage NOT IN ({marcas})
-               AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.linked_expediente_id = e.id)
+               AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.linked_expediente_id = e.id
+                                  AND t.status NOT IN ('CONCLUIDA','CANCELADA'))
              ORDER BY e.received_at, e.id""", ESTAGIOS_ENCERRADOS)
     saida = []
-    for r in linhas:
-        d = {k: r[k] for k in r.keys()}
+    for linha in linhas:
+        d = {k: linha[k] for k in linha.keys()}
+        r, tarefa_id = _ultima_leitura(con, d["id"]) if com_triagem else ({}, None)
+        ciencia = tarefa_id is None and r.get("tipo") == "CIENCIA" and not r.get("destino")
+        alvo = bd.um("SELECT status, linked_expediente_id FROM tasks WHERE id = %s",
+                     (tarefa_id,)) if tarefa_id is not None else None
+        if alvo and alvo["linked_expediente_id"] != d["id"]:
+            if alvo["status"] != "CANCELADA":
+                continue
+        elif not ciencia and d["tarefas"]:
+            continue
         d["especie_sugerida"] = ESP.sugerir({"source_type": "EXPEDIENTE", "title": d["subject"],
                                              "description": d["category"]})
+        d["leitura"] = _para_o_quadro(r, d["deadline_date"])
         saida.append(d)
     return saida
 

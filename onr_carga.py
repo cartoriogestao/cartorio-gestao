@@ -199,7 +199,7 @@ def conferir_indicador_pessoal(con: sqlite3.Connection) -> dict:
     """O que sairia na carga do Indicador Pessoal, antes de gerar. **SÓ LÊ.**"""
     vinculos = vinculos_da_carga(con)
     com_doc = sum(1 for v in vinculos
-                  if len(_so_digitos(v.get("documento"))) in (11, 14))
+                  if ONR.documento_para_onr(v.get("documento")) != ONR.DOC_DESCONHECIDO)
     sem_data = sum(1 for v in vinculos if not (v.get("data_ato") or "").strip())
     pessoas = len({(v.get("nome") or "").strip().upper() for v in vinculos})
     # **NOME COM LIXO NA FRENTE SE DECLARA, E NAO SE LIMPA.** O ensaio contra a

@@ -40,12 +40,11 @@ RAIZ = Path(__file__).resolve().parents[1]
 TELAS = RAIZ / "templates"
 ESTATICOS = RAIZ / "static"
 
-# Quantos avisos a casa mostra hoje: os QUATRO de `base.html` — o retorno da
-# tela, que aparece nos dois desenhos dela (o de dentro e o de quem ainda não
-# entrou), o do que só o oficial informa e o da disputa de escrita — e o do
-# painel, em `dashboard.html`. São **cinco marcas**, e o número foi contado, e
-# não somado de cabeça: o recado da tela conta duas vezes porque o `base.html`
-# desenha dois layouts. O piso existe porque varredor que deixa de achar passa
+# Quantos avisos a casa mostra: o retorno da tela na casca (`base_novo.html`),
+# que aparece nos dois desenhos dela (o de dentro e o de quem ainda não
+# entrou), as faixas da casa (`_faixas_compactas.html`) e o do painel, em
+# `dashboard.html`. Eram **cinco marcas** quando o piso foi contado (17/09/2026);
+# hoje são mais. O piso existe porque varredor que deixa de achar passa
 # calado — se a marca mudar de nome, a conta cai a zero e este teste fica
 # vermelho, em vez de aprovar tudo achando nada.
 PISO_DE_AVISOS = 5
@@ -146,11 +145,11 @@ def test_as_telas_que_tem_aviso_importam_a_macro():
             f"fica indefinida e a tela responde HTTP 500 ao ser desenhada.")
 
 
-@pytest.mark.parametrize("tela", ["base.html", "dashboard.html"])
+@pytest.mark.parametrize("tela", ["base_novo.html", "dashboard.html"])
 def test_as_duas_telas_dos_avisos(tela):
     """As telas de hoje, nomeadas: quem as mexer sabe quais eram.
 
-    `base.html` é a faixa do alto, que aparece em TODA tela do sistema;
+    `base_novo.html` é a casca, com o recado da tela, em TODA tela do sistema;
     `dashboard.html` é o aviso da inspeção, que só existe no painel.
     """
     texto = _texto(TELAS / tela)
@@ -177,17 +176,16 @@ def test_o_botao_so_existe_nas_telas_da_casa():
     """
     # A FAIXA DO ALTO MUDOU DE ARQUIVO, E NÃO DE NATUREZA — 14/10/2026. Desde
     # a 3.6.259 (avisos v2, 29–30/09/2026) as faixas da casa moram em
-    # `_faixas_compactas.html`, que o `base.html` inclui em TODA tela; é o
-    # mesmo lugar da tela, num arquivo à parte.
+    # `_faixas_compactas.html`, que a casca inclui em TODA tela; é o mesmo
+    # lugar da tela, num arquivo à parte.
     #
-    # A MOLDURA NOVA ENTROU NA LISTA EM 30/10/2026, e pela mesma razão: enquanto
-    # as duas existem, o recado da tela sai de `base.html` ou de `base_novo.html`,
-    # conforme a escolha de quem atende (`navegacao_web`). Quando a etapa de
-    # limpeza tirar a antiga, sai `base.html`.
+    # A MOLDURA NOVA ENTROU NA LISTA EM 30/10/2026, e pela mesma razão. A
+    # antiga (`base.html`) saiu dela em 04/12/2026, com o menu antigo: hoje
+    # `base.html` só estende a casca, `base_novo.html`.
     onde = sorted(tela.name for tela in TELAS.glob("*.html") if BOTAO in _texto(tela))
-    assert onde == ["_faixas_compactas.html", "base.html", "base_novo.html", "dashboard.html"], (
+    assert onde == ["_faixas_compactas.html", "base_novo.html", "dashboard.html"], (
         f"o botão de fechar o aviso está em {onde}. Ele existe na faixa do alto "
-        f"(`base.html`) e no painel (`dashboard.html`), que avisam da CASA; o "
+        f"(a casca, `base_novo.html`) e no painel (`dashboard.html`), que avisam da CASA; o "
         f"aviso que explica a tela não se fecha, porque quem chega depois perde "
         f"o motivo do campo ou o caminho do botão.")
 

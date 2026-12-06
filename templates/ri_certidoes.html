@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% from '_cancelar_certidao.html' import formulario as cancelar_certidao,
-                                          motivo as motivo_do_cancelamento %}
+                                          motivo as motivo_do_cancelamento,
+                                          selo_no_portal %}
 {% from '_selar_certidao_do_ri.html' import botao as selar_certidao %}
 {% block title %}Certidões — Registro de Imóveis{% endblock %}
 {% block heading %}<h1>Certidões</h1>{% endblock %}
@@ -78,7 +79,7 @@
           </td>
         </tr>
         {% if r.cancelada and r.motivo_cancelamento %}
-        <tr class="muted"><td></td><td colspan="7" class="small">{{ motivo_do_cancelamento(r) }}</td></tr>
+        <tr class="muted"><td></td><td colspan="7" class="small">{{ motivo_do_cancelamento(r) }}{{ selo_no_portal(r, csrf_token, user) }}</td></tr>
         {% endif %}
       {% else %}<tr><td colspan="8">Nenhuma certidão.</td></tr>{% endfor %}
       </tbody>

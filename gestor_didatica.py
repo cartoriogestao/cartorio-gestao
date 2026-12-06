@@ -53,6 +53,7 @@ TELA = {
     "ONR_PAINEL_DIVERGENCIA": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
     "ONR_PAINEL_OBRIGACAO": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
     "ONR_PAINEL_PENDENCIA": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
+    "AUDITUS": ("Administrativo → Auditus (COGEX)", "/administrativo/auditus"),
 }
 
 FECHA_SOZINHA = ("Cada item sai desta lista sozinho na conferência seguinte (07:30, "
@@ -107,6 +108,16 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "(Provimento CNJ 18/2012).",
         ["Abra Notas → Remessa às centrais, gere a remessa da quinzena e envie.",
          "Marque a remessa como enviada / registre em Envios às Centrais."]),
+    "AUDITUS": (
+        "A rotina do agente lança no Auditus da COGEX o Monitoramento (DOI), os "
+        "Fundos do FIC, as certidões do trimestre e o COAF do ano. Esta tarefa só "
+        "existe porque ela não registrou o lançamento dos itens abaixo até a data "
+        "em que a casa costuma lançar.",
+        ["Entre no Auditus pelo Sentinela (o login é do oficial) e lance o item.",
+         "Registre o lançamento em Administrativo → Auditus (COGEX), com o mesmo "
+         "PDF — ou cole a lista do Auditus em «Conferir com a lista do Auditus».",
+         "Se a competência não precisa ser lançada, registre como «dispensado», "
+         "com o motivo."]),
     "DOI": (
         "Todo mês deve uma DOI à Receita, ou a declaração negativa.",
         ["Abra a tela da DOI, gere o arquivo do mês e envie pelo programa da Receita.",
@@ -126,6 +137,22 @@ GUIA: dict[str, tuple[str, list[str]]] = {
          "Na ficha, emita o selo que faltou; as intimações em lote saem pela "
          "lista das intimações sem selo.",
          "Desistência com emolumento devido: receba no caixa e sele na ficha."]),
+    "SELO_TOTAL_DIVERGE_DO_COBRADO": (
+        "O Total que o selo declarou ao Tribunal não é o valor do item do caixa "
+        "que pagou o selo. Quase sempre é a base de cálculo digitada errada (um "
+        "ponto no lugar da vírgula multiplica a base por cem) ou o item ligado ao "
+        "ato errado.",
+        ["Abra o ato pelo «Onde abrir» e compare a base do ato com a do item.",
+         "Se o selo saiu errado, use «Emitir selo retificador» na ficha do ato: o "
+         "item que pagou o selo paga o retificador, sem cobrança nova.",
+         "Retifique o selo antigo no Portal do Selo com o número do retificador e "
+         "confirme na ficha."]),
+    "SELO_RETIFICADOR_PENDENTE": (
+        "O selo retificador já foi emitido, mas a retificação no Portal do Selo "
+        "ainda não foi confirmada: o selo antigo continua nas contas.",
+        ["Entre no Portal do Selo do TJMA e retifique o selo antigo, informando "
+         "o retificador.",
+         "Na ficha do ato, clique em «Retificação confirmada no portal»."]),
     "SELO_CANCELADO_LOCAL": (
         "O selo foi cancelado no sistema, mas o cancelamento no sistema não "
         "cancela no Tribunal: no Portal do Selo ele continua como usado.",

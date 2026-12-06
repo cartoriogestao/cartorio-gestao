@@ -46,6 +46,9 @@ SEM_SEMENTE: dict[str, str] = {
                                 "(`ri_qualificacao_ia_ver`)"),
     "onr_cobranca_ficha": ("a ficha é montada com a resposta ao vivo da API do ONR, pelo hash que ele devolve ao gerar a "
                            "cobrança: sem rede e sem credencial não há hash nem linha local que a sustente"),
+    "ri_matriculas_doc_divergente": ("só abre com uma matrícula DIVERGENTE do lote de Word (`ri_doc`), que nasce "
+                                     "da leitura de um .doc/.docx pelo conversor; a semente do RI não carrega Word. "
+                                     "A lista `ri_matriculas_doc`, sem número, entra na varredura"),
 }
 
 CPF = "00000000191"
@@ -338,6 +341,7 @@ def _digitalizacoes(casa) -> None:
 def _paginas_da_matricula(casa) -> None:
     e1, e2 = _id(casa, "ri_mat_estruturada_aberta"), _id(casa, "ri_mat_estruturada_com_ato")
     casa.pagina("ri_editar_matricula", matricula_id=e1)
+    casa.pagina("ri_editar_teor", matricula_id=e1)      # sem selo de abertura e sem atos: a tela edita
     casa.pagina("ri_ficha_odt", matricula_id=e2)
     casa.pagina("ri_aplicar_modelo", matricula_id=e1, codigo="AV-CONSTRUCAO")
     casa.pagina("ri_preencher_modelo", matricula_id=e1, codigo="R-COMPRA-VENDA")

@@ -381,22 +381,6 @@ def test_a_tela_manda_conferir_as_DESISTENCIAS_antes(s):
     assert 'href="/protesto/desistencias"' in html
 
 
-@pytest.mark.moldura_antiga
-def test_no_MENU_a_desistencia_vem_antes_do_a_protestar(s):
-    """A ORDEM DENTRO DO MÓDULO É A DO DIA, e a do roteiro dele é esta nos
-    DOIS turnos: «MEIO DIA: 2) verificação de desistências» e «TARDE: 1)
-    verificar desistências; 2) gerar protesto».
-
-    Estava invertida quando a tela nasceu — item novo entra onde é cômodo
-    escrever, e não onde é cômodo achar.
-    """
-    html = s["c"].get("/protesto/a-protestar").get_data(as_text=True)
-    menu = html[:html.index("</nav>")] if "</nav>" in html else html
-    desistencias = menu.index('/protesto/desistencias')
-    a_protestar = menu.index('/protesto/a-protestar')
-    assert desistencias < a_protestar
-
-
 # ---------------------------------- a sustação judicial, na tela
 
 

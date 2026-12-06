@@ -55,6 +55,27 @@ if str(RAIZ) not in sys.path:
 import os  # noqa: E402
 import threading  # noqa: E402
 
+# O AMBIENTE QUE A SUÍTE RECUSA, ANTES DE QUALQUER CONEXÃO. 11/11/2026: a suíte
+# herdou CG_PG_SCHEMA=producao e o semear derrubou a produção. 04/12/2026: também
+# o CG_PG_DSN na porta 5434 (produção no Windows, reserva no Mac) e o
+# CG_MODO_RESERVA=1 herdado. A regra mora em `tools/trava_producao.py`.
+from tools.trava_producao import ProducaoProtegida, exigir_ambiente_da_suite  # noqa: E402
+
+try:
+    exigir_ambiente_da_suite(os.environ)
+except ProducaoProtegida as _erro_de_producao:
+    raise RuntimeError(str(_erro_de_producao)) from _erro_de_producao
+
+# A REDE FICA NO LOOPBACK (04/12/2026). A CI roda sem rede (`--network none`),
+# mas no Mac e no Windows nada impedia um teste de falar com o selador ou com uma
+# central de verdade. Ver `tests/trava_de_rede.py`.
+_PASTA_DOS_TESTES = str(Path(__file__).resolve().parent)
+if _PASTA_DOS_TESTES not in sys.path:
+    sys.path.insert(0, _PASTA_DOS_TESTES)
+import trava_de_rede as _trava_de_rede  # noqa: E402
+
+_trava_de_rede.ligar()
+
 import flask  # noqa: E402
 from itsdangerous import timed as _assinatura_com_hora  # noqa: E402
 
@@ -151,13 +172,8 @@ def _banco_do_trabalhador(dsn: str, trabalhador: str) -> str:
 if BACKEND_PG:
     if not os.environ.get("CG_PG_DSN", "").strip():
         raise RuntimeError("CG_TEST_BACKEND=pg exige CG_PG_DSN")
-    # 11/11/2026: a suíte herdou CG_PG_SCHEMA=producao e o semear derrubou a
-    # produção. A recusa é antes de qualquer conexão, inclusive a do trabalhador.
-    from tools.trava_producao import ProducaoProtegida, exigir_schema_de_teste
-    try:
-        exigir_schema_de_teste(os.environ.get("CG_PG_SCHEMA", ""))
-    except ProducaoProtegida as _erro_de_producao:
-        raise RuntimeError(str(_erro_de_producao)) from _erro_de_producao
+    # A recusa do schema e da porta da produção já foi feita lá em cima
+    # (`exigir_ambiente_da_suite`), antes de qualquer conexão, inclusive a do trabalhador.
     if os.environ.get("PYTEST_XDIST_WORKER", "").strip():
         os.environ["CG_PG_DSN"] = _banco_do_trabalhador(
             os.environ["CG_PG_DSN"], os.environ["PYTEST_XDIST_WORKER"].strip())
@@ -200,29 +216,19 @@ import database as _database  # noqa: E402
 
 _database.DEFAULT_SETTINGS.update(SERVENTIA_DE_TESTE)
 
-# A SUÍTE RODA NA MOLDURA NOVA (02/11/2026). O padrão de fábrica é o layout novo desde
-# 30/10/2026, e o oficial decidiu que ninguém volta ao antigo: «ninguém vai usar esse botão».
-# `CG_TESTE_MOLDURA=antigo` ainda passa a suíte pela moldura antiga, se um dia for preciso.
-import navegacao_web as _navegacao_web  # noqa: E402
+# O PBKDF2 DOS TESTES É CURTO (04/12/2026, otimização da suíte). Cada login de
+# teste pagava duas vezes as 310 mil voltas de `security.PBKDF2_ITERATIONS`
+# (o `create_user` e a conferência do `authenticate`), ~27 ms cada no Mac, em
+# milhares de testes. `hash_password` e `verify_password` leem a constante na
+# hora da chamada, e todo hash dos testes nasce no próprio processo (nenhuma
+# semente, dado ou arquivo de teste traz hash pronto): os dois lados usam o
+# mesmo número, e a senha certa continua entrando e a errada continua barrada.
+# O sistema instalado não passa por aqui. `CG_TESTE_PBKDF2_REAL=1` volta ao
+# número de verdade.
+import security as _security  # noqa: E402
 
-_navegacao_web.PADRAO_DE_FABRICA = os.environ.get("CG_TESTE_MOLDURA", "").strip() or "novo"
-
-# OS TESTES DA MOLDURA ANTIGA FICAM NO CÓDIGO, E NÃO RODAM MAIS (oficial, 02/11/2026: «deixe os
-# testes antigos no código, mas indique que são antigos e não rodam mais»). São os que conferem o
-# menu lateral, «a tela está no menu», a etiqueta do módulo e as faixas da moldura antiga: a marca
-# `moldura_antiga` os pula, com o motivo na saída. `CG_TESTE_MOLDURA_ANTIGA=1` os traz de volta, e
-# aí rodam na moldura antiga. O menu novo tem os testes dele (`test_layout_*`).
-_RODAR_OS_ANTIGOS = (os.environ.get("CG_TESTE_MOLDURA_ANTIGA") or "").strip() == "1"
-_PULAR_O_ANTIGO = pytest.mark.skip(
-    reason="moldura antiga: não roda mais (ninguém usa o layout antigo, decisão do oficial de "
-           "02/11/2026); CG_TESTE_MOLDURA_ANTIGA=1 roda")
-
-
-@pytest.fixture(autouse=True)
-def _moldura_do_teste(request, monkeypatch):
-    if request.node.get_closest_marker("moldura_antiga"):
-        monkeypatch.setattr(_navegacao_web, "PADRAO_DE_FABRICA", "antigo")
-
+if (os.environ.get("CG_TESTE_PBKDF2_REAL") or "").strip() != "1":
+    _security.PBKDF2_ITERATIONS = 1_000
 
 # O LIBREOFFICE DA MÁQUINA NÃO ENTRA NO TESTE QUE NÃO O PEDIU — 10/11/2026.
 # A suíte inteira no servidor reserva (macOS, com LibreOffice) deu 15 falhas
@@ -702,6 +708,16 @@ def cg_casa_logada(cg_casa):
     return cg_casa
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _pastas_temporarias_do_pytest(tmp_path_factory):
+    """O ajudante sem `tmp_path` (`banco_de_teste.pasta_temporaria`, e por ele o
+    `conexao_de_teste`) cria a pasta dentro da do pytest, e não solta no `/tmp`."""
+    import banco_de_teste
+    banco_de_teste._FABRICA[:] = [tmp_path_factory]
+    yield
+    banco_de_teste._FABRICA.clear()
+
+
 @pytest.fixture(autouse=True)
 def _cg_pg_apaga_schemas_do_teste():
     """No PostgreSQL, cada `Database(tmp_path)` cria um schema com centenas de
@@ -723,12 +739,84 @@ def _cg_pg_apaga_schemas_do_teste():
 def pytest_configure(config):
     # A marca existia só no pytest.ini da instalação (fora do GitHub).
     config.addinivalue_line("markers", "lento: teste demorado; o gate rápido usa -m 'not lento'")
-    config.addinivalue_line("markers", "moldura_antiga: teste da moldura antiga; não roda mais (CG_TESTE_MOLDURA_ANTIGA=1 roda)")
 
 
-def pytest_collection_modifyitems(config, items):
-    if _RODAR_OS_ANTIGOS:
-        return
-    for item in items:
-        if item.get_closest_marker("moldura_antiga"):
-            item.add_marker(_PULAR_O_ANTIGO)
+# O ARQUIVO MAIS CARO SAI PRIMEIRO (04/12/2026, otimização da suíte). Com
+# `--dist loadfile`, o xdist põe os arquivos na fila pelo NÚMERO de testes, do
+# maior para o menor; o tempo de um arquivo não acompanha esse número (os do
+# layout têm poucos testes e levam minutos), e o arquivo pesado que sai por
+# último prende um processo enquanto os outros já acabaram. Se existir
+# `tests/tempos_da_suite.csv` (o `tempos.csv` de uma rodada medida, colunas
+# arquivo,teste,segundos), a fila é refeita pelo tempo somado de cada arquivo,
+# do mais caro para o mais barato. Arquivo que não está na tabela vale o seu
+# número de testes vezes a média por teste da tabela. Muda só a ORDEM em que os
+# arquivos são entregues aos processos: cada arquivo continua inteiro num
+# processo só, e nenhum teste entra ou sai. Sem a tabela (ou com uma ilegível),
+# ou com outro `--dist`, o gancho devolve None e o xdist escolhe como sempre.
+_TEMPOS_DA_SUITE = Path(__file__).with_name("tempos_da_suite.csv")
+
+
+def _ler_tempos_da_suite(caminho: Path) -> tuple[dict[str, float], float] | None:
+    """{nome do arquivo de teste: segundos somados} e a média por teste, ou None."""
+    import csv
+    import math
+
+    try:
+        with caminho.open(newline="", encoding="utf-8") as entrada:
+            linhas = list(csv.DictReader(entrada))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return None
+    por_arquivo: dict[str, float] = {}
+    casos = 0
+    for linha in linhas:
+        try:
+            segundos = float(linha.get("segundos") or "")
+        except ValueError:
+            continue
+        arquivo = (linha.get("arquivo") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if not arquivo.endswith(".py") or not math.isfinite(segundos) or segundos < 0:
+            continue
+        por_arquivo[arquivo] = por_arquivo.get(arquivo, 0.0) + segundos
+        casos += 1
+    if not casos:
+        return None
+    return por_arquivo, sum(por_arquivo.values()) / casos
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_make_scheduler(config, log):
+    if config.getvalue("dist") != "loadfile" or not _TEMPOS_DA_SUITE.is_file():
+        return None
+    tempos = _ler_tempos_da_suite(_TEMPOS_DA_SUITE)
+    if tempos is None:
+        return None
+    from xdist.scheduler import LoadFileScheduling
+
+    por_arquivo, media = tempos
+
+    class _MaisCaroPrimeiro(LoadFileScheduling):
+        _reordenada = False
+
+        def _custo(self, escopo: str, testes: dict) -> float:
+            nome = escopo.replace("\\", "/").rsplit("/", 1)[-1]
+            return por_arquivo.get(nome, len(testes) * media)
+
+        def _assign_work_unit(self, node):
+            # A fila nasce no `schedule()` (pela contagem de testes) e a primeira
+            # entrega vem logo em seguida: é aqui que ela é posta na ordem do
+            # tempo, uma vez só. A ordenação é estável: empate fica como estava.
+            if not self._reordenada:
+                self._reordenada = True
+                fila = sorted(self.workqueue.items(), key=lambda par: -self._custo(*par))
+                self.workqueue.clear()
+                self.workqueue.update(fila)
+            super()._assign_work_unit(node)
+
+    return _MaisCaroPrimeiro(config, log)
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """O que a trava de rede barrou (`tests/trava_de_rede.py`), mesmo quando o código engoliu o erro."""
+    resumo = _trava_de_rede.resumo()
+    if resumo:
+        terminalreporter.write_line(resumo, yellow=True)

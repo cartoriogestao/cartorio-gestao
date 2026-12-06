@@ -253,8 +253,9 @@ CATALOGO: tuple[dict[str, Any], ...] = (
         "mascarado": True,
         "revisao_humana": "vira tarefa do responsável do setor, com o rascunho "
                           "marcado «revisar antes de mandar»; o que a IA lê como "
-                          "ciência vai ao despacho do oficial E vira item «só "
-                          "ciência — confira» na fila dele (LX13)",
+                          "ciência vai ao despacho do oficial E vira aviso «só "
+                          "ciência — confira» na tela dele, até ele marcar "
+                          "«Ciente» (LX13; aviso, e não tarefa, desde 04/12/2026)",
         "nao_faz": "não responde ao juízo, não arquiva, não muda a etapa do "
                    "expediente",
         "teto": ("gestor_expedientes", "TETO_POR_DIA", "expedientes por dia"),

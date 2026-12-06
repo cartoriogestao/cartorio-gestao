@@ -6,7 +6,6 @@
    escondido vai junto, e `static/fases.js` mostra o passo aberto. Sem o script, ele sai inteiro. O aviso dos
    dois fundamentos fica no passo em que se escolhe o fundamento, e o botão de autuar na barra do último.
    Os botões de rascunho ficam fora dos passos, sempre à vista. No layout antigo nada muda de lugar. #}
-{% if layout_novo %}
 <style>
   .cg-corpo .content>h1{font-size:23px;margin:0 0 8px}
   #form-do-ato .cg-passos{margin-bottom:8px}
@@ -30,7 +29,6 @@
     .cg-ret-grade>p:has(select[name=profissional_conselho]){grid-column:span 2}
   }
 </style>
-{% endif %}
 <h1>Novo processo de retificação de área</h1>
 
 {% set os_dois_fundamentos %}
@@ -43,7 +41,6 @@
      vizinho — e o vizinho descobre quando for vender.</p>
 </div>
 {% endset %}
-{% if not layout_novo %}{{ os_dois_fundamentos }}{% endif %}
 
 {{ salvar_rascunho('ri_retificacao_nova', url_for('ri_retificacao_nova'),
                    'Retificação de área', csrf_token,
@@ -57,7 +54,6 @@
 <form method="post" id="form-do-ato">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
-  {% if layout_novo %}
   <script defer src="{{ url_for('static', filename='fases.js') }}?v={{ VERSION }}"></script>
   <nav class="cg-passos" data-cg-passos="form-do-ato" data-inicial="processo" aria-label="Passos deste processo">
     <button type="button" class="cg-passo" data-passo-ir="processo"><span class="cg-fase-n" aria-hidden="true">1</span>O processo</button>
@@ -66,7 +62,6 @@
   </nav>
   <div class="cg-passo-bloco panel cg-ret-grade" data-passo="processo">
   {{ os_dois_fundamentos }}
-  {% endif %}
   <p><label>Número do processo<br>
     <input name="numero" required placeholder="1/2026"{{ valor('numero') }}></label></p>
 
@@ -130,8 +125,8 @@
      SIGEF (art. 592, VII); o urbano pede o boletim de cadastro imobiliário
      (inciso IX). O checklist já nasce certo.</span></p>
 
-  {% if layout_novo %}</div>
-  <div class="cg-passo-bloco panel cg-ret-grade" data-passo="pessoas">{% endif %}
+  </div>
+  <div class="cg-passo-bloco panel cg-ret-grade" data-passo="pessoas">
   <h2>O requerente</h2>
   <p><label>Nome<br><input name="requerente_nome"{{ valor('requerente_nome') }}></label></p>
   <p><label>CPF ou CNPJ<br><input name="requerente_documento"{{ valor('requerente_documento') }}></label></p>
@@ -147,8 +142,8 @@
     <label>Registro<br><input name="profissional_registro"{{ valor('profissional_registro') }}></label></p>
   <p><label>ART, RRT ou TRT<br><input name="art_numero"{{ valor('art_numero') }}></label></p>
 
-  {% if layout_novo %}</div>
-  <div class="cg-passo-bloco panel cg-ret-grade" data-passo="area">{% endif %}
+  </div>
+  <div class="cg-passo-bloco panel cg-ret-grade" data-passo="area">
   <h2>A área</h2>
   <p class="small muted">Escreva com a unidade, como está no memorial — «12,4567 ha», «3.450,00 m²».
      <strong>Não há limite de aumento nem de redução</strong> (art. 589, § 2º),
@@ -160,17 +155,13 @@
   <p><label>Nº da certificação do INCRA<br><input name="certificacao_incra"{{ valor('certificacao_incra') }}></label></p>
   <p><label>Código no SIGEF<br><input name="sigef_codigo"{{ valor('sigef_codigo') }}></label></p>
 
-  {% if layout_novo %}</div>
+  </div>
   <div class="cg-passos-fim" data-cg-passos-fim>
     <a class="button secondary cg-ret-cancelar" href="{{ url_for('ri_retificacoes') }}">Cancelar</a>
     <button type="button" class="button" data-passo-voltar hidden>&larr; Voltar</button>
     <button type="button" class="button primary" data-passo-avancar hidden>Avançar</button>
     <button class="button primary" data-passo="area">Autuar o processo</button>
   </div>
-  {% else %}
-  <p><button class="button">Autuar o processo</button>
-     <a class="button secondary" href="{{ url_for('ri_retificacoes') }}">Cancelar</a></p>
-  {% endif %}
 </form>
 {{ script_do_rascunho() }}
 <script defer src="{{ url_for('static', filename='retificacao_matricula.js') }}?v={{ VERSION }}"></script>

@@ -22,7 +22,7 @@ from tests.selador_de_bancada import ligar_o_selador, tem_cryptography  # noqa: 
 
 SENHA = "Senha#12345"
 NOME = "JOAQUIM HOMONIMO FICTICIO DA COSTA"
-CPF_ANTIGO = "39053344705"
+CPF_ANTIGO = "00000006203"
 CPF_NOVO = "52998224725"
 
 

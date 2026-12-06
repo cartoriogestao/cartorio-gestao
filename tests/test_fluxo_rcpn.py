@@ -275,8 +275,19 @@ def _form_nascimento() -> dict:
          "naturalidade_declarada": "Cidade Exemplo/MA",
          "cor_raca": "PARDA", "ibge_local": "1", "ibge_gemeo": "1",
          "dnv": "12345678901",
-         "pais_casamento_lugar": "Cidade Exemplo/MA",
-         "pais_casamento_cartorio": "Ofício Único de Cidade Exemplo"}
+         # A MÃE DECLARA E O PAI TEM NOME (RC013): o nome dele se apoia na
+         # presunção do CC art. 1.597, com a certidão de casamento expedida
+         # depois do nascimento e digitalizada (CNN art. 488, §§ 3º e 4º).
+         "paternidade_fundamento": "PRESUNCAO",
+         "presuncao_separacao_de_fato": "NAO",
+         "pais_casamento_lugar": "Vila Exemplo/MA",
+         "pais_casamento_cartorio": "Cartório do 2º Ofício de Vila Exemplo",
+         "presuncao_certidao_livro": "B-3", "presuncao_certidao_folha": "12",
+         "presuncao_certidao_termo": "345",
+         "presuncao_casamento_data": "2020-06-12",
+         "presuncao_certidao_expedicao": "2026-10-15",
+         "presuncao_certidao_arquivo": (io.BytesIO(b"%PDF-1.4 certidao de exemplo"),
+                                        "certidao-casamento-exemplo.pdf")}
     f |= _qualificacao("filiacao1", "BEATRIZ EXEMPLO DE SOUZA")
     f |= _qualificacao("filiacao2", "MARIO EXEMPLO DOS SANTOS", sexo="M",
                        documento_numero="000.000.011-63",
@@ -499,10 +510,19 @@ def test_nascimento_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
             f"Eu, {OFICIAL}, {FUNCAO}, dou fé e assino.",
             f"Matrícula {assento['matricula']}.")
     # O CASAMENTO DOS PAIS NÃO VAI AO TERMO (Lei 8.560/1992, art. 5º) — decisão do oficial, 02/11/2026:
-    # o art. 54, 7º, da LRP, que o pedia, cede à lei posterior. O campo continua guardado.
-    assert "casados entre si" not in termo
+    # o art. 54, 7º, da LRP, que o pedia, cede à lei posterior. Desde a RC013 (03/12/2026) o lugar e o
+    # cartório são PROVA da presunção, fora do assento; nem o estado civil dos pais sai.
+    for vedado in ("casados entre si", "2º Ofício", "Vila Exemplo", "B-3", "12/06/2020", "casad", "presun",
+                   "1.597", "arquivad"):
+        assert vedado not in termo, vedado
     assert _um(balcao, "SELECT pais_casamento_lugar AS l FROM rc_assentos WHERE id = %s",
-               (assento["id"],))["l"] == "Cidade Exemplo/MA"
+               (assento["id"],))["l"] is None
+    prova = _um(balcao, "SELECT * FROM rc_fundamento_paternidade WHERE assento_id = %s",
+                (assento["id"],))
+    assert (prova["fundamento"], prova["casamento_cartorio"], prova["certidao_expedicao"]) == (
+        "PRESUNCAO", "Cartório do 2º Ofício de Vila Exemplo", "2026-10-15")
+    anexo = _um(balcao, "SELECT * FROM attachments WHERE id = %s", (prova["anexo_id"],))
+    assert (anexo["entity_type"], int(anexo["entity_id"])) == ("rc_assento", assento["id"])
 
     # A FOLHA DO LIVRO leva o termo, o cabeçalho com livro/folha/termo e o
     # carimbo do selo — é o «selo no ato» do papel que o declarante assina.
@@ -537,6 +557,9 @@ def test_nascimento_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
             + RCE.data_por_extenso(assento["data_ato"]))
     # A naturalidade do termo, e não «ND» (art. 54, item 11).
     assert re.search(r"NATURALIDADE\nCidade Exemplo/MA", teor), teor
+    # NEM O ESTADO CIVIL NEM O CASAMENTO DOS PAIS NO BREVE RELATO (Lei 8.560/1992, art. 6º, § 1º; RC013).
+    for vedado in ("CASAD", "2º OFÍCIO", "VILA EXEMPLO", "B-3", "PRESUN", "1.597"):
+        assert vedado not in teor.upper(), vedado
 
     # O PAPEL — o molde do CNJ com a serventia, o oficial e o selo com QR.
     papel = _confere_o_papel_da_certidao(balcao, cert["id"],

@@ -346,21 +346,8 @@ body.lupa-aberta{overflow:hidden}
   text-transform:uppercase;background:var(--mod-cor-clara,#eef2f4);
   color:var(--mod-cor,#53616d)}
 
-/* 3. A marca de cada grupo no menu — e ela usa a cor DAQUELE grupo, nao a da
-      tela atual: o menu mostra os oito ao mesmo tempo. */
-.nav-modulo>summary{border-left:4px solid var(--cor-do-grupo,transparent);
-  padding-left:7px}
-.nav-modulo[open]>summary{background:rgba(255,255,255,.06);border-radius:4px}
-
-/* A DERIVACAO DO SUBMODULO: a secao herda a cor do grupo, mais clara.
-   Calculada em `modulos.cor_da_secao`, e nao escolhida — a secao que nascer
-   amanha ja nasce com a derivacao certa. */
-/* A DERIVACAO DO SUBMODULO: cada secao recebe a SUA cor, calculada em
-   `modulos.cor_da_secao` a partir da do modulo — mais clara a cada uma. Ate
-   30/08/2026 todas herdavam a cor do grupo, e eram riscos identicos: o
-   «submodulo» do pedido nao existia na tela. */
-.nav-secao{border-left:3px solid var(--cor-da-secao,var(--cor-do-grupo,transparent));
-  padding-left:8px;margin-left:1px}
+/* 3. A marca de cada grupo do menu lateral e a cor de cada secao dele
+      (`modulos.cor_da_secao`) sairam em 04/12/2026, com o menu antigo. */
 
 /* No conteudo, a cor marca o cabecalho dos paineis do modulo. */
 .panel-head{border-bottom:2px solid var(--mod-cor-clara,transparent)}

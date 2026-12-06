@@ -399,7 +399,7 @@ def test_conjuge_do_comprador_singular_nao_vira_adquirente():
     partes = [
         {"nome": "VENDEDOR A", "qualificacao": "VENDEDOR(A)", "documento": "52998224725"},
         {"nome": "COMPRADOR B", "qualificacao": "COMPRADOR(A)", "documento": "11144477735"},
-        {"nome": "CONJUGE C", "qualificacao": "CONJUGE", "documento": "39053344705"},
+        {"nome": "CONJUGE C", "qualificacao": "CONJUGE", "documento": "00000006203"},
     ]
     alienantes, adquirentes, duvidas = DOI.lados_das_partes(partes)
     assert [p["nome"] for p in alienantes] == ["VENDEDOR A"]

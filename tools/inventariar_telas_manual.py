@@ -133,33 +133,24 @@ def route_templates() -> dict[str, str]:
 
 
 def menu_entries() -> list[dict[str, str]]:
-    raw = (TEMPLATES / "base.html").read_text(encoding="utf-8")
-    raw = re.sub(r"\{#.*?#\}", "", raw, flags=re.S)
-    nav_start = raw.find("<nav>")
-    nav_end = raw.find("</nav>", nav_start)
-    if nav_start >= 0 and nav_end > nav_start:
-        raw = raw[nav_start:nav_end]
-    pattern = re.compile(
-        r"<summary\b[^>]*>(.*?)</summary>|"
-        r"<div\s+class=\"nav-secao\"[^>]*>(.*?)</div>|"
-        r"<a\b[^>]*href=\"\{\{\s*url_for\('([^']+)'[^\"]*\}\}\"[^>]*>(.*?)</a>",
-        flags=re.S | re.I,
-    )
-    module = "Geral"
-    section = ""
-    entries = []
-    for match in pattern.finditer(raw):
-        if match.group(1) is not None:
-            value = clear_jinja(match.group(1))
-            if value:
-                module, section = value, ""
-        elif match.group(2) is not None:
-            section = clear_jinja(match.group(2))
-        elif match.group(3) is not None:
-            label = clear_jinja(match.group(4))
-            if label:
-                entries.append({"module": module, "section": section,
-                                "label": label, "endpoint": match.group(3)})
+    """As entradas do menu, do registro de `navegacao.py` (módulo, seção e rótulo).
+
+    Até 04/12/2026 o menu era lido do HTML do menu lateral em `templates/base.html`;
+    o layout antigo saiu do código, e o registro é a única fonte do menu.
+    """
+    import sys
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import navegacao as NAV
+
+    entries = [{"module": "Geral", "section": "", "label": NAV.ENTRADA_DO_INICIO["rotulo"],
+                "endpoint": NAV.ENTRADA_DO_INICIO["endpoint"]}]
+    for module in NAV.MODULOS_DA_BARRA:
+        for section, items in module["secoes"]:
+            for item in items:
+                if item.get("endpoint") and not item.get("atalho"):
+                    entries.append({"module": module["nome"], "section": section,
+                                    "label": item["rotulo"], "endpoint": item["endpoint"]})
     return entries
 
 
@@ -173,7 +164,7 @@ def build() -> dict[str, int]:
     lines = [
         "# Manual das telas, campos e comandos do Cartório Gestão",
         "",
-        f"Versão de referência: {version}. Este volume é extraído do menu `templates/base.html` e das telas HTML da mesma versão. O nome de um campo ou botão abaixo é uma transcrição da interface; sua obrigatoriedade pode depender do tipo de ato e da etapa. Confirme a regra e a mensagem exibida na própria tela antes de gravar.",
+        f"Versão de referência: {version}. Este volume é extraído do menu (o registro de `navegacao.py`) e das telas HTML da mesma versão. O nome de um campo ou botão abaixo é uma transcrição da interface; sua obrigatoriedade pode depender do tipo de ato e da etapa. Confirme a regra e a mensagem exibida na própria tela antes de gravar.",
         "",
         "## Como ler este volume",
         "",
@@ -204,7 +195,7 @@ def build() -> dict[str, int]:
                 lines += ["Tela-fonte: rota do menu sem um único template estático identificado; a tela pode escolher modelo conforme o contexto. Use o nome acima para localizá-la no sistema."]
             lines += [""]
     extras = [path for path in sorted(TEMPLATES.glob("*.html"))
-              if not path.name.startswith("_") and path.name != "base.html"
+              if not path.name.startswith("_") and path.name not in ("base.html", "base_novo.html")
               and path.name not in used_templates]
     lines += ["## Telas de ficha, etapa e documento", "",
               "Estas telas não têm entrada própria no menu principal. Abrem a partir de listas, fichas, etapas ou links de outra tela. O nome abaixo vem do título HTML quando há um título estático; caso contrário, do arquivo. Para voltar ao processo ou registro, use o link de retorno da própria tela.", ""]

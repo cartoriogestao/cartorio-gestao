@@ -1,7 +1,7 @@
 """O timbre da serventia na tela: só onde ele tem função, e o papel não muda.
 
 O QUE ELES DEFENDEM
-    Decisão do oficial, 30/10/2026: no layout novo o quadro fica nas telas de origem. O risco é tela
+    Decisão do oficial, 30/10/2026: o quadro fica só nas telas de origem. O risco é tela
     que se imprime pelo navegador ficar sem timbre no papel, sem erro nenhum. A parte de baixo usa o
     sistema de pé, e roda na outra máquina.
 """
@@ -70,17 +70,10 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
-def test_o_quadro_some_so_no_layout_novo_e_fora_das_telas_de_origem(cg_app):
+def test_o_quadro_some_fora_das_telas_de_origem(cg_app):
+    # Até 04/12/2026 o teste conferia também a moldura antiga, que punha o
+    # quadro em toda tela; ela saiu do código, e fica só o lado da casca.
     c = _entrar(cg_app, "timbre_a")
     marca = "line-height:1.45"
-    _layout(c, "antigo")
-    assert marca in c.get("/usucapiao").get_data(as_text=True)
-    assert marca in c.get("/caixa/protocolos").get_data(as_text=True)
-    _layout(c, "novo")
     assert marca not in c.get("/usucapiao").get_data(as_text=True)
     assert marca in c.get("/caixa/protocolos").get_data(as_text=True)

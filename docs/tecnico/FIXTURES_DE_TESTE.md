@@ -49,8 +49,7 @@ Revertidos os incompativeis com **scope=module** + `tmp_path_factory`.
 - **scope=module** + `tmp_path_factory` (amortizado de proposito):
   `test_cores_na_tela`, `test_firmas_organizadas`, `test_painel_dos_atos`,
   `test_preencher_formulario`, `test_manual_de_importacao`,
-  `test_importar_padrao_tela`, `test_usucapiao_notificacao_tela`,
-  `test_menu_sem_duas_portas`
+  `test_importar_padrao_tela`, `test_usucapiao_notificacao_tela`
 - DADOS/tempfile de modulo: `test_menu`, `test_modulo_alcance`,
   `test_selador_web`, `test_importar_padrao_modelos`
 - Pasta por papel / mutacao de url_map: `test_papel_web`, `test_agente_web`,

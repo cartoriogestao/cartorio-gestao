@@ -1,14 +1,13 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>Título {{ titulo.numero_titulo }}
-  {#- NO LAYOUT NOVO A SITUAÇÃO FICA NO TÍTULO: não some ao trocar de fase. #}
-  {%- if layout_novo %} <span class="small muted">{% if devedores %}{{ devedores[0].nome }} · {% endif %}{{ titulo.situacao }}</span>{% endif %}</h1>{% endblock %}
+  {#- NO LAYOUT NOVO A SITUAÇÃO FICA NO TÍTULO: não some ao trocar de fase. #} <span class="small muted">{% if devedores %}{{ devedores[0].nome }} · {% endif %}{{ titulo.situacao }}</span></h1>{% endblock %}
 {% macro valor_do_detalhe(k, v) %}{% if v is mapping %}{% for k2, v2 in v.items() if v2 is not none and v2 != '' %}{{ k2|replace('_centavos', '')|replace('_', ' ') }}: {{ valor_do_detalhe(k2, v2) }}{% if not loop.last %} · {% endif %}{% endfor %}{% elif v is sameas true %}sim{% elif v is sameas false %}não{% elif k.endswith('_centavos') and v is number %}R$ {{ v | centavos_reais }}{% elif v is iterable and v is not string %}{{ v | join(', ') }}{% else %}{{ v }}{% endif %}{% endmacro %}
 {% block content %}
 {# AS FASES SÓ EXISTEM NO LAYOUT NOVO — 30/10/2026, `protesto_fases`. Os quadros não saem do lugar:
    cada um diz a que fase pertence, e `static/fases.js` mostra os da fase aberta. O que não diz, como
    os avisos do alto, sai em todas. #}
 {% from '_fases.html' import abre_ficha, regua, travas_e_barras %}
-{% set abas = abas_da_ficha(user.role == 'ADMIN') if layout_novo else none %}
+{% set abas = abas_da_ficha(user.role == 'ADMIN') %}
 {% if abas %}{{ abre_ficha(VERSION) }}{{ regua(abas, 'protesto-' ~ titulo.id, 'Fases deste título') }}{% endif %}
 {% from '_cobrar.html' import quadro, cobrado %}
 {% from '_protesto_afirmacao.html' import afirmacao, prova_da_intimacao %}
@@ -236,6 +235,25 @@
         <th>Chave de origem</th><td><small>{{ titulo.origem_chave or '—' }}</small></td></tr>
   </table>
 </section>
+
+{# O TÍTULO COM MAIS DE UM DEVEDOR (T049, 04/12/2026) — `protesto_grupo`. Na ficha do
+   devedor seguinte, o caminho para o principal, onde se lança o ato do título. #}
+{% if grupo_do_titulo and grupo_do_titulo.e_acessorio %}
+<div class="notice warning" data-grupo-acessorio>
+  <strong>Devedor seguinte do título {{ grupo_do_titulo.numero_titulo or '—' }},
+  protocolo {{ grupo_do_titulo.protocolo or '—' }}.</strong>
+  Cada devedor tem o seu aviso e a sua intimação. O protesto, o pagamento (PIX e
+  boleto inclusive), a desistência e o cancelamento se lançam na
+  <a href="{{ url_for('protesto_titulo', titulo_id=grupo_do_titulo.principal_id) }}"
+     data-grupo-principal>ficha do título principal</a> e valem para todos os devedores.
+</div>
+{% elif grupo_do_titulo %}
+<div class="notice" data-grupo-principal-da-ficha>
+  Título com {{ grupo_do_titulo.membros|length }} devedores (um protocolo): o ato
+  lançado aqui vale para todos.
+  {% for acc in grupo_do_titulo.acessorios %}<a href="{{ url_for('protesto_titulo', titulo_id=acc) }}">devedor seguinte (id {{ acc }})</a>{% if not loop.last %}, {% endif %}{% endfor %}
+</div>
+{% endif %}
 
 {# OS TÍTULOS IRMÃOS E O CEDENTE DA ORIGEM (29/10/2026) — `protesto_titulos_irmaos`. #}
 {% if abas %}<div data-fase="apontamento">{% endif %}

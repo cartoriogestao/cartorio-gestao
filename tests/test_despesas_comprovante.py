@@ -240,3 +240,50 @@ def test_a_ficha_mostra_o_contato_e_so_paga_mostra_o_envio(cg_casa_logada):
     assert "Baixar o demonstrativo" not in c.get(f"/administrativo/despesas/{espera}").get_data(as_text=True)
     html = c.get(f"/administrativo/despesas/{paga}").get_data(as_text=True)
     assert "Baixar o demonstrativo" in html and "beatriz@example.com" in html
+
+
+# ------------------------------------------------ o molde do comprovante do app (A028, 04/12/2026)
+
+E2E_INTER = "E00416968202611302332ExemploXYZ0"
+
+
+def test_a_hora_do_pix_sai_do_proprio_e2e_em_brasilia():
+    quando = DC.quando_pelo_e2e(E2E_INTER)
+    assert quando.strftime("%d/%m/%Y %H:%M") == "30/11/2026 20:32"
+
+
+@pytest.mark.parametrize("ruim", ["", None, "E0041696820261130", "X00416968202611302332ExemploXYZ0",
+                                  "E00416968209913302332ExemploXYZ0"])
+def test_e2e_torto_nao_inventa_hora(ruim):
+    assert DC.quando_pelo_e2e(ruim) is None
+
+
+def test_o_papel_tem_os_blocos_do_app_e_continua_dizendo_o_que_e():
+    import pymupdf
+    d = {**_despesa_paga_para_o_papel(), "banco_e2e": E2E_INTER, "data_pagamento": "2026-11-30",
+         "forma": DP.PIX_CHAVE}
+    srv = {"unit_name": "SERVENTIA EXEMPLO", "serventia_cnpj": "00.000.000/0001-00",
+           "serventia_brasao": "static/brasao.jpg"}
+    pdf = DC.pdf_do_demonstrativo(d, srv, AGORA)
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        lido = " ".join(doc[0].get_text().split())
+        assert doc[0].get_images(), "o brasão da serventia vai no alto"
+    for trecho in ("Pix enviado", "Sobre a transação", "Quem recebeu", "Quem pagou",
+                   "20:32 (Brasília)", "Banco Inter S.A.", "00.000.000/0001-00",
+                   "DEMONSTRATIVO DE PAGAMENTO emitido pela serventia",
+                   "Não substitui o comprovante emitido pelo banco"):
+        assert trecho in lido, trecho
+    assert "beatriz@example.com" not in lido and "00000000191" not in lido
+
+
+def test_hora_que_nao_bate_com_a_data_do_pagamento_nao_vai():
+    d = {**_despesa_paga_para_o_papel(), "banco_e2e": E2E_INTER, "data_pagamento": "2026-11-29"}
+    rotulos = [r for r, _ in DC.linhas_do_demonstrativo(d, {"unit_name": "SERVENTIA EXEMPLO"})]
+    assert "Horário" not in rotulos and "ID da transação (E2E)" in rotulos
+
+
+def test_sem_o_brasao_o_papel_sai_mesmo_assim():
+    d = _despesa_paga_para_o_papel()
+    pdf = DC.pdf_do_demonstrativo(d, {"unit_name": "SERVENTIA EXEMPLO",
+                                      "serventia_brasao": "static/nao_existe.jpg"}, AGORA)
+    assert pdf.startswith(b"%PDF")

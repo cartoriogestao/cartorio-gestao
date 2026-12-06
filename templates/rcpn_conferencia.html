@@ -88,6 +88,38 @@ document.addEventListener("click", function (e) {
   {% endif %}
 {% endif %}
 
+{# EM QUE SE APOIA O NOME DO PAI — RC013, 03/12/2026. A mesma conferência da
+   lavratura, mostrada antes, com o declarante ainda no balcão. A trava não se
+   força (é a mesma do termo de paternidade). Fica fora do rascunho impresso:
+   é dado interno, que não vai ao termo nem à certidão. #}
+{% if fundamento_paternidade and fundamento_paternidade.exige %}
+{% set fp = fundamento_paternidade %}
+<section class="panel no-print" id="fundamento-paternidade" style="margin:14px 0">
+  <div class="panel-head"><span>Fundamento da paternidade</span>
+    <small>não sai no termo, na certidão nem na CRC (Lei 8.560/1992, arts. 5º e 6º)</small></div>
+  <div style="padding:14px">
+    <p><strong>{{ fp.rotulos.get(fp.pedido.get('paternidade_fundamento', ''), 'não informado') }}</strong>
+      {% if fp.pedido.get('paternidade_fundamento_descricao') %}— {{ fp.pedido.get('paternidade_fundamento_descricao') }}{% endif %}</p>
+    {% if fp.pedido.get('paternidade_fundamento') == 'PRESUNCAO' %}
+    <p><small>Certidão de casamento:
+      {% if fp.pedido.get('presuncao_certidao_matricula') %}matrícula {{ fp.pedido.get('presuncao_certidao_matricula') }}{% else %}{{ fp.pedido.get('pais_casamento_cartorio', '') }}, livro {{ fp.pedido.get('presuncao_certidao_livro', '') }}, fl. {{ fp.pedido.get('presuncao_certidao_folha', '') }}, termo {{ fp.pedido.get('presuncao_certidao_termo', '') }}{% endif %};
+      {% set _dc = fp.pedido.get('presuncao_casamento_data', '') %}{% set _de = fp.pedido.get('presuncao_certidao_expedicao', '') %}
+      casamento em {{ (_dc[8:10] ~ '/' ~ _dc[5:7] ~ '/' ~ _dc[:4]) if _dc|length == 10 else (_dc or '—') }};
+      expedida em {{ (_de[8:10] ~ '/' ~ _de[5:7] ~ '/' ~ _de[:4]) if _de|length == 10 else (_de or '—') }};
+      separação de fato: {{ {'NAO': 'não', 'SIM': 'sim'}.get(fp.pedido.get('presuncao_separacao_de_fato', ''), 'não perguntado') }};
+      digitalização: {% if fp.pedido.get('presuncao_certidao_anexo_id') %}recebida{% else %}falta{% endif %}.</small></p>
+    {% endif %}
+    {% if fp.erro %}
+    <div class="notice danger"><strong>A lavratura vai recusar:</strong> {{ fp.erro }}
+      <small>Use «Voltar e editar» para completar.</small></div>
+    {% endif %}
+    {% for a in fp.avisos %}
+    <div class="notice warning"><strong>Confira:</strong> {{ a.mensagem }}</div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 <div class="actions no-print">
   <form method="post" action="{{ url_for('rcpn_assento_novo', especie_url=especie_url) }}" style="display:inline">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -204,13 +236,15 @@ function imprimirRequerimentoTardio() {
        {% if form.get('local_fato_municipio') %}— {{ form.get('local_fato_municipio') }}{% endif %}</p>
     <p><strong>Naturalidade declarada:</strong> {{ form.get('naturalidade_declarada') }}</p>
     <p><strong>DNV:</strong> {{ form.get('dnv') }}</p>
+    {# SEM O ESTADO CIVIL DOS PAIS (RC013): o rascunho é o que o declarante lê
+       como prévia do registro, e o registro não o traz (Lei 8.560/1992, art. 5º). #}
     <p><strong>Mãe:</strong> {{ form.get('filiacao1_nome') }}
        (nasc. {{ form.get('filiacao1_data_nascimento') }},
-       {{ form.get('filiacao1_estado_civil') }}, {{ form.get('filiacao1_profissao') }},
+       {{ form.get('filiacao1_profissao') }},
        CPF {{ form.get('filiacao1_documento_numero') }})</p>
     <p><strong>Pai:</strong> {{ form.get('filiacao2_nome') }}
        (nasc. {{ form.get('filiacao2_data_nascimento') }},
-       {{ form.get('filiacao2_estado_civil') }}, {{ form.get('filiacao2_profissao') }},
+       {{ form.get('filiacao2_profissao') }},
        CPF {{ form.get('filiacao2_documento_numero') }})</p>
     <p><strong>Residência:</strong> {{ form.get('filiacao1_endereco') }},
        {{ form.get('filiacao1_bairro') }}, {{ form.get('filiacao1_cidade') }}/{{ form.get('filiacao1_uf') }}

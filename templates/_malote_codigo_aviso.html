@@ -1,0 +1,15 @@
+{# O MALOTE ESPERANDO O CÓDIGO DE DOIS FATORES (04/12/2026, pedido do oficial: faixa
+   vermelha no alto para o administrador, sem abrir tarefa). Não se fecha: some
+   sozinha quando uma rodada entra. Ver `malote_robo_web.espera_do_codigo`. #}
+{% if malote_espera_codigo %}
+{% set mc = malote_espera_codigo %}
+<style>@media print{[data-malote-codigo]{display:none!important}}</style>
+<div role="alert" data-malote-codigo
+     style="position:sticky;top:0;z-index:45;background:#b00020;color:#fff;
+     padding:12px 18px;font-size:16px;font-weight:700;border-bottom:4px solid #6d0014">
+  Malote Digital parado{% if mc.desde %} desde {{ mc.desde }}{% endif %}: falta o código de dois fatores. Nada é recebido enquanto ele não entrar.
+  <a style="color:#fff;text-decoration:underline" href="{{ url_for('malote_robo_codigo') }}">Digitar o código</a>.
+  <span style="font-weight:normal">Se o código do e-mail for antigo, antes
+  <a style="color:#fff;text-decoration:underline" href="{{ url_for('automacao_processo', processo_id=mc.processo_id) }}">peça um novo em «Rodar agora»</a>.</span>
+</div>
+{% endif %}

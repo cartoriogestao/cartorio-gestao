@@ -250,10 +250,13 @@ def pendentes(con, *, hoje: str, feriados: set[date] | None = None,
     a observação de que o prazo corre da compensação (CN-MA art. 927, § ún.).
     """
     bd = banco(con)
-    filtro = ""
+    # O PAGAMENTO DO TÍTULO COM MAIS DE UM DEVEDOR É UM SÓ (T049): a cópia no
+    # devedor seguinte não se repassa — o dinheiro entrou uma vez.
+    import protesto_grupo as PG
+    filtro = PG.sem_copia(bd)
     parametros: list[Any] = [IMPLANTACAO]
     if ato_ids:
-        filtro = " AND a.id = ANY(%s)"
+        filtro += " AND a.id = ANY(%s)"
         parametros.append([int(x) for x in ato_ids])
     linhas = bd.ler(
         f"""SELECT a.id AS ato_id, a.data_ato, a.detalhe_json, a.rotulo,

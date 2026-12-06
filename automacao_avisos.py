@@ -9,7 +9,8 @@ OS QUATRO CANAIS
     TAREFA    UMA tarefa por processo para o responsável (`source_type =
               'AUTOMACAO'`), que se FECHA SOZINHA quando o processo volta a
               rodar bem. O pedido repetido vira nota na mesma tarefa
-              (`create_task` já desduplica) — é o lembrete.
+              (`create_task` já desduplica) — é o lembrete. **Só quando o
+              alerta pede gente** (S012, abaixo).
     EMAIL     pelo SMTP configurado na tela; a SENHA mora em `avisos.cred`
               (`cofre_cred`: cifrado, fora do banco, só o sistema lê), nunca
               em `au_config` — e não no cofre da senha-mestra, que trancado
@@ -51,6 +52,33 @@ O RESUMO DIZ O QUE PAROU, E NÃO QUE TUDO QUEBROU — 11/11/2026
     Sem arranjo NÃO entra no e-mail: alarme todo dia deixa de ser alarme. Fica
     na central. Cofre sozinho vira um assunto só («o cofre está trancado»),
     e não uma lista de panes.
+
+AVISO FICA NO PAINEL; TAREFA SÓ QUANDO PEDE GENTE — S012, 04/12/2026
+    «avisos e possíveis falhas futuras [...] não deveriam estar lá» — o
+    titular, sobre a lista de tarefas. Na produção havia 19 tarefas
+    «[Automação] …» abertas, quase todas relatos do robô que já estavam no
+    painel e no resumo do dia. Desde então:
+      - o processo NOVO nasce sem o canal tarefa (`CANAIS_PADRAO`); quem quiser
+        tarefa de um processo marca o canal na tela dele. Os processos que já
+        existiam não são convertidos pelo código: na produção, o canal tarefa
+        dos que tinham tarefa-aviso aberta foi desmarcado pela configuração,
+        com auditoria, na própria S012;
+      - mesmo com o canal marcado, só abre tarefa a classe que pede um ato de
+        alguém (`CLASSES_QUE_ABREM_TAREFA`): PAROU (o robô não fez o serviço, e
+        alguém precisa fazê-lo ou consertá-lo) e PEDE GENTE (há trabalho do dia
+        esperando uma pessoa). COFRE e SEM ARRANJO NUNCA viram tarefa: são
+        configuração (digitar a senha-mestra, cadastrar credencial ou caminho),
+        e moram no painel e na central — tarefa diária de «falta cadastrar» é
+        o aviso que o titular mandou tirar da lista;
+      - o alerta que não pede gente, ou o processo cujo canal foi desmarcado,
+        CANCELA a tarefa que tinha aberto (o aviso segue no painel);
+      - UMA tarefa por processo, ainda que o responsável mude: a aberta passa
+        ao responsável novo, com nota no histórico, e as duplicadas se cancelam
+        (`create_task` desduplica por responsável, e a velha ficava aberta
+        para sempre);
+      - processo desligado na tela cancela a tarefa e apaga o aviso do painel
+        (`encerrar_por_desligamento`): desligado não roda, não normaliza, e o
+        alerta dele deixou de valer.
 
 O QUE VAI NA MENSAGEM
     O relato, que fala em números («3 comunicações vencidas»), o nome do
@@ -286,6 +314,14 @@ TETO_DO_RELATO_NO_RESUMO = 300
 PAROU, PEDE_GENTE, COFRE, SEM_ARRANJO = "parou", "pede_gente", "cofre", "sem_arranjo"
 CLASSES = (PAROU, PEDE_GENTE, COFRE, SEM_ARRANJO)
 
+#: As classes que viram tarefa, quando o processo tem o canal marcado (S012,
+#: ordem do titular de 04/12/2026: tarefa só para o que pede ato ou decisão
+#: humana). PAROU: o serviço do robô não aconteceu, e alguém faz ou conserta.
+#: PEDE GENTE: há trabalho esperando uma pessoa (remessa, pendência, disco).
+#: COFRE e SEM ARRANJO ficam FORA de propósito: são configuração, e vão ao
+#: painel e à central — nunca à lista de tarefas.
+CLASSES_QUE_ABREM_TAREFA = (PAROU, PEDE_GENTE)
+
 #: Frases que a verificação já usa quando o que falta é cadastro, e não uma pane.
 #: «não está configurad» pega configurado e configurada.
 _MARCAS_DE_SEM_ARRANJO = (
@@ -466,6 +502,81 @@ def _canal_painel(db, processo, execucao, motivo, *, agora) -> tuple[dict, int |
                        situacao=SCH.ENVIADO, agora=agora), aviso_id)
 
 
+def _titulo_da_tarefa(processo: dict) -> str:
+    return f"[Automação] {processo['nome']}"[:200]
+
+
+def _referencia_da_tarefa(processo: dict) -> str:
+    return f"{SOURCE_TYPE}:{processo['codigo']}"
+
+
+def _abertas(bd, processo: dict) -> list[dict]:
+    """As tarefas da automação deste processo que ainda pedem trabalho. Só LÊ.
+
+    A régua de «aberta» é a da lista e de `create_task`
+    (`tarefa_processo.condicao_aberta`): as duas contas têm de ver a mesma
+    tarefa, senão a reaproveitada aqui não seria a que `create_task` acha.
+    """
+    import tarefa_processo as TP
+    cond, params = TP.condicao_aberta("status")
+    return bd.ler(f"""SELECT id, status, title, assigned_user_id FROM tasks
+                       WHERE source_type=%s AND source_ref=%s AND {cond.replace('?', '%s')}
+                       ORDER BY id""",
+                  (SOURCE_TYPE, _referencia_da_tarefa(processo), *params))
+
+
+def _encerrar(bd, tarefa: dict, *, status: str, nota: str, agora: datetime) -> None:
+    """Conclui ou cancela uma tarefa, com a nota no histórico. ESCREVE.
+
+    Só a conclusão carimba `completed_at` (`tarefa_processo.carimba_o_status`):
+    a cancelada não terminou serviço nenhum.
+    """
+    import tarefa_processo as TP
+    if TP.carimba_o_status(status):
+        bd.escrever("UPDATE tasks SET status=%s, completed_at=%s, updated_at=%s WHERE id=%s",
+                    (status, _iso(agora), _iso(agora), tarefa["id"]))
+    else:
+        bd.escrever("UPDATE tasks SET status=%s, updated_at=%s WHERE id=%s",
+                    (status, _iso(agora), tarefa["id"]))
+    bd.escrever("""INSERT INTO task_history (task_id, ts, user_id, action, old_value, new_value, note)
+                   VALUES (%s,%s,NULL,'ALTEROU_STATUS',%s,%s,%s)""",
+                (tarefa["id"], _iso(agora), tarefa["status"], status, nota))
+
+
+def _uma_tarefa_so(db, processo: dict, *, dono: int, agora: datetime) -> None:
+    """A tarefa aberta do processo passa ao responsável de agora. ESCREVE.
+
+    S012, 04/12/2026: `create_task` reconhece a mesma tarefa pelo título, pela
+    referência E pelo responsável. Quando o responsável do processo mudava,
+    nascia outra tarefa e a velha ficava aberta para sempre (só o NORMALIZOU a
+    fechava). Agora a mais antiga aberta — a que o processo aponta, se ainda
+    está aberta — é reaproveitada: passa ao responsável novo, com nota, e o
+    título volta ao do processo; as outras abertas da mesma referência são
+    duplicadas e se cancelam. Depois disso `create_task` a acha e põe a nota.
+    """
+    with db.transaction() as con:
+        bd = banco(con)
+        abertas = _abertas(bd, processo)
+        if not abertas:
+            return
+        apontada = processo.get("tarefa_id")
+        fica = next((t for t in abertas if apontada and int(t["id"]) == int(apontada)), abertas[0])
+        if fica.get("assigned_user_id") != dono or fica.get("title") != _titulo_da_tarefa(processo):
+            bd.escrever("UPDATE tasks SET assigned_user_id=%s, title=%s, updated_at=%s WHERE id=%s",
+                        (dono, _titulo_da_tarefa(processo), _iso(agora), fica["id"]))
+        if fica.get("assigned_user_id") != dono:
+            bd.escrever("""INSERT INTO task_history (task_id, ts, user_id, action, old_value, new_value, note)
+                           VALUES (%s,%s,NULL,'ALTEROU_ASSIGNED_USER_ID',%s,%s,%s)""",
+                        (fica["id"], _iso(agora), fica.get("assigned_user_id"), dono,
+                         "O responsável do processo da automação mudou: a mesma tarefa passou ao "
+                         "responsável novo, em vez de abrir outra (S012)."))
+        for t in abertas:
+            if int(t["id"]) != int(fica["id"]):
+                _encerrar(bd, t, status="CANCELADA", agora=agora,
+                          nota=f"Duplicada da tarefa #{fica['id']} do mesmo processo da automação "
+                               "— cancelada; o acompanhamento segue lá (S012).")
+
+
 def _canal_tarefa(db, processo, execucao, motivo, *, agora, dono) -> tuple[dict, int | None]:
     if dono is None:
         return (_registrar(db, execucao_id=execucao.get("id"), processo_id=processo.get("id"),
@@ -474,12 +585,13 @@ def _canal_tarefa(db, processo, execucao, motivo, *, agora, dono) -> tuple[dict,
                 None)
     _assunto, corpo = _texto(processo, execucao, motivo)
     grave = execucao.get("situacao") in (SCH.ERRO, SCH.TEMPO_ESGOTADO, SCH.INTERROMPIDA)
+    _uma_tarefa_so(db, processo, dono=dono, agora=agora)
     tarefa_id = db.create_task({
-        "source_type": SOURCE_TYPE, "source_ref": f"{SOURCE_TYPE}:{processo['codigo']}",
+        "source_type": SOURCE_TYPE, "source_ref": _referencia_da_tarefa(processo),
         # O TÍTULO NÃO MUDA COM A SITUAÇÃO: é por ele (mais a referência e o
         # responsável) que `create_task` reconhece a MESMA tarefa e põe nota
         # nela em vez de abrir outra.
-        "title": f"[Automação] {processo['nome']}"[:200],
+        "title": _titulo_da_tarefa(processo),
         "description": corpo, "sector": processo.get("setor") or "GESTAO",
         "system_name": "Automação", "priority": "ALTA" if grave else "MEDIA",
         "status": "ABERTA", "start_date": agora.date().isoformat(),
@@ -490,26 +602,80 @@ def _canal_tarefa(db, processo, execucao, motivo, *, agora, dono) -> tuple[dict,
                        situacao=SCH.ENVIADO, agora=agora), tarefa_id)
 
 
-def _fechar_tarefas(db, processo, *, agora) -> list[int]:
-    """Fecha as tarefas abertas da automação deste processo. O problema acabou."""
-    ref = f"{SOURCE_TYPE}:{processo['codigo']}"
-    fechadas = []
+def _fechar_tarefas(db, processo, *, agora, status: str = "CONCLUIDA",
+                    nota: str = "O processo da automação voltou a rodar bem — fechada sozinha.") -> list[int]:
+    """Fecha as tarefas abertas da automação deste processo. ESCREVE.
+
+    Concluída quando o problema acabou (NORMALIZOU); cancelada quando a tarefa
+    deixou de valer — o alerta não pede gente, o canal foi desmarcado (S012).
+    """
     with db.transaction() as con:
-        bd = banco(con)
-        for t in bd.ler("""SELECT id, status FROM tasks WHERE source_type=%s AND source_ref=%s
-                            AND status NOT IN ('CONCLUIDA','CANCELADA') ORDER BY id""",
-                        (SOURCE_TYPE, ref)):
-            bd.escrever("UPDATE tasks SET status='CONCLUIDA', completed_at=%s, updated_at=%s WHERE id=%s",
-                        (_iso(agora), _iso(agora), t["id"]))
-            bd.escrever("""INSERT INTO task_history (task_id, ts, user_id, action, old_value, new_value, note)
-                           VALUES (%s,%s,NULL,'ALTEROU_STATUS',%s,'CONCLUIDA',%s)""",
-                        (t["id"], _iso(agora), t["status"],
-                         "O processo da automação voltou a rodar bem — fechada sozinha."))
-            fechadas.append(int(t["id"]))
+        return _fechar_na_transacao(banco(con), processo, status=status, nota=nota, agora=agora)
+
+
+def _fechar_na_transacao(bd, processo: dict, *, status: str, nota: str, agora: datetime) -> list[int]:
+    """O laço de `_fechar_tarefas` e de `encerrar_por_desligamento`. ESCREVE."""
+    fechadas = []
+    for t in bd.ler("""SELECT id, status FROM tasks WHERE source_type=%s AND source_ref=%s
+                        AND status NOT IN ('CONCLUIDA','CANCELADA') ORDER BY id""",
+                    (SOURCE_TYPE, _referencia_da_tarefa(processo))):
+        _encerrar(bd, t, status=status, nota=nota, agora=agora)
+        fechadas.append(int(t["id"]))
     return fechadas
 
 
+#: A nota da tarefa cancelada porque o processo foi desligado (S012).
+NOTA_DO_DESLIGADO = "processo desligado na tela — o alerta deixou de valer"
+
+#: A nota da tarefa cancelada porque o alerta não pede gente, ou porque o canal
+#: tarefa foi desmarcado (S012). O aviso continua no painel.
+NOTA_DO_AVISO = ("O alerta deste processo é aviso, e não pede ato de ninguém: segue no painel "
+                 "e no resumo do dia, e não na lista de tarefas (ordem do titular, 04/12/2026).")
+
+
+def encerrar_por_desligamento(con, processo: dict, *, agora: datetime) -> list[int]:
+    """O processo foi desligado: o alerta dele deixou de valer. ESCREVE, na
+    transação de quem chama (`automacao.definir_ativo`).
+
+    S012, 04/12/2026: desligado não roda, e por isso nunca NORMALIZA — a
+    tarefa e o aviso do painel do alerta ficavam abertos para sempre. Aqui as
+    tarefas da automação do processo se cancelam com a nota
+    «processo desligado na tela — o alerta deixou de valer», o aviso do painel
+    se apaga e o alerta se zera: religado, o problema que voltar é um alerta
+    novo, contado do zero.
+    """
+    bd = banco(con)
+    canceladas = (_fechar_na_transacao(bd, processo, status="CANCELADA", nota=NOTA_DO_DESLIGADO,
+                                       agora=agora) if bd.tem_tabela("tasks") else [])
+    if processo.get("aviso_id"):
+        import nu_avisos_gestao as NU
+        try:
+            NU.desativar(con, int(processo["aviso_id"]), agora=_iso(agora))
+        except NU.AvisoGestaoError:
+            pass
+    bd.escrever("""UPDATE au_processos SET alerta_desde=NULL, alerta_situacao=NULL, alertado_em=NULL,
+                       aviso_id=NULL, tarefa_id=NULL WHERE id=%s""", (processo["id"],))
+    return canceladas
+
+
 # ------------------------------------------------------------------ o que o corredor chama
+
+
+def pede_tarefa(processo: dict, execucao: dict, pior: Any, canal_marcado: bool) -> bool:
+    """Este alerta vira tarefa? **SÓ DECIDE.** S012, ordem do titular de 04/12/2026.
+
+    Sim só quando as três coisas valem: o canal tarefa está marcado no
+    processo (o processo novo nasce sem ele), o processo está LIGADO (a rodada
+    à mão de um desligado é conferência antes de ligar, e quem a pediu está
+    olhando a tela) e a classe do alerta pede gente (`CLASSES_QUE_ABREM_TAREFA`:
+    PAROU ou PEDE GENTE; nunca COFRE nem SEM ARRANJO). A classe é a mesma régua
+    do resumo do dia e da central (`classe_do_alerta`), com a pior situação do
+    alerta aberto e o relato desta rodada.
+    """
+    if not canal_marcado or not processo.get("ativo"):
+        return False
+    classe = classe_do_alerta(pior, execucao.get("relato"), execucao.get("erro"))
+    return classe in CLASSES_QUE_ABREM_TAREFA
 
 
 def tratar(db, processo: dict, execucao: dict, *, agora: datetime | None = None,
@@ -523,7 +689,12 @@ def tratar(db, processo: dict, execucao: dict, *, agora: datetime | None = None,
     if not motivo:
         return {"motivo": None, "canais": []}
     canais_marcados = processo.get("canais") or {}
-    usar = (lambda c: bool(canais_marcados.get(c))) if canais_marcados else (lambda c: True)
+    if not canais_marcados:
+        # Sem canais gravados vale o padrão do processo novo — que, desde a
+        # S012, não abre tarefa (antes, vazio era «todos os canais»).
+        import automacao as AU
+        canais_marcados = AU.CANAIS_PADRAO
+    usar = lambda c: bool(canais_marcados.get(c))  # noqa: E731
     saidas, aviso_id, tarefa_id = [], processo.get("aviso_id"), processo.get("tarefa_id")
     if motivo == SCH.NORMALIZOU:
         fechadas = _fechar_tarefas(db, processo, agora=agora)
@@ -548,20 +719,30 @@ def tratar(db, processo: dict, execucao: dict, *, agora: datetime | None = None,
         return {"motivo": motivo, "canais": saidas}
     with db.connect() as con:
         dono = responsavel(con, processo)
+    pior = execucao["situacao"]
+    if processo.get("alerta_situacao") and SCH.PESO.get(processo["alerta_situacao"], 0) > SCH.PESO.get(pior, 0):
+        pior = processo["alerta_situacao"]
     if usar(SCH.PAINEL):
         registro, aviso_id = _canal_painel(db, processo, execucao, motivo, agora=agora)
         saidas.append(registro)
-    if usar(SCH.TAREFA):
+    if pede_tarefa(processo, execucao, pior, usar(SCH.TAREFA)):
         registro, novo = _canal_tarefa(db, processo, execucao, motivo, agora=agora, dono=dono)
         tarefa_id = novo or tarefa_id
         saidas.append(registro)
+    else:
+        # S012: o alerta é aviso (ou o canal foi desmarcado, ou o processo está
+        # desligado): a tarefa que ele tinha aberto antes deixa de valer.
+        canceladas = _fechar_tarefas(db, processo, agora=agora, status="CANCELADA", nota=NOTA_DO_AVISO)
+        if canceladas:
+            saidas.append(_registrar(db, execucao_id=execucao["id"], processo_id=processo["id"],
+                                     canal=SCH.TAREFA, motivo=motivo,
+                                     destino="canceladas " + ", ".join(f"#{t}" for t in canceladas),
+                                     situacao=SCH.ENVIADO, agora=agora))
+        tarefa_id = None
     if usar(SCH.EMAIL):
         saidas.append(_canal_email(db, processo, execucao, motivo, agora=agora, pasta_dados=pasta_dados))
     if usar(SCH.WHATSAPP):
         saidas.append(_canal_whatsapp(db, processo, execucao, motivo, agora=agora))
-    pior = execucao["situacao"]
-    if processo.get("alerta_situacao") and SCH.PESO.get(processo["alerta_situacao"], 0) > SCH.PESO.get(pior, 0):
-        pior = processo["alerta_situacao"]
     with db.transaction() as con:
         banco(con).escrever(
             """UPDATE au_processos SET alerta_desde=COALESCE(alerta_desde, %s), alerta_situacao=%s,

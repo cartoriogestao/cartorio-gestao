@@ -853,6 +853,9 @@ _CATALOGO = ("a porta é o catálogo da central de automação "
              "(`automacao_processos.MODULOS_COM_PROCESSOS`)")
 ACHADAS_EM_04_12_2026: dict[str, str] = {
     "gerar_os_retornos": f"protesto_retorno_automacao — {_CATALOGO}",
+    # Os avisos dos apontados limpos emitidos sozinhos (PR012, fase 2, PR7):
+    # test_protesto_avisos_automacao guarda.
+    "emitir_os_avisos": f"protesto_avisos_automacao — {_CATALOGO}",
 }
 
 

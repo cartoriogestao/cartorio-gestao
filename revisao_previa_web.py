@@ -68,7 +68,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 return jsonify({"desligada": True})
             try:
                 dossie = RV.dossie_ri(con, matricula_id, tipo, teor,
-                                      request.form.get("natureza_titulo"))
+                                      request.form.get("natureza_titulo"),
+                                      request.form.get("modelo_codigo"))
             except RV.RevisaoPendente as erro:
                 return jsonify({"erro": str(erro)}), 404
         # OS ANEXOS DO RI SÃO OS DA PRENOTAÇÃO escolhida no formulário — é ali que

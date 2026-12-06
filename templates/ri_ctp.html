@@ -198,6 +198,20 @@
           <input name="i{{ l.ato.id }}_area_construida" value="{{ l.dados.area_construida or '' }}"
                  {% if fechada %}disabled{% endif %}>
         </label>
+        {# A MATRÍCULA ENCERRADA NO MÊS NÃO ACEITA EDIÇÃO (DOI de 11/2026): o endereço do
+           ato vem da matrícula para onde ela foi transportada, e pode ser digitado aqui. #}
+        {% if l.encerrada_no_mes %}
+        <p class="small" style="grid-column:1/-1">Matrícula encerrada{% if l.destino %};
+          endereço lido da matrícula {{ l.destino.numero }}, para onde foi transportada{% endif %}.
+          O que se digitar aqui vale só para a CTP e a DOI deste ato.</p>
+        {% for campo, rotulo in [('logradouro','Logradouro'),('numero_predial','Número'),
+                                 ('bairro','Bairro'),('cep','CEP')] %}
+        <label>{{ rotulo }}
+          <input name="i{{ l.ato.id }}_{{ campo }}" value="{{ l.dados[campo] or l.m[campo] or '' }}"
+                 {% if fechada %}disabled{% endif %}>
+        </label>
+        {% endfor %}
+        {% endif %}
         {% else %}
         <label>Localização (distrito, povoado, gleba…)
           <input name="i{{ l.ato.id }}_localizacao" value="{{ l.dados.localizacao or '' }}"

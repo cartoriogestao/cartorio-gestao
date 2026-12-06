@@ -71,10 +71,16 @@ def termo_a_digitalizar(digi: Mapping[str, Any] | None) -> bool:
     return bool(digi and digi.get("pendente"))
 
 
+def comunicacoes_de_prenome_pendentes(alteracoes: Sequence = ()) -> int:
+    """Quantas comunicações da alteração de prenome esperam (RC015)."""
+    return sum(int(a.get("pendentes") or 0) for a in alteracoes or ())
+
+
 def o_que_espera(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence],
                  paternidade: Mapping[str, Any] | None = None,
                  habilitacao: Mapping[str, Any] | None = None,
-                 digi: Mapping[str, Any] | None = None) -> list[dict]:
+                 digi: Mapping[str, Any] | None = None,
+                 alteracoes_prenome: Sequence = ()) -> list[dict]:
     """O que a ficha pede agora, na ordem em que custa mais. Vazia, o quadro não sai."""
     itens = [{"texto": "Registro lavrado e sem selo", "ir": f'selar-registro-{a["id"]}', "botao": "Selar"}
              for a in registros_sem_selo(assento, blocos)]
@@ -86,6 +92,11 @@ def o_que_espera(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence],
     elif paternidade_a_remeter(paternidade):
         itens.append({"texto": "Termo de alegação de paternidade ainda não remetido ao juiz",
                       "ir": "paternidade", "botao": "Ver"})
+    pendentes_prenome = comunicacoes_de_prenome_pendentes(alteracoes_prenome)
+    if pendentes_prenome:
+        itens.append({"texto": f"Alteração de prenome com {pendentes_prenome} comunicação(ões) "
+                               "aos órgãos sem registro de envio",
+                      "ir": "alteracao-prenome", "botao": "Ver"})
     if termo_a_digitalizar(digi):
         itens.append({"texto": ("Termo assinado com o prazo de digitalização vencido" if digi.get("vencida")
                                 else "Termo assinado ainda não digitalizado"),
@@ -101,7 +112,8 @@ def abas_do_assento(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence
                     anexos: Sequence = (), paternidade: Mapping[str, Any] | None = None,
                     habilitacao: Mapping[str, Any] | None = None,
                     digi: Mapping[str, Any] | None = None,
-                    fundamento: Mapping[str, Any] | None = None) -> dict:
+                    fundamento: Mapping[str, Any] | None = None,
+                    alteracoes_prenome: Sequence = ()) -> dict:
     """A régua da ficha. Só calcula. A forma é a de `notas_fases`: `_fases.html` desenha as duas.
 
     Aba de lista vazia não aparece. Averbações fica também quando há CPF a averbar, porque o
@@ -113,7 +125,8 @@ def abas_do_assento(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence
     averbacoes = blocos.get("AVERBACAO") or ()
     if averbacoes or cpf_pendentes:
         apoio.append({"chave": AVERBACOES, "rotulo": "Averbações", "contagem": len(averbacoes),
-                      "alerta": len(averbacoes_sem_selo(assento, blocos))})
+                      "alerta": len(averbacoes_sem_selo(assento, blocos))
+                      + comunicacoes_de_prenome_pendentes(alteracoes_prenome)})
     if blocos.get("ANOTACAO"):
         apoio.append({"chave": ANOTACOES, "rotulo": "Anotações", "contagem": len(blocos["ANOTACAO"]), "alerta": 0})
     if blocos.get("RETIFICACAO"):
@@ -130,4 +143,5 @@ def abas_do_assento(assento: Mapping[str, Any], *, blocos: Mapping[str, Sequence
                                       or paternidade_a_remeter(paternidade)) else 0})
     return {"fases": [], "apoio": apoio, "foco": "", "inicial": ASSENTO,
             "espera": o_que_espera(assento, blocos=blocos, paternidade=paternidade,
-                                   habilitacao=habilitacao, digi=digi)}
+                                   habilitacao=habilitacao, digi=digi,
+                                   alteracoes_prenome=alteracoes_prenome)}

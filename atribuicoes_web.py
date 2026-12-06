@@ -6038,8 +6038,31 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if tipo not in funcoes:
             flash(f"Tipo de lançamento desconhecido: {tipo!r}.", "danger")
             return voltar
+        import rc_alteracao_prenome as ALT
+        # A ALTERAÇÃO DE PRENOME A PEDIDO (RC015, 06/12/2026): a natureza diz a
+        # hipótese, e a hipótese diz o que a averbação tem de conter e o que se
+        # comunica depois. Teor que fala nela com outra natureza (ou outro
+        # tipo de lançamento) volta, salvo a declaração de que não é a pedido.
+        hipotese = (ALT.hipotese_da_natureza(_campo("natureza_averbacao"))
+                    if tipo == "AVERBACAO" else None)
+        dados_alt = None
         try:
             with db.transaction() as con:
+                if hipotese:
+                    dados_alt = ALT.conferir(con, assento_id, hipotese,
+                                             ALT.dados_do_form(_campo),
+                                             teor=_campo("teor"))
+                elif (ALT.parece_alteracao_de_prenome(_campo("teor"))
+                      and _campo("nao_e_prenome_a_pedido") != "1"):
+                    raise ALT.AlteracaoError(
+                        "O teor fala em alteração de prenome. Se é a pedido "
+                        "do registrado, lance como averbação com a natureza "
+                        "«Alteração de prenome a pedido (LRP, art. 56)» ou "
+                        "«Alteração de prenome e gênero»: é ela que deixa "
+                        "pendentes as comunicações aos órgãos (LRP art. 56, "
+                        "§ 3º; CNN art. 515-G). Se não é (ordem judicial, "
+                        "retificação do art. 110), marque a declaração no "
+                        "fim do formulário.")
                 extra = ({"fundamento": _campo("fundamento")}
                          if tipo == "RETIFICACAO"
                          else {"fundamento": _campo("fundamento") or None})
@@ -6049,7 +6072,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                   agora=agora(), usuario=usuario_nome(), **extra)
                 aviso = _selar_se_pedido(con, "rc_atos", r["ato_id"], "RCPN")
                 cob_msg = _cobrar_se_pedido(con, "rc_atos", r["ato_id"], tipo)
-        except (RC.RcError, AS.AtoError) as erro:
+        except (RC.RcError, AS.AtoError, ALT.AlteracaoError) as erro:
             # A RECUSA NÃO APAGA O TEOR (31/10/2026): a tela volta com o que foi
             # digitado, e não para a ficha, onde o texto se perdia.
             flash(str(erro), "danger")
@@ -6077,14 +6100,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # O QUE A AVERBAÇÃO MUDOU VAI ÀS PESSOAS DO ASSENTO — ensaio de atos, item 1 (decisão do oficial,
         # 02/11/2026): o nome novo, o pai e os avós reconhecidos. Só depois do selo: o ato que o selo
         # desfaz acima não pode deixar a certidão mudada.
+        alteracao = None
         if tipo == "AVERBACAO":
             with db.transaction() as con:
                 mudou = RC.atualizar_pela_averbacao(
                     con, assento_id, agora=agora(), usuario=usuario_nome(),
-                    novo_nome=_campo("novo_nome"), pai=_campo("pai_nome"),
-                    avo_paterno=_campo("avo_paterno_nome"), avo_paterna=_campo("avo_paterna_nome"))
+                    novo_nome=(dados_alt or {}).get("nome_novo") or _campo("novo_nome"),
+                    pai=_campo("pai_nome"),
+                    avo_paterno=_campo("avo_paterno_nome"), avo_paterna=_campo("avo_paterna_nome"),
+                    novo_sexo=(dados_alt or {}).get("sexo_novo"))
+                # As comunicações devidas nascem com a averbação já selada (RC015).
+                if hipotese:
+                    alteracao = ALT.abrir(con, ato_id=r["ato_id"], hipotese=hipotese,
+                                          dados=dados_alt, agora=agora(),
+                                          usuario=usuario_nome())
             if mudou:
                 audit("RCPN_AVERBACAO_ATUALIZOU", "rc_assentos", assento_id, {"mudou": mudou})
+            if alteracao:
+                audit("RCPN_ALTERACAO_PRENOME_ABERTA", "rc_alteracoes_prenome",
+                      alteracao["id"], {"assento_id": assento_id, "ato_id": r["ato_id"],
+                                        "hipotese": hipotese, "origem": ALT.ORIGEM_LANCAMENTO})
+                flash("Alteração de prenome averbada. As comunicações aos órgãos "
+                      "ficaram pendentes na ficha do assento e no painel das "
+                      "comunicações: registre cada uma quando sair.", "warning")
         RASC.saiu_com_o_ato(db, audit, RASC.TELA_DO_LANCAMENTO,
                             url_for("rcpn_assento", assento_id=assento_id), usuario_nome(),
                             chave=_chave_do_lancamento(assento_id, tipo))
@@ -6628,6 +6666,158 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return Response(conteudo, mimetype=tipo, headers={
             "Content-Disposition": f'{entrega}; filename="{nome}"'})
 
+    # ------------- a alteração de prenome e as comunicações (RC015, 06/12/2026)
+
+    def _volta_da_alteracao(alteracao_id: int):
+        """A ficha do assento da alteração, na seção dela; ou 404."""
+        with db.connect() as con:
+            assento_id = banco(con).valor(
+                "SELECT assento_id FROM rc_alteracoes_prenome WHERE id=%s",
+                (int(alteracao_id),))
+        if not assento_id:
+            abort(404)
+        return int(assento_id), (url_for("rcpn_assento", assento_id=assento_id)
+                                 + "#alteracao-prenome")
+
+    @app.route("/rcpn/alteracao-prenome/<int:alteracao_id>/envio", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_alteracao_prenome_envio(alteracao_id: int):
+        """Registra que uma comunicação foi FEITA, ou por que foi DISPENSADA. ESCREVE.
+
+        O comprovante, quando vem, vira anexo `rc_alteracao_prenome` do assento.
+        """
+        import rc_alteracao_prenome as ALT
+        from storage import safe_component, save_upload
+        assento_id, volta = _volta_da_alteracao(alteracao_id)
+        destino, situacao = _campo("destino"), _campo("situacao")
+        anexo_id = None
+        arquivo = request.files.get("comprovante")
+        if situacao == ALT.FEITA and arquivo and arquivo.filename:
+            pasta = (pasta_dos_arquivos() / "RCPN" / "ALTERACAO_PRENOME"
+                     / safe_component(str(assento_id)))
+            info = save_upload(arquivo, pasta)
+            # O tipo é `rc_alteracao_prenome`, escrito por extenso: o teste dos
+            # anexos (`test_seguranca_ls02`) lê o 1º argumento desta chamada.
+            anexo_id = db.add_attachment(
+                "rc_alteracao_prenome", assento_id, info, session.get("user_id"),
+                f"Comunicação da alteração de prenome — {destino}")
+        try:
+            with db.transaction() as con:
+                r = ALT.registrar_envio(
+                    con, alteracao_id, destino, situacao=situacao,
+                    meio=_campo("meio"), feita_em=_campo("feita_em"),
+                    protocolo=_campo("protocolo"), anexo_id=anexo_id,
+                    motivo=_campo("motivo"), agora=agora(), usuario=usuario_nome())
+        except ALT.AlteracaoError as erro:
+            if anexo_id:
+                db.delete_attachment(anexo_id)
+            flash(str(erro), "danger")
+            return redirect(volta)
+        audit("RCPN_ALTERACAO_PRENOME_COMUNICACAO", "rc_alteracoes_prenome",
+              alteracao_id, {"assento_id": assento_id, "destino": destino,
+                             "situacao": situacao, "anexo_id": anexo_id,
+                             "meio": _campo("meio") or None,
+                             "protocolo": _campo("protocolo") or None,
+                             "motivo": _campo("motivo") or None})
+        orgao = ALT.POR_CHAVE[destino]["orgao"]
+        flash(f"{orgao}: comunicação registrada como "
+              f"{'feita' if situacao == ALT.FEITA else 'dispensada'}.", "success")
+        return redirect(volta)
+
+    @app.route("/rcpn/alteracao-prenome/<int:alteracao_id>/oficio", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_alteracao_prenome_oficio(alteracao_id: int):
+        """O ofício a um órgão, em PDF ou ODT. Só LÊ (e audita a geração).
+
+        Gerar não é enviar: a comunicação continua pendente até o balcão
+        registrar o envio.
+        """
+        import impressao_pdf as PDFIMP
+        import rc_alteracao_prenome as ALT
+        assento_id, volta = _volta_da_alteracao(alteracao_id)
+        destino = _campo("destino")
+        try:
+            with db.connect() as con, TEXTOS.lendo_da_casa(con):
+                alt = next((a for a in ALT.do_assento(con, assento_id)
+                            if a["id"] == alteracao_id), None)
+                assento = dict(banco(con).um(
+                    "SELECT * FROM rc_assentos WHERE id=%s", (assento_id,)))
+                lugar = RCE.lugar_do_assento(con, assento_id)
+                filiacao = " e ".join(
+                    p["nome"] for p in RCE.pessoas(con, assento_id)
+                    if p.get("papel") in RCE.PAPEIS_DA_FILIACAO and p.get("nome"))
+                texto = ALT.texto(ALT.claros(
+                    alteracao=alt or {}, assento=assento, lugar=lugar, sv=sv(),
+                    destino=destino, filiacao=filiacao,
+                    numero=_campo("oficio_numero"),
+                    destinatario=_campo("oficio_destinatario"),
+                    data_extenso=hoje_extenso()))
+        except ALT.AlteracaoError as erro:
+            flash(str(erro), "danger")
+            return redirect(volta)
+        audit("RCPN_ALTERACAO_PRENOME_OFICIO_GERADO", "rc_alteracoes_prenome",
+              alteracao_id, {"assento_id": assento_id, "destino": destino,
+                             "numero": _campo("oficio_numero") or None,
+                             "formato": _campo("formato") or "padrão"})
+        arquivo = ALT.odt(texto, titulo=f"Ofício — alteração de prenome — "
+                                        f"assento {assento_id}")
+        try:
+            conteudo, tipo, nome, entrega = PDFIMP.papel_para_baixar(
+                arquivo, nome=f"oficio-alteracao-prenome-{assento_id}-{destino.lower()}",
+                formato=_campo("formato") or None, get_setting=db.get_setting)
+        except PDFIMP.PdfError as erro:
+            flash(f"O PDF do ofício não saiu: {erro} Peça em ODT.", "danger")
+            return redirect(volta)
+        return Response(conteudo, mimetype=tipo, headers={
+            "Content-Disposition": f'{entrega}; filename="{nome}"'})
+
+    @app.route("/rcpn/ato/<int:ato_id>/alteracao-prenome", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def rcpn_alteracao_prenome_marcar(ato_id: int):
+        """Marca uma averbação JÁ LAVRADA como alteração de prenome. ESCREVE.
+
+        As nove da RC015 entram por aqui. Não muda o teor, o nome nem a
+        natureza do ato: só faz nascer as comunicações devidas, que ficam
+        pendentes até alguém registrar o envio ou a dispensa.
+        """
+        import rc_alteracao_prenome as ALT
+        with db.connect() as con:
+            ato = banco(con).um("SELECT id, assento_id FROM rc_atos WHERE id=%s",
+                                (int(ato_id),))
+        if not ato:
+            abort(404)
+        volta = (url_for("rcpn_assento", assento_id=ato["assento_id"])
+                 + "#alteracao-prenome")
+        hipotese = _campo("hipotese")
+        try:
+            with db.transaction() as con:
+                dados = ALT.conferir(con, ato["assento_id"], hipotese,
+                                     ALT.dados_do_form(_campo),
+                                     origem=ALT.ORIGEM_ATO_ANTERIOR,
+                                     ato_id=int(ato_id))
+                r = ALT.abrir(con, ato_id=int(ato_id), hipotese=hipotese,
+                              dados=dados, agora=agora(), usuario=usuario_nome(),
+                              origem=ALT.ORIGEM_ATO_ANTERIOR)
+        except ALT.AlteracaoError as erro:
+            flash(str(erro), "danger")
+            return redirect(volta)
+        audit("RCPN_ALTERACAO_PRENOME_ABERTA", "rc_alteracoes_prenome", r["id"],
+              {"assento_id": ato["assento_id"], "ato_id": int(ato_id),
+               "hipotese": hipotese, "origem": ALT.ORIGEM_ATO_ANTERIOR})
+        flash("Averbação marcada como alteração de prenome: as comunicações "
+              "devidas ficaram pendentes.", "success")
+        return redirect(volta)
+
+    @app.route("/rcpn/alteracoes-prenome")
+    @login_required
+    def rcpn_alteracoes_prenome():
+        """As comunicações da alteração de prenome que esperam. Só LÊ."""
+        import rc_alteracao_prenome as ALT
+        with db.connect() as con:
+            linhas = ALT.pendentes(con, hoje=hoje())
+        return render_template("atrib_rcpn_alteracoes_prenome.html",
+                               linhas=linhas, prazo_dias=ALT.PRAZO_DIAS)
+
     @app.route("/rcpn/<int:assento_id>")
     @login_required
     def rcpn_assento(assento_id: int):
@@ -6724,6 +6914,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             restritos_it = RCRIT.elementos_restritos(con, assento_id)
             requerimento_exigido_it = RCRIT.exige_requerimento(
                 assento["especie"])
+            # A ALTERAÇÃO DE PRENOME E AS COMUNICAÇÕES DEVIDAS (RC015).
+            import rc_alteracao_prenome as ALT
+            alteracoes_prenome = ALT.do_assento(con, assento_id, hoje=hoje())
+            candidatas_prenome = ALT.candidatas_do_assento(con, assento_id)
         # Os tres blocos que a inspecao cobra, cada um no seu lugar.
         blocos = {t: [a for a in atos if a["tipo"] == t]
                   for t in ("REGISTRO", "AVERBACAO", "ANOTACAO", "RETIFICACAO")}
@@ -6741,7 +6935,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 cpf_pendentes=cpf_pendentes, anexos=anexos_registro,
                 paternidade=termo_paternidade,
                 habilitacao=dict(habilitacao_vinculo) if habilitacao_vinculo else None,
-                digi=digi, fundamento=fundamento_paternidade)
+                digi=digi, fundamento=fundamento_paternidade,
+                alteracoes_prenome=alteracoes_prenome)
         return render_template("atrib_rcpn_ficha.html", assento=dict(assento),
                                autoria_declarada=autoria_declarada,
                                livro_divergente=RCE.livro_divergente(
@@ -6777,6 +6972,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                fundamento_requerimento_it=RCRIT.FUNDAMENTO_CURTO,
                                requerimento_exigido_it=requerimento_exigido_it,
                                fundamento_obito_it=RCRIT.FUNDAMENTO_OBITO,
+                               alteracoes_prenome=alteracoes_prenome,
+                               candidatas_prenome=candidatas_prenome,
+                               hipoteses_prenome=ALT.HIPOTESES,
+                               meios_prenome=ALT.MEIOS,
             gratuidades=_gratuidades_da_certidao())
 
     def _tardio_sugerido(especie) -> str:

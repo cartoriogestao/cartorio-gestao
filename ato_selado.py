@@ -779,8 +779,17 @@ NATUREZAS_AVERBACAO_CIVIL = [
     {"codigo_form": "cpf_347",
      "rotulo": "Inclusão de CPF (art. 347)",
      "tipo_selo": TIPO_AVERBACAO_CPF_ART_347},  # MEDIDO (=0)
+    # RC015 (06/12/2026): a alteração de prenome A PEDIDO tem natureza
+    # própria, porque é ela que gera as comunicações devidas
+    # (`rc_alteracao_prenome`). O selo é o mesmo do caminho (=0).
+    {"codigo_form": "prenome_art56",
+     "rotulo": "Alteração de prenome a pedido (LRP, art. 56)",
+     "tipo_selo": TIPO_AVERBACAO_CPF_ART_347},  # MEDIDO no mesmo endpoint (=0)
+    {"codigo_form": "prenome_genero",
+     "rotulo": "Alteração de prenome e gênero (CNN, arts. 516 a 523)",
+     "tipo_selo": TIPO_AVERBACAO_CPF_ART_347},  # MEDIDO no mesmo endpoint (=0)
     {"codigo_form": "alteracao_nome",
-     "rotulo": "Alteração / inclusão de prenome ou sobrenome",
+     "rotulo": "Alteração / inclusão de sobrenome, ou de nome por ordem judicial",
      "tipo_selo": TIPO_AVERBACAO_CPF_ART_347},  # MEDIDO no mesmo endpoint (=0)
     {"codigo_form": "retificacao",
      "rotulo": "Retificação de assento",

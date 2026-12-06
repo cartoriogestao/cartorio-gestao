@@ -403,6 +403,8 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
              _i("Checklists", "checklists"),)),
          ("Obrigações recorrentes", (
              _i("Obrigações recorrentes", "recurrences", AM),)),
+         ("Auditus (COGEX)", (
+             _i("Auditus (COGEX)", "auditus_controle", AMA, termos="cogex lancamento"),)),
      )},
     {"chave": "LIVROS", "curto": "Livros e Acervo", "nome": "Livros e Acervo", "cor": "LIVROS",
      "icone": "livro", "lavra": True, "secoes": (

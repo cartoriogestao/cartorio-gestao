@@ -1298,6 +1298,21 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
 .wa-anexar-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 0}
 .wa-anexar-form input[type=text]{flex:1;min-width:180px}
 .wa-anexar-form p{flex-basis:100%;margin:0}
+/* O PEDIDO NÃO TOMA A CONVERSA (relato 171, 02/12/2026): o quadro do pedido é uma
+   linha que se abre, e aberto rola por dentro; as mensagens guardam um mínimo de
+   altura, e o que não couber faz a coluna rolar, em vez de espremer a conversa. */
+.wa-pedidos{margin:0;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--border)}
+.wa-pedidos>summary{cursor:pointer;line-height:1.5}
+.wa-pedidos-corpo{max-height:30vh;overflow-y:auto;margin-top:6px}
+.wa-pedido{padding:4px 0;border-top:1px solid var(--border)}
+.wa-pedido p{margin:4px 0}
+.wa-pedido-linha{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0}
+.wa-pedido-linha label{display:flex;flex-direction:row;align-items:center;gap:6px;font-weight:500}
+.wa-pedido-linha input[type=text]{width:auto;min-height:30px;padding:3px 8px}
+.wa-pedido-linha .button{min-height:30px;padding:3px 10px}
+.wa-pedido-arquivo{overflow-wrap:anywhere}
+.wa-coluna-conversa{overflow-y:auto}
+.wa-mensagens{flex:1 0 min(320px,45vh)}
 .wa-ligar-avisos{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit}
 .wa-cartao-aviso{position:fixed;right:18px;bottom:190px;z-index:920;max-width:320px;display:flex;flex-direction:column;gap:2px;
   padding:10px 34px 10px 12px;border-radius:10px;background:var(--panel);color:var(--text);border:1px solid var(--border);

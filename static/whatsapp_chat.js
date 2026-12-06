@@ -7,8 +7,9 @@
  *     lê o banco: a mensagem chega a ele pela caixa-postal (o vigia, o botão ou
  *     a automação), e não por esta tela;
  *   - a busca da lista, no navegador;
- *   - Ctrl+Enter envia (Enter só pula linha: num cartório, mensagem enviada
- *     sem querer não se desfaz), e o balão sobe na hora, numa fila por conversa;
+ *   - Enter envia e Shift+Enter pula linha, como no WhatsApp (relato 172 do
+ *     oficial, 02/12/2026; antes era Ctrl+Enter, que segue valendo), e o balão
+ *     sobe na hora, numa fila por conversa;
  *   - a sugestão em cinza, que só o TAB torna texto;
  *   - o painel de detalhes.
  *
@@ -686,11 +687,17 @@
       evento.preventDefault();
       enfileirar();
     });
+    /* ENTER ENVIA (relato 172, 02/12/2026): «preciso que o botão enter do teclado,
+     * quando digitada a mensagem, envie a mensagem». Shift+Enter (ou Alt+Enter)
+     * pula linha. Enquanto o teclado compõe um acento (`isComposing`), o Enter é
+     * do teclado, e não da tela. Caixa vazia não envia (`enfileirar` recusa). */
     texto.addEventListener("keydown", function (evento) {
-      if (evento.key === "Enter" && (evento.ctrlKey || evento.metaKey)) {
-        evento.preventDefault();
-        enfileirar();
+      if (evento.key !== "Enter" || evento.shiftKey || evento.altKey ||
+          evento.isComposing || evento.keyCode === 229) {
+        return;
       }
+      evento.preventDefault();
+      enfileirar();
     });
     /* O AVISO DO NAVEGADOR SÓ ONDE ELE AINDA PROTEGE: a fila está guardada na aba, e
      * link ou formulário do sistema não perdem nada. Fechar a aba ou recarregar, sim:

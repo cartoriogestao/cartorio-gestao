@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -185,7 +184,7 @@ def test_o_odt_sai_sem_acender_o_libreoffice():
 # ------------------------------------------------- o varredor das rotas
 
 
-def test_toda_rota_de_papel_volta_para_uma_tela_que_existe():
+def test_toda_rota_de_papel_volta_para_uma_tela_que_existe(tmp_path):
     """**ELE ACHOU UMA QUE NAO EXISTIA.** `ri_nota_odt` voltava para `ri_nota`,
     que nao e rota nenhuma — a tela e `ri_nota_devolutiva`, do protocolo. E o
     `url_for` so seria chamado no caminho de FALHA: quem topasse com ele ja
@@ -194,8 +193,8 @@ def test_toda_rota_de_papel_volta_para_uma_tela_que_existe():
     Varredor, e nao teste de um caso: rota de papel nova nasce guardada.
     """
     from app import create_app
-    dados = Path(tempfile.gettempdir()) / "test_impressao_rotas"
-    dados.mkdir(parents=True, exist_ok=True)
+    dados = tmp_path / "dados"
+    dados.mkdir()
     app = create_app({"DATA_DIR": str(dados)})
     existentes = {r.endpoint for r in app.url_map.iter_rules()}
 

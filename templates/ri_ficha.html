@@ -14,7 +14,7 @@
    esta mesma página, na mesma ordem. Os quadros não saem do lugar: cada um diz a que aba
    pertence, e `static/fases.js` mostra os da aba aberta. #}
 {% from '_fases.html' import abre_ficha, regua, o_que_espera %}
-{% set f = abas_da_ficha() if layout_novo else none %}
+{% set f = abas_da_ficha() %}
 {% if f %}
 {{ abre_ficha(VERSION) }}
 {{ regua(f, 'mat-' ~ m.id, 'Partes desta matrícula') }}

@@ -256,14 +256,13 @@ def test_modelo_didatico_ensina_o_texto_sem_executar_marcadores(cg_casa_logada):
     assert '[DATA DA ESCRITURA]' in html
 
 
-def test_contexto_das_duas_molduras_oferece_aprendizagem(cg_casa_logada,con):
+def test_o_contexto_oferece_aprendizagem(cg_casa_logada,con):
+    # Eram as duas molduras até 04/12/2026; a antiga saiu do código.
     pid,_=atendimento(con)
     c=cliente(cg_casa_logada)
-    for layout in ('novo','antigo'):
-        cg_casa_logada['db'].set_settings({'layout_padrao':layout})
-        html=c.get(f'/caixa/protocolos/{pid}').get_data(as_text=True)
-        assert 'Voltar à ficha do atendimento' in html
-        assert 'Aprender esta função' in html
+    html=c.get(f'/caixa/protocolos/{pid}').get_data(as_text=True)
+    assert 'Voltar à ficha do atendimento' in html
+    assert 'Aprender esta função' in html
 
 
 def test_trilhas_agrupam_o_primeiro_dia_e_as_atribuicoes(cg_casa_logada):

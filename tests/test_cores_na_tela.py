@@ -9,6 +9,8 @@ O QUE ESTES TESTES GUARDAM
 
     **Que o menu carrega as OITO cores**, e nao so a da tela atual: ele mostra
     os oito grupos ao mesmo tempo, e a marca de cada um e a cor DELE.
+    (A prova de que cada grupo do menu lateral de `base.html` levava a marca
+    da cor saiu em 04/12/2026, com o menu antigo.)
 
     **Que a cor vem com o NOME.** A cor sozinha diz «mudou de modulo»; ela nao
     diz para qual. Quem chega numa tela pelo link de outra precisa das duas
@@ -85,15 +87,6 @@ def test_cada_tela_recebe_a_cor_do_seu_modulo(cliente, endereco, chave):
         f"{esperada}")
 
 
-@pytest.mark.parametrize("endereco,chave", TELAS)
-@pytest.mark.moldura_antiga
-def test_cada_tela_diz_o_NOME_do_modulo(cliente, endereco, chave):
-    """**Cor sem nome é adivinhação.** Ela diz «mudou»; não diz para qual."""
-    html = cliente.get(endereco, follow_redirects=True).get_data(as_text=True)
-    etiqueta = re.search(r'modulo-etiqueta">([^<]+)<', html)
-    assert etiqueta, f"{endereco} veio sem a etiqueta do módulo"
-    assert etiqueta.group(1).strip() == M.POR_CHAVE[chave]["nome"]
-
 
 def test_o_painel_nao_tem_cor_de_modulo(cliente):
     """**Ele é a tela de todos.**"""
@@ -110,17 +103,6 @@ def test_o_menu_carrega_as_cores_de_todos_os_modulos(cliente):
         chave = m["chave"].lower().replace("_", "-")
         assert f"--mod-{chave}:{m['cor']}" in html, \
             f"a cor de {m['nome']} não chegou ao menu"
-
-
-def test_todo_grupo_do_menu_tem_a_marca_da_propria_cor():
-    """Grupo sem marca é grupo que não se distingue — e a cor existe para
-    distinguir."""
-    html = (RAIZ / "templates" / "base.html").read_text(encoding="utf-8")
-    grupos = html.count('<details class="nav-modulo"')
-    marcados = html.count("--cor-do-grupo:")
-    assert marcados == grupos, (
-        f"há {grupos} grupos no menu e {marcados} com marca de cor — "
-        f"grupo novo nasce sem a marca se ninguém a puser")
 
 
 def test_nenhuma_cor_de_modulo_esta_escrita_no_css():

@@ -30,6 +30,10 @@ OS TRÊS DEFEITOS DO E-OFÍCIO QUE A COMPARAÇÃO ACHOU
 
     NENHUM DOS TRÊS SE CONSERTA OLHANDO O CÓDIGO NOVO — os três só aparecem
     comparando o que se gera com o que se mandou.
+
+FORA DA SUÍTE DESDE 04/12/2026 (relatório de adequação da suíte, achado S3): lê dado real da
+casa em `C:\\ProgramData\\CartorioGestao`, só para leitura. Roda à mão, na máquina que o tem:
+    python -m pytest tools/conferencias_de_producao/test_remessa_ibge_contra_o_real.py -q -p no:cacheprovider
 """
 from __future__ import annotations
 
@@ -42,9 +46,9 @@ import pytest
 
 
 pytestmark = pytest.mark.lento  # gate rapido: pytest -m "not lento" — referencia acervo_eoficio ou sqlite de producao
-RAIZ = Path(__file__).resolve().parent.parent
+RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ))
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+sys.path.insert(0, str(RAIZ / "tests"))
 from banco_de_teste import conexao_de_teste  # noqa: E402
 
 import acervo_carga as AC                        # noqa: E402

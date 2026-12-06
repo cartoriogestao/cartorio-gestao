@@ -237,9 +237,9 @@ def test_o_papel_tem_o_tamanho_da_tira(serventia):
 
 def test_a_etiqueta_nao_herda_o_menu_do_sistema(serventia):
     """O que o navegador manda para a impressora é a página inteira. Herdando o
-    layout, a térmica receberia a barra lateral antes do teor."""
+    layout, a térmica receberia o menu antes do teor."""
     html = etiqueta(serventia).get_data(as_text=True)
-    assert "sidebar" not in html
+    assert "cg-app" not in html
     assert "Tabelionato de Notas</summary>" not in html
 
 

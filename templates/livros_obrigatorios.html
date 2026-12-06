@@ -33,7 +33,6 @@
   <p class="muted">Fonte: {{ fonte }}. Alteração posterior ao malote pode faltar: por isso cada linha cita o artigo.</p>
 </section>
 
-{% if layout_novo %}
 {% set a_olhar = (contagem.get('FALTA', 0)) + (contagem.get('PARCIAL', 0)) + (contagem.get('A_CONFERIR', 0)) %}
 {% if a_olhar %}
 <style>
@@ -62,17 +61,4 @@
 </div></details>
 {% endfor %}
 {{ ferramentas() }}
-{% else %}
-{% for g in grupos %}
-<section class="panel">
-  <h2>{{ g.titulo }}</h2>
-  <div class="table-wrap"><table>
-    <tr><th>Livro</th><th>Artigo</th><th>Situação</th><th>Onde está</th><th>Observação</th></tr>
-    {% for x in g.livros %}
-    {{ linha_do_livro(x) }}
-    {% endfor %}
-  </table></div>
-</section>
-{% endfor %}
-{% endif %}
 {% endblock %}

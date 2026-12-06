@@ -29,7 +29,6 @@ from __future__ import annotations
 import glob
 import sqlite3
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -52,9 +51,9 @@ PISO = 6
 
 
 @pytest.fixture(scope="module")
-def app():
+def app(tmp_path_factory):
     from app import create_app
-    return create_app({"DATA_DIR": tempfile.mkdtemp()})
+    return create_app({"DATA_DIR": str(tmp_path_factory.mktemp("dados"))})
 
 
 @pytest.fixture(scope="module")

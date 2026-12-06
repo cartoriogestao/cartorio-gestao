@@ -214,7 +214,7 @@ def test_lote_vazio_e_recusado():
 
 
 def test_lote_acima_do_teto_e_recusado_antes_da_rede():
-    um = {"credor": {"nome": "C", "documento": "45315321000113"},
+    um = {"credor": {"nome": "C", "documento": "00000062000101"},
           "devedor": {"nome": "D", "documento": "1",
                       "enderecos": [{"endereco": "R", "cep": "1",
                                      "cidade": "c", "uf": "MA"}]},
@@ -230,7 +230,7 @@ def test_lote_acima_do_teto_e_recusado_antes_da_rede():
 
 def test_a_recusa_diz_QUAL_item_do_lote_falhou():
     """Com dois mil itens, «dados inválidos» não ajuda ninguém."""
-    bom = {"credor": {"nome": "C", "documento": "45315321000113"},
+    bom = {"credor": {"nome": "C", "documento": "00000062000101"},
            "devedor": {"nome": "D", "documento": "1",
                        "enderecos": [{"endereco": "R", "cep": "1",
                                       "cidade": "c", "uf": "MA"}]},
@@ -247,7 +247,7 @@ def test_a_recusa_diz_QUAL_item_do_lote_falhou():
 def test_chave_de_tamanho_errado_e_recusada_dizendo_de_onde_ela_vem():
     """**A chave não se inventa**: vem do XML diário do CENPROT, e a mensagem
     diz qual tela a grava."""
-    item = {"credor": {"nome": "C", "documento": "45315321000113"},
+    item = {"credor": {"nome": "C", "documento": "00000062000101"},
             "devedor": {"nome": "D", "documento": "1",
                         "enderecos": [{"endereco": "R", "cep": "1",
                                        "cidade": "c", "uf": "MA"}]},
@@ -287,12 +287,10 @@ def test_base_http_e_recusada():
     assert "https" in str(erro.value)
 
 
-def test_sem_credencial_a_frase_diz_onde_cadastrar():
+def test_sem_credencial_a_frase_diz_onde_cadastrar(tmp_path):
     """Erro de regra não é HTTP 500, e a frase tem de dizer o que fazer."""
-    import tempfile
-
     with pytest.raises(API.ResolveError) as erro:
-        API.chave(CRED.TESTES, pasta=tempfile.mkdtemp())
+        API.chave(CRED.TESTES, pasta=str(tmp_path))
     assert "Configurações" in str(erro.value)
     assert "adesão" in str(erro.value).lower()
 

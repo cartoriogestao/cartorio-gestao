@@ -513,7 +513,7 @@ parte que faltava nos ensaios anteriores — **validado contra o XSD**
 (`schemas/cargaRegistrosCompleto.xsd`), que é o que efetivamente pegou o
 primeiro bug real.
 
-**`tests/test_crc_carga_campos_da_producao.py`** nasceu do mesmo pedido, na
+**`tools/conferencias_de_producao/test_crc_carga_campos_da_producao.py`** (fora da suíte desde 04/12/2026; roda à mão) nasceu do mesmo pedido, na
 forma de teste permanente: audita o que já está gravado nesta máquina
 (pula se o banco de produção não existir) e vai além do XSD — nenhuma tag
 com `None`/`null`/lixo de programação, nenhum caractere de encoding

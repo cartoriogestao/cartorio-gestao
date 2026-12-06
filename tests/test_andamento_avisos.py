@@ -382,31 +382,6 @@ def _entrar(casa, usuario, papel):
     return c
 
 
-@pytest.mark.moldura_antiga
-def test_as_telas_marcam_o_consentimento_e_o_pronto_com_auditoria(casa):
-    db = casa["db"]
-    cx = _protocolo(db)
-    c = _entrar(casa, "mario", "ADMIN")
-    url = f"/andamento/protocolo-geral/{cx}"
-    html = c.get(url).get_data(as_text=True)
-    assert "O cliente autorizou" in html and "sem modelo aprovado pela Meta" in html
-    r = c.post(url, data={"csrf_token": _token(html), "acao": "consentir", "canal": "EMAIL"})
-    assert r.status_code == 302
-    r = c.post(url, data={"csrf_token": _token(html), "acao": "pronto"})
-    assert r.status_code == 302
-    with db.connect() as con:
-        assert AA.ativos(con, AS.PROTOCOLO_GERAL, cx)[AS.EMAIL]["registrado_por"]
-        assert AA.registro(con, AS.PROTOCOLO_GERAL, cx)["pronto_retirar_em"]
-        acoes = {a["action"] for a in banco(con).ler(
-            "SELECT action FROM audit_logs WHERE entity_type='PROTOCOLO' AND entity_id=%s",
-            (cx,))}
-    assert {"ANDAMENTO_CONSENTIR", "ANDAMENTO_PRONTO"} <= acoes
-    assert "pronto para retirar" in c.get(f"/caixa/protocolos/{cx}").get_data(as_text=True)
-    fila = c.get("/andamento").get_data(as_text=True)
-    assert "Avisos de andamento ao cliente" in fila and "desligada" in fila
-    assert "Avisos ao cliente (andamento)" in c.get("/").get_data(as_text=True)
-
-
 def test_a_tela_da_prenotacao_abre_e_o_auditor_nao_grava(casa):
     db = casa["db"]
     ri = _prenotacao(db)

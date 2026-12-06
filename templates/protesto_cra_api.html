@@ -5,8 +5,6 @@
 {# NO LAYOUT NOVO, O QUE SE FAZ TODO DIA VEM PRIMEIRO — 30/10/2026. Os dois downloads ficam lado a lado,
    sem rolar: é por eles que o roteiro manda consultar a CRA. A consulta, a ligação e a referência
    ficam em quadros recolhidos. Os formulários são os mesmos; no layout antigo nada muda de lugar. #}
-{% if not layout_novo %}{% include '_serventia.html' %}{% endif %}
-{% if layout_novo %}
 <style>
   .cra-api.stack{gap:8px}
   .cra-api details.cg-quadro{margin:0}
@@ -18,7 +16,6 @@
   .cra-api .form-grid fieldset.cra-consulta-grupo>label.checkbox-label{display:flex;align-items:center;gap:8px}
   @media(max-width:1200px){.cg-cra-duas{grid-template-columns:minmax(0,1fr)}}
 </style>
-{% endif %}
 
 <div class="cra-api stack">
 <div class="actions">
@@ -58,7 +55,7 @@
       <tbody>
         <tr><td><strong>Ambiente</strong></td>
             <td>Produção</td></tr>
-        {% if layout_novo %}<tr><td><strong>Endereço</strong></td><td><small>{{ endereco }}</small></td></tr>{% endif %}
+        <tr><td><strong>Endereço</strong></td><td><small>{{ endereco }}</small></td></tr>
         <tr><td><strong>Credencial</strong></td>
             <td>{% if tem_credencial %}informada — usuário <code>{{ usuario }}</code>
                 {% else %}<span class="muted">não informada</span>{% endif %}</td></tr>
@@ -345,7 +342,6 @@
   </div>
 {% endset %}
 
-{% if layout_novo %}
 {% set nota_da_ligacao %}{% if tem_credencial %}credencial informada — usuário <code>{{ usuario }}</code>{% else %}<strong class="danger">credencial não informada</strong>{% endif %}{% endset %}
 <div class="cg-cra-duas">
   <section class="panel">
@@ -365,56 +361,8 @@
 {{ abre('cra-consultar', 'Consultar na CRA', 'as quatro consultas do contrato') }}{{ consultar }}</details>
 {{ abre('cra-ligacao', 'Ligação e teste', nota_da_ligacao) }}{{ ligacao }}</details>
 {{ abre('cra-referencia', 'Referência — WSDL e operações sem botão', (operacoes|length) ~ ' operações no WSDL') }}{{ referencia }}</details>
-{% else %}
-<section class="panel">
-  <div class="panel-head">
-    <span>Ligação e teste</span>
-    <small>{{ endereco }}</small>
-  </div>
-  {{ ligacao }}
-</section>
-
-<section class="panel">
-  <div class="panel-head"><span>Todas as remessas disponíveis</span></div>
-  {{ todas }}
-</section>
-
-<section class="panel">
-  <div class="panel-head">
-    <span>Outros downloads da CRA</span>
-    <small>vem cru, como a Central mandou</small>
-  </div>
-  {{ outros }}
-  {{ outros_opcoes }}
-</section>
-
-<section class="panel">
-  <div class="panel-head">
-    <span>Consultar na CRA</span>
-    <small>as quatro consultas do contrato</small>
-  </div>
-
-  {{ consultar }}
-</section>
-
-<section class="panel">
-  <div class="panel-head">
-    <span>Custas dos títulos — retirada e cancelamento</span>
-    <small>{{ custas.itens|length }} a informar</small>
-  </div>
-  {{ quadro_custas }}
-</section>
-
-<section class="panel">
-  <div class="panel-head">
-    <span>Referência — WSDL e operações sem botão</span>
-    <small>{{ operacoes|length }} operações no WSDL</small>
-  </div>
-  {{ referencia }}
-</section>
-{% endif %}
 </div>
 
 <script defer src="{{ url_for('static', filename='cra_api.js') }}?v={{ VERSION }}"></script>
-{% if layout_novo %}{% include '_serventia.html' %}{{ ferramentas() }}{% endif %}
+{% include '_serventia.html' %}{{ ferramentas() }}
 {% endblock %}

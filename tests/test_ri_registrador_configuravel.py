@@ -110,7 +110,9 @@ def test_a_ficha_do_ri_le_o_registrador_das_configuracoes():
 # próprios dados há muito tempo: **"Nome da unidade" e outros treze campos
 # saíam em branco na tela**, sempre, para quem visse o menu inteiro (ADMIN).
 # Renomeado para `nsec` em `base.html`; nenhuma tela deveria voltar a usar
-# `s`/`nsec` como nome de variável de template sem medir contra isto.
+# `s`/`nsec` como nome de variável de template sem medir contra isto. O menu
+# de `base.html` saiu em 04/12/2026; a casca (`base_novo.html`) e as faixas
+# vêm antes do conteúdo do mesmo jeito, e por isso a prova passou a elas.
 
 def test_A_TELA_DE_CONFIGURACOES_MOSTRA_O_NOME_DA_UNIDADE(s):
     html = s["c"].get("/configuracoes").get_data(as_text=True)
@@ -120,7 +122,8 @@ def test_A_TELA_DE_CONFIGURACOES_MOSTRA_O_NOME_DA_UNIDADE(s):
 
 
 def test_BASE_HTML_NAO_REUTILIZA_S_PARA_O_CONTADOR_DE_SECAO():
-    texto = Path("templates/base.html").read_text(encoding="utf-8")
+    texto = "".join(Path(f"templates/{nome}").read_text(encoding="utf-8")
+                    for nome in ("base.html", "base_novo.html", "_faixas_compactas.html"))
     assert "set s = namespace" not in texto, (
         "'s' é o nome mais óbvio para uma tela passar os próprios dados "
         "(settings_dict() em várias rotas já se chama 's') — reaproveitá-lo "

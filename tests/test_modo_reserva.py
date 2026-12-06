@@ -77,7 +77,7 @@ def test_formulario_e_recusado_antes_do_banco(reserva):
     cg_login(c, "mario", SENHA)
     with c.session_transaction() as sessao:
         token = sessao["csrf_token"]
-    r = c.post("/preferencias/layout", data={"layout": "novo", "next": "/", "csrf_token": token})
+    r = c.post("/preferencias/aparencia", data={"escala": "115", "next": "/", "csrf_token": token})
     assert r.status_code == 503
     assert "só consulta" in r.get_data(as_text=True)
 

@@ -42,7 +42,7 @@ REAIS = json.loads((RAIZ / "tests" / "custas_reais.json").read_text("utf-8"))
 # CPFs e CNPJ de teste (dígitos válidos, nenhum de pessoa).
 CPF_VENDEDOR = "00000000191"
 CPF_COMPRADOR = "11144477735"
-RENAVAM = "00639884962"
+RENAVAM = "00100000002"
 
 
 def _token(html: str) -> str:
@@ -190,8 +190,8 @@ def _credencial(c, ambiente="HOMOLOGACAO"):
 
 def test_o_digito_do_renavam_confere_e_o_trocado_nao():
     assert V.renavam_valido(RENAVAM)
-    assert V.renavam_valido("639884962")          # o antigo, de nove
-    assert not V.renavam_valido("00639884963")
+    assert V.renavam_valido("100000002")          # o antigo, de nove
+    assert not V.renavam_valido("00100000003")
     assert not V.renavam_valido("11111111111")
     assert not V.renavam_valido("123")
 
@@ -213,7 +213,7 @@ def test_o_registro_guarda_so_digitos_e_a_placa_normal(casa):
 
 
 @pytest.mark.parametrize("campo,valor,frase", [
-    ("renavam", "00639884963", "RENAVAM inválido"),
+    ("renavam", "00100000003", "RENAVAM inválido"),
     ("placa", "XYZ", "Placa inválida"),
     ("comprador_documento", "12345678900", "comprador"),
     ("comprador_documento", CPF_VENDEDOR, "mesmo documento"),

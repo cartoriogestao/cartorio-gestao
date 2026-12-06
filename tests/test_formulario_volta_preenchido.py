@@ -303,8 +303,8 @@ def test_o_script_leva_o_vazio_e_deixa_o_arquivo_de_fora():
 
 # ------------------------------------------------------------------- título novo do Protesto
 
-def _protesto(form=None, novo=False, rascunho_id=None):
-    return _montar("atrib_protesto_novo.html", layout_novo=novo, especies=[], tipos_protesto={}, motivos={"1": "Falta de pagamento"},
+def _protesto(form=None, rascunho_id=None):
+    return _montar("atrib_protesto_novo.html", especies=[], tipos_protesto={}, motivos={"1": "Falta de pagamento"},
                    endossos={}, moedas={"1": "Real"}, ufs=["MA", "PI"], cidade_da_casa="CIDADE EXEMPLO", uf_da_casa="MA",
                    form=form if form is not None else MultiDict(), rascunho_id=rascunho_id, csrf_token="t")
 
@@ -344,18 +344,18 @@ def test_a_recusa_devolve_cada_campo_na_posicao_dele():
 @pytest.mark.parametrize("campo", ["devedor_nome", "devedor_documento", "devedor_endereco", "devedor_bairro", "devedor_cep", "devedor_cidade"])
 def test_o_segundo_devedor_recolhido_abre_com_qualquer_campo_dele(campo):
     """Só com o documento ou o endereço, gravar ignora o devedor, e quem digitou tem de ver isso."""
-    html = _protesto(_form((campo, ""), (campo, "algo")), novo=True)
+    html = _protesto(_form((campo, ""), (campo, "algo")))
     assert '<details class="cg-segundo-devedor" open>' in html
 
 
 def test_o_tipo_de_documento_sozinho_nao_abre_o_segundo_devedor():
-    html = _protesto(_form(("devedor_documento_tipo", "CPF"), ("devedor_documento_tipo", "CPF"), ("devedor_nome", "Ana Exemplo")), novo=True)
+    html = _protesto(_form(("devedor_documento_tipo", "CPF"), ("devedor_documento_tipo", "CPF"), ("devedor_nome", "Ana Exemplo")))
     assert '<details class="cg-segundo-devedor"><summary>' in html
 
 
 def test_o_endereco_do_formulario_leva_o_rascunho_aberto():
-    assert 'action="/protesto_titulo_novo?rascunho_id=9"' in _protesto(novo=True, rascunho_id=9)
-    assert 'action="/protesto_titulo_novo"' in _protesto(novo=True)
+    assert 'action="/protesto_titulo_novo?rascunho_id=9"' in _protesto(rascunho_id=9)
+    assert 'action="/protesto_titulo_novo"' in _protesto()
     assert 'name="_rascunho_id" value="9"' in _protesto(rascunho_id=9)
     assert "_rascunho_id" not in _protesto()
 
@@ -367,8 +367,8 @@ _RECEITA = {"itens": [{"preco": 100, "servico": 77, "codigo_tj": "16.45", "descr
             "medido_em": "2026", "por_faixa": [], "total_centavos": 300}
 
 
-def _livro3(form=None, novo=False, partes=None, rascunho_id=None):
-    return _montar("atrib_livro3_novo.html", layout_novo=novo, naturezas={"CEDULA": "Cédula"}, form=form if form is not None else MultiDict(),
+def _livro3(form=None, partes=None, rascunho_id=None):
+    return _montar("atrib_livro3_novo.html", naturezas={"CEDULA": "Cédula"}, form=form if form is not None else MultiDict(),
                    itens_tabela=[("16.45", "Garantia")], papeis=[("EMITENTE", "Emitente"), ("CREDOR", "Credor")],
                    partes_digitadas=partes or [{}, {}], receita=_RECEITA, caixa={"id": 1, "data": "2026-10-31"},
                    protocolos=[{"id": 5, "numero": "n", "interessado": "Ana Exemplo"}, {"id": 6, "numero": "m", "interessado": "Carla"}],
@@ -400,7 +400,7 @@ def test_o_protocolo_escolhido_aqui_nao_diz_que_ele_esta_sem_itens():
 
 
 def test_sem_caixa_aberto_a_cobranca_marcada_continua_sem_ir():
-    html = _montar("atrib_livro3_novo.html", layout_novo=False, naturezas={}, form=_form(("cobrar", "78")), itens_tabela=[], papeis=[],
+    html = _montar("atrib_livro3_novo.html", naturezas={}, form=_form(("cobrar", "78")), itens_tabela=[], papeis=[],
                    partes_digitadas=[{}], receita=_RECEITA, caixa=None, protocolos=[], rascunho_id=None)
     assert re.search(r'name="cobrar" value="78"\s+disabled', html.replace("\r\n", "\n"))
 
@@ -429,7 +429,7 @@ _NORMA = SimpleNamespace(
 
 
 def _ret_civil(form=None, rascunho_id=None):
-    return _montar("rcpn_retificacao_nova.html", layout_novo=False, norma=_NORMA, form=form if form is not None else MultiDict(), rascunho_id=rascunho_id)
+    return _montar("rcpn_retificacao_nova.html", norma=_NORMA, form=form if form is not None else MultiDict(), rascunho_id=rascunho_id)
 
 
 def test_a_retificacao_do_civil_sem_nada_digitado():
@@ -451,7 +451,7 @@ def test_a_retificacao_do_civil_volta_preenchida():
 
 
 def _ret_ri(form=None, rascunho_id=None):
-    return _montar("ri_retificacao_nova.html", layout_novo=False, matriculas=[{"id": 1, "numero": "10", "livro": "2"}, {"id": 2, "numero": "11", "livro": "2"}],
+    return _montar("ri_retificacao_nova.html", matriculas=[{"id": 1, "numero": "10", "livro": "2"}, {"id": 2, "numero": "11", "livro": "2"}],
                    especies={"A": "Área", "G": "Georreferenciada"}, fundamentos={"I": "De ofício", "II": "A requerimento"},
                    form=form if form is not None else MultiDict(), rascunho_id=rascunho_id)
 
@@ -541,7 +541,7 @@ def test_o_valor_da_lista_nao_ganha_opcao_repetida():
 
 def _editar(**extra):
     m = {"id": 3, "numero": "4100", "tipo_ficha": "ESTRUTURADA", "aberta_nome": "Mario Exemplo", "rural_urbano": "U", "area_unidade": "m2"}
-    return _montar("ri_editar.html", layout_novo=False, m={**m, **extra.pop("m", {})}, versao_edicao="v",
+    return _montar("ri_editar.html", m={**m, **extra.pop("m", {})}, versao_edicao="v",
                    delegatarios=[{"grupo": "Ofício", "nome": "Mario Exemplo", "titulo": "Oficial"}], **extra)
 
 
@@ -557,8 +557,8 @@ def test_a_correcao_recusada_devolve_o_motivo_e_mostra_o_nome_fora_da_lista():
     assert 'value="o motivo digitado"' in html and 'value="Rua Digitada"' in html
 
 
-def _prenotar(form=None, novo=False, de_cx=None):
-    return _montar("ri_protocolo.html", layout_novo=novo, rows=[], restam={}, espera_acao=lambda: [], de_cx=de_cx, busca="", situacao="",
+def _prenotar(form=None, de_cx=None):
+    return _montar("ri_protocolo.html", rows=[], restam={}, espera_acao=lambda: [], de_cx=de_cx, busca="", situacao="",
                    hoje="2026-10-31", prazo=20, prazo_reurb=40, NATUREZAS_SAUIN=["Hipoteca"], MOTIVOS_DA_GRATUIDADE_DO_RI=[],
                    resumo={"total": 1, "abertos": 0, "vencidos": 0, "sem_apresentante": 0}, form=form)
 
@@ -570,11 +570,10 @@ def test_a_prenotacao_sem_nada_digitado():
     assert "selected" not in html.split('name="livro_destino"')[1].split("</select>")[0]
 
 
-@pytest.mark.parametrize("novo", [False, True])
-def test_a_prenotacao_recusada_volta_preenchida(novo):
+def test_a_prenotacao_recusada_volta_preenchida():
     html = _prenotar(_form(("livro_destino", "3"), ("matricula_numero", "8001"), ("apresentante", "Ana Exemplo"), ("apresentante_documento", "00000000191"),
                            ("natureza_titulo", "Hipoteca"), ("telefone", "123"), ("email", "ana@exemplo.invalid"), ("documento_descricao", "escritura"),
-                           ("objeto", "o objeto"), ("anotacao", "a anotação"), ("reurb_tipo", "S"), ("reurb", "1"), ("isento", "1"), ("motivo_isencao", "o motivo")), novo=novo)
+                           ("objeto", "o objeto"), ("anotacao", "a anotação"), ("reurb_tipo", "S"), ("reurb", "1"), ("isento", "1"), ("motivo_isencao", "o motivo")))
     for trecho in ('<option value="3" selected>', 'value="8001"', 'value="Ana Exemplo"', 'value="00000000191"', 'value="Hipoteca"', 'value="123"',
                    'value="ana@exemplo.invalid"', 'value="escritura"', ">o objeto</textarea>", 'value="a anotação"', '<option value="S" selected>',
                    'id="prenot_reurb" value="1"', "Este selo será ISENTO", 'style="display:block"', 'value="o motivo" required'):
@@ -593,8 +592,8 @@ def test_a_prenotacao_vinda_do_protocolo_geral_prefere_o_que_foi_digitado():
 
 # ------------------------------------------------------------------- o molde sem `form`
 
-@pytest.mark.parametrize("montar", [lambda: _montar("rcpn_retificacao_nova.html", layout_novo=False, norma=_NORMA),
-                                    lambda: _montar("ri_retificacao_nova.html", layout_novo=False, matriculas=[], especies={}, fundamentos={}),
+@pytest.mark.parametrize("montar", [lambda: _montar("rcpn_retificacao_nova.html", norma=_NORMA),
+                                    lambda: _montar("ri_retificacao_nova.html", matriculas=[], especies={}, fundamentos={}),
                                     lambda: _prenotar(None),
                                     lambda: _notas(None),
                                     lambda: _lancamento(None)])

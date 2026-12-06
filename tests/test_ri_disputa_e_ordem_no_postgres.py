@@ -30,7 +30,6 @@ import ast
 import re
 import sqlite3
 import sys
-import tempfile
 import textwrap
 import threading
 from pathlib import Path
@@ -44,6 +43,7 @@ sys.path.insert(0, str(RAIZ / "tests"))
 import banco_pg  # noqa: E402
 import bd_nativo  # noqa: E402
 import ri_web  # noqa: E402
+from banco_de_teste import pasta_temporaria  # noqa: E402
 from bd_nativo import banco  # noqa: E402
 
 WEB = RAIZ / "ri_web.py"
@@ -77,7 +77,7 @@ def _funcoes(*nomes: str) -> dict:
 
 def _banco_de_dois_balcoes() -> str:
     """O caminho de um banco de teste em que se abrem DUAS conexões."""
-    arquivo = Path(tempfile.mkdtemp(prefix="cg_teste_")) / "teste.sqlite3"
+    arquivo = pasta_temporaria("cg_teste_") / "teste.sqlite3"
     banco_pg.registrar_banco(arquivo)
     return str(arquivo)
 

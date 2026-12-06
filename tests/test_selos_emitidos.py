@@ -353,16 +353,3 @@ def test_o_que_o_relatorio_antigo_tinha_esta_na_tela_que_ficou(s):
         "emitir selo")
 
 
-@pytest.mark.moldura_antiga
-def test_um_rotulo_so_no_menu_para_o_razao_dos_selos(s):
-    """Havia **duas** entradas «Selos emitidos» no menu, apontando para telas
-    com réguas diferentes — e nenhum teste dizia nada, porque o validador do
-    menu desistia calado do caso «mesmo rótulo, endereços diferentes».
-
-    Sobrou uma. E o validador passou a exigir **declaração com motivo** para
-    rótulo repetido: se este voltar, ele volta declarado — ou não volta.
-    """
-    pagina = s["c"].get("/").get_data(as_text=True)
-    nav = pagina[pagina.find("<nav>"):pagina.find("</nav>")]
-    assert nav.lower().count("selos emitidos") == 1, (
-        "o rótulo «Selos emitidos» voltou a aparecer mais de uma vez no menu")

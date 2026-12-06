@@ -164,7 +164,7 @@ def test_a_ficha_de_cada_estado_do_rito(casa, estado):  # noqa: F811
     situacao = casa.um("SELECT situacao FROM pt_titulos WHERE id=%s", (titulo_id,))["situacao"]
     assert situacao == ESTADOS[estado], (estado, situacao)
 
-    resposta = casa.cliente("ADMIN", "novo").get(f"/protesto/{titulo_id}")
+    resposta = casa.cliente("ADMIN").get(f"/protesto/{titulo_id}")
     assert resposta.status_code == 200, resposta.status_code
     html = resposta.get_data(as_text=True)
     p = E.ler_pagina(html)
@@ -214,7 +214,7 @@ def test_a_ficha_de_cada_estado_do_rito(casa, estado):  # noqa: F811
 @pytest.mark.parametrize("estado", ["protestado", "cancelado"])
 def test_a_vida_do_titulo_nao_imprime_o_dicionario_do_python(casa, estado):  # noqa: F811
     """Achado por esta semente: a linha do protesto saía com `prova: {'modo': ...}`."""
-    html = casa.cliente("ADMIN", "novo").get(f"/protesto/{casa.ids[f'protesto_{estado}']}").get_data(as_text=True)
+    html = casa.cliente("ADMIN").get(f"/protesto/{casa.ids[f'protesto_{estado}']}").get_data(as_text=True)
     assert not re.search(r"<small>[a-z_ ]+: [{\[]", html)
     assert "None" not in re.sub(r"<script.*?</script[^>]*>", "", html, flags=re.S | re.I)
     assert "prova: modo:" in html
@@ -239,7 +239,7 @@ def test_a_semente_do_protesto_abre_cada_rota_de_verdade(casa):  # noqa: F811
     """O teste geral da semente só barra 404, 500 e a volta ao login: uma rota que redireciona com
     aviso, porque a linha não tinha o que a tela pede, passaria. Aqui cada endereço entrega o que
     diz entregar, e o papel sai de verdade."""
-    c = casa.cliente("ADMIN", "novo")
+    c = casa.cliente("ADMIN")
     vistas, ruins = set(), []
     for endpoint, endereco in casa.paginas:
         if area_da_regra(endereco) != "protesto":

@@ -13,26 +13,23 @@ por etapas, e cada uma pode ser a última: o sistema continua inteiro em todas.
 | 5. Operação | Caixa, protocolo, processos, atendimento | Ficha do protocolo em abas; o resto a fazer |
 | 6. Gestão | Finanças, conformidade, configurações | A fazer |
 | Testes | Testes de todas as telas e funções do layout novo: ordem do oficial, 31/10/2026, para vir antes de terminar | Seção «Os testes», abaixo |
-| 7. Limpar | Tirar a chave e a moldura antiga | A fazer |
+| 7. Limpar | Tirar a chave e a moldura antiga | Feito em 04/12/2026: a moldura, o menu lateral, a escolha de layout e os testes dela saíram do código |
 
 ## Como funciona
 
 - **As telas não mudam na etapa 1.** Cada uma continua preenchendo `title`, `heading` e
   `content`. Mudou a moldura.
-- **A troca é por pessoa.** O botão «Novo layout» fica no rodapé da barra antiga, e
-  «Voltar ao layout antigo» no menu do usuário da nova. Desde 30/10/2026, por decisão do
-  oficial, o padrão de fábrica é o novo: quem não escolheu abre nele, com um aviso de «Ficar
-  neste» ou «Voltar ao antigo». O oficial pode devolver a casa ao antigo pelo menu dele.
-- **A suíte de testes fica na moldura antiga** (`tests/conftest.py`), porque os testes de
-  tela leem o HTML dela. Quem testa a moldura nova a pede por pessoa. Ver «Os testes».
-- **`base.html` decide**: com `layout_novo`, estende `base_novo.html`. O resto de
-  `base.html` fica dentro de um `if`, porque o `include` não obedece ao `extends`.
+- **O LAYOUT ANTIGO SAIU DO CÓDIGO em 04/12/2026** (ordem do titular: «tirar o menu antigo
+  do codigo»). Até lá a troca era por pessoa (o botão «Novo layout» na barra antiga, «Voltar
+  ao layout antigo» na nova, o padrão de fábrica e a escolha do oficial para a casa). Hoje
+  não há escolha: `base.html` só estende `base_novo.html`, a rota `/preferencias/layout` não
+  existe mais, e a preferência `antigo` que ficou gravada no banco não muda nada.
 - **O tamanho da letra e as colunas são da pessoa** (pedidos do oficial, 02/11/2026). No menu
-  com o nome, «Tamanho da letra» 100%, 115%, 130% ou 150% — um `zoom` da página inteira, nas
-  duas molduras (o CSS é em pixels, e só o zoom aumenta letra, ícone e logo juntos). O botão «
+  com o nome, «Tamanho da letra» 100%, 115%, 130% ou 150% — um `zoom` da página inteira
+  (o CSS é em pixels, e só o zoom aumenta letra, ícone e logo juntos). O botão «
   no alto da barra dos módulos, ou a tecla `[`, recolhe as colunas da esquerda: os módulos viram
   faixa de ícones e as seções saem. A 130% e 150% em janela estreita elas se recolhem sozinhas,
-  porque abertas não caberiam. As duas escolhas moram em `settings`, como o layout
+  porque abertas não caberiam. As duas escolhas moram em `settings`
   (`navegacao_web.ESCALAS`, `preferencia_aparencia`).
 - **A coluna da direita mostra o estado**: o cronômetro correndo fica verde, com o tempo; o
   WhatsApp com gente esperando fica verde com o número em selo vermelho. O pulso dos dois só
@@ -48,17 +45,18 @@ Em `navegacao.py`, e em nenhum outro lugar:
   dizer onde a pessoa está.
 - O botão Novo e a busca saem do mesmo registro.
 
-`tests/test_navegacao_registro.py` cobra tudo isso só lendo o código, e compara o registro
-com o menu antigo, papel por papel, enquanto os dois existirem.
+`tests/test_navegacao_registro.py` cobra tudo isso só lendo o código. A comparação com o menu
+antigo, papel por papel, saiu com ele em 04/12/2026; o nome antigo (`antigo=`) ficou, porque a
+busca o acha.
 
 ## A ficha em fases
 
 Uma ficha longa vira fases sem mudar de rota nem de formulário, e sem tirar quadro do lugar:
 
 - **O quadro diz a que fase pertence:** `data-fase="teor"` na tag dele. A ordem do HTML continua
-  a de quem está no layout antigo, e a ordem na tela sai de `static/casca.css`.
+  a de sempre, e a ordem na tela sai de `static/casca.css`.
 - **A conta mora em Python:** `notas_fases.fases_do_ato` diz as fases, o estado de cada uma, onde
-  abrir e o que falta. A rota entrega a função e o molde a chama só no layout novo.
+  abrir e o que falta. A rota entrega a função e o molde a chama.
 - **A régua é `templates/_fases.html`, e a troca é `static/fases.js`.** O endereço diz a fase
   (`#teor`), e depois de gravar a ficha volta à fase em que estava.
 - **Sem JavaScript, a página sai inteira.**
@@ -67,7 +65,8 @@ Uma ficha longa vira fases sem mudar de rota nem de formulário, e sem tirar qua
   de lugar com a situação do ato, quem diz é `lugar_dos_quadros`.
 
 `tests/test_notas_fases.py` cobra que todo quadro tem fase, e `tests/test_ficha_em_fases_web.py`
-compara as duas molduras: toda ação e todo endereço de formulário têm de estar nas duas.
+cobra que a ficha manda as suas ações e os seus formulários (a comparação com a moldura antiga
+saiu com ela, em 04/12/2026).
 
 **A matrícula usa o mesmo mecanismo, com abas no lugar de fases** (`ri_abas.py`,
 `tests/test_ri_abas.py`, `tests/test_ficha_matricula_web.py`). Ela é um registro vivo, sem ordem
@@ -103,8 +102,8 @@ a parte de um campo recusado e, ao trocar de passo, volta ao começo dele. Sem J
 ao gravar; um campo inválido em quadro fechado abre o quadro; o endereço abre o quadro (`#cfg-centrais`); e depois de
 gravar a tela volta com os mesmos quadros abertos. Exemplos: `settings.html`, `nfse_gestor.html`, `protesto_avisos.html`.
 
-**Regra das duas.** Só muda o layout novo, por `{% if layout_novo %}`, e o estilo fica em `<style>` no próprio molde.
-O HTML do layout antigo continua igual, e os dois layouts mandam os mesmos campos: compare antes de abrir o PR.
+**Uma moldura só.** Até 04/12/2026 a regra era mudar só o layout novo, por `{% if layout_novo %}`; os moldes
+perderam esse `if` com o layout antigo. O estilo de uma tela continua em `<style>` no próprio molde.
 
 ## Os testes
 
@@ -113,9 +112,9 @@ layout». A lista de telas não se escreve: sai da tabela de rotas do sistema, e
 
 | Arquivo | O que cobra |
 |---|---|
-| `tests/test_layout_todas_as_telas.py` | Toda rota de leitura, nas duas molduras e com os quatro papéis: nada dá erro, a moldura é a escolhida, as duas oferecem os mesmos formulários, fases e passos têm porta e quadro, todo link e todo formulário levam a uma rota, o menu de cada papel não leva a recusa |
+| `tests/test_layout_todas_as_telas.py` | Toda rota de leitura, na casca e com os quatro papéis: nada dá erro, a página é a casca inteira, fases e passos têm porta e quadro, todo link e todo formulário levam a uma rota, o menu de cada papel não leva a recusa |
 | `tests/test_layout_todos_os_formularios.py` | Todo formulário de toda tela, mandado como a tela vem e preenchido, e todo filtro de lista: erro de regra é aviso, e não erro 500 |
-| `tests/test_layout_no_navegador.py` | Chrome de verdade: toda tela em 1920x1080 e 1366x768 sem erro de script nem estouro, cada aba mostra só os quadros dela, cada porta mostra o bloco dela, o campo obrigatório vazio abre o passo dele, busca, Novo, sino, gavetas, teclado e troca de layout |
+| `tests/test_layout_no_navegador.py` | Chrome de verdade: toda tela em 1920x1080 e 1366x768 sem erro de script nem estouro, cada aba mostra só os quadros dela, cada porta mostra o bloco dela, o campo obrigatório vazio abre o passo dele, busca, Novo, sino, gavetas e teclado. As duas larguras ficam: houve defeito que só uma delas mostrou (PRs #541 e #542) |
 | `tests/test_layout_fichas_*.py` | Cada ficha em fases ou abas, em cada estado do rito: a fase em que abre, o que está travado, o que espera ação |
 | `tests/test_layout_semente.py` | Toda rota com número no endereço tem semente, ou tem o motivo escrito |
 | `tests/test_layout_moldes.py` | Sem banco: toda fase citada num molde existe no módulo da ficha, todo quadro fecha, toda classe da casca tem regra |
@@ -141,10 +140,9 @@ Sem o Playwright ou sem navegador, `test_layout_no_navegador` pula e diz por qu�
 encurtam a rodada de quem está mexendo numa área. `CG_LAYOUT_ALTURAS=<prefixo>` grava a altura de cada tela, da maior para a menor, em
 `<prefixo>_1920.txt` e `<prefixo>_1366.txt`. Só informa: a altura depende do dado, e o que é alto demais quem decide é quem usa a tela.
 
-**A suíte inteira roda na moldura nova** (02/11/2026: ninguém usa mais o layout antigo). Os testes da moldura antiga (o menu
-lateral, «a tela está no menu», as faixas dela) ficam no código com a marca `moldura_antiga`, e não rodam mais: a saída diz que
-foram pulados e por quê. `CG_TESTE_MOLDURA_ANTIGA=1` os roda na moldura antiga; `CG_TESTE_MOLDURA=antigo` passa a suíte inteira
-por ela.
+**A suíte inteira roda na casca.** Os testes da moldura antiga (a marca `moldura_antiga`, `CG_TESTE_MOLDURA_ANTIGA`,
+`CG_TESTE_MOLDURA`) e as comparações «nas duas molduras» saíram em 04/12/2026, com o layout antigo; a varredura de todas
+as telas passa só pela casca.
 
 **Antes da etapa 7, rode também esta conferência à mão:** a varredura de formulários manda o que a tela entrega, mas não diz se o
 ato ficou certo. Quem diz são os testes de cada módulo, e a suíte com banco precisa estar verde.

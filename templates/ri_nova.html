@@ -13,7 +13,7 @@
 {% set o_rascunho %}{{ salvar_rascunho('ri_nova_matricula', url_for('ri_nova_matricula'),
                    'Matrícula nova', csrf_token,
                    nome_em='logradouro', rascunho_id=rascunho_id) }}{% endset %}
-<div class="actions"><a class="button" href="{{ url_for('ri_matriculas') }}">&larr; Registro de Imóveis</a>{% if layout_novo %}{{ o_rascunho }}{% endif %}</div>
+<div class="actions"><a class="button" href="{{ url_for('ri_matriculas') }}">&larr; Registro de Imóveis</a>{{ o_rascunho }}</div>
 
 {#
   SEM ESCOLHA DE VOLUME — decisão do oficial em 27/08/2026: «não faz sentido
@@ -48,15 +48,12 @@
    a matrícula aberta sem ele não sela. Desde 26/11/2026 (T022) a ficha acrescenta o dono até o selo
    da abertura, e a barra diz isso (decisão do oficial, pergunta 4 do PR). #}
 {% set cg_passos = none %}
-{% if layout_novo %}
   {% set cg_passos = [('imovel', 'O imóvel'), ('descricao', 'Descrição')] + ([] if e_acervo else [('proprietario', 'Proprietário')]) + [('abertura', 'Abertura e teor')] %}
 {{ preparar(VERSION) }}
 <style>
 #form-do-ato:has([data-dono-primeiro] [name=proprietario_nome]:placeholder-shown) .cg-gravar-falta{display:block}
 </style>
-{% endif %}
 <section class="panel">
-  {% if not layout_novo %}{{ o_rascunho }}{% endif %}
 
 <form method="post" class="form-grid" id="form-do-ato"{% if cg_passos %} action="{{ url_for('ri_nova_matricula') }}"{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -2,8 +2,8 @@
 
 O QUE ELES DEFENDEM
     Projeto do novo layout, 30/10/2026. A tela media 7.311 px. O risco é a conduta atrasada vir
-    fechada, o link para dentro de algo recolhido não abrir, o formulário do encerramento sumir, ou o
-    layout antigo mudar. A parte de baixo usa o sistema de pé, e roda na outra máquina.
+    fechada, o link para dentro de algo recolhido não abrir, ou o formulário do encerramento sumir.
+    A parte de baixo usa o sistema de pé, e roda na outra máquina.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _desenhar(condutas):
     fim = MOLDE.index('<p style="margin:8px 0 0"><strong>A conduta:</strong>')
     trecho = MOLDE[inicio:fim].replace("{{ r.rotulo_da_situacao[c.situacao] }}", "{{ c.situacao }}")
     trecho += "</{{ caixa }}></li>{% endfor %}</ol>"
-    return Environment().from_string(trecho).render(layout_novo=True, r={"condutas": condutas})
+    return Environment().from_string(trecho).render(r={"condutas": condutas})
 
 
 def _conduta(n, situacao):
@@ -56,24 +56,17 @@ def test_o_resumo_traz_a_hora_e_a_situacao():
         assert parte in cabecalho, parte
 
 
-def test_o_layout_antigo_continua_com_o_que_tinha():
-    assert "{% set caixa = 'details' if layout_novo else 'section' %}" in MOLDE
-    assert "{% set cabeca = 'summary' if layout_novo else 'div' %}" in MOLDE
-    assert "{% if not layout_novo %}{{ conferencia_e_envio }}{% endif %}" in MOLDE
-    assert '<section class="panel" id="o-que-saiu">' in MOLDE
-    assert "<strong>As condutas:</strong>" in MOLDE
-
-
-def test_a_conferencia_e_o_envio_vem_depois_das_condutas_no_novo():
+def test_a_conferencia_e_o_envio_vem_depois_das_condutas():
     assert MOLDE.index("{% endset %}") < MOLDE.index('<ol class="rt-condutas">')
-    assert MOLDE.index("</ol>") < MOLDE.index("{% if layout_novo %}{{ conferencia_e_envio }}{% endif %}")
+    assert MOLDE.count("{{ conferencia_e_envio }}") == 1
+    assert MOLDE.index("</ol>") < MOLDE.index("{{ conferencia_e_envio }}")
 
 
 def test_o_link_para_dentro_de_algo_recolhido_abre():
     script = MOLDE[MOLDE.rindex("<script>"):MOLDE.rindex("</script>")]
     assert 'closest("details")' in script
     assert '"hashchange"' in script and '"click"' in script
-    assert MOLDE.rindex("{% if layout_novo %}", 0, MOLDE.rindex("<script>")) > MOLDE.index("roteiro-das-centrais")
+    assert MOLDE.rindex("<script>") > MOLDE.index("roteiro-das-centrais")
 
 
 def test_o_formulario_do_encerramento_continua_dentro_da_conduta():
@@ -101,14 +94,8 @@ def _entrar(app, usuario: str):
     return c
 
 
-def _layout(c, qual: str) -> None:
-    c.post("/preferencias/layout", data={
-        "layout": qual, "next": "/", "csrf_token": _token(c.get("/").get_data(as_text=True))})
-
-
-def test_no_layout_novo_o_que_espera_abre(cg_app):
+def test_na_tela_de_pe_o_que_espera_abre(cg_app):
     c = _entrar(cg_app, "roteiro_a")
-    _layout(c, "novo")
     html = c.get("/protesto/roteiro").get_data(as_text=True)
     blocos = _dos_blocos(html)
     assert blocos
@@ -120,11 +107,3 @@ def test_no_layout_novo_o_que_espera_abre(cg_app):
     assert 'id="encerrar-o-dia"' in html
 
 
-def test_no_layout_antigo_nada_recolhe(cg_app):
-    c = _entrar(cg_app, "roteiro_b")
-    _layout(c, "antigo")
-    html = c.get("/protesto/roteiro").get_data(as_text=True)
-    assert not _dos_blocos(html)
-    assert '<section class="panel rt-conduta s-' in html
-    assert "<strong>As condutas:</strong>" in html
-    assert '<section class="panel" id="o-que-saiu">' in html

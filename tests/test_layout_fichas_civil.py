@@ -56,7 +56,7 @@ NUCLEO = ("assento", "filiacao", "certidoes", "termo")
 
 
 def _abrir(casa, endereco: str):  # noqa: F811
-    r = casa.cliente("ADMIN", "novo").get(endereco)
+    r = casa.cliente("ADMIN").get(endereco)
     assert r.status_code == 200, f"{endereco}: HTTP {r.status_code} {r.headers.get('Location', '')}"
     html = r.get_data(as_text=True)
     return html, E.ler_pagina(html)

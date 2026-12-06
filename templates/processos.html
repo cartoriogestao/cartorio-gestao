@@ -129,11 +129,13 @@
 {% if entradas %}
 <section class="card">
   <h2>Chegou pelo malote e espera decisão ({{ entradas|length }})</h2>
-  <p class="small muted">Ou vira processo — com pasta, tipo e responsável —, ou recebe «só ciência», quando veio para conhecimento e não pede nada à casa.</p>
+  <p class="small muted">Ou vira processo — com pasta, tipo e responsável —, ou recebe «só ciência», quando veio para conhecimento e não pede nada à casa. O resumo é da IA: confira no documento; se ele pedir alguma coisa, abra o processo.</p>
   <div class="table-wrap"><table><thead><tr><th>Entrada</th><th>Assunto</th><th>De</th><th>Chegou</th><th>Docs</th><th>Decisão</th></tr></thead><tbody>
   {% for e in entradas %}<tr>
     <td><a href="{{ url_for('expediente_detail', expediente_id=e.id) }}">{{ e.internal_protocol }}</a><br><small class="muted">{{ e.category or '' }}</small></td>
-    <td>{{ e.subject }}</td><td class="small">{{ e.sender or '—' }}</td><td class="small">{{ fmt_date(e.received_at) }}</td>
+    <td>{{ e.subject }}
+      {% if e.leitura %}<br><span class="small"><strong>{{ 'Só ciência' if e.leitura.so_ciencia else 'Leitura' }}:</strong> {{ e.leitura.resumo }}</span>
+      {% for a in e.leitura.avisos %}<br><span class="badge warning">{{ a }}</span>{% endfor %}{% endif %}</td><td class="small">{{ e.sender or '—' }}</td><td class="small">{{ fmt_date(e.received_at) }}</td>
     <td>{{ e.documentos }}{% if not e.documentos %} <span class="badge warning">nenhum</span>{% endif %}</td>
     <td>
       <form method="post" action="{{ url_for('processos_abrir_da_entrada', expediente_id=e.id) }}" class="stack compact">

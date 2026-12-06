@@ -34,7 +34,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
 
     def _voltar(codigo: str | None = None):
         alvo = url_for("auditus_controle")
-        return redirect(f"{alvo}#{codigo.lower()}" if codigo else alvo)
+        # A âncora sai da lista das obrigações, nunca do que veio na requisição (CodeQL).
+        ancora = next((ob["codigo"].lower() for ob in AU.POR_CODIGO.values() if ob["codigo"] == codigo), "")
+        return redirect(f"{alvo}#{ancora}" if ancora else alvo)
 
     @app.route("/administrativo/auditus")
     @login_required

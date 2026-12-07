@@ -263,11 +263,88 @@ def _gravar_em_disco(pasta: Any, consulta: dict, nome: str, bruto: str,
     """A reserva do bruto quando o banco recusou. O nome é todo nosso."""
     marca = re.sub(r"[^0-9]", "", str(agora))[:14] or "0"
     seguro = re.sub(r"[^A-Za-z0-9._-]", "_", nome)[:40]
-    destino = Path(pasta) / "cra_pedidos"
+    destino = Path(pasta) / PASTA_DA_RESERVA
     destino.mkdir(parents=True, exist_ok=True)
     arquivo = destino / f"{marca}_{consulta['tipo']}_{seguro}.txt"
     arquivo.write_text(bruto, encoding="utf-8", errors="surrogatepass")
     return arquivo
+
+
+# ------------------------------------------ as respostas fora do banco
+#
+# A RESERVA NÃO TINHA LEITOR (T051, 07/12/2026). O bruto que o banco recusava
+# ia para `cra_pedidos/` e nenhuma tela o mostrava: sem linha em
+# `pt_cra_consultas`, nenhuma pendência nascia. Se fosse uma desistência de
+# verdade — que a CRA já marcou como baixada —, a única cópia ficaria num
+# arquivo que ninguém abre. Agora «Pedidos da CRA» lista a pasta.
+
+#: A pasta da reserva, dentro da pasta dos arquivos (`_gravar_em_disco`).
+PASTA_DA_RESERVA = "cra_pedidos"
+_NOME_DA_RESERVA = re.compile(r"^(\d{1,14})_([A-Z]{2})_([A-Za-z0-9._-]{0,40})\.txt$")
+
+
+def _quando_da_marca(marca: str) -> str:
+    if len(marca) < 12:
+        return marca
+    return (f"{marca[0:4]}-{marca[4:6]}-{marca[6:8]}T{marca[8:10]}:"
+            f"{marca[10:12]}" + (f":{marca[12:14]}" if len(marca) >= 14 else ""))
+
+
+#: Quanto do conteúdo a tela mostra de cada resposta fora do banco. O arquivo
+#: inteiro continua na pasta; a tela é para saber o que veio.
+MOSTRA_NA_TELA = 6000
+
+
+def respostas_fora_do_banco(con, pasta: Any, *, limite: int = 50) -> list[dict]:
+    """As respostas da CRA que ficaram SÓ no disco, mais novas primeiro. Só LÊ.
+
+    Cada uma diz o que a CRA respondeu (`classificar`) e se o MESMO conteúdo
+    entrou no banco depois (pelo hash, numa consulta seguinte). `pede_acao`
+    é a resposta com conteúdo que nunca entrou: essa é pendência de verdade,
+    e vem com o `conteudo` (até `MOSTRA_NA_TELA` caracteres) para a tela.
+    """
+    if not pasta:
+        return []
+    raiz = Path(pasta) / PASTA_DA_RESERVA
+    try:
+        nomes = sorted((a.name for a in raiz.glob("*.txt")
+                        if _NOME_DA_RESERVA.match(a.name)), reverse=True)
+    except OSError:
+        return []
+    saida = []
+    for nome_do_arquivo in nomes[:max(1, int(limite))]:
+        marca, tipo, pedido = _NOME_DA_RESERVA.match(nome_do_arquivo).groups()
+        try:
+            bruto = (raiz / nome_do_arquivo).read_text(encoding="utf-8",
+                                                      errors="surrogatepass")
+        except OSError as erro:
+            saida.append({"arquivo": nome_do_arquivo, "tipo": tipo,
+                          "nome": pedido, "quando": _quando_da_marca(marca),
+                          "tamanho": None, "resultado": None, "codigo": None,
+                          "frase": f"o arquivo não abriu: {erro}",
+                          "com_conteudo": True, "hash": None,
+                          "conteudo": "", "cortado": False,
+                          "entrou_depois": False, "pede_acao": True})
+            continue
+        resultado, codigo, frase = classificar(tipo, bruto)
+        saida.append({"arquivo": nome_do_arquivo, "tipo": tipo, "nome": pedido,
+                      "quando": _quando_da_marca(marca), "tamanho": len(bruto),
+                      "resultado": resultado, "codigo": codigo,
+                      "frase": frase or "veio arquivo com conteúdo, que não foi lido",
+                      "com_conteudo": resultado is None, "hash": _hash(bruto),
+                      "conteudo": bruto[:MOSTRA_NA_TELA] if resultado is None else "",
+                      "cortado": resultado is None and len(bruto) > MOSTRA_NA_TELA,
+                      "entrou_depois": False, "pede_acao": False})
+    hashes = sorted({s["hash"] for s in saida if s["hash"]})
+    ja = set()
+    if hashes and banco(con).tem_tabela("pt_cra_consultas"):
+        ja = {r["hash_bruto"] for r in banco(con).ler(
+            "SELECT DISTINCT hash_bruto FROM pt_cra_consultas WHERE hash_bruto IN ("
+            + ",".join(["%s"] * len(hashes)) + ")", tuple(hashes))}
+    for s in saida:
+        s["entrou_depois"] = bool(s["hash"]) and s["hash"] in ja
+        s["pede_acao"] = s["com_conteudo"] and not s["entrou_depois"]
+    return saida
 
 
 def _guardar_bruto(transacao: Callable[[], AbstractContextManager], consulta: dict,
@@ -567,6 +644,16 @@ def _frase(c: dict, linha: dict) -> tuple[str, str]:
         return f"{rotulo} — falhou: {mensagem}{extra}", "danger"
     if r == EM_ANDAMENTO:
         return f"{rotulo}: {mensagem}.", "info"
+    if r == NAO_LIDO and linha.get("fora_do_banco"):
+        # NÃO «FICOU GUARDADO» (T051): sem linha no banco, nenhuma pendência
+        # nasce, e a única cópia é o arquivo da reserva (ou esta tela).
+        onde = (" Ele aparece em «Pedidos da CRA», em «Respostas que não "
+                "entraram no banco»." if linha.get("onde") else "")
+        return (f"{rotulo}: o arquivo veio e NÃO entrou no sistema "
+                f"({mensagem}).{onde} Baixar de novo pode não trazê-lo: a CRA "
+                f"pode já tê-lo marcado como baixado.", "danger")
+    if r in (NADA, AVISO) and linha.get("fora_do_banco"):
+        return f"{rotulo}: {mensagem}.", "warning"
     if r in (NAO_LIDO, GUARDADO):
         return (f"{rotulo}: o arquivo veio e ficou guardado, mas não foi lido "
                 f"({mensagem}). Abra «Pedidos da CRA».", "danger")
@@ -770,21 +857,16 @@ def _uma_com_a_vez(transacao, trazer, c: dict, *, dia: Any, agora: str,
                                       usuario=usuario,
                                       pasta_reserva=pasta_reserva)
     linha["consulta_id"], linha["onde"] = cid, onde
-    if cid is None:
-        linha["resultado"] = NAO_LIDO
-        if onde:
-            linha["mensagem"] = (f"o banco não aceitou ({falha}); a resposta "
-                                 f"ficou em {onde}")
-        else:
-            linha["mensagem"] = (f"nem o banco nem o disco aceitaram ({falha}); "
-                                 f"a resposta está nesta tela — copie-a")
-            linha["bruto_sem_lugar"] = bruto
-        linha["frase"], linha["cor"] = _frase(c, linha)
-        return linha
-
-    # 3) LER.
+    # A CLASSIFICAÇÃO SÓ OLHA O TEXTO (T051, 07/12/2026): ela vem antes de
+    # saber se o banco aceitou, para a tela dizer O QUE a CRA respondeu mesmo
+    # quando a consulta não ficou registrada.
     resultado, codigo, frase = classificar(c["tipo"], bruto)
     linha["codigo"] = codigo
+    if cid is None:
+        return _fora_do_banco(c, linha, bruto, resultado=resultado,
+                              frase=frase, onde=onde, falha=falha)
+
+    # 3) LER.
     try:
         with transacao() as con:
             if resultado is not None:
@@ -828,6 +910,42 @@ def _uma_com_a_vez(transacao, trazer, c: dict, *, dia: Any, agora: str,
                         mensagem=linha["mensagem"], lida_em=agora)
         except Exception:  # noqa: BLE001 — fica GUARDADO, que também cobra
             pass
+    linha["frase"], linha["cor"] = _frase(c, linha)
+    return linha
+
+
+def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
+                   frase: str, onde: str | None, falha: str) -> dict:
+    """A resposta que o banco NÃO aceitou (T051, 07/12/2026). Só calcula.
+
+    ATÉ AQUI TODA RESPOSTA SEM LINHA VIRAVA NAO_LIDO antes de alguém olhar o
+    texto: um «nada veio» (DP 0006), com o banco ocupado por outra gravação,
+    saía em vermelho como «o arquivo veio e ficou guardado, mas não foi lido.
+    Abra Pedidos da CRA» — e aquela tela não lia a pasta da reserva. Agora:
+
+    - a resposta que se classifica sozinha (nada veio, aviso, recusa) fica com
+      o resultado DELA, e a frase diz que a consulta não ficou registrada;
+    - só a resposta COM CONTEÚDO é NAO_LIDO, e a frase diz onde ela está — o
+      arquivo da reserva aparece em «Pedidos da CRA»
+      (`respostas_fora_do_banco`).
+    """
+    linha["fora_do_banco"] = True
+    if onde:
+        lugar = f"a resposta ficou em {onde}"
+    else:
+        lugar = "nem o disco aceitou: a resposta está nesta tela — copie-a"
+    if resultado is not None:
+        linha["resultado"] = resultado
+        linha["mensagem"] = (f"{frase}. A consulta NÃO ficou registrada no "
+                             f"sistema — o banco não aceitou ({falha}); {lugar}")
+        # O «nada veio» que não coube em lugar nenhum não tem o que perder.
+        if not onde and resultado != NADA:
+            linha["bruto_sem_lugar"] = bruto
+    else:
+        linha["resultado"] = NAO_LIDO
+        linha["mensagem"] = f"o banco não aceitou ({falha}); {lugar}"
+        if not onde:
+            linha["bruto_sem_lugar"] = bruto
     linha["frase"], linha["cor"] = _frase(c, linha)
     return linha
 

@@ -29,6 +29,7 @@ import logging
 import re
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import centrais_schema as SCH
@@ -174,6 +175,16 @@ def registrar(con, central: str, operacao: str,
     return int(novo)
 
 
+def _nivel_da_resposta(resposta: Any, *, vazio_e_404: bool = False) -> str:
+    """2xx e 3xx, INFO (e o 404 de lista vazia); 4xx, AVISO; 5xx e falha de
+    transporte, ERRO. Só calcula."""
+    if isinstance(resposta, BaseException):
+        return SCH.ERRO
+    status = int(getattr(resposta, "status", 0) or 0)
+    return (SCH.INFO if 200 <= status < 400 or (vazio_e_404 and status == 404)
+            else SCH.AVISO if status < 500 else SCH.ERRO)
+
+
 def registrar_resposta(con, central: str, operacao: str,
                        resposta: Any, *, ambiente: str | None = None,
                        fila_id: int | None = None,
@@ -196,8 +207,7 @@ def registrar_resposta(con, central: str, operacao: str,
             detalhe={"tentativas": getattr(resposta, "tentativas", None),
                      "tipo": type(resposta).__name__})
     status = int(getattr(resposta, "status", 0) or 0)
-    nivel = (SCH.INFO if 200 <= status < 400 or (vazio_e_404 and status == 404)
-             else SCH.AVISO if status < 500 else SCH.ERRO)
+    nivel = _nivel_da_resposta(resposta, vazio_e_404=vazio_e_404)
     sufixo = " (nada pendente)" if vazio_e_404 and status == 404 else ""
     return registrar(
         con, central, operacao, "REQUISICAO", nivel=nivel, ambiente=ambiente,
@@ -272,11 +282,83 @@ def anotar_resposta(central: str, operacao: str, resposta: Any, *,
                                       ambiente=ambiente, fila_id=fila_id,
                                       vazio_e_404=vazio_e_404)
     except Exception as erro:  # o log não derruba a resposta da Central
+        falha = f"{type(erro).__name__}: {erro}"
         LOGGER.warning(linha_estruturada(
             central=central, operacao=operacao, ambiente=ambiente,
-            evento="LOG_NAO_GRAVADO", erro=f"{type(erro).__name__}: {erro}",
+            evento="LOG_NAO_GRAVADO", erro=falha,
             status_http=getattr(resposta, "status", None)))
+        _guardar_fora_do_banco(db, central, operacao, resposta,
+                               ambiente=ambiente, vazio_e_404=vazio_e_404,
+                               erro=falha)
         return None
+
+
+# -------------------------------------------- a linha que o banco recusou
+#
+# A LINHA CALADA FAZIA A VERIFICAÇÃO MENTIR (T051, 07/12/2026). Com o banco
+# ocupado por outra gravação, a chamada `RemessaPendente` das 12:39 não entrou
+# em `centrais_log`, e a verificação «CRA — a remessa do dia foi baixada?»
+# (`automacao_processos.verificar_cra`, que mede a baixa só por esta tabela)
+# disse às 12:42 que ninguém tinha baixado. Agora a linha recusada vai para um
+# arquivo ao lado do banco — como as disputas de escrita
+# (`Database.registro_de_disputas`): gravar o registro no banco que acabou de
+# travar seria disputar a mesma trava. Uma linha JSON por chamada, já
+# sanitizada, sem o corpo da resposta.
+
+NOME_DO_REGISTRO_FORA_DO_BANCO = "centrais_log_fora_do_banco.log"
+
+
+def registro_fora_do_banco(db: Any) -> Path | None:
+    """O arquivo das linhas que o banco recusou: na pasta do banco, ou None."""
+    caminho = getattr(db, "db_path", None)
+    return Path(caminho).parent / NOME_DO_REGISTRO_FORA_DO_BANCO if caminho else None
+
+
+def _guardar_fora_do_banco(db: Any, central: str, operacao: str, resposta: Any,
+                           *, ambiente: str | None, vazio_e_404: bool,
+                           erro: str) -> None:
+    """Uma linha no arquivo das recusadas. Nunca estoura."""
+    try:
+        arquivo = registro_fora_do_banco(db)
+        if arquivo is None:
+            return
+        linha = sanitizar({
+            "quando": agora(), "central": str(central or "").strip().upper() or "?",
+            "operacao": str(operacao or "").strip() or "?", "ambiente": ambiente,
+            "nivel": _nivel_da_resposta(resposta, vazio_e_404=vazio_e_404),
+            "status_http": getattr(resposta, "status", None),
+            "erro": erro[:300]})
+        with arquivo.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(linha, ensure_ascii=False, default=str) + "\n")
+    except Exception:  # noqa: BLE001 — o aviso no `logging` já saiu
+        pass
+
+
+def fora_do_banco(db: Any, *, central: str, operacoes: tuple[str, ...],
+                  desde: str) -> list[dict]:
+    """As linhas recusadas desta Central e operações, desde `desde`. Só LÊ.
+
+    Arquivo que não existe, ou linha que não se lê, é nenhuma linha.
+    """
+    arquivo = registro_fora_do_banco(db)
+    if arquivo is None:
+        return []
+    try:
+        texto = arquivo.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    qual = str(central or "").strip().upper()
+    saida = []
+    for crua in texto.splitlines():
+        try:
+            linha = json.loads(crua)
+        except ValueError:
+            continue
+        if (isinstance(linha, dict) and linha.get("central") == qual
+                and linha.get("operacao") in operacoes
+                and str(linha.get("quando") or "") >= desde):
+            saida.append(linha)
+    return saida
 
 
 def ultimos(con, *, central: str | None = None,

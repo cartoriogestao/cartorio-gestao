@@ -15502,9 +15502,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             pendentes = DS.pendencias_da_cra(con)
             aguardando = PCP.aguardando_o_devedor(con)
             recentes = PCP.recentes(con, limite=80)
+            # A RESERVA EM DISCO (T051): a resposta que o banco recusou não
+            # tem linha, e só aparece aqui.
+            fora_do_banco = PCP.respostas_fora_do_banco(con, pasta_dos_arquivos())
         return render_template(
             "protesto_cra_pedidos.html", quadro=quadro, cra_do_dia=quadro,
             pendentes=pendentes, aguardando=aguardando, recentes=recentes,
+            fora_do_banco=fora_do_banco,
             hoje=hoje(),
             minimo=PCP.MINIMO_DE_LETRAS, papel=_papel_atual(),
             quem_encerra_o_grave=PCP.QUEM_ENCERRA_O_GRAVE,

@@ -32,6 +32,13 @@ from test_protesto_instrumento_assinado import (PDF, SV, _assinar,  # noqa: F401
                                                 chave_e_cert)
 
 CHAVE = "21999990141243301261010"
+
+# A DECLARAÇÃO DE ANUÊNCIA (CN-MA art. 942, § 2º, 06/12/2026): a hipótese da
+# anuência só se lavra com quem anuiu, em que qualidade e como se autentica.
+ANUENCIA = {"anuente_nome": "CREDORA EXEMPLO LTDA",
+            "anuente_documento": "11222333000181",
+            "anuente_qualidade": "CREDOR",
+            "anuencia_autenticacao": "FIRMA_RECONHECIDA"}
 REGISTRO = {"cedente_nome": "LOJA EXEMPLO LTDA",
             "cedente_nome_2": "FACTORING EXEMPLO SA",
             "cedente_documento": "00000001000055",
@@ -202,7 +209,7 @@ def test_gerar_redireciona_com_baixar_e_a_lista_pede_o_arquivo_salvo(pronto, s, 
             PT.lancar_cancelamento(
                 con, pronto, hipotese="ANUENCIA_CREDOR",
                 fundamento="carta de anuência do credor apresentada no balcão",
-                agora="2026-10-15T09:00:00")
+                agora="2026-10-15T09:00:00", **ANUENCIA)
     _codigos_da_casa(s)
     antes = _con(s).execute("SELECT COUNT(*) FROM pt_cenprot_xml").fetchone()[0]
     html = s["c"].get("/protesto/cenprot-xml").get_data(as_text=True)
@@ -359,7 +366,7 @@ def test_cancelamento_por_anuencia_do_credor_vai_com_origem_3(pronto, s):
         PT.lancar_cancelamento(con, pronto, hipotese="ANUENCIA_CREDOR",
                                fundamento="carta de anuência do credor "
                                           "apresentada no balcão",
-                               agora="2026-10-15T09:00:00")
+                               agora="2026-10-15T09:00:00", **ANUENCIA)
     d = X.pendentes(con, "D")["entram"][0]["titulo"]
     assert d["ocorrencia"] == "A"
     assert d["anuencia"] == {"flag": True, "origem": "3",

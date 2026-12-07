@@ -439,3 +439,35 @@ def test_o_escrevente_nao_confere_a_resposta_fora_do_banco(cg_casa):
         assert arquivo.exists()
     finally:
         arquivo.unlink(missing_ok=True)
+
+
+def test_o_segundo_clique_simultaneo_nao_troca_o_autor_da_conferencia(con, tmp_path):
+    """R1: o `.json` era gravado antes de mover, e o segundo clique o reescrevia."""
+    arquivo = _uma_vermelha(tmp_path)
+    conferidas = tmp_path / PCP.PASTA_DA_RESERVA / PCP.PASTA_DAS_CONFERIDAS
+    conferidas.mkdir(parents=True)
+    decisao = conferidas / f"{arquivo.name}.conferida.json"
+    decisao.write_text('{"conferida_por": "mario"}', encoding="utf-8")  # o primeiro clique
+    with pytest.raises(PCP.PedidoCraError, match="Outra pessoa"):
+        PCP.conferir_resposta_fora_do_banco(
+            tmp_path, arquivo.name, motivo="conferido no portal da CRA",
+            agora=AGORA, usuario="carla", papel="MANAGER")
+    assert json.loads(decisao.read_text(encoding="utf-8")) == {"conferida_por": "mario"}
+    assert arquivo.exists()
+
+
+def test_se_o_arquivo_nao_se_move_nao_sobra_decisao_orfa(con, tmp_path, monkeypatch):
+    """R2: sem permissão para mover, o `.json` ficava de uma resposta vermelha."""
+    arquivo = _uma_vermelha(tmp_path)
+
+    def recusa(*_a, **_k):
+        raise PermissionError("acesso negado")
+    monkeypatch.setattr(PCP.os, "replace", recusa)
+    with pytest.raises(PermissionError):
+        PCP.conferir_resposta_fora_do_banco(
+            tmp_path, arquivo.name, motivo="conferido no portal da CRA",
+            agora=AGORA, usuario="carla", papel="MANAGER")
+    conferidas = tmp_path / PCP.PASTA_DA_RESERVA / PCP.PASTA_DAS_CONFERIDAS
+    assert list(conferidas.iterdir()) == []
+    assert arquivo.exists()
+    assert [r["pede_acao"] for r in PCP.respostas_fora_do_banco(con, tmp_path)] == [True]

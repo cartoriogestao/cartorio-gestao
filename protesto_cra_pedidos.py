@@ -440,9 +440,22 @@ def conferir_resposta_fora_do_banco(pasta: Any, nome_do_arquivo: str, *,
                 "recebida_em": linha["quando"], "resultado": linha["resultado"],
                 "hash": linha["hash"], "motivo": texto, "conferida_por": usuario,
                 "papel": papel, "conferida_em": agora}
-    (destino / f"{nome}.conferida.json").write_text(
-        json.dumps(registro, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(origem, destino / nome)
+    # A DECISÃO RESERVA O NOME (reconferência do #741, R1 e R2): o `.json`
+    # nasce só se não existir («x»), e o segundo clique simultâneo para aqui,
+    # sem trocar o autor do primeiro. Se o arquivo não puder ser movido, a
+    # decisão sai junto — não fica `.json` de uma resposta que segue vermelha.
+    decisao = destino / f"{nome}.conferida.json"
+    try:
+        with decisao.open("x", encoding="utf-8") as f:
+            f.write(json.dumps(registro, ensure_ascii=False, indent=1))
+    except FileExistsError:
+        raise PedidoCraError("Outra pessoa já está registrando a conferência "
+                             "desta resposta.") from None
+    try:
+        os.replace(origem, destino / nome)
+    except OSError:
+        decisao.unlink(missing_ok=True)
+        raise
     return registro
 
 

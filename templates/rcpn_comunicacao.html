@@ -41,8 +41,8 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="acao" value="ENVIADA">
   <h2>Registrar que saiu</h2>
-  <p><label>Por onde <input name="canal" placeholder="ofício, INFODIP, malote"></label>
-     <label>Data <input type="date" name="quando"></label></p>
+  <p><label>Por onde <input name="canal" placeholder="ofício, INFODIP, malote" required></label>
+     <label>Data <input type="date" name="quando" required></label></p>
   <p><label>Protocolo ou comprovante <input name="protocolo" required></label><br>
      <span class="small muted">Sem ele não há como mostrar, numa correição, que
      a comunicação saiu — e {{ norma.TEXTO_DA_OMISSAO|lower }}</span></p>

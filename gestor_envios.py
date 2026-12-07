@@ -44,8 +44,19 @@ CENTRAIS = {
     "DOI": ("competencia", _MES, "2026-08"),
     # a DAV comunicada ao RCDUV da CENSEC (art. 880 do Código de Normas), por ato
     "RCDUV": ("referencia", re.compile(r"^nt_atos:\d+$"), "nt_atos:812"),
+    # RC017 (06/12/2026): a CRC também se registra aqui, para a DISPENSA com
+    # motivo — a carga segue registrada na tela da CRC (`rc_crc_lotes`).
+    "CRC": ("referencia", re.compile(r"^rc_assentos:\d+$"), "rc_assentos:8266"),
 }
 CANAIS = ("API", "PORTAL", "EMAIL", "OFICIO", "MANUAL")
+
+#: A DISPENSA NÃO É ENVIO (RC017): grava-se em `ge_envios` com esta situação e
+#: este canal, sem protocolo e com o MOTIVO escrito em `mensagem`. As regras do
+#: gestor leem tudo o que não é REJEITADO, e por isso a dispensa fecha a
+#: cobrança como o envio fecha — mas a tela e a correição as distinguem.
+DISPENSADO = "DISPENSADO"
+CANAL_DA_DISPENSA = "DISPENSA"
+MINIMO_DO_MOTIVO = 10
 
 
 def registrar(con: sqlite3.Connection, central: str, *, protocolo: str,
@@ -106,7 +117,7 @@ CENTRAL_DA_CHAVE = {
     "SIRC": "SIRC", "SIRC_CANC": "SIRC_CANCELAMENTO", "FUNAI": "FUNAI",
     "OBITO_TRE": "OBITO_TRE", "OBITO_ME": "OBITO_ME", "OBITO_RFB": "OBITO_RFB",
     "OBITO_IIMA": "OBITO_IIMA", "JUNTA_MILITAR": "JUNTA_MILITAR",
-    "IBGE": "IBGE", "CENSEC": "CENSEC", "DOI": "DOI", "RCDUV": "RCDUV",
+    "IBGE": "IBGE", "CENSEC": "CENSEC", "DOI": "DOI", "RCDUV": "RCDUV", "CRC": "CRC",
 }
 
 NOME_DA_CENTRAL = {
@@ -117,6 +128,7 @@ NOME_DA_CENTRAL = {
     "JUNTA_MILITAR": "Óbitos — Junta de Serviço Militar", "IBGE": "IBGE (mapa trimestral)",
     "CENSEC": "CENSEC (quinzena)", "DOI": "DOI (Receita Federal)",
     "RCDUV": "CENSEC — RCDUV (Diretiva Antecipada de Vontade)",
+    "CRC": "CRC Nacional (carga do assento)",
 }
 
 
@@ -164,15 +176,15 @@ def pendentes(con: sqlite3.Connection) -> list[dict]:
 def recentes(con: sqlite3.Connection, limite: int = 40) -> list[dict]:
     if not _tem_tabela(con, "ge_envios"):
         return []
-    cols = ("central", "competencia", "referencia", "canal", "protocolo",
-            "registrado_em", "registrado_por")
+    cols = ("central", "competencia", "referencia", "canal", "situacao", "protocolo",
+            "mensagem", "enviado_em", "registrado_em", "registrado_por")
     return banco(con).ler(
         f"SELECT {', '.join(cols)} FROM ge_envios ORDER BY id DESC LIMIT %s", (limite,))
 
 
 def registrar_pelas_chaves(con: sqlite3.Connection, chaves, *, protocolo: str,
                            registrado_por: str, canal: str = "PORTAL",
-                           mensagem: str = "") -> int:
+                           mensagem: str = "", enviado_em: str = "") -> int:
     """Registra o envio dos achados marcados. Devolve quantas linhas gravou.
 
     TUDO SE CONFERE ANTES DE GRAVAR A PRIMEIRA: `registrar` confirma a cada
@@ -189,6 +201,7 @@ def registrar_pelas_chaves(con: sqlite3.Connection, chaves, *, protocolo: str,
         por_central.setdefault(par[0], []).append(par[1])
     if not (protocolo or "").strip():
         raise EnvioError("Sem protocolo não há registro de envio.")
+    enviado_em = _data_do_envio(enviado_em)
     for central, alvos in por_central.items():
         formato, exemplo = CENTRAIS[central][1], CENTRAIS[central][2]
         for alvo in alvos:
@@ -199,10 +212,77 @@ def registrar_pelas_chaves(con: sqlite3.Connection, chaves, *, protocolo: str,
         if CENTRAIS[central][0] == "referencia":
             gravadas += len(registrar(con, central, protocolo=protocolo,
                                       registrado_por=registrado_por, referencias=alvos,
-                                      canal=canal, mensagem=mensagem))
+                                      canal=canal, mensagem=mensagem,
+                                      enviado_em=enviado_em))
         else:
             for comp in alvos:
                 gravadas += len(registrar(con, central, protocolo=protocolo,
                                           registrado_por=registrado_por, competencia=comp,
-                                          canal=canal, mensagem=mensagem))
+                                          canal=canal, mensagem=mensagem,
+                                          enviado_em=enviado_em))
+    return gravadas
+
+
+def _data_do_envio(enviado_em: str) -> str:
+    """A data em que saiu, dita por quem registra: AAAA-MM-DD, não futura.
+    Vazia, vale o momento do registro (o que a tela fazia até o RC017)."""
+    bruto = (enviado_em or "").strip()[:10]
+    if not bruto:
+        return ""
+    try:
+        dia = datetime.strptime(bruto, "%Y-%m-%d").date()
+    except ValueError as erro:
+        raise EnvioError("A data do envio vai no formato AAAA-MM-DD.") from erro
+    if dia > datetime.now().date():
+        raise EnvioError("A data do envio não pode ser futura.")
+    return dia.isoformat()
+
+
+def _alvos_conferidos(chaves) -> dict[str, list[str]]:
+    if not chaves:
+        raise EnvioError("Marque o que foi enviado ou o que se dispensa.")
+    por_central: dict[str, list[str]] = {}
+    for chave in chaves:
+        par = central_da_chave(chave)
+        if par is None:
+            raise EnvioError(f"«{chave}» não é envio a uma Central.")
+        formato, exemplo = CENTRAIS[par[0]][1], CENTRAIS[par[0]][2]
+        if not formato.match(par[1]):
+            raise EnvioError(f"{par[0]}: «{par[1]}» fora do formato (ex.: {exemplo}).")
+        por_central.setdefault(par[0], []).append(par[1])
+    return por_central
+
+
+def dispensar_pelas_chaves(con: sqlite3.Connection, chaves, *, motivo: str,
+                           registrado_por: str) -> int:
+    """Dispensa a cobrança dos achados marcados, com o MOTIVO escrito. GRAVA.
+
+    É a saída para o que não é devido — o termo cancelado que nunca subiu, o ato
+    que não vai ao SIRC por decisão do titular. Sem motivo não há dispensa: a
+    correição pergunta por quê, e a resposta tem de estar aqui (RC017).
+    """
+    motivo = " ".join(str(motivo or "").split())
+    if len(motivo) < MINIMO_DO_MOTIVO:
+        raise EnvioError("Para dispensar, escreva o motivo (ao menos uma frase): "
+                         "por que esta comunicação não é devida.")
+    if not (registrado_por or "").strip():
+        raise EnvioError("Diga quem dispensa.")
+    por_central = _alvos_conferidos(chaves)
+    init_gestor_schema(con)
+    agora = datetime.now().isoformat(timespec="seconds")
+    bd = banco(con)
+    gravadas = 0
+    for central, alvos in por_central.items():
+        campo = CENTRAIS[central][0]
+        for alvo in alvos:
+            bd.escrever(
+                """INSERT INTO ge_envios (central, competencia, referencia, canal,
+                       situacao, protocolo, quantos, mensagem, enviado_em,
+                       registrado_em, registrado_por, origem)
+                   VALUES (%s,%s,%s,%s,%s,NULL,1,%s,%s,%s,%s,'BALCAO')""",
+                (central, alvo if campo == "competencia" else None,
+                 alvo if campo == "referencia" else None, CANAL_DA_DISPENSA,
+                 DISPENSADO, motivo, agora, agora, registrado_por.strip()))
+            gravadas += 1
+    con.commit()
     return gravadas

@@ -182,6 +182,10 @@ ROTULOS = {
     "REPASSE_DE_TERCEIRO": "Valor de outro cartório com o lançamento desfeito no caixa",
     "PLD_COAF": "PLD/COAF — casos que esperam análise ou comunicação",
     "IDENTIDADE_DOS_ROBOS": "Robôs e rotinas que não dizem quem são nem a mando de quem",
+    # RC017 (06/12/2026): as comunicações do RCPN que não tinham cobrança
+    "SIRC_ALTERACAO_ACERVO": "SIRC — alterações sobre assento do acervo não enviadas",
+    "RCPN_AVERIGUACAO_REMESSA": "Averiguação de paternidade — termo sem remessa ao juiz",
+    "RCPN_ALTERACAO_PRENOME": "Alteração de prenome — comunicações não registradas",
 }
 # As cargas do RI ao ONR: os rótulos moram com o agente que as faz.
 ROTULOS.update(GCR.ROTULOS)
@@ -281,6 +285,9 @@ REGRAS_QUE_SE_REPARTEM += ("FISCAL_SELO_FORA_DO_PORTAL", "FISCAL_CANCELADO_NO_PO
 REGRAS_DAS_CENTRAIS = frozenset({
     "SIRC", "SIRC_CANCELAMENTO", "CENSEC", "CENSEC_AUTOMATICO", "CRC", "FUNAI",
     "IBGE", "DOI", "OBITO_MENSAL", "RCDUV",
+    # RC017 (06/12/2026): comunicações do RCPN a órgão — aviso no despacho e na
+    # checklist, sem tarefa («quero baixar tarefas, não criar», 04/12/2026)
+    "SIRC_ALTERACAO_ACERVO", "RCPN_AVERIGUACAO_REMESSA", "RCPN_ALTERACAO_PRENOME",
 }) | frozenset(GCR.ROTULOS) | frozenset(GCRC.ROTULOS)
 REGRAS_SEM_TAREFA |= REGRAS_DAS_CENTRAIS
 
@@ -510,18 +517,46 @@ def gravar_achados(con, achados: list[dict],
     devidas = GC.chaves_funai_devidas(con, hoje) if da_funai else set()
     seguem = {r["id"] for r in da_funai
               if devidas is None or r["chave"] in devidas}
-    resolvidos = segurados = 0
+    resolvidos = segurados = sem_baixa = 0
     for r in sumiram:
         if GC.esta_segurado(padroes, r["regra"], r["chave"]):
             segurados += 1
             continue
         if r["id"] in seguem:
             continue
+        # AS COMUNICAÇÕES DO RCPN SÓ FECHAM COM BAIXA (RC017, 06/12/2026): o
+        # envio registrado, a dispensa com motivo ou o assento cancelado. O que
+        # apenas saiu da lista segue aberto, com a nota do porquê.
+        if GC.segue_devida(con, r["regra"], r["chave"], vistos):
+            sem_baixa += 1
+            _marcar_sem_baixa(con, r["id"], hoje)
+            continue
         resolvidos += 1
         bd.escrever("UPDATE ge_achados SET resolvido_em=%s WHERE id=%s",
                     (agora, r["id"]))
         _fechar_quem_resolvia(con, r["chave"], agora)
-    return {"novos": novos, "resolvidos": resolvidos, "segurados": segurados}
+    return {"novos": novos, "resolvidos": resolvidos, "segurados": segurados,
+            "sem_baixa": sem_baixa}
+
+
+def _marcar_sem_baixa(con, achado_id: int, hoje: date) -> None:
+    """O achado que segue devido sem estar na conferência: a nota e o prazo.
+
+    A nota entra uma vez no detalhe, e o prazo que passou vira VENCIDO — sem a
+    conferência, ninguém mais atualizaria a gravidade."""
+    bd = _banco(con)
+    a = bd.um("SELECT detalhe, prazo, gravidade FROM ge_achados WHERE id = %s",
+              (achado_id,))
+    if not a:
+        return
+    detalhe = str(a["detalhe"] or "")
+    if GC.NOTA_SEM_BAIXA not in detalhe:
+        detalhe = (detalhe + "\n" if detalhe else "") + GC.NOTA_SEM_BAIXA
+    gravidade = a["gravidade"]
+    if a["prazo"] and str(a["prazo"])[:10] < hoje.isoformat():
+        gravidade = "VENCIDO"
+    bd.escrever("UPDATE ge_achados SET detalhe = %s, gravidade = %s WHERE id = %s",
+                (detalhe, gravidade, achado_id))
 
 
 def _fechar_quem_resolvia(con, chave: str, agora: str) -> None:

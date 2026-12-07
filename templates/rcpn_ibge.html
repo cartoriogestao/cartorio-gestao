@@ -186,8 +186,9 @@
             <input type="hidden" name="trimestre" value="{{ r.trimestre }}">
             <input type="hidden" name="acao" value="entreguei">
             <label>Por onde <input type="text" name="canal" size="18"
-                   placeholder="IBGE Coleta, malote, correio"></label>
-            <label>Protocolo <input type="text" name="protocolo" size="20"></label>
+                   placeholder="IBGE Coleta, malote, correio" required></label>
+            <label>Protocolo <input type="text" name="protocolo" size="20"
+                   placeholder="se houver"></label>
             <button class="button">Já entreguei este trimestre</button>
           </form>
         </div>

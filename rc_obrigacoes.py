@@ -246,6 +246,68 @@ def _partes(modulo: str, con: sqlite3.Connection) -> dict:
                 "erro": f"{modulo}.quantas_por_grupo não respondeu: {erro}"}
 
 
+# ------------------------------------------------ a baixa sem protocolo
+#
+# O PROTOCOLO NÃO PASSOU A SER EXIGIDO ONDE ERA OPCIONAL — «pode seguir como
+# está», o titular, 06/12/2026 (RC017) —, mas a baixa sem ele não some na
+# multidão: o painel conta, linha por linha, quantas comunicações foram dadas
+# por feitas sem protocolo nem resposta da Central, para a correição ver. Onde o
+# protocolo já é obrigatório (SIRC, óbitos, anotações) a conta sai zero, e é
+# medida do mesmo jeito: zero medido não é zero suposto.
+
+#: chave da linha -> (tabela, condição da baixa sem protocolo)
+BAIXA_SEM_PROTOCOLO: dict[str, tuple[str, str]] = {
+    "SIRC": ("ge_envios",
+             "central IN ('SIRC','SIRC_CANCELAMENTO') "
+             "AND COALESCE(situacao,'') NOT IN ('DISPENSADO','REJEITADO') "
+             "AND COALESCE(TRIM(protocolo),'') = ''"),
+    "FUNAI": ("rc_funai",
+              "situacao = 'ENVIADA' AND COALESCE(TRIM(protocolo),'') = ''"),
+    # O LOTE DA CRC NÃO TEM PROTOCOLO: tem a resposta da Central (webservice) ou
+    # a nota de quem confirmou o upload. Sem nenhuma das duas, não há prova.
+    "CRC": ("rc_crc_lotes",
+            "COALESCE(TRIM(resposta),'') = '' AND COALESCE(TRIM(nota),'') = ''"),
+    "OBITO_MENSAL": ("rc_comunicacoes",
+                     "situacao = 'ENVIADA' AND destino <> 'JUNTA_MILITAR' "
+                     "AND COALESCE(TRIM(protocolo),'') = ''"),
+    "JUNTA_MILITAR": ("rc_comunicacoes",
+                      "situacao = 'ENVIADA' AND destino = 'JUNTA_MILITAR' "
+                      "AND COALESCE(TRIM(protocolo),'') = ''"),
+    "IBGE": ("ib_entregas",
+             "enviada_em IS NOT NULL AND COALESCE(TRIM(protocolo),'') = ''"),
+}
+
+
+def _alteracoes_do_acervo(con: sqlite3.Connection, hoje: str) -> dict:
+    """Quantas alterações sobre assento do acervo esperam o SIRC fora do arquivo
+    do dia (RC017). Elas não entram na contagem do módulo do SIRC — a remessa
+    ainda não as leva — e o painel as mostra à parte, com o que o gestor cobra.
+    Não engole erro: o motivo vai à linha."""
+    from datetime import date
+    import gestor_conferencia as GC
+    try:
+        dia = date.fromisoformat(_texto(hoje)[:10])
+        return {"alteracoes_do_acervo": len(GC.regra_sirc_alteracao_do_acervo(con, dia))}
+    except Exception as erro:                # noqa: BLE001 — o motivo vai à tela
+        return {"alteracoes_do_acervo": None,
+                "erro_alteracoes_do_acervo": f"não deu para medir: {erro}"}
+
+
+def baixas_sem_protocolo(con: sqlite3.Connection, chave: str) -> int:
+    """Quantas comunicações daquela linha foram dadas por feitas sem protocolo.
+
+    Só lê. Tabela que não existe não tem baixa nenhuma: zero. A linha sem
+    medida própria (nova, de outro módulo) também sai zero."""
+    from bd_nativo import banco
+    if chave not in BAIXA_SEM_PROTOCOLO:
+        return 0
+    tabela, condicao = BAIXA_SEM_PROTOCOLO[chave]
+    bd = banco(con)
+    if not bd.tem_tabela(tabela):
+        return 0
+    return int(bd.valor(f"SELECT COUNT(*) FROM {tabela} WHERE {condicao}") or 0)
+
+
 def painel(con: sqlite3.Connection, *, hoje: str = "") -> list[dict]:
     """As linhas, do prazo mais curto ao mais longo, com o que espera.
 
@@ -264,6 +326,13 @@ def painel(con: sqlite3.Connection, *, hoje: str = "") -> list[dict]:
             # atraso, e quando vence o proximo.
             linha.update(ibge_vence_em(hoje))
         linha["fora_do_codigo"] = o["chave"] in FORA_DO_CODIGO_DE_NORMAS
+        if o["chave"] == "SIRC" and hoje:
+            linha.update(_alteracoes_do_acervo(con, hoje))
+        try:
+            linha["sem_protocolo"] = baixas_sem_protocolo(con, o["chave"])
+        except Exception as erro:            # noqa: BLE001 — o motivo vai à tela
+            linha["sem_protocolo"] = None
+            linha["erro_sem_protocolo"] = f"não deu para contar a baixa sem protocolo: {erro}"
         saida.append(linha)
     return saida
 

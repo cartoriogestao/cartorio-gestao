@@ -42,6 +42,8 @@ import pytest
 pytestmark = pytest.mark.lento  # gate rapido: pytest -m "not lento" — aponta producao / acervo especial
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "tests"))
+from cadastro_de_teste import completar_cadastro  # noqa: E402
 
 import ato_selado as AS                                          # noqa: E402
 
@@ -84,6 +86,8 @@ def casa(tmp_path):
     con.commit()
     mid = con.execute(
         "SELECT id FROM ri_matriculas WHERE numero='4016'").fetchone()[0]
+    completar_cadastro(con, mid)
+    con.commit()
     return {"app": app, "c": c, "con": con, "mid": mid,
             "banco": banco, "dados": dados, "db": Database(banco)}
 

@@ -63,7 +63,9 @@ from ri_ctp import (codigo_ibge_da_casa,
                     TIPO_PARTE_TRANSACIONADA, conferir, gerar_carga, montar_registro,
                     nome_arquivo as nome_ctp, operacao_sugerida,
                     NAO_CONSTA, _papel as _papel_ctp, participacao_da_parte,
-                    participacao_nao_consta)
+                    participacao_nao_consta,
+                    ONDE_CORRIGIR_O_CADASTRO, avisos_do_cadastro, cadastro_para_a_ctp,
+                    data_do_titulo, faltas_do_cadastro)
 from ri_doc import (achar_divergente as achar_divergente_doc,
                     aplicar_teor_divergente as aplicar_teor_divergente_doc,
                     conferir as conferir_doc,
@@ -4937,6 +4939,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                   f"pelo dado (o número da matrícula nova, o protocolo) e lavre de "
                   f"novo. Nada foi lavrado.", "danger")
             return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
+        # O REGISTRO DE TRANSMISSÃO SÓ SE LAVRA COM O CADASTRO QUE A DOI E A CTP
+        # PEDEM — DOI de 11/2026, pedido do titular em 04/12/2026. Ver
+        # `ri_ctp.faltas_do_cadastro`. A área que parece errada só avisa.
+        transmissao = _e_transmissao(tipo, teor)
+        if transmissao:
+            faltas_cad = faltas_do_cadastro(dict(m))
+            if faltas_cad:
+                audit("RI_LAVRAR_RECUSADO_CADASTRO", "RI_MATRICULA", int(matricula_id),
+                      {"tipo": tipo, "operacao": transmissao, "faltas": faltas_cad[:20]})
+                flash("Registro de transmissão NÃO lavrado — o cadastro da matrícula não "
+                      "tem o que a DOI e a CTP pedem: " + "; ".join(faltas_cad)
+                      + f". {ONDE_CORRIGIR_O_CADASTRO[0].upper()}{ONDE_CORRIGIR_O_CADASTRO[1:]}. "
+                      "Nada foi lavrado.", "danger")
+                return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+            for aviso in avisos_do_cadastro(dict(m)):
+                flash(f"Cadastro da matrícula: {aviso}.", "warning")
 
         # A REVISÃO ANTES DA LAVRATURA — ordem do oficial em 06/10/2026: o
         # Opus lê o ato com a matrícula antes de ele existir. Ver
@@ -12488,6 +12507,45 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return ""
         return ""
 
+    def _e_transmissao(tipo: str, teor: str) -> str:
+        """A operação da DOI/CTP do registro que se vai lavrar; vazio se não transmite.
+
+        A mesma régua da CTP (`operacao_sugerida`), lida do formulário: modelo, natureza e
+        teor. Só o registro (R) transmite.
+        """
+        if (tipo or "").upper() != "R":
+            return ""
+        return operacao_sugerida({
+            "modelo_codigo": request.form.get("modelo_codigo"),
+            "natureza_titulo": request.form.get("natureza_titulo"), "teor": teor})[0]
+
+    def cadastro_do_ato_na_ctp(m: dict, dados: dict) -> tuple[dict, dict | None]:
+        """O cadastro que a CTP e a DOI do ato leem, e a matrícula de destino, se houver."""
+        with db.connect() as con_dest:
+            destino = matricula_para_onde_foi(con_dest, m)
+        return cadastro_para_a_ctp(m, destino, dados), destino
+
+    def matricula_para_onde_foi(con, matricula: dict) -> dict | None:
+        """A matrícula nova para onde a encerrada foi transportada. Só LÊ.
+
+        É o caminho inverso do registro anterior (`RIDOM.sugerir_numeros_origem`): a nova
+        cita a encerrada. A CTP do ato do mês lê dela o endereço que a encerrada não tem
+        (DOI de 11/2026) — a ficha encerrada não aceita edição.
+        """
+        if not matricula.get("encerrada"):
+            return None
+        digitos = "".join(c for c in str(matricula.get("numero") or "") if c.isdigit())
+        if not digitos:
+            return None
+        alvo = RIDOM.normalizar_numero_matricula(matricula["numero"])
+        for c in banco(con).ler(
+                """SELECT * FROM ri_matriculas WHERE id <> %s AND registro_anterior LIKE %s
+                    ORDER BY id""", (int(matricula["id"]), f"%{digitos}%")):
+            if alvo in RIDOM.sugerir_numeros_origem(c["registro_anterior"],
+                                                    numero_atual=c["numero"]):
+                return dict(c)
+        return None
+
     def onus_da_origem_por_transportar(con, matricula: dict) -> list[dict]:
         """Os ônus em vigor na matrícula de ORIGEM que esta ainda não averbou. Só LÊ.
 
@@ -13481,11 +13539,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             dados = json.loads(salvo["dados"]) if salvo and salvo["dados"] else {}
             incluir = bool(salvo["incluir"]) if salvo else True
 
+            # A MATRÍCULA ENCERRADA NO MÊS LÊ O ENDEREÇO DA NOVA, e o ato aceita o
+            # endereço digitado aqui (DOI de 11/2026). Ver `ri_ctp.cadastro_para_a_ctp`.
+            encerrada_no_mes = bool(m.get("encerrada"))
+            m, destino = cadastro_do_ato_na_ctp(m, dados)
+
             sugerida, origem_sugestao = operacao_sugerida(ato)
             if not dados.get("operacao"):
                 dados["operacao"] = sugerida
+            # A DATA DO NEGÓCIO É A DO TÍTULO (DOI de 11/2026): a do registro só quando o
+            # teor não diz quando o título foi lavrado ou expedido.
             if not dados.get("data_negocio"):
-                dados["data_negocio"] = ato.get("data_ato") or ""
+                dados["data_negocio"] = (data_do_titulo(ato.get("teor"))
+                                         or ato.get("data_ato") or "")
 
             pendencias = conferir(ato, m, partes, dados) if dados.get("operacao") else []
             entra = bool(incluir and dados.get("operacao") and not pendencias)
@@ -13509,6 +13575,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     for p in partes if _papel_ctp(p) in ("ALIENANTE", "ADQUIRENTE")],
                 "incluir": incluir, "pendencias": pendencias, "entra": entra,
                 "origem_sugestao": origem_sugestao,
+                "encerrada_no_mes": encerrada_no_mes, "destino": destino,
                 # O QUE A DOI PEDE E A CTP NÃO — a folha do ato, a natureza do
                 # título, o valor pago a prazo… (DOI de 09/2026). Mostra-se
                 # aqui, pré-preenchido do teor, porque é aqui que se digita.
@@ -13875,6 +13942,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 dados = json.loads(salvo["dados"]) if salvo and salvo["dados"] else {}
                 incluir = bool(salvo["incluir"]) if salvo else True
                 m = dict(q1("SELECT * FROM ri_matriculas WHERE id=%s", (ato["matricula_id"],)))
+                # o mesmo cadastro que a CTP do ato lê (matrícula encerrada no mês, 04/12/2026)
+                m, _destino = cadastro_do_ato_na_ctp(m, dados)
                 partes = [dict(p) for p in
                           q("""SELECT * FROM ri_partes
                                WHERE ato_id=%s OR (ato_id IS NULL AND matricula_id=%s)

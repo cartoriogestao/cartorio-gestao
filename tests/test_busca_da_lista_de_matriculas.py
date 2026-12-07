@@ -32,6 +32,8 @@ from urllib.parse import quote
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "tests"))
+from cadastro_de_teste import completar_cadastro  # noqa: E402
 
 import ri_web  # noqa: E402
 from ri_schema import normalizar_busca  # noqa: E402
@@ -222,6 +224,8 @@ def _matricula_do_sistema(s, livro="2") -> int:
                 follow_redirects=True)
     con = banco(s)
     mid = con.execute("SELECT MAX(id) i FROM ri_matriculas").fetchone()["i"]
+    completar_cadastro(con, mid)
+    con.commit()
     con.close()
     return int(mid)
 

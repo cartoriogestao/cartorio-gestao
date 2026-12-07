@@ -141,6 +141,16 @@ partes, estado civil, valores, área, descrição, confrontações, datas, núme
 matrícula e de título. A transcrição de página digitalizada pode ter erro de leitura: \
 divergência que só aparece nela é ATENCAO, dizendo que vem da leitura da imagem.
 
+Na ESCRITURA COM IMÓVEL e no REGISTRO DE TRANSMISSÃO, confira também o que a DOI e a \
+CTP vão declarar: a operação imobiliária (a partilha de inventário é 69, a de \
+divórcio é 70); o lado de cada parte, quem aliena e quem adquire (o falecido, autor \
+da herança, aliena pelo espólio; o papel no feminino — cessionária, donatária, \
+herdeira, beneficiária — tem o mesmo lado do masculino) e os percentuais de cada \
+lado; a data do negócio, que é a do título e não a do registro; o valor e a base do \
+ITBI ou do ITCMD; e o cadastro do imóvel (rural ou urbano, área, endereço ou INCRA e \
+denominação, município). Se o dossiê trouxer o bloco «CONFERÊNCIA FIXA DA DOI/CTP», \
+cada pendência dele é um achado GRAVE, e cada aviso dele é ATENCAO.
+
 NÃO são problemas: a máscara de nomes; união estável descrita junto do estado civil; \
 área em ha/a/ca; preço diferente da base de cálculo; abreviações usuais do cartório; \
 a falta de selo, de emolumentos ou do número do selo no texto (o selo é gerado DEPOIS \
@@ -367,8 +377,69 @@ def dossie_ri_lavrado(con: sqlite3.Connection, ato_id: int) -> str:
                f"Natureza do título: {a['natureza_titulo'] or '—'}", normalizar(a["teor"])]
     return juntar_contexto(partes, LIMITE_DO_DOSSIE)
 
+# A REVISÃO TAMBÉM VÊ A DOI E A CTP — pedido do titular em 04/12/2026 («inclusive a
+# revisão por IA deve ver isso»). O sistema já mede o que a DOI e a CTP vão declarar
+# (`ri_ctp`, `notas_doi`); o bloco abaixo leva essa medida ao revisor, que a aponta como
+# achado. A trava fixa continua valendo sem ele: IA fora do ar não libera nada.
+MARCA_DA_CONFERENCIA = "=== CONFERÊNCIA FIXA DA DOI/CTP (medida pelo sistema) ==="
+
+
+def conferencia_fixa_ri(con, matricula_id: int, tipo: str, teor: str,
+                        natureza: str | None = None,
+                        modelo_codigo: str | None = None) -> list[str]:
+    """O que a DOI e a CTP do registro de transmissão vão declarar, e o que falta. Só LÊ."""
+    import ri_ctp as CTP
+    if (tipo or "").upper() != "R":
+        return []
+    operacao = CTP.operacao_sugerida({"modelo_codigo": modelo_codigo,
+                                      "natureza_titulo": natureza, "teor": teor})[0]
+    if not operacao:
+        return []
+    m = banco(con).um("SELECT * FROM ri_matriculas WHERE id = %s", (matricula_id,))
+    data = CTP.data_do_titulo(teor)
+    linhas = [MARCA_DA_CONFERENCIA,
+              f"Operação que a DOI/CTP vai declarar: {operacao} — "
+              f"{CTP.TIPO_OPERACAO.get(operacao, '?')}",
+              (f"Data do negócio (data do título, lida do teor): {data}" if data else
+               "AVISO: a data do título não foi achada no teor; a data do negócio é a do "
+               "título, e não a do registro")]
+    for falta in CTP.faltas_do_cadastro(dict(m or {})):
+        linhas.append(f"PENDÊNCIA do cadastro do imóvel: {falta}")
+    for aviso in CTP.avisos_do_cadastro(dict(m or {})):
+        linhas.append(f"AVISO do cadastro do imóvel: {aviso}")
+    return linhas
+
+
+def conferencia_fixa_notas(con, ato_id: int) -> list[str]:
+    """A DOI da escritura com imóvel, como a tela da DOI a mede (`notas_doi.faltas_da_doi`)."""
+    import notas_doi as NDOI
+    from ri_ctp import TIPO_OPERACAO
+    bd = banco(con)
+    a = bd.um("SELECT * FROM nt_atos WHERE id = %s", (ato_id,))
+    if not a or (a["tipo"] or "") != "ESCRITURA" or not a["com_imovel"]:
+        return []
+    a = dict(a)
+    partes = [dict(x) for x in bd.ler(
+        "SELECT * FROM nt_ato_partes WHERE ato_id = %s ORDER BY id", (ato_id,))]
+    operacao = str(a.get("doi_transacao") or "")
+    linhas = [MARCA_DA_CONFERENCIA,
+              f"Operação que a DOI vai declarar: "
+              f"{(operacao + ' — ' + TIPO_OPERACAO.get(operacao, '?')) if operacao else 'NENHUMA'}",
+              f"Data do negócio: {(a.get('data') or '')[:10] or '—'}",
+              f"Valor da operação: "
+              f"{('R$ ' + NDOI._reais(a['valor_transacao'])) if a.get('valor_transacao') else '—'}",
+              "Lado de cada parte na DOI:"]
+    for p in partes:
+        linhas.append(f"- {p.get('nome')}: «{p.get('qualificacao') or 'sem qualificação'}» → "
+                      f"{NDOI.lado_da_parte_no_ato(p)}"
+                      f" ({p.get('participacao') or 'sem percentual'})")
+    for falta in NDOI.faltas_da_doi(con, a, partes=partes):
+        linhas.append(f"PENDÊNCIA: {falta['motivo']}")
+    return linhas
+
+
 def dossie_ri(con: sqlite3.Connection, matricula_id: int, tipo: str, teor: str,
-              natureza: str | None = None) -> str:
+              natureza: str | None = None, modelo_codigo: str | None = None) -> str:
     bd = banco(con)
     m = bd.um("SELECT numero, livro, situacao, teor FROM ri_matriculas WHERE id = %s",
               (matricula_id,))
@@ -381,8 +452,10 @@ def dossie_ri(con: sqlite3.Connection, matricula_id: int, tipo: str, teor: str,
             """SELECT tipo, numero, data_ato, teor FROM ri_atos WHERE matricula_id = %s
                   AND COALESCE(cancelado,0) = 0 ORDER BY numero, id""", (matricula_id,)):
         partes.append(ato_no_contexto(x, normalizar(m["teor"]), normalizar))
-    partes += ["", "=== ATO A LAVRAR ===", f"Tipo: {tipo}",
-               f"Natureza do título: {natureza or '—'}", normalizar(teor)]
+    fixa = conferencia_fixa_ri(con, matricula_id, tipo, teor, natureza, modelo_codigo)
+    partes += ([""] + fixa if fixa else []) + [
+        "", "=== ATO A LAVRAR ===", f"Tipo: {tipo}",
+        f"Natureza do título: {natureza or '—'}", normalizar(teor)]
     return juntar_contexto(partes, LIMITE_DO_DOSSIE)
 
 
@@ -408,6 +481,9 @@ def dossie_notas(con: sqlite3.Connection, ato_id: int) -> str:
                           f"{p['profissao'] or 'profissão ?'}; "
                           f"{p['endereco'] or 'endereço ?'}"
                           + ("; testemunha" if p["testemunha"] else ""))
+        fixa = conferencia_fixa_notas(con, ato_id)
+        if fixa:
+            partes += [""] + fixa
     partes += ["", "=== ATO A LAVRAR ===", normalizar(a["teor"])]
     return "\n".join(partes)[-LIMITE_DO_DOSSIE:]
 

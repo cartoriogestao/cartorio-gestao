@@ -34,6 +34,8 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "tests"))
+from cadastro_de_teste import completar_cadastro  # noqa: E402
 
 import ri_minuta as RIMIN
 
@@ -94,6 +96,7 @@ def _ficha(con, numero="3110", tipo_ficha="ACERVO"):
                tipo_ficha, criado_em)
            VALUES (?, '2-Q', '2-Q', 'ATIVO', ?, '2026-09-14T10:27')""",
         (numero, tipo_ficha))
+    completar_cadastro(con, cur.lastrowid)
     return int(cur.lastrowid)
 
 

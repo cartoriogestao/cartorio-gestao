@@ -301,6 +301,11 @@ def registrar_envio(con: sqlite3.Connection, assento_id: int, *, agora: str,
     """
     if not _texto(teor):
         raise FunaiError("Não dá para registrar comunicação sem o ofício.")
+    # O MEIO É OBRIGATÓRIO; O PROTOCOLO, NÃO (RC017, 06/12/2026): «pode seguir
+    # como está», disse o titular — e a baixa sem protocolo fica contada no
+    # painel das comunicações (`rc_obrigacoes.baixas_sem_protocolo`).
+    if not _texto(canal):
+        raise FunaiError("Diga por onde o ofício saiu (Malote, e-mail, carta...).")
     bd = banco(con)
     ja = bd.um("SELECT id FROM rc_funai WHERE assento_id = %s",
                (assento_id,))

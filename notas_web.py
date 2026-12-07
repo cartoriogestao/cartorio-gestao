@@ -6588,6 +6588,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             flash("Este ato ainda não foi lançado no livro. Não há do que "
                   "extrair traslado — lance-o primeiro.", "danger")
             return redirect(url_for("notas_ato", ato_id=ato_id))
+        import notas_certidao as NCE
+        if (a["situacao"] or "") == NCE.SITUACAO_SEM_EFEITO:
+            # CN-MA arts. 796, § 2º, e 799, IV — a mesma regra da certidão.
+            flash(NCE.RECUSA_SEM_EFEITO, "danger")
+            return redirect(url_for("notas_ato", ato_id=ato_id))
         # AS ANOTACOES VAO NO TRASLADO, e e o ponto inteiro delas.
         #
         # Traslado de procuracao revogada que nao diz que foi revogada e copia

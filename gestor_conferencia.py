@@ -486,6 +486,51 @@ def regra_censec(con, hoje: date) -> list[dict]:
     return saida
 
 
+#: A escritura de Diretiva Antecipada de Vontade: natureza 55 da CENSEC, ou o
+#: modelo dela quando a natureza ainda não foi escolhida.
+NATUREZA_CENSEC_DAV = 55
+MODELO_DAV = "NT-ESC-DIRETIVAS-VONTADE"
+
+
+def regra_rcduv(con, hoje: date) -> list[dict]:
+    """Art. 880 do Código de Normas do TJMA: cada DAV lavrada se comunica,
+    obrigatória, gratuita e sigilosamente, ao RCDUV da CENSEC (C004).
+
+    A DAV vai também à CEP, na quinzena, como escritura de natureza 55; o
+    RCDUV é outra comunicação. O sistema não monta a carga do RCDUV (por isso
+    ele não está em `notas_schema.CENTRAIS_COM_REMESSA`): a comunicação se faz
+    no portal da CENSEC e se registra em Envios às Centrais, com o protocolo,
+    pela referência `nt_atos:<id>` — é esse registro que tira o achado. O
+    art. 880 não dá prazo; a régua é a da quinzena da CENSEC em que a DAV cai.
+    """
+    import notas_censec
+    enviados = _referencias_enviadas(con, "RCDUV")
+    marcas = ",".join(["%s"] * len(ORIGENS_DO_ACERVO))
+    davs = banco(con).ler(
+        f"""SELECT id, livro, folha, data FROM nt_atos
+             WHERE situacao = 'LAVRADO' AND data >= %s
+               AND (natureza_censec = %s OR modelo_codigo = %s)
+               AND COALESCE(origem, '') NOT IN ({marcas})
+             ORDER BY id""",
+        (IMPLANTACAO, NATUREZA_CENSEC_DAV, MODELO_DAV, *ORIGENS_DO_ACERVO))
+    saida = []
+    for a in davs:
+        ref = f"nt_atos:{a['id']}"
+        dia = _dia(a["data"])
+        if ref in enviados or dia is None:
+            continue
+        prazo = _dia(notas_censec.prazo_de_fechamento(
+            *notas_censec.quinzena_de(dia.isoformat())))
+        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
+        saida.append(_achado(
+            f"RCDUV:{ref}", "RCDUV", gravidade, "NOTAS",
+            f"RCDUV: DAV do livro {a['livro']}, fl. {a['folha']}, não comunicada",
+            f"Lavrada em {dia:%d/%m/%Y}. Comunique no portal da CENSEC (módulo "
+            "RCDUV) e registre o envio com o protocolo.",
+            prazo, "art. 880 do Código de Normas do TJMA"))
+    return saida
+
+
 def regra_censec_automatico(con, hoje: date) -> list[dict]:
     """O envio automático à CENSEC (09/10/2026): impedidos, prazo, fechamento.
 
@@ -2152,6 +2197,7 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("OBITO_MENSAL", regra_obitos_do_mes),
     ("IBGE", regra_ibge),
     ("CENSEC", regra_censec),
+    ("RCDUV", regra_rcduv),
     ("CENSEC_AUTOMATICO", regra_censec_automatico),
     ("DOI", regra_doi),
     ("AUDITUS", regra_auditus),

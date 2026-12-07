@@ -840,8 +840,13 @@ def representantes_por_parte(partes: list) -> dict[int, list[dict]]:
 
 
 def _falta_instrumento() -> str:
+    # O claro cabe no detector de campo em branco da lavratura
+    # (`ri_modelos_atos._MARCADOR`, até 120 caracteres entre colchetes). Com 128
+    # ele passava despercebido e a escritura ia ao livro com o colchete (C004,
+    # CN-MA arts. 789, § 1º, e 798, VI). Encurtar, não alongar o detector: o
+    # mesmo padrão também acha e troca os campos dos modelos.
     return _falta("instrumento da representação — livro, folha e serventia da "
-                  "procuração, o contrato social ou o assento (CN-MA art. 798, VI e VII)")
+                  "procuração, contrato social ou assento (CN-MA art. 798)")
 
 
 def _frase_de_um_representante(grupo: list[tuple[dict, str]], representante: dict,

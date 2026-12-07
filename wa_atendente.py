@@ -1645,6 +1645,41 @@ def _triagem(con: Any, conversa: dict, *, agora: str) -> dict:
             "pendente": bool(ultimo) and ultimo["caso"] == CASO_PERGUNTA}
 
 
+def despedida_repetida(con: Any, conversa: dict, texto: str, *, antes_de: int) -> bool:
+    """A mensagem é só agradecimento («blz», «tá bom», 👍), a última resposta da IA
+    foi a uma cortesia e não fez pergunta, e de lá para cá a pessoa só mandou
+    cortesia? Então não se responde de novo (07/12/2026: «Até mais!», «Até logo!»
+    a cada «blz»). SÓ LÊ."""
+    cortesia = BALCAO.TEXTOS.tipo_de_cortesia
+    if cortesia(texto) != BALCAO.TEXTOS.AGRADECIMENTO:
+        return False
+    bd = banco(con)
+    cid, desde = int(conversa["id"]), int(conversa.get("atendimento_desde_id") or 0)
+    resposta = bd.um(
+        """SELECT id, texto FROM wa_mensagem
+            WHERE conversa_id=%s AND direcao=%s AND autor=%s AND id < %s AND id >= %s
+              AND COALESCE(tipo, '') <> 'aviso'
+            ORDER BY id DESC LIMIT 1""",
+        (cid, BALCAO.DIR_OUT, AUTOR_IA, int(antes_de), desde))
+    if not resposta or "?" in str(resposta.get("texto") or ""):
+        return False
+    respondida = bd.um(
+        """SELECT texto, transcricao FROM wa_mensagem
+            WHERE conversa_id=%s AND direcao=%s AND id < %s AND id >= %s
+            ORDER BY id DESC LIMIT 1""",
+        (cid, BALCAO.DIR_IN, int(resposta["id"]), desde))
+    depois = bd.ler(
+        """SELECT texto, transcricao FROM wa_mensagem
+            WHERE conversa_id=%s AND direcao=%s AND id > %s AND id < %s""",
+        (cid, BALCAO.DIR_IN, int(resposta["id"]), int(antes_de)))
+
+    def _texto(m: dict) -> str:
+        return (m.get("texto") or "").strip() or (m.get("transcricao") or "").strip()
+
+    return (bool(respondida) and bool(cortesia(_texto(respondida)))
+            and all(cortesia(_texto(m)) for m in depois))
+
+
 def _ia_ja_falou(con: Any, conversa: dict, *, agora: str) -> bool:
     """A IA já respondeu neste atendimento? O rodapé só vai na primeira. SÓ LÊ."""
     inicio = ((FILA._dt(agora) or datetime.now()) - timedelta(hours=JANELA_HORAS)
@@ -2015,7 +2050,16 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
         import wa_rotina as ROTINA
         rotina = ROTINA.config(con)
     teto = RESPOSTAS_DO_ESCREVENTE if cfg.get("escrevente") else RESPOSTAS_ANTES_DE_PESSOA
-    if cfg.get("escrevente"):
+    repetida = False
+    if cfg.get("escrevente") and len(pegas) == 1:
+        with db.connect() as con:
+            repetida = despedida_repetida(con, conversa, texto, antes_de=min(ids))
+    if repetida:
+        # o «blz» depois do «até mais»: lido, sem resposta, sem alerta e sem custo
+        decisao = {**_decisao_base(), "caso": CASO_CORTESIA, "resposta": "",
+                   "lido": "(despedida repetida — não subiu à IA)",
+                   "motivo": BALCAO.TEXTOS.AGRADECIMENTO}
+    elif cfg.get("escrevente"):
         # 15/11/2026: a conversa inteira, com ferramentas (`wa_escrevente`). O
         # arquivo não passa mais por regra — o modelo sabe que ele chegou — e o
         # teto de respostas é o dele, que entrega a conversa a uma pessoa.

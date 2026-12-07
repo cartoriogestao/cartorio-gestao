@@ -436,9 +436,16 @@ def conferir_resposta_fora_do_banco(pasta: Any, nome_do_arquivo: str, *,
     # #741): a regex já barra a barra, mas o caminho só se monta com o nome
     # que a própria pasta devolve — o do formulário só serve para achá-lo.
     try:
-        achado = next((a for a in raiz.iterdir() if a.name == nome), None)
+        listados = list(raiz.iterdir())
     except OSError:
-        achado = None
+        listados = []
+    achado = next((a for a in listados if a.name == nome), None)
+    if achado is None and any(a.name.lower() == nome.lower() for a in listados):
+        # A FRASE NÃO MENTE (verificação do #746): o arquivo está lá, só com
+        # outra caixa — e o nome tem de ser o exato.
+        raise PedidoCraError("Esse nome não é exatamente o do arquivo da "
+                             "reserva (maiúsculas e minúsculas): recarregue "
+                             "a tela e tente de novo.")
     if achado is None or not (achado.is_file() or achado.is_symlink()):
         raise PedidoCraError("Essa resposta não está mais na pasta da reserva — "
                              "alguém já a conferiu?")
@@ -474,6 +481,9 @@ def conferir_resposta_fora_do_banco(pasta: Any, nome_do_arquivo: str, *,
 
 #: Quantas conferidas a tela mostra, das mais novas.
 CONFERIDAS_NA_TELA = 50
+#: O motivo que a tela mostra: a rota de conferir já limita o que grava, mas
+#: um `.conferida.json` posto à mão não passa por ela (verificação do #746, D5).
+MOTIVO_NA_TELA = 500
 
 
 def respostas_conferidas(pasta: Any, *, limite: int = CONFERIDAS_NA_TELA) -> list[dict]:
@@ -505,8 +515,10 @@ def respostas_conferidas(pasta: Any, *, limite: int = CONFERIDAS_NA_TELA) -> lis
                       "nome": dados.get("nome") or "",
                       "recebida_em": dados.get("recebida_em") or "",
                       "resultado": dados.get("resultado"),
-                      "motivo": str(dados.get("motivo") or ""),
+                      "motivo": _cortar(dados.get("motivo"), MOTIVO_NA_TELA),
                       "conferida_por": dados.get("conferida_por") or "",
+                      "papel": str(dados.get("papel") or ""),
+                      "hash": str(dados.get("hash") or ""),
                       "conferida_em": str(dados.get("conferida_em") or "")})
     saida.sort(key=lambda d: (d["conferida_em"], d["arquivo"]), reverse=True)
     return saida[:max(0, int(limite))]
@@ -1095,6 +1107,25 @@ def _cortar(texto: str, teto: int) -> str:
     return texto if len(texto) <= teto else texto[:teto - 1] + "…"
 
 
+def _cortar_sem_perder_o_codigo(frase: str, codigo: str | None, teto: int) -> str:
+    """Corta a frase da CRA no `teto`, mas o «(código 0006)» fica.
+
+    O CÓDIGO É O QUE SE CONFERE (verificação do #746, D3): `classificar` o
+    põe depois da ocorrência, e uma ocorrência longa o levava no corte. Corta
+    só a ocorrência; o código e o que vem depois dele ficam inteiros.
+    """
+    marca = f" (código {codigo})" if codigo else ""
+    if len(frase) <= teto or not marca or marca not in frase:
+        return _cortar(frase, teto)
+    antes, _, depois = frase.partition(marca)
+    resto = _cortar(marca + depois, teto // 2)
+    return _cortar(antes, teto - len(resto)) + resto
+
+
+def _com_maiuscula(texto: str) -> str:
+    return texto[:1].upper() + texto[1:]
+
+
 def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
                    frase: str, onde: str | None, falha: str) -> dict:
     """A resposta que o banco NÃO aceitou (T051, 07/12/2026). Só calcula.
@@ -1112,7 +1143,8 @@ def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
     """
     linha["fora_do_banco"] = True
     # «a consulta ficou registrada», da resposta vazia, aqui seria mentira.
-    frase = _cortar(frase.removesuffix(_FICOU_REGISTRADA), FRASE_DA_CRA_NA_TELA)
+    frase = _cortar_sem_perder_o_codigo(frase.removesuffix(_FICOU_REGISTRADA),
+                                        linha.get("codigo"), FRASE_DA_CRA_NA_TELA)
     falha = _cortar(falha, FALHA_NA_TELA)
     # SÓ O NOME DO ARQUIVO (T051, seguimento): o caminho inteiro da pasta dos
     # arquivos tomava a frase; o caminho fica em `linha["onde"]`.
@@ -1123,10 +1155,19 @@ def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
         lugar = "nem o disco aceitou: a resposta está nesta tela — copie-a"
     if resultado is not None:
         linha["resultado"] = resultado
-        # O QUE NÃO SE FEZ VEM PRIMEIRO: é o que pede atenção.
-        linha["mensagem"] = (f"a consulta NÃO ficou registrada no sistema — o "
-                             f"banco não aceitou ({falha}); {lugar}. A CRA "
-                             f"respondeu: {frase}")
+        nao_registrada = (f"a consulta NÃO ficou registrada no sistema — o "
+                          f"banco não aceitou ({falha}); {lugar}")
+        # SEM «A CRA respondeu: a CRA respondeu» (D4): a frase de
+        # `classificar` que já fala da CRA entra sem o prefixo.
+        da_cra = (_com_maiuscula(frase) if frase.lower().startswith("a cra ")
+                  else f"A CRA respondeu: {frase}")
+        if resultado == FALHA:
+            # NA RECUSA, A RECUSA PRIMEIRO: «falhou: a CRA recusou …», e
+            # depois o que não se registrou.
+            linha["mensagem"] = f"{frase}. {_com_maiuscula(nao_registrada)}"
+        else:
+            # NO RESTO, O QUE NÃO SE FEZ VEM PRIMEIRO: é o que pede atenção.
+            linha["mensagem"] = f"{nao_registrada}. {da_cra}"
         # O «nada veio» que não coube em lugar nenhum não tem o que perder.
         if not onde and resultado != NADA:
             linha["bruto_sem_lugar"] = bruto

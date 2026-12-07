@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -310,9 +311,17 @@ NOME_DO_REGISTRO_FORA_DO_BANCO = "centrais_log_fora_do_banco.log"
 
 #: O ARQUIVO NÃO CRESCE SEM FIM (T051, seguimento). Passado o teto, o atual
 #: vira `<nome>.1` (o `.1` anterior se perde) e começa outro; a leitura olha
-#: os dois. Duas gravações que viram o teto juntas podem girar duas vezes: o
-#: que se perde é o `.1` antigo, e a linha nova fica no `.1` — que se lê.
+#: os dois.
 TETO_DO_REGISTRO_FORA_DO_BANCO = 1_000_000
+
+#: UM GIRO SÓ (verificação do #746, D1). Sem trava, duas gravações que viam o
+#: teto juntas giravam duas vezes, e o segundo giro punha o arquivo recém-
+#: criado (quase vazio) por cima do `.1` — perdia-se a geração inteira que
+#: acabara de girar, e com ela a linha de hoje que o `verificar_cra` procura.
+#: Dentro da trava, o tamanho se confere de novo. A trava é entre threads: o
+#: servidor roda num processo só. Dois PROCESSOS gravando no mesmo arquivo
+#: não estão cobertos.
+_TRAVA_DO_REGISTRO = threading.Lock()
 
 
 def _o_girado(arquivo: Path) -> Path:
@@ -339,13 +348,18 @@ def _guardar_fora_do_banco(db: Any, central: str, operacao: str, resposta: Any,
             "nivel": _nivel_da_resposta(resposta, vazio_e_404=vazio_e_404),
             "status_http": getattr(resposta, "status", None),
             "erro": erro[:300]})
-        try:
-            if arquivo.stat().st_size >= TETO_DO_REGISTRO_FORA_DO_BANCO:
-                os.replace(arquivo, _o_girado(arquivo))
-        except FileNotFoundError:
-            pass
-        with arquivo.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(linha, ensure_ascii=False, default=str) + "\n")
+        with _TRAVA_DO_REGISTRO:
+            try:
+                if arquivo.stat().st_size >= TETO_DO_REGISTRO_FORA_DO_BANCO:
+                    os.replace(arquivo, _o_girado(arquivo))
+            except OSError:
+                # O GIRO RECUSADO NÃO LEVA A LINHA (D2): no Windows, o
+                # `os.replace` de um arquivo aberto por outro (um leitor, o
+                # antivírus) dá PermissionError. O arquivo passa um pouco do
+                # teto e gira na próxima gravação.
+                pass
+            with arquivo.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(linha, ensure_ascii=False, default=str) + "\n")
     except Exception:  # noqa: BLE001 — o aviso no `logging` já saiu
         pass
 

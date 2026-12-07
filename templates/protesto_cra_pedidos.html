@@ -190,8 +190,10 @@
       <tr data-conferida>
         <td>{{ (r.recebida_em or '')[:16] | replace('T', ' ') }}<div><small>{{ r.arquivo }}</small></div></td>
         <td>{{ nome_do_tipo.get(r.tipo, r.tipo) }}<div><small>{{ r.nome }}</small></div></td>
-        <td>{{ r.conferida_por or '—' }}<div><small>{{ (r.conferida_em or '')[:16] | replace('T', ' ') }}</small></div></td>
-        <td>{{ r.motivo or '—' }}</td>
+        <td>{{ r.conferida_por or '—' }}{% if r.papel %} <small>({{ r.papel }})</small>{% endif %}
+            <div><small>{{ (r.conferida_em or '')[:16] | replace('T', ' ') }}</small></div></td>
+        <td>{{ r.motivo or '—' }}
+            {% if r.hash %}<div><small title="{{ r.hash }}">conteúdo {{ r.hash[:12] }}…</small></div>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

@@ -10,7 +10,10 @@ import AppKit
 import SwiftUI
 
 let PEDIDO = "/Users/Shared/CartorioGestao/chave-da-suite/pedido.json"
-let ESTADO = "/Library/Application Support/CartorioGestao/chave-da-suite/estado.json"
+let PROGRAMA = "/Library/Application Support/CartorioGestao/chave-da-suite"
+let ESTADO = PROGRAMA + "/estado.json"
+// A cópia do root (o instalador a põe lá): é a única coisa que o app roda com a senha.
+let RELIGAR = PROGRAMA + "/religar.sh"
 let REPO = "cartoriogestao/cartorio-gestao"
 let GH = "/opt/homebrew/bin/gh"
 let NOMES_DOS_DIAS = ["S", "T", "Q", "Q", "S", "S", "D"]  // seg … dom (0 … 6)
@@ -133,7 +136,13 @@ final class Chave: ObservableObject {
         return pedido.modo
     }
 
-    var instalada: Bool { FileManager.default.fileExists(atPath: (PEDIDO as NSString).deletingLastPathComponent) }
+    /// Instalada = o controlador está na pasta do root. (A pasta do pedido pode sumir: o
+    /// controlador a refaz.)
+    var instalada: Bool { FileManager.default.fileExists(atPath: PROGRAMA + "/controlador.py") }
+    var podeReligar: Bool { FileManager.default.isExecutableFile(atPath: RELIGAR) }
+    @Published var religando = false
+    private let abertoEm = Date()
+    private var ultimoPedidoDeSenha = Date.distantPast
 
     /// O controlador grava o estado a cada 5 s; mais de um minuto parado é problema.
     var controladorParado: Bool {
@@ -145,6 +154,47 @@ final class Chave: ObservableObject {
         estado = lerEstado()
         pedido = lerPedido()
         interromperSeAIaTemPrioridade()
+        religarSeParada()
+    }
+
+    /// A chave parada (alguém a desativou, ou o Mac voltou sem ela): o app pede a senha
+    /// sozinho — uma vez ao notar, e de novo só depois de 30 min se a pessoa cancelar.
+    private func religarSeParada() {
+        guard instalada, podeReligar, controladorParado, !religando,
+              Date().timeIntervalSince(abertoEm) > 20,   // o controlador pode estar subindo
+              Date().timeIntervalSince(ultimoPedidoDeSenha) > 30 * 60 else { return }
+        Task { await religar(automatico: true) }
+    }
+
+    /// Religa o serviço da chave com a senha do Mac (ou o Touch ID): roda a cópia do root
+    /// do religar.sh, pela janela de administrador do macOS. O app não guarda senha.
+    func religar(automatico: Bool = false) async {
+        guard podeReligar else {
+            mensagem = "Falta o religar.sh: rode «sudo bash ci/chave/instalar_chave.sh» uma vez."
+            return
+        }
+        religando = true
+        ultimoPedidoDeSenha = Date()
+        defer { religando = false }
+        let aviso = automatico ? "A chave da suíte está parada. " : ""
+        let script = "do shell script \"/bin/bash \" & quoted form of \"\(RELIGAR)\" "
+            + "with prompt \"\(aviso)Religar a chave da suíte.\" with administrator privileges"
+        NSApp.activate(ignoringOtherApps: true)
+        let (codigo, saida) = await rodar(["/usr/bin/osascript", "-e", script])
+        if codigo != 0 {
+            mensagem = "A chave não foi religada (senha cancelada ou recusada)."
+            registrarNoDiario("religar: não (\(automatico ? "automático" : "menu"))")
+            return
+        }
+        registrarNoDiario("religar: \(saida.trimmingCharacters(in: .whitespacesAndNewlines))")
+        mensagem = "Chave religada; esperando o controlador responder…"
+        for _ in 0..<15 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            estado = lerEstado()
+            if !controladorParado { mensagem = ""; break }
+        }
+        if controladorParado { mensagem = "Religuei, mas o controlador ainda não respondeu: veja o log." }
+        pedido = lerPedido()
     }
 
     func contarFila() async {
@@ -300,8 +350,12 @@ struct Menu_: View {
             Text("A chave não está instalada neste Mac.")
             Text("sudo bash ci/chave/instalar_chave.sh")
         } else if chave.controladorParado {
-            Text("O controlador da chave não está respondendo.")
-            Text("Veja /Library/Logs/CartorioGestao/chave-da-suite.log")
+            Text("A chave está parada: o controlador não está respondendo.")
+            Button(chave.religando ? "Religando a chave…" : "Religar a chave (pede a senha do Mac)…") {
+                Task { await chave.religar() }
+            }.disabled(chave.religando || !chave.podeReligar)
+            if !chave.podeReligar { Text("Falta o religar.sh: rode o instalador uma vez, com sudo.") }
+            Text("Log: /Library/Logs/CartorioGestao/chave-da-suite.log")
         }
         if let e = chave.estado {
             Text(situacao(e))

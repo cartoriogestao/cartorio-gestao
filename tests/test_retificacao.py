@@ -210,7 +210,7 @@ def test_a_forma_sai_do_art_598(casa):
         cid = RT.anotar_confrontante(con, pid, nome="X", agora=AGORA)
     with con, pytest.raises(RT.RetificacaoError) as erro:
         RT.notificar(con, cid, forma="WHATSAPP", quando=HOJE, agora=AGORA,
-                     prazo_ate="2026-09-19")
+                     prazo_ate="2026-09-22")
     assert "art. 598" in str(erro.value)
 
 
@@ -222,7 +222,7 @@ def test_nao_se_notifica_duas_vezes(casa):
         pid, _ = _processo(con)
         cid = RT.anotar_confrontante(con, pid, nome="X", agora=AGORA)
         RT.notificar(con, cid, forma="CORREIO", quando=HOJE, agora=AGORA,
-                     prazo_ate="2026-09-19")
+                     prazo_ate="2026-09-22")
     with con, pytest.raises(RT.RetificacaoError) as erro:
         RT.notificar(con, cid, forma="PESSOAL", quando=HOJE, agora=AGORA,
                      prazo_ate="2026-09-30")
@@ -241,7 +241,7 @@ def test_o_prazo_mora_na_linha_de_cada_um(casa):
         RT.notificar(con, a, forma="PESSOAL", quando="2026-08-01", agora=AGORA,
                      prazo_ate="2026-08-22")
         RT.notificar(con, b, forma="CORREIO", quando="2026-08-20", agora=AGORA,
-                     prazo_ate="2026-09-12")
+                     prazo_ate="2026-09-14")
     prazos = RT.situacao_dos_prazos(con, pid, hoje=HOJE)
     assert [c["nome"] for c in prazos["venceu"]] == ["A"]
     assert [c["nome"] for c in prazos["no_prazo"]] == ["B"]
@@ -289,7 +289,7 @@ def test_nao_se_decide_procedente_com_confrontante_no_prazo(casa):
         pid, _ = _processo(con)
         cid = RT.anotar_confrontante(con, pid, nome="X", agora=AGORA)
         RT.notificar(con, cid, forma="PESSOAL", quando=HOJE, agora=AGORA,
-                     prazo_ate="2026-09-19")
+                     prazo_ate="2026-09-22")
         for item in RT.conferencia(con, pid):
             RT.marcar_item(con, pid, item["item"], situacao="ATENDIDO",
                            agora=AGORA)
@@ -592,12 +592,12 @@ def test_duas_notificacoes_ao_mesmo_tempo_nao_recomecam_o_prazo(casa):
     erro = _ao_mesmo_tempo(
         con,
         lambda c: RT.notificar(c, cid, forma="CORREIO", quando=HOJE, agora=AGORA,
-                               prazo_ate="2026-09-19"),
+                               prazo_ate="2026-09-22"),
         lambda c: RT.notificar(c, cid, forma="PESSOAL", quando=HOJE, agora=AGORA,
                                prazo_ate="2026-09-30"))
     assert isinstance(erro, RT.RetificacaoError), erro
     assert "recomeçaria o prazo" in str(erro)
-    assert RT.confrontantes(con, pid)[0]["prazo_ate"] == "2026-09-19"
+    assert RT.confrontantes(con, pid)[0]["prazo_ate"] == "2026-09-22"
 
 
 @sem_a_ponte

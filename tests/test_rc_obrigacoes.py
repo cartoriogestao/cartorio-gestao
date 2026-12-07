@@ -48,8 +48,9 @@ def _con(casa):
 def test_sao_nove_destinos_e_o_numero_e_somado():
     """A linha do art. 226 vale por quatro. **O nove não está escrito em lugar
     nenhum do módulo**: é a soma dos destinos de cada linha."""
-    assert OB.quantos_destinos() == 9
-    assert len(OB.OBRIGACOES) == 6
+    # RC015 (06/12/2026): + a alteração de prenome, quatro órgãos numa linha.
+    assert OB.quantos_destinos() == 13
+    assert len(OB.OBRIGACOES) == 7
 
 
 def test_a_linha_do_art_226_vale_por_quatro():
@@ -138,9 +139,9 @@ def test_data_impossivel_recusa_com_frase_de_balcao():
 # ------------------------------------------------ o painel mede
 
 
-def test_o_painel_traz_as_seis_linhas(casa):
+def test_o_painel_traz_as_sete_linhas(casa):
     linhas = OB.painel(_con(casa))
-    assert len(linhas) == 6
+    assert len(linhas) == 7
     assert [x["chave"] for x in linhas][0] == "SIRC"
 
 

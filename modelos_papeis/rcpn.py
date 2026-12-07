@@ -32,4 +32,7 @@ PAPEIS: tuple[dict, ...] = (
     # RC014 (05/12/2026): o ofício ao juiz da averiguação oficiosa de
     # paternidade, com o termo e a certidão integral (Lei 8.560/1992, art. 2º).
     {'chave': 'RC_OFICIO_AVERIGUACAO_PATERNIDADE', 'padrao': ('rc_averiguacao_oficiosa', 'MODELO_OFICIO'), 'elementos_comuns': False},
+    # RC015 (06/12/2026): o ofício que comunica aos órgãos a alteração de
+    # prenome (LRP art. 56, § 3º; CNN arts. 184, 515-G e 522), um por órgão.
+    {'chave': 'RC_OFICIO_ALTERACAO_PRENOME', 'padrao': ('rc_alteracao_prenome', 'MODELO_OFICIO'), 'elementos_comuns': False},
 )

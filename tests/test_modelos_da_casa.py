@@ -5834,8 +5834,9 @@ def test_os_papeis_novos_do_civil_tem_conferidor_e_nao_herdam_o_rodape_dos_termo
     o conferidor de claros, que aprova o próprio padrão."""
     # (+ o requerimento do inteiro teor, RC011: `PAPEIS_DO_RC011`, no fim.)
     # (+ o ofício da averiguação de paternidade, RC014: `PAPEIS_DO_RC014`.)
+    # (+ o ofício da alteração de prenome, RC015: `PAPEIS_DO_RC015`.)
     assert set(TEXTOS.CLAROS_FECHADOS) == (set(OURO_C.PAPEIS_NOVOS) | PAPEIS_DO_RC011
-                                           | PAPEIS_DO_RC014)
+                                           | PAPEIS_DO_RC014 | PAPEIS_DO_RC015)
     conferidores = casa["app"].extensions["conferidores_de_modelo"]
     for chave in OURO_C.PAPEIS_NOVOS:
         assert MOD.POR_CHAVE[chave].get("elementos_comuns") is False, chave
@@ -6018,3 +6019,37 @@ def test_o_oficio_da_averiguacao_de_paternidade_esta_no_catalogo(casa):
     for peca in (AV.PECA_DE_OFICIO, AV.PECA_DOCUMENTO_DE_REMESSA,
                  AV.PECA_COPIA_DO_TERMO):
         assert MOD.padrao_de(peca).strip(), peca
+
+
+# ------------------------------- 06/12/2026 — o ofício da alteração de prenome (RC015)
+#
+# **O CATÁLOGO GANHOU 1 PAPEL**: o ofício que comunica aos órgãos a averbação
+# de alteração de prenome a pedido (LRP art. 56, § 3º) ou de prenome e gênero
+# (CNN arts. 515-G, 522 e 184). Em chaves; uma peça por órgão diz o que se pede
+# a ele. Nenhum papel antigo mudou de texto.
+PAPEIS_DO_RC015 = {"RC_OFICIO_ALTERACAO_PRENOME"}
+NOVOS_NO_CATALOGO_RC015 = 1
+
+
+def test_o_oficio_da_alteracao_de_prenome_esta_no_catalogo(casa):
+    import rc_alteracao_prenome as ALT
+    import rc_textos as TEXTOS
+    assert len(PAPEIS_DO_RC015) == NOVOS_NO_CATALOGO_RC015
+    assert PAPEIS_DO_RC015 <= set(MOD.POR_CHAVE)
+    for chave in PAPEIS_DO_RC015:
+        assert MOD.formato_de(chave) == MOD.CHAVES
+        assert MOD.POR_CHAVE[chave]["elementos_comuns"] is False
+        assert MOD.POR_CHAVE[chave]["atribuicao"] == "Registro Civil das Pessoas Naturais"
+        assert chave in TEXTOS.CLAROS_FECHADOS
+        assert TEXTOS.conferir_claros(chave, MOD.padrao_de(chave)) == ""
+        assert TEXTOS.conferir_claros(chave, "{nome_do_juiz}")
+        assert casa["app"].extensions["conferidores_de_modelo"][chave](
+            MOD.padrao_de(chave)) == ""
+        claros = ALT.claros(alteracao={}, assento={}, lugar={}, sv={})
+        assert set(MOD.POR_CHAVE[chave]["campos"]) == set(claros)
+        assert set(TEXTOS.claros_de(MOD.padrao_de(chave))) == set(claros)
+        assert ALT.MODELO_OFICIO == MOD.padrao_de(chave)
+    # Uma peça por destino que sai por ofício; a publicação na CRC não tem.
+    for d in ALT.DESTINOS:
+        if d["oficio"]:
+            assert MOD.padrao_de(ALT.peca_do_destino(d["chave"])).strip(), d

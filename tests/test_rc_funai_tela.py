@@ -81,7 +81,10 @@ def _abrir(casa, url):
 
 def test_o_painel_abre_e_mostra_os_nove_destinos(casa):
     html = _abrir(casa, "/rcpn/comunicacoes-painel")
-    assert "6 obrigações, 9 destinos" in html
+    # As contas saem do registro das obrigações (RC015 pôs a sétima): o número
+    # escrito à mão envelhecia a cada obrigação nova.
+    import rc_obrigacoes as OB
+    assert f"{len(OB.OBRIGACOES)} obrigações, {OB.quantos_destinos()} destinos" in html
 
 
 def test_o_painel_poe_o_sirc_na_frente(casa):

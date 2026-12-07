@@ -97,6 +97,14 @@ LISTAS: tuple[dict, ...] = (
                "`rc_anotacao.declarar` — e a carga não lavra ato: ela traz o "
                "que já foi lavrado. Aqui o acervo fica de fora por construção, "
                "e não por filtro"},
+    # A ALTERAÇÃO DE PRENOME NASCEU EM 06/12/2026 (RC015) — declarada aqui no
+    # mesmo PR, cobrada pelo bloco local de 07/12.
+    {"modulo": "rc_alteracao_prenome", "funcao": "pendentes",
+     "conta_o_acervo": False,
+     "porque": "a lista só tem as alterações gravadas em "
+               "`rc_alteracoes_prenome`, que nascem da averbação lavrada aqui "
+               "(ou da antiga que o oficial marca, uma a uma, pela ficha), e a "
+               "carga não escreve nela — o acervo fica de fora por construção"},
     {"modulo": "rc_comunicacoes", "funcao": "pendentes",
      "conta_o_acervo": False,
      "porque": "esta lista mostra as comunicações **já declaradas** que ainda "

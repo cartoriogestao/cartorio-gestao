@@ -2045,7 +2045,7 @@ def tem_averbacao_sigilosa(con: Any, assento_id: int) -> bool:
 def atualizar_pela_averbacao(con: Any, assento_id: int, *, agora: str,
                              novo_nome: str | None = None, pai: str | None = None,
                              avo_paterno: str | None = None, avo_paterna: str | None = None,
-                             usuario: str | None = None) -> list[str]:
+                             usuario: str | None = None, novo_sexo: str | None = None) -> list[str]:
     """Leva às pessoas do assento o que a averbação mudou. ESCREVE. Devolve o que mudou.
 
     O TERMO NÃO MUDA — o livro é o que foi lavrado, e a averbação fica à margem —, MAS A CERTIDÃO SIM: ela
@@ -2062,6 +2062,24 @@ def atualizar_pela_averbacao(con: Any, assento_id: int, *, agora: str,
         bd.escrever("UPDATE rc_pessoas SET nome = %s WHERE assento_id = %s AND papel IN ('REGISTRADO', 'FALECIDO')",
                     (nome, int(assento_id)))
         mudou.append("nome")
+    # O GÊNERO NOVO (RC015, 06/12/2026): a averbação de prenome e gênero (CNN arts. 516 a 523) muda o sexo
+    # do registrado, e a certidão o lê da pessoa (`rc_certidao`) ou do `dados_json` do acervo.
+    sexo_novo = (novo_sexo or "").strip().upper()[:1]
+    if sexo_novo in ("M", "F"):
+        bd.escrever("UPDATE rc_pessoas SET sexo = %s WHERE assento_id = %s AND papel IN ('REGISTRADO', 'FALECIDO')",
+                    (sexo_novo, int(assento_id)))
+        dados = json.loads(bd.valor("SELECT dados_json FROM rc_assentos WHERE id = %s", (int(assento_id),)) or "{}")
+        mexeu = False
+        # O acervo grava «M»/«F» em `sexo` e «Masculino»/«Feminino» em `strSexo` (réplica, 06/12/2026).
+        for chave, valor in (("sexo", sexo_novo),
+                             ("strSexo", "Masculino" if sexo_novo == "M" else "Feminino")):
+            if chave in dados:
+                dados[chave] = valor
+                mexeu = True
+        if mexeu:
+            bd.escrever("UPDATE rc_assentos SET dados_json = %s WHERE id = %s",
+                        (json.dumps(dados, ensure_ascii=False), int(assento_id)))
+        mudou.append("sexo")
     for papel, quem, sexo in (("PAI", pai, "M"), ("AVO_PATERNO", avo_paterno, "M"),
                               ("AVO_PATERNA", avo_paterna, "F")):
         quem = (quem or "").strip()

@@ -704,7 +704,9 @@ def test_a_averbacao_tem_lista_e_tela_proprias(s):
     assert '<select' in html
     assert 'name="natureza_averbacao"' in html
     assert 'Inclusão de CPF (art. 347)' in html
-    assert 'Alteração / inclusão de prenome ou sobrenome' in html
+    # RC015: a alteração de prenome a pedido tem natureza própria.
+    assert 'Alteração de prenome a pedido (LRP, art. 56)' in html
+    assert 'Alteração / inclusão de sobrenome, ou de nome por ordem judicial' in html
 
 
 def test_a_ficha_leva_a_tres_lancamentos_sem_misturar_formularios(s):

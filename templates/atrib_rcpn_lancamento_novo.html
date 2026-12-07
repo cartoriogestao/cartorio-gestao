@@ -99,7 +99,42 @@
       <label>Avó paterna
         <input name="avo_paterna_nome" value="{{ digitado.get('avo_paterna_nome','') }}"></label>
     </fieldset>
+    {# A ALTERAÇÃO DE PRENOME A PEDIDO — RC015, 06/12/2026. O que a averbação tem de conter (LRP art. 56,
+       § 2º; CNN art. 515-F), e, depois de lançada, as comunicações aos órgãos ficam pendentes na ficha. #}
+    <fieldset style="grid-column:1/-1" id="bloco-alteracao-prenome">
+      <legend>Alteração de prenome a pedido <small>(só nas naturezas «art. 56» e «prenome e gênero»)</small></legend>
+      <p class="small" style="margin:0 0 8px">Preencha o <strong>nome novo</strong> acima e os dados abaixo. O teor
+        tem de trazer o nome novo e, no art. 56, o prenome anterior e os números informados. Depois de lançada,
+        as comunicações à identificação, à Receita, à Justiça Eleitoral e à Polícia Federal
+        — e, no art. 56, a publicação na CRC — ficam pendentes na ficha e no painel das comunicações.
+        O art. 56 só se faz uma vez pela via extrajudicial.</p>
+      <div class="grid2">
+        <label>Nome anterior <small>(em branco: o nome atual do assento)</small>
+          <input name="alt_nome_anterior" value="{{ digitado.get('alt_nome_anterior','') }}"
+                 placeholder="{{ assento.nome }}"></label>
+        <label>Gênero novo <small>(só prenome e gênero)</small>
+          <select name="alt_sexo_novo">
+            <option value="">— sem alteração —</option>
+            <option value="F" {% if digitado.get('alt_sexo_novo') == 'F' %}selected{% endif %}>FEMININO</option>
+            <option value="M" {% if digitado.get('alt_sexo_novo') == 'M' %}selected{% endif %}>MASCULINO</option>
+          </select></label>
+        <label>RG (número e órgão) <input name="alt_rg" value="{{ digitado.get('alt_rg','') }}"></label>
+        <label>CPF <input name="alt_cpf" inputmode="numeric" value="{{ digitado.get('alt_cpf','') }}"></label>
+        <label>Título de eleitor <input name="alt_titulo" value="{{ digitado.get('alt_titulo','') }}"></label>
+        <label style="align-self:end"><input type="checkbox" name="alt_sem_titulo" value="1"
+               {% if digitado.get('alt_sem_titulo') %}checked{% endif %}> Declarou não ter título de eleitor</label>
+        <label>Passaporte <input name="alt_passaporte" value="{{ digitado.get('alt_passaporte','') }}"></label>
+        <label style="align-self:end"><input type="checkbox" name="alt_sem_passaporte" value="1"
+               {% if digitado.get('alt_sem_passaporte') %}checked{% endif %}> Declarou não ter passaporte
+               <small>(CNN art. 515-F, § 2º)</small></label>
+      </div>
+    </fieldset>
     {% endif %}
+    <label style="grid-column:1/-1"><input type="checkbox" name="nao_e_prenome_a_pedido" value="1"
+           {% if digitado.get('nao_e_prenome_a_pedido') %}checked{% endif %}>
+      Se o teor fala em prenome: declaro que <strong>não</strong> é alteração de prenome a pedido do
+      registrado (é ordem judicial ou retificação do art. 110). <small>Sem isso, teor de alteração de prenome
+      só se lança com a natureza própria (RC015).</small></label>
     <label>Selo <small>(opcional)</small><input name="selo"{% if digitado.get('selo') %} value="{{ digitado.get('selo') }}"{% endif %}></label>
     {% if tipo == 'AVERBACAO' %}
     <div style="grid-column:1/-1;padding:8px 0">

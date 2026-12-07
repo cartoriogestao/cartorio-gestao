@@ -278,6 +278,7 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
              _i("Comunicação à FUNAI", "rcpn_funai"),
              _i("Carga da CRC", "rcpn_crc"),
              _i("Anotações devidas", "rcpn_anotacoes"),
+             _i("Alteração de prenome", "rcpn_alteracoes_prenome", termos="art 56 genero receita tse"),
              _i("Anotação da CRC", "rcpn_anotacao_crc"),
              _i("Remessa do IBGE", "rcpn_ibge"),)),
          ("Modelos", (

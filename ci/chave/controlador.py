@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 # A CHAVE DA SUÍTE (27/11/2026) — reparte o servidor reserva entre a suíte e a IA local.
 #
-# A suíte roda numa máquina virtual (Colima) que reserva até 12 GB e usa 14 núcleos.
+# A suíte roda numa máquina virtual (Colima) que reserva muita memória (o teto está no plist
+# br.cartoriogestao.ci-colima; a chave não o muda).
 # A IA local (Ollama) precisa dessa memória. A chave tem duas posições:
 #
 #   «suite»  a máquina virtual e o executor do GitHub ficam ligados (como sempre foi);
@@ -40,6 +41,9 @@ from typing import List, Optional, Tuple
 PEDIDO = "/Users/Shared/CartorioGestao/chave-da-suite/pedido.json"
 PASTA_ESTADO = "/Library/Application Support/CartorioGestao/chave-da-suite"
 ESTADO = PASTA_ESTADO + "/estado.json"
+# O último pedido que conferiu, guardado na pasta do root (07/12/2026): se a pasta do pedido
+# sumir, a chave segue a última escolha do titular — e não o automático — e refaz a pasta.
+ULTIMO_PEDIDO = PASTA_ESTADO + "/ultimo-pedido.json"
 
 USUARIO_CI = "ci-runner"
 CASA_CI = "/Users/ci-runner"
@@ -140,6 +144,87 @@ def ler_arquivo_do_pedido(caminho: str = PEDIDO) -> Optional[str]:
         return os.read(fd, TAMANHO_MAXIMO).decode("utf-8", "replace")
     finally:
         os.close(fd)
+
+
+def pedido_valido_para_guardar(texto: Optional[str]) -> Optional[str]:
+    """O texto do pedido, normalizado, se ele confere inteiro (sem aviso); senão None."""
+    p = ler_pedido(texto)
+    if texto is None or p.aviso:
+        return None
+    return json.dumps({"modo": p.modo, "ate": p.ate, "agenda": p.agenda,
+                       "prioridade_ia": p.prioridade_ia}, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def _ler_ultimo() -> Optional[str]:
+    try:
+        with open(ULTIMO_PEDIDO, encoding="utf-8") as f:
+            return f.read(TAMANHO_MAXIMO)
+    except OSError:
+        return None
+
+
+def _guardar_ultimo(texto: str) -> None:
+    if _ler_ultimo() == texto:
+        return
+    os.makedirs(PASTA_ESTADO, mode=0o755, exist_ok=True)
+    tmp = ULTIMO_PEDIDO + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(texto)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, ULTIMO_PEDIDO)
+
+
+def refazer_pasta_do_pedido(dono: str, texto: Optional[str], registrar,
+                            caminho: str = PEDIDO) -> None:
+    """Refaz o que sumiu: a pasta-mãe (do root), a pasta do pedido (do dono) e o pedido
+    (do dono, com o último que conferiu). Só CRIA: o que existe não é tocado, nem trocado
+    de dono — um link ou arquivo no lugar fica como está (e o pedido segue recusado)."""
+    import pwd
+    try:
+        dono_uid, dono_gid = pwd.getpwnam(dono).pw_uid, pwd.getpwnam(dono).pw_gid
+    except KeyError:
+        return
+    pasta = os.path.dirname(caminho)
+    mae = os.path.dirname(pasta)
+    if not os.path.lexists(mae):
+        os.mkdir(mae, 0o755)
+        os.chmod(mae, 0o755)
+        registrar("refeita a pasta " + mae)
+    if not os.path.lexists(pasta):
+        os.mkdir(pasta, 0o755)
+        os.chmod(pasta, 0o755)
+        os.chown(pasta, dono_uid, dono_gid)
+        registrar("refeita a pasta do pedido, de " + dono)
+    if texto is not None and not os.path.lexists(caminho) and os.path.isdir(pasta) \
+            and not os.path.islink(pasta) and os.lstat(pasta).st_uid == dono_uid:
+        fd = os.open(caminho, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        try:
+            os.write(fd, texto.encode("utf-8"))
+            os.fchown(fd, dono_uid, dono_gid)
+        finally:
+            os.close(fd)
+        registrar("refeito o pedido com a última escolha")
+
+
+def ler_pedido_com_reserva(dono: Optional[str], registrar) -> Pedido:
+    """O pedido do arquivo; se ele sumiu, o último que conferiu (e o arquivo é refeito)."""
+    texto = ler_arquivo_do_pedido()
+    guardar = pedido_valido_para_guardar(texto)
+    if guardar is not None:
+        _guardar_ultimo(guardar)
+        return ler_pedido(texto)
+    if texto is None:
+        ultimo = _ler_ultimo()
+        if dono:
+            try:
+                refazer_pasta_do_pedido(dono, ultimo, registrar)
+            except OSError as e:
+                registrar("não consegui refazer a pasta do pedido: {!r}".format(e))
+        if ultimo is not None:
+            p = ler_pedido(ultimo)
+            p.aviso = p.aviso or "o pedido sumiu; vale a última escolha"
+            return p
+    return ler_pedido(texto)
 
 
 # ---------------------------------------------------------------------------
@@ -350,9 +435,12 @@ def descrever_agenda(agenda: List[dict]) -> str:
     return "; ".join(partes)
 
 
-def um_passo(simular: bool = False) -> str:
+def um_passo(simular: bool = False, dono: Optional[str] = None) -> str:
     agora = dt.datetime.now()
-    pedido = ler_pedido(ler_arquivo_do_pedido())
+    if simular:
+        pedido = ler_pedido(ler_arquivo_do_pedido())
+    else:
+        pedido = ler_pedido_com_reserva(dono, registrar)
     ia = ia_em_uso()
     desejada, motivo = posicao_desejada(pedido, agora, ia)
     s, vm_gb, vm_pids = observar()
@@ -394,10 +482,13 @@ def main(argv: List[str]) -> int:
     if os.geteuid() != 0:
         print("O controlador da chave roda como root (LaunchDaemon). Para ver a decisão: --simular")
         return 1
+    # --dono NOME: de quem é a pasta do pedido (o instalador põe quem chamou o sudo). Sem
+    # ele, a chave não refaz a pasta se ela sumir; só segue a última escolha.
+    dono = argv[argv.index("--dono") + 1] if "--dono" in argv[:-1] else None
     registrar("chave da suíte no ar")
     while True:
         try:
-            momento = um_passo()
+            momento = um_passo(dono=dono)
         except Exception as e:  # um tropeço não derruba a chave; o launchd a reergueria
             registrar("erro: {!r}".format(e))
             momento = "erro"

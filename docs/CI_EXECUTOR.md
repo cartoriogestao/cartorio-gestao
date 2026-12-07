@@ -145,7 +145,7 @@ confere cada um (modo de uma lista, horas `HH:MM`, dias 0–6) e ignora o resto;
 arquivo se for do dono da pasta, numa pasta que ninguém mais grava, sem seguir link. O
 próprio controlador fica numa pasta do root, não na do repositório.
 
-O teto da VM é **18 GB** (o contêiner, 16 GB). **Não o baixe**: em 27/11/2026 ele foi a 12/10 GB
+O teto mínimo da VM é **18 GB** (o contêiner, 16 GB). **Não o baixe**: em 27/11/2026 ele foi a 12/10 GB
 e o PostgreSQL do contêiner morreu no meio de três suítes seguidas («the database system is not
 yet accepting connections», «in recovery mode», milhares de erros), em PRs diferentes, todas
 depois da troca. O «uns 9 GB» medido no Mac era só o que a VM tinha residente, não o pico do
@@ -169,6 +169,22 @@ bash ci/chave/montar_app.sh
 
 Ver a decisão sem mexer em nada: `/usr/bin/python3 ci/chave/controlador.py --simular`.
 O registro das trocas fica em `/Library/Logs/CartorioGestao/chave-da-suite.log`.
+
+O instalador **mantém o teto que já vale** (a «força total» de 04/12/2026 pôs 24/22 GB): só sobe o
+que estiver abaixo de 18/16 GB, ou põe o que vier em `CG_CI_MEMORIA_GB` / `CG_SUITE_MEMORIA`.
+
+**A chave parada** (07/12/2026): nesse dia o serviço da chave apareceu desativado e a pasta do
+pedido apagada, sem registro de quem o fez. Desde então:
+
+- o controlador guarda o último pedido que conferiu (`ultimo-pedido.json`, na pasta do root). Se a
+  pasta do pedido sumir, ele segue essa escolha (e não o automático) e refaz a pasta e o pedido,
+  do dono que o instalador passou em `--dono`. Só cria: um link ou arquivo no lugar fica como está;
+- o app, ao ver o controlador parado (estado sem atualizar há mais de 1 min), **pede a senha do
+  Mac sozinho** (ou o Touch ID), na janela de administrador do macOS, e roda o
+  `religar.sh` — a cópia da pasta do root, que o usuário não pode trocar. Ele só faz
+  `launchctl enable` + `bootstrap` (ou `kickstart`) do serviço da chave; não mexe no teto nem
+  nos serviços da suíte. Se a pessoa cancela, o app pergunta de novo só depois de 30 min; o menu
+  tem **Religar a chave (pede a senha do Mac)…** a qualquer hora. O app não guarda senha.
 
 Desfazer: `sudo launchctl bootout system/br.cartoriogestao.ci-chave`, apagar o plist dele, e
 religar os dois serviços (`sudo launchctl enable system/br.cartoriogestao.ci-colima`, idem

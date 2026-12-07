@@ -245,6 +245,27 @@
         </td>
         <td>
           {% if m.resposta %}{{ RESPOSTAS.get(m.resposta, m.resposta) }}
+            {# O DESFECHO DA IMPUGNACAO (arts. 739 e 756): sem ele a usucapiao
+               nao se julga procedente. Sem acordo, o caminho e a decisao de
+               remessa ao juizo, la embaixo. #}
+            {% if m.resposta == 'IMPUGNOU' %}
+              {% if m.desfecho %}
+                <br><small>{{ DESFECHOS_DA_IMPUGNACAO.get(m.desfecho, m.desfecho) }} — {{ m.desfecho_em }}</small>
+              {% elif p.situacao not in ['REGISTRADO','REJEITADO','REMETIDO_AO_JUIZO'] %}
+                <details><summary><small>desfecho da impugnação</small></summary>
+                  <form method="post" style="margin-top:6px"
+                        action="{{ url_for('usucapiao_desfecho_impugnacao', processo_id=p.id, movimento_id=m.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <select name="desfecho">
+                      {% for k, v in DESFECHOS_DA_IMPUGNACAO.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+                    </select>
+                    <textarea name="fundamento" rows="2" placeholder="o acordo obtido, ou por que é injustificada" required></textarea>
+                    <button class="button">Gravar</button>
+                  </form>
+                  <small class="muted">Sem acordo, decida pela remessa ao juízo (arts. 739 e 756).</small>
+                </details>
+              {% endif %}
+            {% endif %}
           {% elif m.prazo_fim %}
             <details><summary><small>responder</small></summary>
               <form method="post" style="margin-top:6px"

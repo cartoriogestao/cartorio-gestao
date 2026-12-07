@@ -519,12 +519,100 @@ def quem_precisa_ser_notificado(con: sqlite3.Connection,
     for c in confrontantes(con, processo_id):
         if c.get("notificado_em"):
             continue
-        if not c.get("divisa_afetada"):
+        # O CREDOR REAL NÃO TEM DIVISA (art. 617): a «divisa afetada» do art.
+        # 596 dispensa o confinante, e não quem tem ônus sobre o próprio imóvel.
+        if not c.get("divisa_afetada") and c.get("papel") != CREDOR_REAL:
             continue
         if c.get("assinou_planta") or c.get("carta_anuencia"):
             continue
         faltam.append(c)
     return faltam
+
+
+# ------------------------------------------------ os credores reais (art. 617)
+#
+# «Havendo ônus ou direito real registrado na matrícula do imóvel retificando
+#  (servidão, hipoteca, usufruto), os credores reais deverão ser notificados
+#  (...)»                                        — Código TJMA, art. 617
+#
+# C004, 06/12/2026: a hipoteca registrada não levava o credor à lista de quem
+# notificar, e a retificação se julgava sem ele. O sistema não liga o credor
+# anotado ao ato do ônus (o nome do credor nem sempre está nas partes do ato):
+# a trava exige credor real anotado quando a matrícula tem direito real de
+# terceiro, e o próximo passo lista cada ônus para o balcão conferir.
+
+#: Os códigos de `ri_naturezas` dos direitos reais de terceiro sobre o imóvel —
+#: os titulares são os «credores reais» do art. 617. Penhora, arresto e
+#: sequestro são constrição, e não direito real: ficam fora.
+CODIGOS_DE_DIREITO_REAL: frozenset[int] = frozenset({
+    1,    # Hipoteca
+    2,    # Alienação Fiduciária
+    3,    # Penhor
+    7,    # Servidão
+    8,    # Usufruto
+    10,   # Rendas sobre imóveis
+    13,   # Enfiteuse
+    14,   # Anticrese
+    16, 17, 18, 19, 20,  # Cédulas de crédito (com garantia real)
+    21,   # Penhor rural
+    44,   # Direito de superfície
+    45,   # Concessão de direito real de uso
+    53,   # Doação do usufruto
+    103,  # Rerratificação de mútuo com pacto adjeto de hipoteca
+})
+
+# Sem natureza reconhecida, a palavra da natureza do ato (sem acento, maiúscula).
+_PALAVRAS_DE_DIREITO_REAL = ("HIPOTEC", "SERVIDA", "USUFRUT", "FIDUCI",
+                             "ANTICRESE", "ENFITEU", "SUPERFICIE")
+
+
+def _e_direito_real(ato: dict) -> bool:
+    import ri_onus as ONUS
+    codigo = ONUS.codigo_da_natureza(ato.get("natureza_titulo"))
+    if codigo is not None and codigo not in ONUS.CODIGOS_SEM_SENTIDO:
+        return codigo in CODIGOS_DE_DIREITO_REAL
+    import unicodedata
+    natureza = "".join(
+        ch for ch in unicodedata.normalize("NFD", ato.get("natureza_titulo") or "")
+        if unicodedata.category(ch) != "Mn").upper()
+    if any(p in natureza for p in ("CANCEL", "EXTINC", "BAIXA", "QUITAC")):
+        return False
+    penhor = "PENHOR" in natureza.replace("PENHORA", "")
+    return penhor or any(p in natureza for p in _PALAVRAS_DE_DIREITO_REAL)
+
+
+def onus_reais_da_matricula(con, processo_id: int) -> list[dict]:
+    """Os ônus e direitos reais de terceiro, de pé, na matrícula retificanda.
+
+    Só lê. Cada um tem um credor real a notificar (art. 617). «De pé» é a régua
+    da certidão de ônus (`ri_onus.classificar`): o ato cancelado não conta.
+    """
+    import ri_onus as ONUS
+    p = _exigir(con, processo_id)
+    saida = []
+    for a in banco(con).ler(
+            "SELECT * FROM ri_atos WHERE matricula_id = %s ORDER BY numero, id",
+            (int(p["matricula_id"]),)):
+        a = dict(a)
+        if ONUS.classificar(a) is None or not _e_direito_real(a):
+            continue
+        a["rotulo"] = f"{a.get('tipo') or 'R'}-{a.get('numero')}"
+        saida.append(a)
+    return saida
+
+
+def credores_reais_a_anotar(con, processo_id: int) -> list[dict]:
+    """Os ônus reais da matrícula quando nenhum credor real está na lista.
+
+    Só lê. Na retificação de ofício (art. 213, I) não se notifica ninguém, e a
+    lista volta vazia.
+    """
+    p = _exigir(con, processo_id)
+    if p.get("fundamento") != NORMA.A_REQUERIMENTO:
+        return []
+    if any(c.get("papel") == CREDOR_REAL for c in confrontantes(con, processo_id)):
+        return []
+    return onus_reais_da_matricula(con, processo_id)
 
 
 def dispensados_de_notificacao(con: sqlite3.Connection,
@@ -539,7 +627,7 @@ def dispensados_de_notificacao(con: sqlite3.Connection,
     for c in confrontantes(con, processo_id):
         if c.get("notificado_em"):
             continue
-        if not c.get("divisa_afetada"):
+        if not c.get("divisa_afetada") and c.get("papel") != CREDOR_REAL:
             fora.append({**c, "porque": "A divisa dele não é afetada",
                          "artigo": "art. 596, parágrafo único"})
         elif c.get("assinou_planta"):
@@ -1529,6 +1617,14 @@ def o_que_falta_para_decidir(con: sqlite3.Connection, processo_id: int, *,
         faltas.append(
             f"{len(pendentes)} item(ns) da conferência do art. 592 ainda "
             "pendentes.")
+    sem_credor = credores_reais_a_anotar(con, processo_id)
+    if sem_credor:
+        quais = ", ".join(f"{a['rotulo']} ({a.get('natureza_titulo') or 'ônus'})"
+                          for a in sem_credor[:4])
+        faltas.append(
+            f"A matrícula tem ônus ou direito real registrado ({quais}) e "
+            "nenhum credor real está na lista de notificação — anote o credor "
+            "de cada um, com o papel «credor real», e notifique-o (art. 617).")
     prazos = situacao_dos_prazos(con, processo_id, hoje=hoje)
     if prazos["sem_notificar"]:
         faltas.append(
@@ -1750,6 +1846,18 @@ def proximos_passos(con: sqlite3.Connection, processo_id: int, *,
                      f"primeiro é: {pendentes[0]['item']}",
             "artigo": pendentes[0].get("artigo") or "art. 592"})
 
+    onus = (onus_reais_da_matricula(con, processo_id)
+            if p.get("fundamento") == NORMA.A_REQUERIMENTO else [])
+    credores = [c for c in confrontantes(con, processo_id)
+                if c.get("papel") == CREDOR_REAL]
+    if onus and len(credores) < len(onus):
+        quais = ", ".join(f"{a['rotulo']} ({a.get('natureza_titulo') or 'ônus'})"
+                          for a in onus[:6])
+        passos.append({
+            "o_que": f"Anotar e notificar o credor real de cada ônus da "
+                     f"matrícula: {quais}. Há {len(credores)} credor(es) "
+                     f"real(is) na lista.",
+            "artigo": "art. 617", "urgente": not credores})
     faltam = quem_precisa_ser_notificado(con, processo_id)
     if faltam:
         passos.append({

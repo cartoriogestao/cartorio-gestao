@@ -360,6 +360,30 @@ def passar_para_pessoa(con: Any, conversa_id: int, *, setor: str = "",
     return destino
 
 
+MOTIVO_ESCREVENTE_ATENDE = "o escrevente está atendendo"
+
+
+def escrevente_entrou(con: Any, conversa_id: int, *, por: str = "",
+                      quando: str) -> bool:
+    """A pessoa escreveu ao cliente pela tela, ou assumiu a conversa: a IA sai dela
+    até alguém a devolver ou a conversa ser resolvida (07/12/2026, ordem do
+    titular: «desativar a resposta da IA durante o atendimento pelo escrevente»).
+
+    Diferente de `passar_para_pessoa`, não mexe no status: quem acabou de
+    responder deixou a conversa AGUARDANDO, e ela não volta para ABERTA. Devolve
+    se mudou. ESCREVE."""
+    c = _conversa(con, conversa_id) or {}
+    if not c or c.get("modo") == WA.MODO_PESSOA:
+        return False
+    banco(con).escrever(
+        "UPDATE wa_conversa SET modo=%s, passagem_motivo=%s, atualizado_em=%s WHERE id=%s",
+        (WA.MODO_PESSOA, MOTIVO_ESCREVENTE_ATENDE, quando, int(conversa_id)))
+    setor = setor_valido(c.get("setor")) or WA.SETOR_PADRAO
+    _evento(con, conversa_id, EV_PASSAGEM, quando=quando, por=por, de_setor=setor,
+            para_setor=setor, nota=MOTIVO_ESCREVENTE_ATENDE)
+    return True
+
+
 def devolver_a_ia(con: Any, conversa_id: int, *, por: str = "",
                   quando: str) -> None:
     banco(con).escrever(

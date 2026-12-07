@@ -5,16 +5,17 @@
 
 {local_e_data}
 
-A Sua Excelência o(a) Senhor(a) Juiz(a) de Direito
+A Sua Excelência o(a) Senhor(a)
+Juiz(a) de Direito
 {juizo}
 
-Assunto: averiguação oficiosa de paternidade (Lei n.º 8.560/1992, art. 2º)
+Assunto: averiguação oficiosa de paternidade (Lei n.º 8.560, de 29 de dezembro de 1992, art. 2º)
 
 Excelentíssimo(a) Senhor(a) Juiz(a),
 
-Em cumprimento ao art. 2º da Lei n.º 8.560/1992, encaminho a Vossa Excelência, para a averiguação oficiosa da procedência da alegação, a certidão integral do registro de nascimento de {registrado}, nascido(a) em {data_nascimento}, lavrado nesta serventia em {data_registro} no {onde}, matrícula {matricula}, apenas com a maternidade estabelecida, sendo mãe {mae}.
+Em cumprimento ao art. 2º da Lei n.º 8.560/1992, encaminho a Vossa Excelência, a fim de ser averiguada oficiosamente a procedência da alegação, a certidão de inteiro teor do registro de nascimento lavrado nesta serventia em {data_registro} ({onde}, matrícula {matricula}), de {registrado}, {nascido} em {data_nascimento}, apenas com a maternidade estabelecida, sendo mãe {mae}.
 
-No termo de alegação de paternidade lavrado em {data_termo}, a mãe indicou como suposto pai:
+Encaminho também, na forma do mesmo dispositivo, o nome, a profissão, a identidade e a residência do suposto pai, indicados pela mãe no termo de alegação de paternidade lavrado em {data_termo}:
 
 Nome: {suposto_pai_nome}
 Profissão: {suposto_pai_profissao}
@@ -22,8 +23,8 @@ Documento de identidade: {suposto_pai_documento}
 Residência: {suposto_pai_residencia}
 
 ## Documentos que acompanham este ofício
-1. Termo de alegação de paternidade, assinado pela declarante e pelo oficial (via digitalizada conferida em {data_conferencia}).
-2. Certidão de inteiro teor do registro de nascimento, como documento de remessa.
+1. Certidão de inteiro teor do registro de nascimento n.º {certidao_numero}, selo {certidao_selo}.
+2. Termo de alegação de paternidade assinado pela declarante e pelo oficial (via digitalizada, conferida em {data_conferencia}).
 
 Respeitosamente,
 

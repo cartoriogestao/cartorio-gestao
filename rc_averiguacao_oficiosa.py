@@ -12,32 +12,33 @@ O QUE FALTAVA (RC012 → RC014, aprovado pelo titular em 05/12/2026)
     termo e a certidão integral — era feito fora do sistema.
 
 O QUE ESTE MÓDULO FAZ
-    1. monta o ofício pelo papel `RC_OFICIO_AVERIGUACAO_PATERNIDADE`, editável
-       em Modelos, com o que a casa sabe: serventia, registro, mãe, suposto
-       pai (do termo gravado), data da conferência da via assinada. O que não
-       sabe (o número do ofício, se o balcão não deu) sai como linha;
-    2. junta a cópia do termo gravado e a CERTIDÃO INTEGRAL do registro como
-       DOCUMENTO DE REMESSA: sem selo, sem folha de segurança, sem número de
-       certidão — não é certidão emitida ao público. A via selada, se o
-       titular a quiser, sai pela ficha, com a linha da remessa (abaixo);
-    3. passa a certidão pela TRAVA DO INTEIRO TEOR (RC011): a remessa ganha
-       uma linha em `rc_requerimentos_inteiro_teor` (tipo REMESSA_JUDICIAL),
-       com auditoria; e a matéria reservada ao juiz, se houver, não impede —
-       o destinatário é o próprio juízo (`RCRIT.ordem_judicial`).
+    1. ABRE A REMESSA na trava do inteiro teor (RC011): uma linha REMESSA_JUDICIAL
+       em `rc_requerimentos_inteiro_teor`, com o juízo, amarrada ao termo
+       (`abrir_remessa`). A matéria reservada ao juiz, se houver, não impede: o
+       destinatário é o próprio juízo (`RCRIT.ordem_judicial`).
+    2. A CERTIDÃO VAI SELADA (decisão do titular de 06/12/2026): sai pela emissão
+       de sempre da ficha — folha de segurança, selo, gratuidade —, escolhendo a
+       linha da remessa como o requerimento que ela atende. A introdução diz «de
+       ofício, para a remessa ao juízo…» no lugar de «a pedido de parte
+       interessada» (`trocar_quem_pede`, chamada por `rc_certidao.emitir`).
+    3. MONTA O OFÍCIO pelo papel `RC_OFICIO_AVERIGUACAO_PATERNIDADE`, editável em
+       Modelos, só depois da certidão selada: o ofício cita o número e o selo
+       dela. O número do ofício é o da série única da casa
+       (`oficios_expedidos`, decisão do titular de 06/12/2026), e reimprimir
+       não gasta número.
 
 O QUE ELE NÃO FAZ
-    Não remete (a remessa é do balcão, pelo PJe), não sela, não emite certidão
-    e não exige que o ofício saia daqui: quem remete por outro papel registra
-    a remessa do mesmo jeito. Só exige, como `rc_paternidade.registrar_remessa`,
+    Não remete (a remessa é do balcão, pelo PJe) e não emite a certidão: quem
+    emite é a ficha, com o escrevente escolhendo folha e gratuidade. Também não
+    exige que o ofício saia daqui: quem remete por outro papel registra a
+    remessa do mesmo jeito. Só exige, como `rc_paternidade.registrar_remessa`,
     a via assinada do termo.
 """
 from __future__ import annotations
 
 import hashlib
-import html
 import re
 from typing import Any
-from xml.sax.saxutils import escape
 
 import rc_paternidade as RP
 import rc_requerimento_inteiro_teor as RCRIT
@@ -45,12 +46,12 @@ from bd_nativo import banco
 
 CHAVE_DO_PAPEL = "RC_OFICIO_AVERIGUACAO_PATERNIDADE"
 #: A frase que troca o «a pedido de parte interessada» da introdução da
-#: certidão: na remessa ninguém pediu — a lei mandou.
+#: certidão selada que vai ao juízo: na remessa ninguém pediu — a lei mandou.
 PECA_DE_OFICIO = f"{CHAVE_DO_PAPEL}__de_oficio"
-#: O aviso no alto da certidão integral que vai com o ofício.
-PECA_DOCUMENTO_DE_REMESSA = f"{CHAVE_DO_PAPEL}__documento_de_remessa"
-#: O título da cópia do termo que vai junto.
-PECA_COPIA_DO_TERMO = f"{CHAVE_DO_PAPEL}__copia_do_termo"
+
+#: A origem do número na série dos ofícios expedidos (`oficios_expedidos`).
+ORIGEM = "rc_termos_paternidade"
+ASSUNTO = "Averiguação oficiosa de paternidade (Lei n.º 8.560/1992, art. 2º)"
 
 EM_BRANCO = "_" * 30
 EM_BRANCO_CURTO = "_" * 10
@@ -73,31 +74,49 @@ def _data_br(valor: Any) -> str:
 
 
 def juizo_sugerido(sv: dict) -> str:
-    """O juízo que o formulário sugere: a comarca da serventia. Só calcula."""
-    cidade, uf = _limpo(sv.get("ri_cidade")), _limpo(sv.get("ri_uf"))
-    if cidade:
-        return f"Comarca de {cidade}{'/' + uf if uf else ''}"
-    return ""
+    """O juízo que o formulário sugere. Só calcula.
+
+    É o Juízo Corregedor Permanente da comarca da serventia (decisão do
+    titular de 06/12/2026). A cidade vem do cadastro da serventia; o balcão
+    pode escrever outro juízo no campo.
+    """
+    cidade = _limpo(sv.get("ri_cidade"))
+    return f"Juízo Corregedor Permanente da Comarca de {cidade}" if cidade else ""
+
+
+def _nascido(sexo: Any) -> str:
+    """«nascido», «nascida» ou, sem o sexo no assento, «nascido(a)»."""
+    letra = _limpo(sexo)[:1].upper()
+    return {"M": "nascido", "F": "nascida"}.get(letra, "nascido(a)")
 
 
 def _onde(lugar: dict) -> str:
     livro = _limpo(lugar.get("livro") or lugar.get("livro_numero"))
     folha = _limpo(lugar.get("folha"))
     termo = _limpo(lugar.get("termo"))
-    return (f"Livro A n.º {livro or EM_BRANCO_CURTO}, folha "
-            f"{folha or EM_BRANCO_CURTO}, termo {termo or EM_BRANCO_CURTO}")
+    # O livro que já traz a letra («A-12») não repete o «A n.º».
+    livro_txt = (f"Livro {livro}" if re.match(r"[A-Za-z]", livro)
+                 else f"Livro A n.º {livro or EM_BRANCO_CURTO}")
+    return (f"{livro_txt}, folha {folha or EM_BRANCO_CURTO}, "
+            f"termo {termo or EM_BRANCO_CURTO}")
 
 
 # ------------------------------------------------------------- o papel
 
 def claros(*, termo: dict, assento: dict, lugar: dict, sv: dict,
            numero: Any = None, juizo: Any = None,
-           data_extenso: Any = None) -> dict:
+           data_extenso: Any = None, certidao: dict | None = None,
+           sexo: Any = None) -> dict:
     """Os claros do ofício. Só calcula.
 
     `termo` é o de `rc_paternidade.do_assento`; `assento`, a linha de
-    `rc_assentos`; `lugar`, `rc_certidao.lugar_do_assento`.
+    `rc_assentos`; `lugar`, `rc_certidao.lugar_do_assento`; `certidao`, a
+    certidão selada que vai junto (`certidao_selada`); `sexo`, o do
+    registrado, para o «nascido» ou «nascida».
     """
+    certidao = certidao or {}
+    numero_cert = (f"{certidao['numero']}/{certidao['ano']}"
+                   if certidao.get("numero") and certidao.get("ano") else "")
     cidade, uf = _limpo(sv.get("ri_cidade")), _limpo(sv.get("ri_uf"))
     local = f"{cidade}{'/' + uf if cidade and uf else ''}"
     quando = _limpo(data_extenso)
@@ -109,6 +128,7 @@ def claros(*, termo: dict, assento: dict, lugar: dict, sv: dict,
         "juizo": _limpo(juizo) or EM_BRANCO,
         "registrado": _limpo(termo.get("registrado_nome")
                              or assento.get("nome")) or EM_BRANCO,
+        "nascido": _nascido(sexo),
         "data_nascimento": _data_br(assento.get("data_fato")) or EM_BRANCO_CURTO,
         "onde": _onde(lugar),
         "matricula": _limpo(assento.get("matricula")) or "—",
@@ -124,6 +144,8 @@ def claros(*, termo: dict, assento: dict, lugar: dict, sv: dict,
                                    or NAO_INFORMADO),
         "data_conferencia": (_data_br(termo.get("assinado_conferido_em"))
                              or EM_BRANCO_CURTO),
+        "certidao_numero": numero_cert or EM_BRANCO_CURTO,
+        "certidao_selo": _limpo(certidao.get("selo")) or EM_BRANCO,
         "oficial": _limpo(sv.get("serventia_titular")) or EM_BRANCO,
         "cargo": _limpo(sv.get("serventia_titulo")) or "Oficial",
     }
@@ -135,54 +157,44 @@ def texto(valores: dict, modelo: str | None = None) -> str:
     return (modelo or TEXTOS.texto(CHAVE_DO_PAPEL)).format(**valores)
 
 
-# ---------------------------------------- a certidão integral de remessa
+# ------------------------------------- a certidão selada que vai ao juízo
 
-def _teor_plano(teor: Any, formato: Any = None) -> str:
-    """O teor congelado como texto corrido (o termo do balcão pode ser HTML)."""
-    t = str(teor or "")
-    if str(formato or "").lower() == "html" or re.search(r"<(p|br|div|span|b)\b", t, re.I):
-        t = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", t)
-        t = html.unescape(re.sub(r"<[^>]+>", "", t))
-    linhas = [" ".join(x.split()) for x in t.splitlines()]
-    return "\n".join(x for x in linhas if x).strip()
+def trocar_quem_pede(intro: str, frase: str) -> str:
+    """A introdução do inteiro teor, dita de ofício. Só calcula.
 
-
-def certidao_de_remessa(con: Any, assento_id: int, *, sv: dict) -> str:
-    """A certidão integral do registro, para ir com o ofício. SÓ LÊ.
-
-    É a introdução da casa (`RC_CERTIDAO_INTEIRO_TEOR`, lida pela busca única
-    por quem chamar dentro de `TEXTOS.lendo_da_casa`), com «a pedido de parte
-    interessada» trocado pela remessa de ofício, e o teor gravado do assento
-    entre aspas, com as averbações e anotações que faltarem. Não inventa: sem
-    teor gravado, recusa — o balcão faz a certidão pela ficha, colando do livro.
+    Troca o «a pedido de parte interessada» do papel `RC_CERTIDAO_INTEIRO_TEOR`
+    pela peça «de ofício» deste papel. Se a casa reescreveu a introdução e a
+    expressão sumiu, RECUSA: a certidão selada não pode dizer que alguém pediu
+    o que a lei mandou fazer, e o sistema não adivinha onde trocar.
     """
-    import rc_certidao as RCE
-    import rc_certidao_inteiro_teor as RCIT
-    import rc_textos as TEXTOS
-    bd = banco(con)
-    assento = bd.um("SELECT * FROM rc_assentos WHERE id=%s", (int(assento_id),))
-    if not assento:
-        raise AveriguacaoError("Assento não encontrado.")
-    teor = _teor_plano(assento["teor"], assento["teor_formato"])
-    if not teor:
+    frase = _limpo(frase)
+    if not frase:
+        raise AveriguacaoError("A peça «de ofício» do ofício da averiguação está vazia: "
+                               "preencha-a em Modelos antes de emitir.")
+    if _A_PEDIDO not in intro:
         raise AveriguacaoError(
-            "O assento não tem teor gravado no sistema: a certidão integral não "
-            "se inventa. Faça-a pela ficha, colando o teor do livro.")
-    lugar = RCE.lugar_do_assento(con, assento_id)
-    atos = bd.ler("SELECT * FROM rc_atos WHERE assento_id=%s ORDER BY id",
-                  (int(assento_id),))
-    intro = RCIT.introducao(
-        especie=assento["especie"], nome=assento["nome"],
-        matricula=assento["matricula"],
-        livro=lugar.get("livro") or lugar.get("livro_numero")
-        or assento["livro_volume"],
-        folha=lugar.get("folha"), termo=lugar.get("termo") or assento["numero"],
-        cns=sv.get("ri_cns"), cidade=sv.get("ri_cidade"), uf=sv.get("ri_uf"),
-        modo=RCIT.INTEIRO_TEXTO)
-    intro = intro.replace(_A_PEDIDO, TEXTOS.texto(PECA_DE_OFICIO).strip(), 1)
-    corpo = RCIT.montar_teor_texto(introducao_txt=intro, teor_colado=teor,
-                                   atos=atos)
-    return corpo + "\n" + TEXTOS.texto(RCIT.PECA_FECHO).strip()
+            "A introdução da certidão de inteiro teor da casa não traz «a pedido de "
+            "parte interessada», e a certidão da remessa ao juízo tem de dizer que "
+            "sai de ofício. Ajuste o papel «Certidão de inteiro teor» em Modelos.")
+    return intro.replace(_A_PEDIDO, frase, 1)
+
+
+def certidao_selada(con: Any, termo: dict) -> dict | None:
+    """A certidão selada que atende a remessa deste termo, ou None. SÓ LÊ.
+
+    É a certidão emitida pela ficha com a linha da remessa escolhida como
+    requerimento. Cancelada não conta; sem selo, também não.
+    """
+    rid = termo.get("remessa_requerimento_id")
+    if not rid:
+        return None
+    linha = banco(con).um(
+        """SELECT c.* FROM rc_requerimentos_inteiro_teor r
+             JOIN rc_certidoes c ON c.id = r.certidao_id
+            WHERE r.id = %s AND r.tipo = 'REMESSA_JUDICIAL'
+              AND r.cancelado_em IS NULL AND c.cancelada_em IS NULL""",
+        (int(rid),))
+    return dict(linha) if linha and _limpo(linha.get("selo")) else None
 
 
 # --------------------------------------------- a remessa, pela trava (RC011)
@@ -201,18 +213,34 @@ def conferir_para_o_oficio(con: Any, assento_id: int) -> dict:
         raise AveriguacaoError("O assento está cancelado: não há o que remeter.")
     if not termo.get("assinado_anexo_id"):
         raise AveriguacaoError(
-            "Antes do ofício, anexe a via ASSINADA do termo de alegação "
-            "(digitalizada), com quem conferiu e quando.")
+            "Antes da remessa ao juízo, anexe a via ASSINADA do termo de "
+            "alegação (digitalizada), com quem conferiu e quando.")
     return termo
 
 
-def preparar_remessa(con: Any, assento_id: int, *, juizo: Any, agora: str,
+def conferir_certidao(con: Any, termo: dict) -> dict:
+    """A certidão selada pronta para o ofício, ou a recusa. SÓ LÊ."""
+    if not termo.get("remessa_requerimento_id"):
+        raise AveriguacaoError(
+            "Abra antes a remessa ao juízo (passo 3 do painel do termo): é ela que "
+            "autoriza a certidão de inteiro teor que vai com o ofício.")
+    certidao = certidao_selada(con, termo)
+    if not certidao:
+        raise AveriguacaoError(
+            "Emita antes a certidão de inteiro teor SELADA que vai com o ofício: na "
+            "aba Certidões, inteiro teor, escolhendo a remessa ao juízo como o "
+            "requerimento que ela atende. O ofício cita o número e o selo dela.")
+    return certidao
+
+
+def abrir_remessa(con: Any, assento_id: int, *, juizo: Any, agora: str,
                      usuario: str | None) -> dict:
-    """Confere o termo e passa a certidão pela trava do inteiro teor. ESCREVE.
+    """Confere o termo e abre a remessa na trava do inteiro teor. ESCREVE.
 
     Na primeira vez cria a linha REMESSA_JUDICIAL em
-    `rc_requerimentos_inteiro_teor` e a amarra ao termo; depois a reaprovei-
-    ta, enquanto não for cancelada. Recusa se a matéria reservada ao juiz
+    `rc_requerimentos_inteiro_teor`, a amarra ao termo e guarda o juízo; depois
+    a reaproveita, enquanto não for cancelada. A linha é o «requerimento» que a
+    certidão selada atende na emissão da ficha. Recusa se a matéria reservada ao juiz
     impedisse — o que não acontece, porque o destinatário é o juízo, mas a
     pergunta é feita pela mesma regra da emissão, e não por atalho.
 
@@ -237,8 +265,8 @@ def preparar_remessa(con: Any, assento_id: int, *, juizo: Any, agora: str,
                            f"paternidade n. {termo['id']}.")
         except RCRIT.RequerimentoError as erro:
             raise AveriguacaoError(str(erro)) from None
-        bd.escrever("UPDATE rc_termos_paternidade SET remessa_requerimento_id=%s "
-                    "WHERE assento_id=%s", (rid, int(assento_id)))
+        bd.escrever("UPDATE rc_termos_paternidade SET remessa_requerimento_id=%s, "
+                    "oficio_juizo=%s WHERE assento_id=%s", (rid, juizo, int(assento_id)))
         remessa = bd.um("SELECT * FROM rc_requerimentos_inteiro_teor WHERE id=%s",
                         (rid,))
         nova = True
@@ -253,10 +281,26 @@ def preparar_remessa(con: Any, assento_id: int, *, juizo: Any, agora: str,
             "reservas": reservas}
 
 
-def registrar_oficio(con: Any, assento_id: int, *, numero: Any, juizo: Any,
+def numerar_oficio(con: Any, termo: dict, *, juizo: Any, agora: str,
+                   usuario: str | None) -> dict:
+    """O número do ofício na série da casa (`oficios_expedidos`). ESCREVE.
+
+    Na primeira vez pega o próximo da série; reimprimir devolve o mesmo.
+    """
+    import oficios_expedidos as OF
+    try:
+        return OF.numerar(con, origem=ORIGEM, origem_id=int(termo["id"]),
+                          assunto=ASSUNTO, destinatario=juizo, agora=agora,
+                          usuario=usuario)
+    except OF.OficioError as erro:
+        raise AveriguacaoError(str(erro)) from None
+
+
+def registrar_oficio(con: Any, assento_id: int, *, oficio: dict, juizo: Any,
                      texto_do_oficio: str, agora: str,
                      usuario: str | None) -> str:
-    """Anota no termo o último ofício gerado. ESCREVE. Devolve o hash."""
+    """Anota no termo e na série o último ofício gerado. ESCREVE. Devolve o hash."""
+    import oficios_expedidos as OF
     impressao = hashlib.sha256(
         f"{assento_id}\n{texto_do_oficio}".encode("utf-8")).hexdigest()
     banco(con).escrever(
@@ -264,20 +308,13 @@ def registrar_oficio(con: Any, assento_id: int, *, numero: Any, juizo: Any,
               SET oficio_numero=%s, oficio_juizo=%s, oficio_gerado_em=%s,
                   oficio_gerado_por=%s, oficio_hash=%s
             WHERE assento_id=%s""",
-        (_limpo(numero) or None, _limpo(juizo) or None, agora, usuario,
+        (oficio["numero"], _limpo(juizo) or None, agora, usuario,
          impressao, int(assento_id)))
+    OF.anotar_impressao(con, oficio["id"], hash_do_texto=impressao, agora=agora)
     return impressao
 
 
 # ------------------------------------------------------------ o documento
-
-ESTILO_QUEBRA = (
-    '<style:style style:name="P-req-pagina" style:family="paragraph" '
-    'style:parent-style-name="Standard"><style:paragraph-properties '
-    'fo:break-before="page" fo:text-align="center" fo:margin-bottom="0.1cm"/>'
-    '<style:text-properties fo:font-weight="bold" '
-    'style:font-weight-asian="bold"/></style:style>')
-
 
 def _odf(texto: str) -> str:
     """Como `RCRIT.odf`, mas a linha em branco fica: o ofício respira."""
@@ -292,38 +329,16 @@ def _odf(texto: str) -> str:
     return "".join(saida)
 
 
-def _cabeca(sv: dict, titulo: str, *, nova_pagina: bool) -> str:
-    """Serventia, CNS e o título da parte; a 2ª e a 3ª partes abrem página."""
-    serventia = _limpo(sv.get("unit_name"))
-    cns = _limpo(sv.get("ri_cns"))
-    linhas = [x for x in (serventia, f"CNS {cns}" if cns else "", titulo) if x]
-    if not linhas:
-        return ""
-    primeira = (f'<text:p text:style-name="P-req-pagina">{escape(linhas[0])}</text:p>'
-                if nova_pagina else RCRIT.odf(f"# {linhas[0]}"))
-    return primeira + "".join(RCRIT.odf(f"# {x}") for x in linhas[1:])
+def odt(texto_do_oficio: str, *, titulo: str) -> bytes:
+    """O ofício num `.odt`. Só calcula.
 
-
-def odt(texto_do_oficio: str, *, teor_do_termo: str, certidao: str,
-        aviso_de_remessa: str, sv: dict, titulo: str) -> bytes:
-    """O ofício, a cópia do termo e a certidão integral, num `.odt`. Só calcula.
-
-    Três partes, cada uma começando em página nova. O estilo das linhas é o do
-    requerimento do inteiro teor (`#` título, `##` seção, traço = linha).
+    O estilo das linhas é o do requerimento do inteiro teor (`#` título, `##`
+    seção). A certidão selada e a via assinada do termo seguem em arquivos
+    próprios: a certidão sai da emissão da ficha; a via, do anexo.
     """
-    import rc_textos as TEXTOS
     from ri_odt import gerar_odt
-    oficio = _odf(texto_do_oficio)
-    termo = (_cabeca(sv, TEXTOS.texto(PECA_COPIA_DO_TERMO).strip(), nova_pagina=True)
-             + _odf(f"\n{teor_do_termo}"))
-    titulo_cert, _, corpo_cert = certidao.partition("\n")
-    cert = (_cabeca(sv, titulo_cert.strip(), nova_pagina=True)
-            + _odf(f"\n## {aviso_de_remessa}\n\n{corpo_cert.strip()}\n\n\n"
-                   f"______________________________________________\n"
-                   f"{_limpo(sv.get('serventia_titular'))}\n"
-                   f"{_limpo(sv.get('serventia_titulo'))}"))
-    return gerar_odt(oficio + termo + cert, titulo=titulo, cabecalho_odf="",
-                     estilos_do_conteudo=RCRIT.ESTILOS_ODF + ESTILO_QUEBRA)
+    return gerar_odt(_odf(texto_do_oficio), titulo=titulo, cabecalho_odf="",
+                     estilos_do_conteudo=RCRIT.ESTILOS_ODF)
 
 
 def __getattr__(nome: str):

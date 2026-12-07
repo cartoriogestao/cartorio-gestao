@@ -1971,6 +1971,13 @@ def respostas_automaticas(con: Any, conversa_id: int, *, agora: str) -> int:
          inicio)) or 0)
 
 
+def _escrevente_atende(db: Any, conversa_id: int) -> bool:
+    """A conversa está com uma pessoa AGORA? Relida na hora de enviar. SÓ LÊ."""
+    with db.connect() as con:
+        c = banco(con).um("SELECT modo FROM wa_conversa WHERE id=%s", (int(conversa_id),))
+    return bool(c) and c.get("modo") == WA.MODO_PESSOA
+
+
 def _soltar_presas(db: Any, *, agora: str) -> None:
     limite = ((FILA._dt(agora) or datetime.now()) - timedelta(minutes=PRESO_MINUTOS)
               ).strftime("%Y-%m-%dT%H:%M:%S")
@@ -2110,6 +2117,13 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
             enviar = TEXTO_PASSAGEM.format(setor=setor)
         e_aviso = True
     meta_id, enviado, texto_saida = None, False, ""
+    # O ESCREVENTE ENTROU ENQUANTO A IA PENSAVA (07/12/2026): a resposta pode levar
+    # segundos, e nesse tempo ele escreveu ao cliente ou assumiu. A IA não fala por
+    # cima: o que ela escreveu não sai, e as mensagens ficam para ele.
+    com_pessoa = bool(enviar) and _escrevente_atende(db, conversa_id)
+    if com_pessoa:
+        enviar = ""
+        decisao["erro"] = "o escrevente entrou na conversa enquanto a IA respondia"
     if enviar:
         # o rodapé só na primeira resposta do atendimento: a conversa não repete a frase
         rodape = RODAPE_ESCREVENTE if cfg.get("escrevente") else RODAPE
@@ -2137,7 +2151,9 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
                                    or WA.SETOR_PADRAO,
                                    razao=RAZAO_FALHA, resumo=RAZOES[RAZAO_FALHA],
                                    motivo="a resposta automática não saiu")
-    if e_cortesia:
+    if com_pessoa:
+        situacao = WA.IA_FORA
+    elif e_cortesia:
         situacao = WA.IA_CORTESIA
     elif decisao.get("passar"):
         situacao = WA.IA_PASSADA
@@ -2168,7 +2184,7 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
         banco(con).escrever(
             "UPDATE wa_mensagem SET ia_situacao=%s WHERE id = ANY(%s)",
             (situacao, ids))
-        if e_cortesia:
+        if e_cortesia and not com_pessoa:
             # A sugestão do «bom dia» não serve a ninguém. E, sem nada mais esperando, a
             # conversa não fica aberta: é o que deixa a rotina resolver a parada depois.
             banco(con).escrever("UPDATE wa_conversa SET sugestao=NULL WHERE id=%s",

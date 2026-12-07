@@ -230,6 +230,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             ETAPAS=US.ETAPAS, NOME_DA_ETAPA=US.NOME_DA_ETAPA,
             MODALIDADES=US.MODALIDADES, TIPOS_DE_PECA=US.TIPOS_DE_PECA,
             TIPOS_DE_MOVIMENTO=US.TIPOS_DE_MOVIMENTO, RESPOSTAS=US.RESPOSTAS,
+            DESFECHOS_DA_IMPUGNACAO=US.DESFECHOS_DA_IMPUGNACAO,
             SENTIDOS=US.SENTIDOS, ENTES=US.ENTES_PUBLICOS,
             ORDEM=US.ORDEM_DAS_ETAPAS,
             # AS LISTAS DA NORMA vao para a tela do modulo que as tem, e nao
@@ -717,6 +718,30 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         audit("USUCAPIAO_RESPOSTA", "us_movimentos", movimento_id,
               {"resposta": resposta})
         flash(f"Registrado: {US.RESPOSTAS[resposta]}.", "success")
+        return voltar
+
+    @app.route("/usucapiao/<int:processo_id>/impugnacao/<int:movimento_id>/desfecho",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def usucapiao_desfecho_impugnacao(processo_id: int, movimento_id: int):
+        """Grava o desfecho da impugnação — conciliação ou injustificada. ESCREVE.
+
+        Arts. 739 e 756: sem desfecho, a usucapião não se julga procedente.
+        Sem acordo, o caminho é a decisão de remessa ao juízo.
+        """
+        voltar = redirect(url_for("usucapiao_processo", processo_id=processo_id))
+        try:
+            with db.transaction() as con:
+                US.dar_desfecho_a_impugnacao(
+                    con, processo_id, movimento_id,
+                    desfecho=_campo("desfecho"), fundamento=_campo("fundamento"),
+                    agora=agora(), usuario=usuario_nome())
+        except US.UsucapiaoError as erro:
+            flash(str(erro), "danger")
+            return voltar
+        audit("USUCAPIAO_DESFECHO_IMPUGNACAO", "us_movimentos", movimento_id,
+              {"desfecho": _campo("desfecho")})
+        flash("Desfecho da impugnação registrado.", "success")
         return voltar
 
     @app.route("/usucapiao/<int:processo_id>/conferencia", methods=["POST"])

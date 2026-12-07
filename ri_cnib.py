@@ -702,6 +702,20 @@ def conferir_indisponibilidade_averbada(con, matricula_id: int, natureza_titulo,
     anterior ao da chegada de TODAS as ordens averbadas não se barra: leva o aviso de comunicar o
     juízo. Prenotado no mesmo dia ou depois, a trava continua. `protocolo`: ver
     `_prenotacao_do_titulo`."""
+    import ri_onus as ONUS
+    # A ADJUDICAÇÃO COMPULSÓRIA EXTRAJUDICIAL SE BARRA (Código TJMA, art. 710; C004, 06/12/2026):
+    # a indisponibilidade não impede o processo, mas o pedido se indefere se ela não for cancelada
+    # até a decisão final do oficial — e o registro não se lavra. A judicial segue a régua abaixo.
+    if ONUS.e_adjudicacao_compulsoria_extrajudicial(natureza_titulo):
+        averbadas = indisponibilidades_averbadas(con, matricula_id)
+        if not averbadas:
+            return None
+        return {"barra": True, "mensagem": (
+            f"A matrícula tem INDISPONIBILIDADE averbada "
+            f"({', '.join(a['rotulo'] for a in averbadas)}). A adjudicação compulsória "
+            f"extrajudicial se processa, mas o pedido se indefere se a indisponibilidade não for "
+            f"cancelada até a decisão final do oficial (Código TJMA, art. 710): o registro só se "
+            f"lavra depois da averbação do cancelamento.")}
     codigo = codigo_reconhecido(natureza_titulo)
     voluntario = codigo in NATUREZAS_VOLUNTARIAS
     if not voluntario and not exige_consulta(natureza_titulo, ""):

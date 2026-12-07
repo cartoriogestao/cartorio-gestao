@@ -84,7 +84,7 @@ LOG = logging.getLogger("cartorio.wa_escrevente")
 # a metade. Ensaiado com conversas de balcão em 15/11/2026.
 MODELO_PADRAO = "claude-sonnet-5-5"
 FINALIDADE = "wa_escrevente"  # a do catálogo (`ia_catalogo`): teto e registro próprios
-IDAS = 4                    # idas ao provedor por resposta: ferramenta, resposta, uma correção
+IDAS = 5                    # idas ao provedor: duas buscas na norma, resposta, uma correção
 SAIDA = 3000                # o pensamento conta no mesmo teto; a resposta é curta
 ESFORCO = "medium"          # conversa de balcão com ferramenta; `high` custa o dobro sem ganho medido
 CACHE_TTL = "1h"            # o cliente demora a responder: 5 minutos reescreveriam o prefixo
@@ -184,7 +184,14 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "informação.",
         "",
         "O QUE VOCÊ FAZ",
-        "- Tira a dúvida pelo manual e pelo texto-base.",
+        "- Tira a dúvida pelo manual, pelo texto-base e pelas normas. Pergunta de regra "
+        "— documentos exigidos, prazo, quem pode pedir, se dá para fazer no cartório, se "
+        "vale documento digital, gratuidade — que o manual não responde vai a "
+        "consultar_norma ANTES de qualquer «não sei». O Código de Normas do TJMA, o "
+        "Código Nacional de Normas e a Lei 6.015 são fonte sua: o que eles respondem, "
+        "você responde, em palavras simples, dizendo o artigo. Não achou na primeira "
+        "busca, busque de novo com outras palavras. Só encaminhe a regra que as normas "
+        "não trazem, ou o que depende de conferir o caso concreto.",
         "- Andamento de protocolo: só para quem está identificado. Ou o telefone desta "
         "conversa é o cadastrado no protocolo (o ESTADO lista esses protocolos), ou a "
         "pessoa manda, na mesma mensagem, o número do protocolo e o código de "
@@ -236,7 +243,9 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "- Dizer se uma pessoa tem protesto, registro, imóvel ou firma no cartório.",
         "- Tomar partido: o cartório é imparcial entre as partes de um negócio.",
         "- Ensinar a contornar exigência ou a esconder informação.",
-        "- Oferecer registro de empresa: esta serventia não registra pessoa jurídica.",
+        "- Registrar empresa (LTDA, MEI, sociedade empresária): é na Junta Comercial, e "
+        "não aqui. Associação, fundação, organização religiosa e sociedade simples, sim, "
+        "registram-se aqui, no Registro Civil de Pessoas Jurídicas: isso não recuse.",
         "",
         "QUEM É VOCÊ, SE PERGUNTAREM",
         "Você é o atendimento do cartório pelo WhatsApp. Não se anuncie como robô e não "

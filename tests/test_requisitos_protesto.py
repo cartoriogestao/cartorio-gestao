@@ -69,6 +69,13 @@ INTIMADO_EM = "2026-10-21T10:00:00"
 PROTESTADO_EM = "2026-10-23T10:00:00"
 CANCELADO_EM = "2026-10-26T10:00:00"
 
+# A DECLARAÇÃO DE ANUÊNCIA (CN-MA art. 942, § 2º, 06/12/2026): a hipótese da
+# anuência só se lavra com quem anuiu, em que qualidade e como se autentica.
+ANUENCIA = {"anuente_nome": "CREDORA EXEMPLO LTDA",
+            "anuente_documento": "11222333000181",
+            "anuente_qualidade": "CREDOR",
+            "anuencia_autenticacao": "FIRMA_RECONHECIDA"}
+
 APRESENTANTE = "BANCO EXEMPLO S.A."
 # O QUE O CADASTRO DOS APRESENTANTES DIZ DO CÓDIGO 999 (LD08): o arquivo da
 # CRA traz só o código e o nome, e a casa cadastra o CNPJ e o endereço do banco
@@ -202,7 +209,7 @@ def papeis(cg_app) -> dict[str, str]:
                            data_extenso=EXTENSO)
         PT.lancar_cancelamento(con, quatro, hipotese="ANUENCIA_CREDOR",
                                fundamento="Carta de anuência do credor.",
-                               agora=CANCELADO_EM)
+                               agora=CANCELADO_EM, **ANUENCIA)
 
         # 5. O INTIMADO POR MEIO ELETRÔNICO (CN-MA art. 919, § 1º): a marca
         # `digital` que a Resolve confirmada deixa (`lavrar_intimacao_digital`).

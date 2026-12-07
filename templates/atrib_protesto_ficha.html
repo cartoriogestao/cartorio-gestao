@@ -939,6 +939,32 @@
         <input name="fundamento" required minlength="10"
                value="{{ v_ato.get('fundamento') or request.args.get('fundamento', '') }}"
                placeholder="O que aconteceu neste título — não basta a hipótese"></label>
+      {# A DECLARAÇÃO DE ANUÊNCIA (CN-MA art. 942, § 2º, 06/12/2026): na hipótese da anuência,
+         o domínio exige quem anuiu, em que qualidade e como a declaração se autentica. #}
+      <fieldset style="grid-column:1/-1">
+        <legend><small>Declaração de anuência — só na hipótese da anuência (Código de Normas, art. 942, § 2º)</small></legend>
+        <label>Anuente <small>(nome completo)</small>
+          <input name="anuente_nome" value="{{ v_ato.get('anuente_nome', '') }}"></label>
+        <label>CPF/CNPJ do anuente
+          <input name="anuente_documento" value="{{ v_ato.get('anuente_documento', '') }}"></label>
+        <label>Qualidade
+          <select name="anuente_qualidade">
+            <option value="">— escolha —</option>
+            {% for k, rotulo in (('CREDOR', 'credor originário'),
+                                 ('ENDOSSATARIO', 'endossatário (endosso translativo)'),
+                                 ('APRESENTANTE', 'apresentante')) %}
+            <option value="{{ k }}"{% if v_ato.get('anuente_qualidade') == k %} selected{% endif %}>{{ rotulo }}</option>
+            {% endfor %}
+          </select></label>
+        <label>Autenticação
+          <select name="anuencia_autenticacao">
+            <option value="">— escolha —</option>
+            {% for k, rotulo in (('FIRMA_RECONHECIDA', 'declaração com firma reconhecida'),
+                                 ('ELETRONICA', 'anuência eletrônica (CENPROT)')) %}
+            <option value="{{ k }}"{% if (v_ato.get('anuencia_autenticacao') or request.args.get('anuencia_autenticacao')) == k %} selected{% endif %}>{{ rotulo }}</option>
+            {% endfor %}
+          </select></label>
+      </fieldset>
     {% endif %}
     {# A CENPROT CONFERIDA ANTES DO ATO (29/10/2026) — só no título de origem CENPROT. #}
     {% if ato in ('PROTESTO', 'APONTAMENTO', 'INTIMACAO', 'DESISTENCIA') %}{% include '_protesto_cenprot_afirmacao.html' %}{% endif %}

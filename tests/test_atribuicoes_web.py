@@ -435,8 +435,11 @@ def test_sem_item_o_pagamento_recusado_nao_consome_o_numero_do_livro(s):
     _post(s, f"/protesto/{titulo_id}/lancar", ato="APONTAMENTO")
     # PIX SÓ COM O CRÉDITO CONFERIDO (29/10/2026): a forma aqui é incidental, e
     # PIX não se lavra mais direto (`protesto_pix`) — o teste usa espécie.
+    # O saldo é R$ 1.310,45: o que passa dele vai em «Emolumentos» (CN-MA art.
+    # 925, §§ 9º e 10 — o valor recebido é o principal mais emolumentos).
     recusado = _post(s, f"/protesto/{titulo_id}/lancar", ato="PAGAMENTO",
-                     forma_pagamento="ESPECIE", valor_pago="1.482,78")
+                     forma_pagamento="ESPECIE", valor_pago="1.482,78",
+                     emolumentos="172,33")
     assert "Ato NÃO lançado, e nada foi gravado" in recusado
     assert 'value="1.482,78"' in recusado
     assert '<option value="ESPECIE" selected>' in recusado
@@ -447,7 +450,8 @@ def test_sem_item_o_pagamento_recusado_nao_consome_o_numero_do_livro(s):
                        (titulo_id,)).fetchone()[0] == "APONTADO"
     # Com o selo digitado à mão o selo não depende de item, e o ato entra.
     html = _post(s, f"/protesto/{titulo_id}/lancar", ato="PAGAMENTO",
-                 forma_pagamento="ESPECIE", valor_pago="1.482,78", selo=SELO_BOM)
+                 forma_pagamento="ESPECIE", valor_pago="1.482,78",
+                 emolumentos="172,33", selo=SELO_BOM)
     assert "Pagamento lançado" in html and "NÃO lançado" not in html
     con = _con(s)
     ato = con.execute("SELECT * FROM pt_atos WHERE tipo='PAGAMENTO'").fetchone()

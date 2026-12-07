@@ -15505,10 +15505,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # A RESERVA EM DISCO (T051): a resposta que o banco recusou não
             # tem linha, e só aparece aqui.
             fora_do_banco = PCP.respostas_fora_do_banco(con, pasta_dos_arquivos())
+        # E AS QUE ALGUÉM CONFERIU (T051, R4): só para rever, sem botão.
+        conferidas = PCP.respostas_conferidas(pasta_dos_arquivos())
         return render_template(
             "protesto_cra_pedidos.html", quadro=quadro, cra_do_dia=quadro,
             pendentes=pendentes, aguardando=aguardando, recentes=recentes,
-            fora_do_banco=fora_do_banco,
+            fora_do_banco=fora_do_banco, conferidas=conferidas,
             hoje=hoje(),
             minimo=PCP.MINIMO_DE_LETRAS, papel=_papel_atual(),
             quem_encerra_o_grave=PCP.QUEM_ENCERRA_O_GRAVE,

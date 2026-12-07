@@ -327,16 +327,21 @@ def _uma_da_reserva(raiz: Path, nome_do_arquivo: str) -> dict:
              "quando": _quando_da_marca(marca), "tamanho": None,
              "resultado": None, "codigo": None, "frase": "",
              "com_conteudo": True, "hash": None, "conteudo": "",
-             "cortado": False, "no_banco": False, "pede_acao": True}
+             "cortado": False, "no_banco": False, "pede_acao": True,
+             # O que não se leu inteiro pede outro título na tela: «veio
+             # conteúdo» seria afirmar o que não se sabe (T051, seguimento).
+             "nao_abriu": False}
     caminho = raiz / nome_do_arquivo
     try:
         # O LINK NÃO SE SEGUE: a reserva é só do que `_gravar_em_disco` grava.
         if caminho.is_symlink():
             linha["frase"] = "o arquivo não abriu: é um atalho, e não uma resposta gravada aqui"
+            linha["nao_abriu"] = True
             return linha
         dados = caminho.read_bytes()
     except OSError as erro:
         linha["frase"] = f"o arquivo não abriu: {erro}"
+        linha["nao_abriu"] = True
         return linha
     try:
         bruto = dados.decode("utf-8", errors="surrogatepass")
@@ -353,7 +358,8 @@ def _uma_da_reserva(raiz: Path, nome_do_arquivo: str) -> dict:
                   "com_conteudo": resultado is None,
                   "hash": hashlib.sha256(dados).hexdigest(),
                   "conteudo": bruto[:MOSTRA_NA_TELA] if resultado is None else "",
-                  "cortado": resultado is None and len(bruto) > MOSTRA_NA_TELA})
+                  "cortado": resultado is None and len(bruto) > MOSTRA_NA_TELA,
+                  "nao_abriu": bool(estragado)})
     return linha
 
 
@@ -457,6 +463,46 @@ def conferir_resposta_fora_do_banco(pasta: Any, nome_do_arquivo: str, *,
         decisao.unlink(missing_ok=True)
         raise
     return registro
+
+
+#: Quantas conferidas a tela mostra, das mais novas.
+CONFERIDAS_NA_TELA = 50
+
+
+def respostas_conferidas(pasta: Any, *, limite: int = CONFERIDAS_NA_TELA) -> list[dict]:
+    """As respostas da reserva que alguém conferiu, mais novas primeiro. Só LÊ.
+
+    É a decisão gravada ao lado de cada uma (`.conferida.json`): quem, quando,
+    por quê. A tela de «Pedidos da CRA» as mostra sem botão nenhum — a
+    conferência não se desfaz por ela (T051, R4 da verificação do #741).
+    Decisão que não se lê vira linha com o aviso, e não erro da tela.
+    """
+    if not pasta:
+        return []
+    raiz = Path(pasta) / PASTA_DA_RESERVA / PASTA_DAS_CONFERIDAS
+    try:
+        decisoes = [a for a in raiz.glob("*.conferida.json")
+                    if not a.is_symlink()]
+    except OSError:
+        return []
+    saida = []
+    for arquivo in decisoes:
+        nome = arquivo.name[:-len(".conferida.json")]
+        try:
+            dados = json.loads(arquivo.read_bytes().decode("utf-8", errors="replace"))
+            if not isinstance(dados, dict):
+                raise ValueError("não é um registro")
+        except (OSError, ValueError) as erro:
+            dados = {"motivo": f"a decisão não se lê: {erro}"}
+        saida.append({"arquivo": nome, "tipo": dados.get("tipo") or nome[15:17],
+                      "nome": dados.get("nome") or "",
+                      "recebida_em": dados.get("recebida_em") or "",
+                      "resultado": dados.get("resultado"),
+                      "motivo": str(dados.get("motivo") or ""),
+                      "conferida_por": dados.get("conferida_por") or "",
+                      "conferida_em": str(dados.get("conferida_em") or "")})
+    saida.sort(key=lambda d: (d["conferida_em"], d["arquivo"]), reverse=True)
+    return saida[:max(0, int(limite))]
 
 
 def _guardar_bruto(transacao: Callable[[], AbstractContextManager], consulta: dict,
@@ -749,7 +795,12 @@ def _frase(c: dict, linha: dict) -> tuple[str, str]:
     """
     r = linha["resultado"]
     rotulo = c["rotulo"]
-    mensagem = str(linha.get("mensagem") or "")[:300]
+    # A DE FORA DO BANCO NÃO SE CORTA AQUI (T051, seguimento): o corte em
+    # 300 levava o fim — onde estava o arquivo e o que a CRA respondeu. Cada
+    # pedaço dela já tem teto próprio em `_fora_do_banco`.
+    mensagem = str(linha.get("mensagem") or "")
+    if not linha.get("fora_do_banco"):
+        mensagem = mensagem[:300]
     if r == FALHA:
         extra = (" Não se sabe se a CRA marcou o arquivo como baixado: confira "
                  "no portal antes de repetir." if linha.get("incerta") else "")
@@ -1026,6 +1077,17 @@ def _uma_com_a_vez(transacao, trazer, c: dict, *, dia: Any, agora: str,
     return linha
 
 
+#: Tetos dos pedaços da frase da resposta fora do banco: o aviso mora no
+#: cookie da sessão (`_frase`).
+FRASE_DA_CRA_NA_TELA = 200
+FALHA_NA_TELA = 120
+
+
+def _cortar(texto: str, teto: int) -> str:
+    texto = str(texto or "")
+    return texto if len(texto) <= teto else texto[:teto - 1] + "…"
+
+
 def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
                    frase: str, onde: str | None, falha: str) -> dict:
     """A resposta que o banco NÃO aceitou (T051, 07/12/2026). Só calcula.
@@ -1043,15 +1105,21 @@ def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
     """
     linha["fora_do_banco"] = True
     # «a consulta ficou registrada», da resposta vazia, aqui seria mentira.
-    frase = frase.removesuffix(_FICOU_REGISTRADA)
+    frase = _cortar(frase.removesuffix(_FICOU_REGISTRADA), FRASE_DA_CRA_NA_TELA)
+    falha = _cortar(falha, FALHA_NA_TELA)
+    # SÓ O NOME DO ARQUIVO (T051, seguimento): o caminho inteiro da pasta dos
+    # arquivos tomava a frase; o caminho fica em `linha["onde"]`.
     if onde:
-        lugar = f"a resposta ficou em {onde}"
+        lugar = (f"a resposta ficou no arquivo {Path(onde).name}, na pasta "
+                 f"{PASTA_DA_RESERVA} dos arquivos")
     else:
         lugar = "nem o disco aceitou: a resposta está nesta tela — copie-a"
     if resultado is not None:
         linha["resultado"] = resultado
-        linha["mensagem"] = (f"{frase}. A consulta NÃO ficou registrada no "
-                             f"sistema — o banco não aceitou ({falha}); {lugar}")
+        # O QUE NÃO SE FEZ VEM PRIMEIRO: é o que pede atenção.
+        linha["mensagem"] = (f"a consulta NÃO ficou registrada no sistema — o "
+                             f"banco não aceitou ({falha}); {lugar}. A CRA "
+                             f"respondeu: {frase}")
         # O «nada veio» que não coube em lugar nenhum não tem o que perder.
         if not onde and resultado != NADA:
             linha["bruto_sem_lugar"] = bruto

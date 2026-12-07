@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 from datetime import datetime
@@ -307,6 +308,16 @@ def anotar_resposta(central: str, operacao: str, resposta: Any, *,
 
 NOME_DO_REGISTRO_FORA_DO_BANCO = "centrais_log_fora_do_banco.log"
 
+#: O ARQUIVO NÃO CRESCE SEM FIM (T051, seguimento). Passado o teto, o atual
+#: vira `<nome>.1` (o `.1` anterior se perde) e começa outro; a leitura olha
+#: os dois. Duas gravações que viram o teto juntas podem girar duas vezes: o
+#: que se perde é o `.1` antigo, e a linha nova fica no `.1` — que se lê.
+TETO_DO_REGISTRO_FORA_DO_BANCO = 1_000_000
+
+
+def _o_girado(arquivo: Path) -> Path:
+    return arquivo.with_name(arquivo.name + ".1")
+
 
 def registro_fora_do_banco(db: Any) -> Path | None:
     """O arquivo das linhas que o banco recusou: na pasta do banco, ou None."""
@@ -328,6 +339,11 @@ def _guardar_fora_do_banco(db: Any, central: str, operacao: str, resposta: Any,
             "nivel": _nivel_da_resposta(resposta, vazio_e_404=vazio_e_404),
             "status_http": getattr(resposta, "status", None),
             "erro": erro[:300]})
+        try:
+            if arquivo.stat().st_size >= TETO_DO_REGISTRO_FORA_DO_BANCO:
+                os.replace(arquivo, _o_girado(arquivo))
+        except FileNotFoundError:
+            pass
         with arquivo.open("a", encoding="utf-8") as f:
             f.write(json.dumps(linha, ensure_ascii=False, default=str) + "\n")
     except Exception:  # noqa: BLE001 — o aviso no `logging` já saiu
@@ -338,15 +354,19 @@ def fora_do_banco(db: Any, *, central: str, operacoes: tuple[str, ...],
                   desde: str) -> list[dict]:
     """As linhas recusadas desta Central e operações, desde `desde`. Só LÊ.
 
-    Arquivo que não existe, ou linha que não se lê, é nenhuma linha.
+    Arquivo que não existe, ou linha que não se lê, é nenhuma linha. Lê o
+    girado (`.1`) antes do atual, para a ordem ser a da gravação.
     """
     arquivo = registro_fora_do_banco(db)
     if arquivo is None:
         return []
-    try:
-        texto = arquivo.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
+    texto = ""
+    for qual_arquivo in (_o_girado(arquivo), arquivo):
+        try:
+            texto += qual_arquivo.read_text(encoding="utf-8",
+                                            errors="replace") + "\n"
+        except OSError:
+            continue
     qual = str(central or "").strip().upper()
     saida = []
     for crua in texto.splitlines():

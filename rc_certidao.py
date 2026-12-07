@@ -1261,6 +1261,17 @@ def como_vai_selar(con, assento_id: int, *,
                        "gratuidade, marque «Selo gratuito / isento».")}
 
 
+def _remessa_de_oficio(intro: str, frase: str | None) -> str:
+    """A introdução do inteiro teor da remessa de ofício ao juízo. Só calcula."""
+    if not frase:
+        return intro
+    import rc_averiguacao_oficiosa as AV
+    try:
+        return AV.trocar_quem_pede(intro, frase)
+    except AV.AveriguacaoError as erro:
+        raise CertidaoRCPNError(str(erro)) from erro
+
+
 def emitir(con, assento_id: int, *, sv: dict, hoje: str,
            agora: str, data_extenso: str | None = None,
            data_fato_extenso: str | None = None,
@@ -1272,7 +1283,8 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
            imagem_largura_cm: float | None = None,
            imagem_altura_cm: float | None = None,
            imagem_margem_esq_cm: float | None = None,
-           imagem_margem_sup_cm: float | None = None) -> dict:
+           imagem_margem_sup_cm: float | None = None,
+           de_oficio: str | None = None) -> dict:
     """Emite a certidão do assento. ESCREVE.
 
     SEM FILIAÇÃO NÃO HÁ CERTIDÃO DE NASCIMENTO, e a recusa diz o que fazer: o
@@ -1282,6 +1294,11 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
     modalidade escolhe o papel: RESUMO (quadro CNJ), INTEIRO_TEXTO (teor
     colado entre aspas) ou INTEIRO_REPRO (imagem do livro). Inteiro teor **não
     inventa** o texto do registro.
+
+    `de_oficio` é a frase que troca o «a pedido de parte interessada» da
+    introdução do inteiro teor quando ninguém pediu: a certidão selada que vai
+    ao juízo na averiguação oficiosa de paternidade (RC014, decisão do titular
+    de 06/12/2026). Ver `rc_averiguacao_oficiosa.trocar_quem_pede`.
     """
     bd = banco(con)
     assento = bd.um("SELECT * FROM rc_assentos WHERE id=%s",
@@ -1331,6 +1348,7 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
                     cidade=(sv or {}).get("ri_cidade"),
                     uf=(sv or {}).get("ri_uf"),
                     modo=IT.INTEIRO_TEXTO, modelo=modelo)
+                intro = _remessa_de_oficio(intro, de_oficio)
                 # Inteiro teor em texto: cola o livro e acresce rc_atos que
                 # ainda não estão no colado (CPF, casamento, retificação…).
                 teor_colado_limpo = IT.completar_teor_colado_com_atos(
@@ -1354,6 +1372,7 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
                     cidade=(sv or {}).get("ri_cidade"),
                     uf=(sv or {}).get("ri_uf"),
                     modo=IT.INTEIRO_REPRO, modelo=modelo)
+                intro = _remessa_de_oficio(intro, de_oficio)
                 teor = IT.montar_teor_repro(introducao_txt=intro)
             else:
                 teor = montar_teor(assento=assento,

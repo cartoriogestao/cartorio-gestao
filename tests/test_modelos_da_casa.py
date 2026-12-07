@@ -5989,9 +5989,12 @@ def test_o_requerimento_do_inteiro_teor_esta_no_catalogo(casa):
 # **O CATÁLOGO GANHOU 1 PAPEL**: o ofício que remete ao juiz o termo de alegação
 # de paternidade e a certidão integral do registro só com a maternidade (Lei
 # 8.560/1992, art. 2º; o titular aprovou em 05/12/2026). Em chaves, como os
-# demais papéis do civil; as três peças (a troca do «a pedido de parte
-# interessada», o aviso de documento de remessa e o título da cópia do termo)
-# são deste papel. Nenhum papel antigo mudou de texto.
+# demais papéis do civil. Nenhum papel antigo mudou de texto.
+#
+# 06/12/2026: a certidão vai SELADA (decisão do titular). O ofício a cita, e
+# saíram as duas peças da certidão sem selo (o aviso de documento de remessa e
+# o título da cópia do termo). Fica uma, a troca do «a pedido de parte
+# interessada», que vale na certidão selada.
 PAPEIS_DO_RC014 = {"RC_OFICIO_AVERIGUACAO_PATERNIDADE"}
 NOVOS_NO_CATALOGO_RC014 = 1
 
@@ -6016,9 +6019,10 @@ def test_o_oficio_da_averiguacao_de_paternidade_esta_no_catalogo(casa):
         assert set(TEXTOS.claros_de(MOD.padrao_de(chave))) == set(claros)
         # O nome antigo responde o mesmo texto que o papel imprime.
         assert AV.MODELO_OFICIO == MOD.padrao_de(chave)
-    for peca in (AV.PECA_DE_OFICIO, AV.PECA_DOCUMENTO_DE_REMESSA,
-                 AV.PECA_COPIA_DO_TERMO):
-        assert MOD.padrao_de(peca).strip(), peca
+    assert MOD.padrao_de(AV.PECA_DE_OFICIO).strip().startswith("de ofício")
+    pasta = Path(__file__).resolve().parent.parent / "modelos_padrao" / "rcpn"
+    assert sorted(p.name for p in pasta.glob(f"{AV.CHAVE_DO_PAPEL}__*")) == [
+        f"{AV.CHAVE_DO_PAPEL}__de_oficio.txt"]
 
 
 # ------------------------------- 06/12/2026 — o ofício da alteração de prenome (RC015)

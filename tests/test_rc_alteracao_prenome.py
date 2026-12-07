@@ -193,22 +193,25 @@ def test_o_envio_exige_meio_data_e_protocolo_ou_comprovante(balcao):
     assento_id = _assento(balcao)
     _art56(balcao, assento_id)
     alt_id = _alteracao_id(balcao)
+    # O envio é do dia da averbação (o relógio da casa): data escrita à mão
+    # ficava «anterior à averbação» no dia seguinte.
+    dia = str(_averbacoes(balcao, assento_id)[-1]["data_ato"])[:10]
     with balcao["db"].transaction() as con:
         for erro, campos in (
-                ("protocolo", {"meio": "CRC", "feita_em": "2026-12-06"}),
+                ("protocolo", {"meio": "CRC", "feita_em": dia}),
                 ("futura", {"meio": "CRC", "feita_em": "2099-01-01",
                             "protocolo": "P-1"}),
-                ("por onde", {"feita_em": "2026-12-06", "protocolo": "P-1"})):
+                ("por onde", {"feita_em": dia, "protocolo": "P-1"})):
             try:
                 ALT.registrar_envio(con, alt_id, "RECEITA", situacao=ALT.FEITA,
-                                    agora="2026-12-06T10:00", **campos)
+                                    agora=f"{dia}T10:00", **campos)
             except ALT.AlteracaoError as e:
                 assert erro in str(e)
             else:
                 raise AssertionError(f"aceitou sem {erro}")
         try:
             ALT.registrar_envio(con, alt_id, "RECEITA", situacao=ALT.DISPENSADA,
-                                motivo="não", agora="2026-12-06T10:00")
+                                motivo="não", agora=f"{dia}T10:00")
         except ALT.AlteracaoError as e:
             assert "por que" in str(e)
         else:
@@ -219,7 +222,7 @@ def test_o_envio_exige_meio_data_e_protocolo_ou_comprovante(balcao):
     token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', ficha).group(1)
     r = c.post(f"/rcpn/alteracao-prenome/{alt_id}/envio", data={
         "csrf_token": token, "destino": "RECEITA", "situacao": "FEITA",
-        "meio": "CRC", "feita_em": "2026-12-06",
+        "meio": "CRC", "feita_em": dia,
         "comprovante": (io.BytesIO(b"%PDF-1.4 comprovante ficticio"), "rec.pdf")},
         content_type="multipart/form-data", follow_redirects=True)
     assert "registrada como feita" in _avisos(r.get_data(as_text=True))

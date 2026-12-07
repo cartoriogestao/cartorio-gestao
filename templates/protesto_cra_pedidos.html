@@ -144,7 +144,7 @@
         <td>{{ nome_do_tipo.get(r.tipo, r.tipo) }}<div><small>{{ r.nome }}</small></div></td>
         <td>
           {% if r.pede_acao %}<strong class="danger">Veio conteúdo e ele não entrou no sistema.</strong>
-          {% elif r.entrou_depois %}<small>O mesmo conteúdo entrou depois, numa consulta seguinte.</small>
+          {% elif r.no_banco %}<small>O mesmo conteúdo está no banco, por outra consulta.</small>
           {% endif %}
           <div><small>{{ r.frase }}</small></div>
           {% if r.conteudo %}

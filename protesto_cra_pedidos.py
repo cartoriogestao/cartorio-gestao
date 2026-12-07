@@ -197,6 +197,11 @@ _OCORRENCIA = re.compile(
     re.DOTALL | re.IGNORECASE)
 
 
+#: O fim da frase da resposta vazia, que só vale quando a consulta entrou no
+#: banco: `_fora_do_banco` o tira (T051).
+_FICOU_REGISTRADA = "; a consulta ficou registrada"
+
+
 def classificar(tipo: str, bruto: str) -> tuple[str, str | None, str]:
     """O que a CRA respondeu, sem ler título nenhum: (resultado, código, frase).
 
@@ -208,7 +213,7 @@ def classificar(tipo: str, bruto: str) -> tuple[str, str | None, str]:
     if not texto:
         return (AVISO, None,
                 "a CRA respondeu vazio — o que isso quer dizer nesta "
-                "operação não está medido; a consulta ficou registrada")
+                "operação não está medido" + _FICOU_REGISTRADA)
     achado = _RAIZ.match(texto)
     raiz = (achado.group(1).lower() if achado else "")
     if raiz not in ("relatorio", "erro"):
@@ -260,13 +265,20 @@ def _hash(bruto: str) -> str:
 
 def _gravar_em_disco(pasta: Any, consulta: dict, nome: str, bruto: str,
                      agora: str) -> Path:
-    """A reserva do bruto quando o banco recusou. O nome é todo nosso."""
+    """A reserva do bruto quando o banco recusou. O nome é todo nosso.
+
+    OS BYTES SÃO OS DO BANCO (T051): sem tradução de fim de linha
+    (`newline=""`), o arquivo é exatamente `bruto` em UTF-8, e o hash dele
+    bate com o `hash_bruto` que a mesma resposta ganha ao entrar no banco —
+    no Windows o modo texto gravava CR CR LF onde a CRA mandou CR LF.
+    """
     marca = re.sub(r"[^0-9]", "", str(agora))[:14] or "0"
     seguro = re.sub(r"[^A-Za-z0-9._-]", "_", nome)[:40]
     destino = Path(pasta) / PASTA_DA_RESERVA
     destino.mkdir(parents=True, exist_ok=True)
     arquivo = destino / f"{marca}_{consulta['tipo']}_{seguro}.txt"
-    arquivo.write_text(bruto, encoding="utf-8", errors="surrogatepass")
+    arquivo.write_text(bruto, encoding="utf-8", errors="surrogatepass",
+                       newline="")
     return arquivo
 
 
@@ -294,14 +306,66 @@ def _quando_da_marca(marca: str) -> str:
 #: inteiro continua na pasta; a tela é para saber o que veio.
 MOSTRA_NA_TELA = 6000
 
+#: Quantas respostas SEM pendência (nada veio, aviso, a que já está no banco)
+#: a tela mostra. A que pede ação aparece SEMPRE, fora desta conta.
+APAGADAS_NA_TELA = 50
 
-def respostas_fora_do_banco(con, pasta: Any, *, limite: int = 50) -> list[dict]:
+
+def _uma_da_reserva(raiz: Path, nome_do_arquivo: str) -> dict:
+    """Uma resposta da reserva, lida e classificada. Nunca estoura.
+
+    LÊ OS BYTES (T051, verificação do #741): o hash é o dos bytes, que é o do
+    banco (`_hash` do mesmo texto em UTF-8) — ler em modo texto trocava
+    CR LF por LF e a resposta CRLF nunca saía do vermelho. E o arquivo
+    ilegível (UTF-8 cortado, sem permissão, link) vira linha vermelha, e não
+    erro da tela inteira.
+    """
+    marca, tipo, pedido = _NOME_DA_RESERVA.match(nome_do_arquivo).groups()
+    linha = {"arquivo": nome_do_arquivo, "tipo": tipo, "nome": pedido,
+             "quando": _quando_da_marca(marca), "tamanho": None,
+             "resultado": None, "codigo": None, "frase": "",
+             "com_conteudo": True, "hash": None, "conteudo": "",
+             "cortado": False, "no_banco": False, "pede_acao": True}
+    caminho = raiz / nome_do_arquivo
+    try:
+        # O LINK NÃO SE SEGUE: a reserva é só do que `_gravar_em_disco` grava.
+        if caminho.is_symlink():
+            linha["frase"] = "o arquivo não abriu: é um atalho, e não uma resposta gravada aqui"
+            return linha
+        dados = caminho.read_bytes()
+    except OSError as erro:
+        linha["frase"] = f"o arquivo não abriu: {erro}"
+        return linha
+    try:
+        bruto = dados.decode("utf-8", errors="surrogatepass")
+        estragado = ""
+    except UnicodeDecodeError as erro:
+        bruto = dados.decode("utf-8", errors="replace")
+        estragado = f"o arquivo não abriu inteiro (UTF-8 inválido: {erro.reason})"
+    resultado, codigo, frase = classificar(tipo, bruto)
+    if estragado:
+        # Arquivo cortado não se classifica: pode ser o começo de qualquer coisa.
+        resultado, codigo, frase = None, None, estragado
+    linha.update({"tamanho": len(bruto), "resultado": resultado, "codigo": codigo,
+                  "frase": frase or "veio arquivo com conteúdo, que não foi lido",
+                  "com_conteudo": resultado is None,
+                  "hash": hashlib.sha256(dados).hexdigest(),
+                  "conteudo": bruto[:MOSTRA_NA_TELA] if resultado is None else "",
+                  "cortado": resultado is None and len(bruto) > MOSTRA_NA_TELA})
+    return linha
+
+
+def respostas_fora_do_banco(con, pasta: Any, *,
+                            limite: int = APAGADAS_NA_TELA) -> list[dict]:
     """As respostas da CRA que ficaram SÓ no disco, mais novas primeiro. Só LÊ.
 
     Cada uma diz o que a CRA respondeu (`classificar`) e se o MESMO conteúdo
-    entrou no banco depois (pelo hash, numa consulta seguinte). `pede_acao`
-    é a resposta com conteúdo que nunca entrou: essa é pendência de verdade,
-    e vem com o `conteudo` (até `MOSTRA_NA_TELA` caracteres) para a tela.
+    está no banco (pelo hash, de uma consulta de antes ou de depois).
+    `pede_acao` é a resposta com conteúdo que não está no banco: essa é
+    pendência de verdade, vem com o `conteudo` (até `MOSTRA_NA_TELA`
+    caracteres) e aparece SEMPRE. O `limite` corta só as outras — antes, o
+    corte vinha antes de classificar, e uma desistência sumia atrás de
+    cinquenta «nada veio» (verificação do #741).
     """
     if not pasta:
         return []
@@ -311,40 +375,21 @@ def respostas_fora_do_banco(con, pasta: Any, *, limite: int = 50) -> list[dict]:
                         if _NOME_DA_RESERVA.match(a.name)), reverse=True)
     except OSError:
         return []
-    saida = []
-    for nome_do_arquivo in nomes[:max(1, int(limite))]:
-        marca, tipo, pedido = _NOME_DA_RESERVA.match(nome_do_arquivo).groups()
-        try:
-            bruto = (raiz / nome_do_arquivo).read_text(encoding="utf-8",
-                                                      errors="surrogatepass")
-        except OSError as erro:
-            saida.append({"arquivo": nome_do_arquivo, "tipo": tipo,
-                          "nome": pedido, "quando": _quando_da_marca(marca),
-                          "tamanho": None, "resultado": None, "codigo": None,
-                          "frase": f"o arquivo não abriu: {erro}",
-                          "com_conteudo": True, "hash": None,
-                          "conteudo": "", "cortado": False,
-                          "entrou_depois": False, "pede_acao": True})
-            continue
-        resultado, codigo, frase = classificar(tipo, bruto)
-        saida.append({"arquivo": nome_do_arquivo, "tipo": tipo, "nome": pedido,
-                      "quando": _quando_da_marca(marca), "tamanho": len(bruto),
-                      "resultado": resultado, "codigo": codigo,
-                      "frase": frase or "veio arquivo com conteúdo, que não foi lido",
-                      "com_conteudo": resultado is None, "hash": _hash(bruto),
-                      "conteudo": bruto[:MOSTRA_NA_TELA] if resultado is None else "",
-                      "cortado": resultado is None and len(bruto) > MOSTRA_NA_TELA,
-                      "entrou_depois": False, "pede_acao": False})
-    hashes = sorted({s["hash"] for s in saida if s["hash"]})
-    ja = set()
+    todas = [_uma_da_reserva(raiz, n) for n in nomes]
+    hashes = sorted({s["hash"] for s in todas if s["hash"]})
+    ja: set[str] = set()
     if hashes and banco(con).tem_tabela("pt_cra_consultas"):
-        ja = {r["hash_bruto"] for r in banco(con).ler(
-            "SELECT DISTINCT hash_bruto FROM pt_cra_consultas WHERE hash_bruto IN ("
-            + ",".join(["%s"] * len(hashes)) + ")", tuple(hashes))}
-    for s in saida:
-        s["entrou_depois"] = bool(s["hash"]) and s["hash"] in ja
-        s["pede_acao"] = s["com_conteudo"] and not s["entrou_depois"]
-    return saida
+        for i in range(0, len(hashes), 500):
+            parte = hashes[i:i + 500]
+            ja |= {r["hash_bruto"] for r in banco(con).ler(
+                "SELECT DISTINCT hash_bruto FROM pt_cra_consultas WHERE hash_bruto IN ("
+                + ",".join(["%s"] * len(parte)) + ")", tuple(parte))}
+    for s in todas:
+        s["no_banco"] = bool(s["hash"]) and s["hash"] in ja
+        s["pede_acao"] = s["com_conteudo"] and not s["no_banco"]
+    apagadas = [s for s in todas if not s["pede_acao"]][:max(0, int(limite))]
+    mostrar = {id(s) for s in apagadas}
+    return [s for s in todas if s["pede_acao"] or id(s) in mostrar]
 
 
 def _guardar_bruto(transacao: Callable[[], AbstractContextManager], consulta: dict,
@@ -930,6 +975,8 @@ def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
       (`respostas_fora_do_banco`).
     """
     linha["fora_do_banco"] = True
+    # «a consulta ficou registrada», da resposta vazia, aqui seria mentira.
+    frase = frase.removesuffix(_FICOU_REGISTRADA)
     if onde:
         lugar = f"a resposta ficou em {onde}"
     else:

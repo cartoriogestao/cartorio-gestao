@@ -118,7 +118,81 @@ def test_o_conteudo_que_entrou_depois_nao_pede_mais_acao(con, tmp_path):
                       usuario="carla", pasta_reserva=tmp_path)
     cp = next(r for r in PCP.respostas_fora_do_banco(con, tmp_path)
               if r["tipo"] == "CP")
-    assert cp["entrou_depois"] is True and cp["pede_acao"] is False
+    assert cp["no_banco"] is True and cp["pede_acao"] is False
+
+
+# ------------------------- a verificação do #741 (agente 07): A1 a A3, B1, B3, B4
+
+
+def test_a_desistencia_nao_some_atras_de_cinquenta_nada_veio(con, tmp_path):
+    """A1: o corte vinha antes de classificar, e a desistência das 09:00 sumia
+    atrás dos «nada veio» das 10:00 em diante. A que pede ação aparece sempre."""
+    PCP._gravar_em_disco(tmp_path, {"tipo": "DP"}, "DP0002910.261",
+                         "<sustacao/>", "2026-10-29T09:00:00")
+    for i in range(PCP.APAGADAS_NA_TELA + 5):
+        PCP._gravar_em_disco(tmp_path, {"tipo": "DP"}, "DP0002910.261", NADA_DP,
+                             f"2026-10-29T10:{i // 60:02d}:{i % 60:02d}")
+    fora = PCP.respostas_fora_do_banco(con, tmp_path)
+    vermelhas = [r for r in fora if r["pede_acao"]]
+    assert [r["quando"] for r in vermelhas] == ["2026-10-29T09:00:00"]
+    assert len(fora) == PCP.APAGADAS_NA_TELA + 1
+    # mais novas primeiro, e a vermelha no lugar dela
+    assert fora[-1] is vermelhas[0]
+
+
+def test_arquivo_com_utf8_cortado_vira_linha_vermelha_e_nao_derruba_nada(con, tmp_path):
+    """A2: o UnicodeDecodeError não é OSError, e a tela inteira dava 500."""
+    pasta = tmp_path / PCP.PASTA_DA_RESERVA
+    pasta.mkdir()
+    (pasta / "20261029103000_DP_DP0002910.261.txt").write_bytes(
+        "<sustacao>DESIST\u00ca".encode("utf-8")[:-1])
+    [r] = PCP.respostas_fora_do_banco(con, tmp_path)
+    assert r["pede_acao"] is True
+    assert "não abriu inteiro" in r["frase"]
+    assert r["conteudo"].startswith("<sustacao>DESIST")
+
+
+def test_a_resposta_crlf_sai_do_vermelho_quando_entra_no_banco(con, tmp_path):
+    """A3: ler em modo texto trocava \r\n por \n, e o hash nunca batia."""
+    crlf = "<sustacao>\r\n  <titulo protocolo=\"1\"/>\r\n</sustacao>\r\n"
+    _trazer_com_o_banco_ocupado({"desistencias": crlf, "cancelamentos": NADA_CP,
+                                 "autorizacoes": NADA_CP}, tmp_path)
+    guardado = next((tmp_path / PCP.PASTA_DA_RESERVA).glob("*_DP_*.txt"))
+    assert guardado.read_bytes() == crlf.encode("utf-8")
+    dp = next(r for r in PCP.respostas_fora_do_banco(con, tmp_path) if r["tipo"] == "DP")
+    assert dp["pede_acao"] is True
+    con.execute(
+        """INSERT INTO pt_cra_consultas(tipo, operacao, nome_pedido, pedida_em,
+               resultado, bruto, hash_bruto, tamanho)
+           VALUES ('DP', 'Desistencia', 'DP0002910.261', ?, 'RECEBIDO', ?, ?, ?)""",
+        (AGORA, crlf, PCP._hash(crlf), len(crlf)))
+    con.commit()
+    dp = next(r for r in PCP.respostas_fora_do_banco(con, tmp_path) if r["tipo"] == "DP")
+    assert dp["no_banco"] is True and dp["pede_acao"] is False
+
+
+def test_a_resposta_vazia_com_o_banco_ocupado_nao_se_contradiz(tmp_path):
+    """B1: «a consulta ficou registrada. A consulta NÃO ficou registrada»."""
+    linhas = _trazer_com_o_banco_ocupado(
+        {"desistencias": "", "cancelamentos": NADA_CP, "autorizacoes": NADA_CP},
+        tmp_path)
+    dp = linhas["DP"]
+    assert dp["resultado"] == PCP.AVISO
+    assert "respondeu vazio" in dp["frase"]
+    assert "a consulta ficou registrada" not in dp["frase"]
+    assert "NÃO ficou registrada" in dp["frase"]
+
+
+def test_o_atalho_na_pasta_da_reserva_nao_se_segue(con, tmp_path):
+    """B3: um link com nome válido mostrava o arquivo de fora da pasta."""
+    de_fora = tmp_path / "de_fora.txt"
+    de_fora.write_text("<sustacao>segredo de fora</sustacao>", encoding="utf-8")
+    pasta = tmp_path / PCP.PASTA_DA_RESERVA
+    pasta.mkdir()
+    (pasta / "20261029103000_DP_DP0002910.261.txt").symlink_to(de_fora)
+    [r] = PCP.respostas_fora_do_banco(con, tmp_path)
+    assert r["pede_acao"] is True and "atalho" in r["frase"]
+    assert "segredo" not in r["conteudo"]
 
 
 def test_sem_pasta_ou_sem_reserva_nao_ha_resposta_fora_do_banco(con, tmp_path):
@@ -155,6 +229,19 @@ def test_a_linha_que_o_banco_recusa_fica_no_arquivo_ao_lado_dele(tmp_path, monke
     assert [x["operacao"] for x in achadas] == ["RemessaPendente"]
     assert CLOG.fora_do_banco(CLOG._BANCO, central="CRA",
                               operacoes=("RemessaPendente",), desde="2999-01-01") == []
+
+
+def test_a_linha_recusada_vai_ao_arquivo_sem_cpf(tmp_path, monkeypatch):
+    """B4: o arquivo fica fora do banco e da auditoria: passa pela mesma
+    máscara do log das Centrais (CPF com os dois últimos dígitos)."""
+    def connect():
+        raise sqlite3.OperationalError("falhou para 000.000.001-91 (00000000191)")
+    monkeypatch.setattr(CLOG, "_BANCO", SimpleNamespace(
+        db_path=tmp_path / "cartorio_gestao.sqlite3", connect=connect))
+    CLOG.anotar_resposta("CRA", "Remessa", HTTP.CentralHttpError("y"))
+    texto = (tmp_path / CLOG.NOME_DO_REGISTRO_FORA_DO_BANCO).read_text(encoding="utf-8")
+    assert "falhou para" in texto
+    assert "00000000191" not in texto and "000.000.001-91" not in texto
 
 
 def test_sem_pasta_do_banco_a_linha_recusada_so_vai_ao_logging(monkeypatch):
@@ -238,3 +325,20 @@ def test_o_clique_com_o_banco_ocupado_diz_nada_veio_e_nao_registrado(s, monkeypa
             arquivo.unlink()
     assert "NÃO ficou registrada" in html
     assert "ficou guardado, mas não foi lido" not in html
+
+
+def test_a_tela_abre_com_um_arquivo_estragado_na_reserva(s):
+    """A2 na tela: na main ela abria; com o #741 (a432c21f), 500."""
+    pasta = _pasta_dos_arquivos(s) / PCP.PASTA_DA_RESERVA
+    pasta.mkdir(parents=True, exist_ok=True)
+    estragado = pasta / "20261207123941_DP_DP0000712.261.txt"
+    estragado.write_bytes("<sustacao>DESIST\u00ca".encode("utf-8")[:-1])
+    try:
+        r = s["c"].get("/protesto/cra/pedidos")
+        html = r.get_data(as_text=True)
+    finally:
+        estragado.unlink()
+    assert r.status_code == 200
+    assert "Esperando a casa" in html
+    assert "não abriu inteiro" in html
+    assert html.count("data-pede-acao") == 1

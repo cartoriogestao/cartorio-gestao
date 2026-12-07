@@ -370,6 +370,10 @@ def marcar(con, matricula: dict, ordens: list[dict]) -> list[dict]:
             o["devida"], o["motivo_do_aviso"] = False, "coincidência apenas por nome — conferir possível homônimo"
         elif encerrada:
             o["devida"], o["motivo_do_aviso"] = False, "matrícula encerrada: a averbação, se couber, vai na que a sucedeu"
+        elif o.get("raiz_cnpj"):
+            o["devida"], o["motivo_do_aviso"] = False, ("ordem contra outro estabelecimento da mesma empresa "
+                                                        "(raiz do CNPJ — TJMA 510, parágrafo único): confira "
+                                                        "e prepare a averbação à mão")
         elif not doc or doc not in docs_dos_donos:
             o["devida"], o["motivo_do_aviso"] = False, "o documento é de parte que não é dona hoje: confira se ainda tem direito sobre o imóvel"
         else:
@@ -640,9 +644,64 @@ def indisponibilidades_averbadas(con, matricula_id: int) -> list[dict]:
     return saida
 
 
-def conferir_indisponibilidade_averbada(con, matricula_id: int, natureza_titulo) -> dict | None:
+#: As situações em que a prenotação ainda guarda a prioridade do título (a devolvida ainda corre).
+_PRENOTACAO_VIVA = ("ABERTO", "DEVOLVIDO")
+
+
+def _prenotacao_do_titulo(bd, matricula_id: int, protocolo) -> dict | None:
+    """A prenotação viva de que o ato sai. Só LÊ.
+
+    `protocolo` é o número que a lavratura escreveu; vazio, o ato não diz de qual prenotação vem, e
+    não há prioridade a guardar. None é o chamador que não sabe (serviço, script): vale a prenotação
+    viva mais antiga da matrícula ainda sem ato, que é a que tem a prioridade (Lei 6.015, art. 186).
+    """
+    from seguranca_web import numero_digitado
+    m = bd.um("SELECT numero FROM ri_matriculas WHERE id = %s", (int(matricula_id),)) or {}
+    mnum = "".join(c for c in str(m.get("numero") or "") if c.isdigit())
+    da_matricula = ("(matricula_id = %s OR REPLACE(COALESCE(matricula_numero, ''), '.', '') = %s)")
+    if protocolo is None:
+        return bd.um(
+            f"""SELECT * FROM ri_protocolos
+                 WHERE situacao IN ('ABERTO', 'DEVOLVIDO') AND ato_id IS NULL AND {da_matricula}
+                 ORDER BY numero LIMIT 1""", (int(matricula_id), mnum))
+    numero = numero_digitado(protocolo)
+    if numero is None:
+        return None
+    p = bd.um("SELECT * FROM ri_protocolos WHERE numero = %s ORDER BY id DESC LIMIT 1", (int(numero),))
+    return dict(p) if p and p["situacao"] in _PRENOTACAO_VIVA else None
+
+
+def _chegada_da_ordem(bd, averbada: dict) -> str:
+    """O dia em que a ordem de indisponibilidade chegou, o mais cedo que o banco sabe: o pedido da CNIB
+    (pela minuta que preparou a AV), a prenotação da própria AV e a data da AV. Só LÊ."""
+    datas = [str(averbada.get("data_ato") or "")[:10]]
+    minuta = bd.um("SELECT origem_chave FROM ri_minutas WHERE ato_id = %s ORDER BY id LIMIT 1",
+                   (int(averbada["id"]),)) if bd.tem_tabela("ri_minutas") else None
+    chave = str((minuta or {}).get("origem_chave") or "")
+    if chave.startswith("CNIB:") and chave.count(":") >= 3:
+        protocolo_cnib = chave.split(":")[2]
+        if protocolo_cnib:
+            datas.append(str(bd.valor("SELECT MIN(data_pedido) FROM ri_cnib_ordens WHERE protocolo_cnib = %s",
+                                      (protocolo_cnib,)) or "")[:10])
+    from seguranca_web import numero_digitado
+    numero = numero_digitado(averbada.get("protocolo"))
+    if numero is not None:
+        datas.append(str(bd.valor("SELECT MIN(data_prenotacao) FROM ri_protocolos WHERE numero = %s",
+                                  (int(numero),)) or "")[:10])
+    datas = [d for d in datas if len(d) == 10]
+    return min(datas) if datas else ""
+
+
+def conferir_indisponibilidade_averbada(con, matricula_id: int, natureza_titulo,
+                                        protocolo=None) -> dict | None:
     """O que a lavratura faz diante da indisponibilidade averbada: `{"barra": True|False, "mensagem"}`,
-    ou None quando não há indisponibilidade ou o ato não é de disposição. Só LÊ."""
+    ou None quando não há indisponibilidade ou o ato não é de disposição. Só LÊ.
+
+    TJMA 505: a ordem que chega DEPOIS da prenotação não impede o registro do título prenotado antes
+    (salvo decisão judicial em contrário), e o registrador comunica o juiz. O título prenotado em dia
+    anterior ao da chegada de TODAS as ordens averbadas não se barra: leva o aviso de comunicar o
+    juízo. Prenotado no mesmo dia ou depois, a trava continua. `protocolo`: ver
+    `_prenotacao_do_titulo`."""
     codigo = codigo_reconhecido(natureza_titulo)
     voluntario = codigo in NATUREZAS_VOLUNTARIAS
     if not voluntario and not exige_consulta(natureza_titulo, ""):
@@ -652,6 +711,16 @@ def conferir_indisponibilidade_averbada(con, matricula_id: int, natureza_titulo)
         return None
     quais = ", ".join(a["rotulo"] for a in averbadas)
     if voluntario:
+        bd = banco(con)
+        titulo = _prenotacao_do_titulo(bd, matricula_id, protocolo)
+        prenotado = str((titulo or {}).get("data_prenotacao") or "")[:10]
+        chegadas = [_chegada_da_ordem(bd, a) for a in averbadas]
+        if len(prenotado) == 10 and all(c and prenotado < c for c in chegadas):
+            return {"barra": False, "mensagem": (
+                f"Atenção: a matrícula tem INDISPONIBILIDADE averbada ({quais}), mas o título foi "
+                f"prenotado antes (protocolo {titulo['numero']}, de {_dia(prenotado)}) e se registra "
+                f"(TJMA 505). Confira se não há decisão judicial em sentido contrário e, feito o "
+                f"registro, comunique-o ao juízo da ordem.")}
         return {"barra": True, "mensagem": (
             f"A matrícula tem INDISPONIBILIDADE averbada ({quais}), e o imóvel indisponível não se aliena "
             f"nem se onera por vontade do dono (Prov. CNJ 149/2023, CNIB). O ato só se lavra depois da "

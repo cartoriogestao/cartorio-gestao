@@ -76,8 +76,12 @@ def suspender(con, protocolo_id: int, *, motivo: str, quem: str | None,
               (int(protocolo_id),))
     if not p:
         raise PrazoError("Protocolo não encontrado.")
-    if p["situacao"] != "ABERTO":
-        raise PrazoError("Só se suspende o prazo de prenotação ABERTA.")
+    # Suspende-se onde o prazo corre: a ABERTA e a DEVOLVIDA. A dúvida nasce da
+    # nota devolutiva (TJMA 46), que põe a prenotação em DEVOLVIDO, e suspende o
+    # prazo dela (TJMA 48, IV) — recusar a devolvida deixava a dúvida sem efeito.
+    if p["situacao"] not in CORRENDO:
+        raise PrazoError("Só se suspende o prazo de prenotação em curso (ABERTA, "
+                         "ou DEVOLVIDA com nota de exigências) — TJMA 452, § 3º.")
     if suspensa(p):
         raise PrazoError("O prazo desta prenotação já está suspenso.")
     if motivo not in MOTIVOS:

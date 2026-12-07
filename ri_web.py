@@ -1753,6 +1753,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             except RC.CorrecaoError as erro:
                 raise RC.CorrecaoError(f"{n}º proprietário ({nome}): {erro}") from erro
             doc = so_digitos(doc_bruto)
+            # CPF OU CNPJ QUE NÃO CONFERE NÃO É INSCRIÇÃO (TJMA 479, I, «e», e II, «b», e 480):
+            # a matrícula nova não nasce com ele. Gravava `documento_valido = 0` e seguia. A
+            # ficha de acervo não passa por aqui (a abertura histórica ignora os donos).
+            if doc and not valida_cpf_cnpj(doc):
+                raise RC.CorrecaoError(
+                    f"O {n}º proprietário ({nome}) está com CPF ou CNPJ inválido "
+                    f"({doc_bruto}): o número não confere com o dígito verificador. A "
+                    f"matrícula nova não abre com ele (Código de Normas do TJMA, arts. 479 e "
+                    f"480) — confira o número no documento.")
             if doc and doc in de_quem:
                 raise RC.CorrecaoError(
                     f"O documento {CPFCNPJ.formatar_documento(doc)} está no "
@@ -5197,10 +5206,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                        if minuta_pedida else {})))
 
         # A INDISPONIBILIDADE AVERBADA NA MATRÍCULA (decisão do oficial, 03/11/2026, «b1»): o ato voluntário
-        # se barra antes de gastar número; o judicial e os outros só levam o aviso.
+        # se barra antes de gastar número; o judicial e os outros só levam o aviso. O título prenotado
+        # antes da ordem se registra, com o aviso de comunicar o juízo (TJMA 505).
         with db.connect() as con_ind:
             indisponivel = CNIB.conferir_indisponibilidade_averbada(
-                con_ind, matricula_id, request.form.get("natureza_titulo"))
+                con_ind, matricula_id, request.form.get("natureza_titulo"),
+                protocolo=request.form.get("protocolo") or "")
         if indisponivel and indisponivel["barra"]:
             flash(indisponivel["mensagem"] + " O ato NÃO foi lavrado — nada se perdeu.", "danger")
             return redirect(url_for("ri_ficha", matricula_id=matricula_id,

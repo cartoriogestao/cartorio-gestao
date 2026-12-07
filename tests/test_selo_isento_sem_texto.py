@@ -298,7 +298,8 @@ def test_a_averbacao_com_selo_digitado_e_ato_gratuito_entra_isenta(balcao):
     numero = "AVERBA000000TESTE00000000077"
     r = _post(balcao, f"/rcpn/{assento['id']}/averbar", f"/rcpn/{assento['id']}/lancar",
               tipo="AVERBACAO", selo=numero,
-              teor="Averbação gratuita de teste: retificação por mandado judicial.",
+              teor="Averbação gratuita de teste: retificação por mandado judicial, "
+                   "transitado em julgado.",   # art. 342 (C004)
               natureza_averbacao="alteracao_nome", ato_gratuito="1",
               gratuidade_codigo="HIPOSSUFICIENCIA", motivo_gratuidade="mandado judicial")
     selo = _um(balcao, "SELECT id, texto, tabela, isento_declarado FROM sd_selos "

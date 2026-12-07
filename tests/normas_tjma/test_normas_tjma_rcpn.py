@@ -206,11 +206,6 @@ def test_art_233_nascimento_sem_lugar_nem_sexo_e_recusado(con):
     assert "sexo" in str(erro.value)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG art. 233, § 2º: `registrar_pessoa` guarda só M/F (`_sexo_da_pessoa` "
-    "zera o «I»), e a trava das centrais na lavratura recusa o nascimento "
-    "com sexo ignorado («para a CRC Nacional falta: o sexo do registrado»), "
-    "embora a CRC aceite «I»; só passa forçando"))
 def test_art_233_p2_sexo_ignorado_da_dnv_lavra(con):
     """Art. 233, § 2º e art. 239: DNV com sexo «ignorado» — o assento se
     lavra com o sexo ignorado. O sistema não pode recusar."""
@@ -221,9 +216,23 @@ def test_art_233_p2_sexo_ignorado_da_dnv_lavra(con):
     assert r["assento_id"]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 236 / art. 233, X: nascimento do balcão, no prazo e sem "
-    "registro tardio, lavra sem o número da DNV"))
+def test_art_233_p2_o_sexo_ignorado_chega_a_pessoa_a_crc_e_a_certidao(con):
+    """Art. 233, § 2º: o «I» se guarda na pessoa (antes virava vazio), é o
+    valor que a CRC aceita e a certidão o escreve por extenso; M/F seguem."""
+    import crc_carga as CRC
+    import rc_certidao as CE
+    r = _nascimento(con, dados={"sexo": "IGNORADO"},
+                    pessoas=[{**p, "sexo": "IGNORADO"}
+                             if p["papel"] == "REGISTRADO" else p
+                             for p in _pessoas_nascimento()])
+    sexo = con.execute("SELECT sexo FROM rc_pessoas WHERE assento_id=? AND "
+                       "papel='REGISTRADO'", (r["assento_id"],)).fetchone()[0]
+    assert sexo == "I" and CRC.SEXO[sexo] == "I"
+    assert CE._sexo_por_extenso("I") == "IGNORADO"
+    assert CE._sexo_por_extenso("M") == "MASCULINO"
+    assert RC._sexo_da_pessoa("Feminino") == "F"
+
+
 def test_art_236_nascimento_no_prazo_sem_dnv_e_recusado(con):
     """Art. 236: é obrigatória a DNV no registro de nascimento, ressalvado o
     registro tardio; o termo traz o número dela (art. 233, X)."""
@@ -231,9 +240,6 @@ def test_art_236_nascimento_no_prazo_sem_dnv_e_recusado(con):
         _nascimento(con, dnv=None)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 233, X: a DNV não tem conferência de formato nem de dígito "
-    "verificador; «12345» (5 dígitos) lavra"))
 def test_art_233_x_dnv_sem_os_11_digitos_e_recusada(con):
     """Art. 233, X: número da DNV «com controle do dígito verificador» — uma
     DNV que nem tem os 11 algarismos não pode ir ao livro."""
@@ -241,15 +247,30 @@ def test_art_233_x_dnv_sem_os_11_digitos_e_recusada(con):
         _nascimento(con, dnv="12345")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA arts. 229 e 249: nascimento de 2019 lavrado como registro comum "
-    "(sem a marca de tardio, sem requerimento e sem as testemunhas)"))
+def test_art_233_x_dnv_com_os_11_digitos_e_separadores_lavra(con):
+    """Art. 233, X: a régua é a dos 11 algarismos da CRC e do SIRC; a ficha
+    grava a DNV com hífen («30-12345678-9»), e isso passa."""
+    assert RC.dnv_bem_formada("30-12345678-9")
+    assert not RC.dnv_bem_formada("3012345678")
+    assert _nascimento(con, dnv="30-12345678-9")["assento_id"]
+
+
 def test_art_249_nascimento_fora_do_prazo_sem_o_rito_do_tardio_e_recusado(con):
     """Arts. 229 e 249: passado o prazo (15 dias, até 3 meses), a declaração
     segue o rito do registro tardio — requerimento autuado e duas
     testemunhas. O sistema não pode lavrar como registro comum."""
     with pytest.raises(RC.RcError):
         _nascimento(con, data_fato="2019-03-10")
+
+
+def test_art_229_a_trava_so_pega_o_que_esta_fora_em_qualquer_leitura(con):
+    """Arts. 229 e 231, II (LRP arts. 50 e 52, 2º): 15 dias, ampliados em até
+    3 meses pela distância e mais 45 dias quando falta um dos pais. Dentro da
+    leitura mais larga, lavra; um dia além dela, recusa com o rito do tardio."""
+    assert str(RC.ultimo_dia_do_prazo_do_nascimento("2026-06-15")) == "2026-11-14"
+    assert _nascimento(con, data_fato="2026-06-15")["assento_id"]
+    with pytest.raises(RC.RcError, match="registro tardio"):
+        _nascimento(con, data_fato="2026-06-01")
 
 
 def test_art_249_ii_tardio_de_adulto_sem_as_duas_testemunhas_e_recusado(con):
@@ -535,10 +556,6 @@ def test_art_258_obito_fora_do_prazo_avisa_que_so_por_ordem_judicial():
     assert OT.situacao("2026-10-30", HOJE)["fora_do_prazo"] is False
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 258: lavrar_assento (o caminho do robô e de qualquer "
-    "script) lavra o óbito de um ano atrás sem determinação judicial e sem "
-    "aviso; a régua de rc_obito_tardio só é lida pela tela"))
 def test_art_258_obito_tardio_lavrado_pelo_servico_sem_ordem_judicial(con):
     """Art. 258: o assento de óbito fora do prazo só se lavra por
     determinação judicial — o serviço tem de recusar ou ao menos avisar."""
@@ -548,6 +565,39 @@ def test_art_258_obito_tardio_lavrado_pelo_servico_sem_ordem_judicial(con):
         return
     avisos = " ".join(str(a) for a in r.get("avisos_da_conferencia") or [])
     assert "258" in avisos or "judicial" in avisos.lower()
+
+
+def test_art_258_a_recusa_diz_o_artigo_e_cede_a_determinacao_judicial(con):
+    """Art. 258: a recusa diz o artigo; com a referência da determinação
+    judicial, o óbito fora do prazo lavra."""
+    with pytest.raises(RC.RcError, match="258"):
+        _obito(con, data_fato="2025-11-02")
+    r = RC.lavrar_assento(
+        con, especie="OBITO", nome="ANTONIO EXEMPLO DE SOUZA", sv=SV,
+        agora=AGORA, data_extenso=EXTENSO, data_fato="2025-11-02",
+        dados={"sexo": "M"},
+        termo_dados={"local_fato_nome": "Hospital Municipal de Cidade Exemplo",
+                     "local_sepultamento": "Cemitério Municipal de Cidade Exemplo",
+                     "obito_determinacao_judicial":
+                         "Juízo de Cidade Exemplo, processo 0000000-00.2026.8.10.0000, "
+                         "decisão de 01/10/2026"},
+        ibge={"numero_do": "12345678", "local_obito": 1},
+        marcas_do_obito=dict(MARCAS_DO_OBITO),
+        pessoas=[{"papel": "FALECIDO", "nome": "ANTONIO EXEMPLO DE SOUZA",
+                  "sexo": "M", "data_nascimento": "1950-05-10",
+                  "estado_civil": "SOLTEIRO"},
+                 {"papel": "MAE", "nome": "IGNORADO"},
+                 {"papel": "PAI", "nome": "IGNORADO"},
+                 {"papel": "DECLARANTE", "nome": "CARLA EXEMPLO DE SOUZA"}])
+    assert r["assento_id"]
+
+
+def test_art_258_obito_so_alem_do_prazo_curto_lavra_com_aviso(con):
+    """Art. 258 com art. 50: passados os 15 dias, mas dentro dos 3 meses do
+    lugar distante, o óbito lavra — e o serviço avisa, para a tela e o robô."""
+    r = _obito(con, data_fato="2026-09-20")
+    avisos = " ".join(a["mensagem"] for a in r["avisos_da_conferencia"])
+    assert "determinação judicial" in avisos
 
 
 @pytest.mark.xfail(strict=True, reason=(
@@ -734,9 +784,6 @@ def test_art_302_p4_conversao_antes_dos_5_dias_do_edital_e_recusada(con):
 # Arts. 340 a 345, 361 e 374 — averbações e bloqueio
 # =====================================================================
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA arts. 342 e 345, § 1º: a averbação de sentença não pede nem "
-    "confere o trânsito em julgado; qualquer teor de 10 letras averba"))
 def test_art_342_averbacao_de_sentenca_sem_transito_em_julgado_e_recusada(con):
     """Arts. 342 e 345, § 1º: as averbações ficam obstadas enquanto a
     sentença estiver sujeita a recurso; nenhuma averbação de retificação
@@ -748,6 +795,22 @@ def test_art_342_averbacao_de_sentenca_sem_transito_em_julgado_e_recusada(con):
                         "retificação do nome da genitora, conforme sentença "
                         "de 20/10/2026.",
                    fundamento="sentença judicial de 20/10/2026")
+
+
+def test_art_342_com_o_transito_em_julgado_a_retificacao_judicial_averba(con):
+    """Art. 342: com a referência ao trânsito em julgado, averba; a
+    retificação administrativa (LRP art. 110) não é alcançada."""
+    aid = _assento_simples(con)
+    r = RC.averbar(con, aid, agora=AGORA, natureza="retificacao",
+                   teor="Averbo, por mandado do Juízo de Cidade Exemplo, a "
+                        "retificação do nome da genitora, conforme sentença "
+                        "de 20/10/2026, transitada em julgado em 30/10/2026.",
+                   fundamento="sentença judicial de 20/10/2026")
+    assert r["ato_id"]
+    with pytest.raises(RC.RcError, match="342"):
+        RC.retificar(con, aid, agora=AGORA,
+                     fundamento="mandado do Juízo de Cidade Exemplo",
+                     teor="Retifico o nome da genitora, conforme sentença.")
 
 
 @pytest.mark.xfail(strict=True, reason=(
@@ -793,9 +856,6 @@ def test_art_364_assento_cancelado_nao_recebe_averbacao(con):
                    teor="Averbação qualquer que não pode entrar.")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 361: não existe bloqueio de registro; com a situação "
-    "BLOQUEADO a certidão sai normalmente"))
 def test_art_361_registro_bloqueado_nao_expede_certidao(con):
     """Art. 361: bloqueado o registro, o oficial não pratica ato nem expede
     certidão, salvo autorização judicial."""
@@ -805,6 +865,28 @@ def test_art_361_registro_bloqueado_nao_expede_certidao(con):
                 (aid,))
     with pytest.raises(CE.CertidaoRCPNError):
         CE.emitir(con, aid, sv=SV, hoje=HOJE, agora=AGORA)
+
+
+def test_art_360_bloqueio_so_com_a_ordem_e_trava_ato_e_certidao(con):
+    """Arts. 360 e 361: o bloqueio exige a referência da ordem judicial;
+    bloqueado, nem ato nem certidão; o desbloqueio, também por ordem, libera."""
+    import rc_certidao as CE
+    aid = _nascimento(con)["assento_id"]
+    with pytest.raises(RC.RcError, match="ordem judicial"):
+        RC.bloquear(con, aid, ordem_judicial="", agora=AGORA)
+    RC.bloquear(con, aid, agora=AGORA, usuario="MARIO",
+                ordem_judicial="Juízo de Cidade Exemplo, processo "
+                               "0000000-00.2026.8.10.0000, decisão de 01/11/2026")
+    with pytest.raises(RC.RcError, match="361"):
+        RC.averbar(con, aid, agora=AGORA,
+                   teor="Averbação qualquer que não pode entrar.")
+    with pytest.raises(CE.CertidaoRCPNError, match="361"):
+        CE.emitir(con, aid, sv=SV, hoje=HOJE, agora=AGORA)
+    with pytest.raises(RC.RcError, match="ordem judicial"):
+        RC.desbloquear(con, aid, ordem_judicial="ok", agora=AGORA)
+    RC.desbloquear(con, aid, agora=AGORA,
+                   ordem_judicial="Juízo de Cidade Exemplo, decisão de 02/11/2026")
+    assert CE.emitir(con, aid, sv=SV, hoje=HOJE, agora=AGORA)["teor"]
 
 
 def test_art_365_duplicidade_de_nascimento_pela_dnv_e_apontada(con):

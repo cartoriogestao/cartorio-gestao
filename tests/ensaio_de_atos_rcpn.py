@@ -262,7 +262,9 @@ def casos(casa) -> list[Caso]:
         Caso("nasc_domicilio", "NASCIMENTO",
              "Nascimento — parto em domicílio sem assistência médica, com duas testemunhas (LRP art. 54, 9º)",
              nas(5, ibge_local="3", local_fato_nome="Residência", local_fato_endereco="Rua Exemplo, 10, Centro",
-                 dnv="", **_quali("testemunha", "CARLA EXEMPLO TESTEMUNHA", cpf=CPF["test1"]),
+                 # A DNV do parto sem assistência é a que o cartório emite (Lei nº 12.662/2012,
+                 # art. 3º, § 1º): no prazo ela é obrigatória (CN-MA art. 236; C004, 06/12/2026).
+                 **_quali("testemunha", "CARLA EXEMPLO TESTEMUNHA", cpf=CPF["test1"]),
                  **_quali("testemunha2", "JOAO EXEMPLO TESTEMUNHA", sexo="M", cpf=CPF["test2"]))),
         Caso("nasc_tardio", "NASCIMENTO", "Nascimento — registro tardio de maior (LRP art. 46)",
              nas(6, data_fato="1990-06-15", registro_tardio="1", dnv="",
@@ -283,6 +285,9 @@ def casos(casa) -> list[Caso]:
                           data_nascimento="1972-01-01"))),
         Caso("obito_tardio_neto", "OBITO", "Óbito tardio — declarado pelo neto, nascido depois do óbito",
              obi(8, data_fato="1985-03-01", pessoa_data_nascimento="1920-01-02",
+                 # Fora do prazo, só por determinação judicial (CN-MA art. 258).
+                 obito_determinacao_judicial="Juízo de Cidade Exemplo, processo "
+                                             "0000000-00.2026.8.10.0000, decisão de 01/10/2026",
                  **_quali("declarante", "PEDRO EXEMPLO NETO", sexo="M", cpf=CPF["test2"],
                           data_nascimento="1990-07-07"))),
         Caso("nasc_pais_estrangeiros", "NASCIMENTO", "Nascimento — pai estrangeiro, com passaporte",

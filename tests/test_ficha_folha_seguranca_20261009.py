@@ -13,6 +13,7 @@ import glob
 import re
 import sqlite3
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -69,8 +70,10 @@ def _lavrar(casa, folha, nome="CRIANCA DA FICHA"):
     dados = {"csrf_token": _token(html), "especie": "NASCIMENTO",
              "acao": "lavrar", "folha_seguranca": folha, "nome": nome,
              "pessoa_nome": nome, "pessoa_sexo": "F",
-             "data_fato": "2026-10-01", "local_fato_nome": "Hospital",
+             "data_fato": (date.today() - timedelta(days=20)).isoformat(),   # perto de hoje: a tela lavra com o relógio (C004)
+             "local_fato_nome": "Hospital",
              "ibge_local": "1",        # relato #130: o SIRC exige
+             "dnv": "30-00000000-1",   # CN-MA art. 236 (C004)
              "filiacao1_nome": "MAE DA FICHA", "filiacao2_nome": "IGNORADO",
              "declarante_nome": "MAE DA FICHA",
              "paternidade_tipo": "NEGATIVO"}   # pai ignorado: termo (23/10/2026)

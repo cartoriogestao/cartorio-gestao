@@ -100,7 +100,6 @@ import rc_termo as RCT
 import rc_matricula as MAT
 import rc_marcas_do_obito as MARCA
 import rc_filiacao as FILI
-import rc_obito_tardio as OBTARDIO
 import rc_cabecalho as CAB
 import rc_cpf as CPFRC
 import rc_etiqueta_averbacao as RCETQ
@@ -5913,21 +5912,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             except (ValueError, CPFRC.CpfError) as erro_cpf:
                 flash(f"Assento lavrado, mas o CPF nao gravou: {erro_cpf}",
                       "warning")
-        # ÓBITO FORA DO PRAZO — **avisa, e não trava**.
-        #
-        #   Excedido o prazo, o assento de óbito só sai por determinação
-        #   judicial (art. 258). O sistema diz isso, e deixa a decisão com quem
-        #   responde por ela: a data do falecimento pode estar errada na
-        #   declaração, o lugar pode ser dos distantes, e a determinação pode
-        #   já estar em mãos. Travar aqui seria decidir no lugar do oficial com
-        #   menos informação que ele.
-        if especie.strip().upper() == "OBITO" and _campo("data_fato"):
-            try:
-                s = OBTARDIO.situacao(_campo("data_fato"), hoje())
-                if s["fora_do_prazo"]:
-                    flash(f"{s['aviso']} {s['o_que_o_pedido_leva']}", "warning")
-            except ValueError:
-                pass          # data ilegível já é recusada antes, na lavratura
+        # ÓBITO FORA DO PRAZO (art. 258): desde a C004 (06/12/2026) a régua
+        # mora na lavratura (`rc_assento._conferir_o_prazo_do_obito`), para
+        # valer também para o robô e o script. Fora do prazo em qualquer
+        # leitura, ela recusa sem a referência da determinação judicial; o que
+        # só passou do prazo curto volta em `avisos_da_conferencia`, que a tela
+        # mostra logo abaixo.
 
         # A MATRICULA VAI NO AVISO porque e o numero que o balcao copia para a
         # certidao e para a remessa. Deixa-la so no banco obrigaria a abrir o
@@ -6026,6 +6016,34 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               {"folha": folha, "recado": (recado or "").strip()})
         flash(f"Registro selado.{recado or ''}", "success")
         return volta
+
+    @app.route("/rcpn/<int:assento_id>/bloqueio", methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_bloqueio(assento_id: int):
+        """Bloqueia ou desbloqueia o registro por ordem judicial. ESCREVE.
+
+        CN-MA arts. 360 e 361 (C004, 06/12/2026): bloqueado, o registro não
+        recebe ato nem dá certidão. Sem a referência da ordem, recusa.
+        """
+        voltar = redirect(url_for("rcpn_assento", assento_id=assento_id))
+        funcao = {"bloquear": RC.bloquear,
+                  "desbloquear": RC.desbloquear}.get(_campo("acao"))
+        if funcao is None:
+            flash("Diga se é para bloquear ou desbloquear.", "danger")
+            return voltar
+        try:
+            with db.transaction() as con:
+                r = funcao(con, assento_id,
+                           ordem_judicial=_campo("ordem_judicial"),
+                           agora=agora(), usuario=usuario_nome())
+        except RC.RcError as erro:
+            flash(str(erro), "danger")
+            return voltar
+        audit(f"RCPN_{_campo('acao').upper()}", "rc_assentos", assento_id,
+              {"ordem": r["ordem"]})
+        flash(f"Registro {'bloqueado' if r['situacao'] == 'BLOQUEADO' else 'desbloqueado'}"
+              f" — {r['ordem']}.", "success")
+        return voltar
 
     @app.route("/rcpn/<int:assento_id>/lancar", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")

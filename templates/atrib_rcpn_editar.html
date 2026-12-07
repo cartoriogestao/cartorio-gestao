@@ -276,6 +276,10 @@
       <label style="grid-column:1/-1">Vestuário
         <input name="obito_desconhecido_vestuario" value="{{ form.get('obito_desconhecido_vestuario','') }}"></label>
       {% endif %}
+      {% if 'obito_determinacao_judicial' in campos_termo %}
+      <label style="grid-column:1/-1">Determinação judicial <small>(óbito fora do prazo, art. 258)</small>
+        <input name="obito_determinacao_judicial" value="{{ form.get('obito_determinacao_judicial','') }}"></label>
+      {% endif %}
       {% if assento.especie in ('CASAMENTO', 'CASAMENTO_RELIGIOSO') %}
       <label>Regime de bens <small>(art. 70, 7º)</small>
         <select name="regime_bens">

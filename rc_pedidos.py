@@ -804,6 +804,13 @@ def conferir(con, assento_id: int, *, cns: Any,
     """
     montado = montar(con, assento_id, cns=cns, **campos)
     impedem: list[str] = []
+    # O REGISTRO BLOQUEADO NÃO DÁ CERTIDÃO (CN-MA art. 361; C004, 06/12/2026).
+    if str(banco(con).valor("SELECT situacao FROM rc_assentos WHERE id = %s",
+                            (int(assento_id),)) or "").upper() == "BLOQUEADO":
+        impedem.append(
+            "O registro está bloqueado por ordem judicial, e bloqueado não se "
+            "expede certidão, salvo autorização judicial (art. 361 do Código "
+            "de Normas).")
     if not montado["certidao"].get("cartorio_cns"):
         impedem.append(
             "Sem o CNS da serventia a Central não sabe de quem é a certidão. "

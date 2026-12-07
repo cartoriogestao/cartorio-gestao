@@ -59,6 +59,7 @@ def banco() -> sqlite3.Connection:
 
 def nascimento(con, *, local_ibge=1, **kw):
     ibge = {"local_nascimento": local_ibge} if local_ibge is not None else {}
+    ibge["dnv"] = "30-00000000-1"      # obrigatória no nascimento (CN-MA art. 236; C004)
     # Desde o #380, «Hospital …» escrito JÁ É o código 1 do SIRC. O caso «sem
     # onde nasceu» precisa de um lugar escrito que não diga o tipo: cidade
     # sozinha não vira código (rc_campos_do_acervo.codigo_ibge_do_local_escrito).

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+from datetime import date, timedelta
 import sys
 from pathlib import Path
 
@@ -40,6 +41,14 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 
 from bd_nativo import banco  # noqa: E402
+
+
+# O FATO A POUCOS DIAS DE HOJE (C004, 06/12/2026). A tela lavra com o relógio
+# de verdade, e o nascimento ou o óbito de data fixa sai do prazo legal com o
+# passar dos meses (arts. 229 e 258 do Código de Normas) — o teste apodreceria.
+def _dias_atras(dias: int) -> str:
+    return (date.today() - timedelta(days=dias)).isoformat()
+
 
 #: O número que CABE no `bigint` (18 dígitos) e ainda assim derrubava: a
 #: página, que o OFFSET multiplica, e o que se grava em coluna `integer`.
@@ -294,7 +303,8 @@ CERTIDAO_DO_PROTESTO = {"nome": "FULANO DE EXEMPLO", "documento": "00000000191",
                         "requerente": "FULANO DE EXEMPLO", "finalidade": "Exemplo"}
 NASCIMENTO = {"especie": "NASCIMENTO", "nome": "ANA DE EXEMPLO",
               "pessoa_nome": "ANA DE EXEMPLO", "pessoa_sexo": "F",
-              "data_fato": "2026-08-20", "local_fato_nome": "Hospital de Exemplo",
+              "data_fato": _dias_atras(20), "local_fato_nome": "Hospital de Exemplo",
+              "dnv": "30-00000000-1",   # art. 236 (C004)
               "ibge_local": "1", "filiacao1_nome": "MARIA DE EXEMPLO",
               "filiacao2_nome": "IGNORADO", "declarante_nome": "MARIA DE EXEMPLO",
               "paternidade_tipo": "NEGATIVO",   # pai ignorado: termo (23/10/2026)

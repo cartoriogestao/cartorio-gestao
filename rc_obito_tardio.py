@@ -112,11 +112,11 @@ def esta_fora_do_prazo(data_obito: Any, hoje: Any, *,
 def situacao(data_obito: Any, hoje: Any, *, distante: bool = False) -> dict:
     """O que dizer ao balcão sobre este óbito. Só calcula.
 
-    **NÃO TRAVA A LAVRATURA, E ISSO NÃO É DESCUIDO.** Quem decide se o caso é
-    tardio é quem tem os papéis na mão: a data do falecimento pode estar errada
-    na declaração, o lugar pode ser dos distantes, pode haver determinação
-    judicial já em mãos. O sistema **diz o que a norma manda** e deixa a
-    decisão com quem responde por ela.
+    **ESTA FUNÇÃO SÓ CALCULA; A TRAVA MORA NA LAVRATURA** (C004, 06/12/2026 —
+    `rc_assento._conferir_o_prazo_do_obito`). Lá a régua recusa só o que está
+    fora do prazo em qualquer leitura (o prazo de lugar distante), e cede à
+    referência da determinação judicial já em mãos; o que só passou do prazo
+    curto vira aviso, porque o lugar pode ser dos distantes.
     """
     dias = dias_desde(data_obito, hoje)
     limite = PRAZO_DIAS_DISTANTE if distante else PRAZO_DIAS

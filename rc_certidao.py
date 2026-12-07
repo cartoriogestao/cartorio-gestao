@@ -998,7 +998,10 @@ def _sexo_por_extenso(valor: Any) -> str:
     if not texto:
         return ""
     letra = texto[0].upper()
-    return {"M": "MASCULINO", "F": "FEMININO"}.get(letra, texto.upper())
+    # O `I` é o sexo ignorado da DNV (CN-MA art. 233, § 2º): a certidão
+    # escreve a palavra, como o assento a registra.
+    return {"M": "MASCULINO", "F": "FEMININO",
+            "I": "IGNORADO"}.get(letra, texto.upper())
 
 
 def _idade_no_obito(nascimento: Any, quando: Any) -> str:
@@ -1305,6 +1308,15 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
                     (int(assento_id),))
     if not assento:
         raise CertidaoRCPNError(f"Assento {assento_id} não encontrado.")
+    # O REGISTRO BLOQUEADO NÃO DÁ CERTIDÃO, salvo autorização judicial (CN-MA
+    # art. 361; C004, 06/12/2026).
+    if str(dict(assento).get("situacao") or "").upper() == "BLOQUEADO":
+        raise CertidaoRCPNError(
+            "O registro está BLOQUEADO por ordem judicial "
+            f"({(dict(assento).get('bloqueio_ordem') or '').strip() or 'ordem sem referência'})"
+            " — bloqueado, não se expede certidão, salvo autorização judicial "
+            "(art. 361 do Código de Normas). Com a autorização, desbloqueie o "
+            "registro na ficha, com a referência dela.")
 
     do_assento = pessoas(bd, assento_id)
     especie = str(assento["especie"] or "").upper()

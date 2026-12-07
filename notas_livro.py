@@ -941,11 +941,17 @@ def chave_presenca_reconhecimento(reconhecimento_id: int, parte_id: int) -> str:
 
 
 def parse_livro_folha_busca(busca: str) -> tuple[str | None, str | None]:
-    import re
-    m = re.match(r"^\s*(\S+)\s*[/\-]\s*(\d+)\s*$", busca or "")
-    if not m:
+    # «livro/folha» ou «livro-folha». Sem regex: o CodeQL acusava o
+    # padrão antigo de tempo polinomial sobre o texto digitado (alerta 341).
+    texto = (busca or "").strip()
+    corte = max(texto.rfind("/"), texto.rfind("-"))
+    if corte < 0:
         return None, None
-    return m.group(1).strip(), m.group(2).strip()
+    livro = texto[:corte].rstrip()
+    folha = texto[corte + 1:].strip()
+    if not livro or any(c.isspace() for c in livro) or not folha.isdecimal():
+        return None, None
+    return livro, folha
 
 
 def _cabecalho_do_comparecimento(sv: dict) -> str:

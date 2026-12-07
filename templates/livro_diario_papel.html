@@ -69,7 +69,7 @@
 {% endif %}
 <p class="muted">Receita do dia R$ {{ em_reais(d.receita_dia) }} · despesa do dia R$ {{ em_reais(d.despesa_dia) }} ·
    acumulado: receita R$ {{ em_reais(d.receita_acumulada) }}, despesa R$ {{ em_reais(d.despesa_acumulada) }} ·
-   transporte R$ {{ em_reais(d.transporte) }}</p>
+   transporte{% if livro.resultado is defined %} (receita − FERJ − despesa){% endif %} R$ {{ em_reais(d.transporte) }}</p>
 {% else %}
 <p class="muted">Nenhum selo usado e nenhuma despesa no mês.</p>
 {% endfor %}
@@ -77,11 +77,21 @@
 <h2>Demonstrativo mensal (art. 190, IV)</h2>
 <table>
   <tr><th>Receita bruta (emolumentos)</th><td class="n">R$ {{ em_reais(livro.receita_bruta) }}</td></tr>
+  {% if livro.resultado is defined %}
+  <tr><th>(−) FERJ, de dentro do emolumento</th><td class="n">R$ {{ em_reais(livro.ferj) }}</td></tr>
+  <tr><th>= Receita líquida (emolumentos − FERJ, como no Portal do Selo)</th><td class="n">R$ {{ em_reais(livro.receita_liquida) }}</td></tr>
+  <tr><th>(−) Despesas</th><td class="n">R$ {{ em_reais(livro.despesas) }}</td></tr>
+  <tr><th>= Resultado do mês (tributável pelo livro-caixa)</th><td class="n"><strong>R$ {{ em_reais(livro.resultado) }}</strong></td></tr>
+  {% for f, nome in fundos %}{% if f != 'FERJ' %}<tr><th>{{ nome }} (não é receita)</th><td class="n">R$ {{ em_reais(livro.fundos.get(f)) }}</td></tr>{% endif %}{% endfor %}
+  {% else %}
   <tr><th>Despesas</th><td class="n">R$ {{ em_reais(livro.despesas) }}</td></tr>
   <tr><th>Receita líquida</th><td class="n">R$ {{ em_reais(livro.receita_liquida) }}</td></tr>
   {% for f, nome in fundos %}<tr><th>{{ nome }}</th><td class="n">R$ {{ em_reais(livro.fundos.get(f)) }}</td></tr>{% endfor %}
+  {% endif %}
   {% for esp, v in livro.por_especialidade.items() %}<tr><th>Receita — {{ esp }}</th><td class="n">R$ {{ em_reais(v) }}</td></tr>{% endfor %}
 </table>
+{% if livro.fora_do_sistema %}<p class="muted">{{ livro.fora_do_sistema }} selo(s) emitido(s) direto no Portal do Selo, fora do sistema, entram com o emolumento e o FERJ que o analítico do portal declara (referência «emitido fora do sistema»).</p>{% endif %}
+{% if livro.portal %}<p class="muted">Conferência com o Portal do Selo (analítico importado em {{ livro.portal.importado_em[:16] }}): emolumentos cobrados R$ {{ em_reais(livro.portal.emolumentos) }} − FERJ R$ {{ em_reais(livro.portal.ferj) }} = R$ {{ em_reais(livro.portal.liquido) }}{% if livro.portal.diferenca_emolumentos or livro.portal.diferenca_ferj %}; diferença do livro: emolumentos R$ {{ em_reais(livro.portal.diferenca_emolumentos) }}, FERJ R$ {{ em_reais(livro.portal.diferenca_ferj) }}{% else %}; o livro bate com o portal{% endif %}.</p>{% endif %}
 <p class="muted">{{ livro.atos }} ato(s) com selo, {{ livro.isentos }} isento(s), {{ livro.diferidos }} diferido(s){% if livro.sem_valor %}, {{ livro.sem_valor }} sem valor no texto do selo{% endif %}.</p>
 <p class="muted">Não constam deste livro, porque o sistema não os tem: {% for x in fora %}{{ x }} {% endfor %}</p>
 

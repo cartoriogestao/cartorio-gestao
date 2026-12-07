@@ -258,10 +258,12 @@ def test_a_despesa_se_lanca_no_dia_do_pagamento_e_entra_no_demonstrativo(db):
                           valor="45,00")
     with db.connect() as con:
         livro = LD.apurar(con, "2026-09")
-    assert (livro["receita_bruta"], livro["despesas"], livro["receita_liquida"]) == \
-        (12501, 4500, 8001)
+    # Receita líquida é emolumento − FERJ (12% de 125,01 = 15,00), como no
+    # Portal do Selo; o resultado desconta as despesas (06/12/2026).
+    assert (livro["receita_bruta"], livro["ferj"], livro["receita_liquida"],
+            livro["despesas"], livro["resultado"]) == (12501, 1500, 11001, 4500, 6501)
     ultimo = livro["dias"][-1]
-    assert ultimo["dia"] == "2026-09-10" and ultimo["transporte"] == 8001
+    assert ultimo["dia"] == "2026-09-10" and ultimo["transporte"] == 6501
 
 
 def test_despesa_sem_documento_sem_descricao_ou_no_futuro_nao_entra(db):
@@ -423,8 +425,8 @@ def _como_se_gerado_antes_do_ferj(db, geracao_id: int) -> None:
     o que a produção tem para os meses gerados antes da correção."""
     with db.transaction() as con:
         bd = banco(con)
-        velho = LD._sem_ferj(json.loads(bd.valor(
-            "SELECT conteudo AS c FROM ld_geracoes WHERE id = %s", (geracao_id,))))
+        velho = LD._sem_ferj(LD._conta_antiga(json.loads(bd.valor(
+            "SELECT conteudo AS c FROM ld_geracoes WHERE id = %s", (geracao_id,)))))
         bd.escrever("UPDATE ld_geracoes SET conteudo = %s, hash = %s WHERE id = %s",
                     (json.dumps(velho, ensure_ascii=False, sort_keys=True),
                      LD._hash(velho), geracao_id))
@@ -621,3 +623,104 @@ def test_o_livro_diario_saiu_da_pergunta_e_o_carne_leao_continua_nela():
     a_confirmar = {o["codigo"] for o in OO.A_CONFIRMAR}
     assert "LIVRO_CAIXA_IR" not in a_confirmar and "CARNE_LEAO" in a_confirmar
     assert {"LIVRO_DIARIO_MENSAL", "LIVRO_DIARIO_ANUAL"} <= {o["codigo"] for o in OO.OBRIGACOES}
+
+
+# ------------------------------------- o selo emitido fora do sistema (06/12/2026)
+
+CNS = "000000"
+
+
+def _analitico(db, registros: list[dict], comp: str = "2026-09") -> None:
+    """O analítico do portal como a conferência mensal o guarda."""
+    import conferencia_selos as CS
+    ref = {"cns": CNS, "competencia": comp, "registros": registros,
+           "sha256": "ab" * 32, "registrado_em": "2026-10-02T09:00:00"}
+    with db.transaction() as con:
+        bd = banco(con)
+        for chave, valor in (("serventia_cns", CNS),
+                             (CS._chave(comp, CNS), json.dumps(ref, ensure_ascii=False))):
+            bd.escrever("INSERT INTO settings(key, value) VALUES (%s, %s) "
+                        "ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value", (chave, valor))
+
+
+def _reg(numero: str, emol: int, ferj: int, ato: str = "14.11", dia: str = "2026-09-04", **kw):
+    return {"numero": numero, "dia": dia, "ato": ato, "quantidade": 1,
+            "emolumentos": emol, "ferj": ferj, "cancelado": False, "isento": False,
+            "gratuito": False, "diferido": False, **kw}
+
+
+def test_o_selo_que_so_o_portal_tem_entra_no_livro_com_os_valores_do_portal(db):
+    _selo(db, "S1", usado_em="2026-09-03T10:00:00", texto=_texto("13.23", "140,01", "125,01"))
+    _analitico(db, [
+        _reg("S1", 12501, 1500, ato="13.23", dia="2026-09-03"),     # o razão conhece: não duplica
+        _reg("FORA1", 5000, 600, fundos={"FERC": 150, "FADP": 200, "FEMP": 200, "FERRFIS": 50}),
+        _reg("FORA2", 4000, 480, isento=True),
+        _reg("FORA3", 9999, 1200, cancelado=True),                  # cancelado: não entra
+    ])
+    with db.connect() as con:
+        livro = LD.apurar(con, "2026-09")
+    linhas = {r["selo"]: r for d in livro["dias"] for r in d["receitas"]}
+    assert set(linhas) == {"S1", "FORA1", "FORA2"}
+    fora = linhas["FORA1"]
+    assert fora["fora_do_sistema"] and fora["referencia"] == LD.FORA_DO_SISTEMA_REF
+    assert (fora["especialidade"], fora["tipo"], fora["emolumentos"], fora["receita"]) == \
+        ("RCPN", "Normal", 5000, 5000)
+    assert fora["fundos"] == {"FERJ": 600, "FERC": 150, "FADP": 200, "FEMP": 200,
+                              "FERRFIS": 50, "ISS": None}
+    assert (linhas["FORA2"]["tipo"], linhas["FORA2"]["receita"]) == ("Isento", 0)
+    assert livro["fora_do_sistema"] == 2
+    assert (livro["receita_bruta"], livro["ferj"]) == (12501 + 5000, 1500 + 600)
+    assert livro["receita_liquida"] == 12501 + 5000 - 2100 == livro["resultado"]
+    # A conferência com o portal: os cobrados do analítico batem com o livro.
+    pt = livro["portal"]
+    assert (pt["selos"], pt["cobrados"], pt["emolumentos"], pt["ferj"], pt["liquido"]) == \
+        (4, 2, 17501, 2100, 15401)
+    assert pt["diferenca_emolumentos"] == pt["diferenca_ferj"] == 0
+
+
+def test_sem_analitico_importado_o_livro_sai_so_do_razao_e_diz_que_nao_conferiu(db):
+    _selo(db, "S1", usado_em="2026-09-03T10:00:00", texto=_texto("13.23", "140,01", "125,01"))
+    with db.connect() as con:
+        livro = LD.apurar(con, "2026-09")
+    assert livro["portal"] is None and livro["fora_do_sistema"] == 0
+    assert livro["resultado"] == 12501 - 1500
+
+
+def test_o_selo_cancelado_depois_da_importacao_aparece_como_diferenca(db):
+    _selo(db, "S1", usado_em="2026-09-03T10:00:00", texto=_texto("13.23", "140,01", "125,01"),
+          cancelado=True)
+    _analitico(db, [_reg("S1", 12501, 1500, ato="13.23", dia="2026-09-03")])
+    with db.connect() as con:
+        livro = LD.apurar(con, "2026-09")
+    # O razão conhece o selo (cancelado): o portal não o repõe no livro.
+    assert livro["receita_bruta"] == 0 and livro["fora_do_sistema"] == 0
+    assert (livro["portal"]["diferenca_emolumentos"], livro["portal"]["diferenca_ferj"]) == \
+        (-12501, -1500)
+
+
+def test_o_livro_gerado_com_a_conta_antiga_nao_acusa_movimento(db):
+    _selo(db, "S1", usado_em="2026-09-03T10:00:00", texto=_texto("13.23", "140,01", "125,01"))
+    with db.transaction() as con:
+        g = LD.gerar(con, "2026-09", hoje=HOJE, agora=AGORA, por=POR)
+        bd = banco(con)
+        velho = LD._conta_antiga(json.loads(bd.valor(
+            "SELECT conteudo AS c FROM ld_geracoes WHERE id = %s", (g["id"],))))
+        bd.escrever("UPDATE ld_geracoes SET conteudo = %s, hash = %s WHERE id = %s",
+                    (json.dumps(velho, ensure_ascii=False, sort_keys=True),
+                     LD._hash(velho), g["id"]))
+    assert velho["receita_liquida"] == 12501 and "resultado" not in velho
+    # O analítico importado depois traz um selo de fora: na conta antiga ele não
+    # entrava, e a versão gerada continua «de antes», e não «movimento mudou».
+    _analitico(db, [_reg("S1", 12501, 1500, ato="13.23", dia="2026-09-03"),
+                    _reg("FORA1", 5000, 600)])
+    with db.connect() as con:
+        situacao = LD.situacao_do_mes(con, "2026-09", hoje=HOJE)
+    assert situacao["gerado_com_a_conta_antiga"] and not situacao["movimento_mudou"]
+    assert not situacao["gerado_antes_do_ferj"]
+    # A versão gerada já na conta nova não se diz «de antes».
+    with db.transaction() as con:
+        LD.gerar(con, "2026-09", hoje=HOJE, agora=AGORA, por=POR,
+                 motivo="Retificação: receita líquida passa a descontar o FERJ")
+    with db.connect() as con:
+        situacao = LD.situacao_do_mes(con, "2026-09", hoje=HOJE)
+    assert not situacao["gerado_com_a_conta_antiga"] and not situacao["movimento_mudou"]

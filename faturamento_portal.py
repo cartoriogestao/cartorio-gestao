@@ -230,7 +230,10 @@ def _registrar(con, r: dict, conteudo: bytes, *, chave: str, nome: str, acao: st
 
 
 def conferencia(con, comp: str, *, cns: str) -> dict:
-    local=LD.apurar(con,comp); ref=referencia(con,comp,cns=cns)
+    # O livro sem os selos que só o portal tem (06/12/2026): esta conferencia
+    # mede o que o SISTEMA registrou contra o portal, e o selo emitido fora do
+    # sistema tem de continuar aparecendo como diferenca aqui.
+    local=LD.apurar(con,comp,com_portal=False); ref=referencia(con,comp,cns=cns)
     bruto=int(local['receita_bruta']); ferj=int(local['fundos']['FERJ'])
     # O PORTAL CONTA O SELO NO MES DO USO (verificacao do #652, B6). O livro
     # leva o FERJ do selo «a receber pela CRA» para o mes da baixa (T041;

@@ -432,10 +432,17 @@ def conferir_resposta_fora_do_banco(pasta: Any, nome_do_arquivo: str, *,
     if not pasta or not _NOME_DA_RESERVA.match(nome):
         raise PedidoCraError("Essa resposta não está na pasta da reserva.")
     raiz = Path(pasta) / PASTA_DA_RESERVA
-    origem = raiz / nome
-    if not (origem.is_file() or origem.is_symlink()):
+    # O NOME VEM DA PASTA, E NÃO DO FORMULÁRIO (CodeQL py/path-injection, no
+    # #741): a regex já barra a barra, mas o caminho só se monta com o nome
+    # que a própria pasta devolve — o do formulário só serve para achá-lo.
+    try:
+        achado = next((a for a in raiz.iterdir() if a.name == nome), None)
+    except OSError:
+        achado = None
+    if achado is None or not (achado.is_file() or achado.is_symlink()):
         raise PedidoCraError("Essa resposta não está mais na pasta da reserva — "
                              "alguém já a conferiu?")
+    nome, origem = achado.name, achado
     linha = _uma_da_reserva(raiz, nome)
     destino = raiz / PASTA_DAS_CONFERIDAS
     destino.mkdir(parents=True, exist_ok=True)

@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from datetime import date
 from typing import Any
 
 from ri_naturezas import operacao_ctp as operacao_sauin
@@ -186,6 +187,23 @@ def _sem_acento(texto: Any) -> str:
     return "".join(c for c in s if unicodedata.category(c) != "Mn").lower()
 
 
+# A PARTILHA DO INVENTÁRIO É 69, E NÃO 70 — DOI de 11/2026 (04/12/2026). O modelo
+# `R-PARTILHA` serve ao inventário, ao divórcio e à dissolução, e saía sempre 70
+# (separação/divórcio). O título diz qual é: inventário, espólio ou herança é 69.
+# A palavra do divórcio vence, porque a partilha do divórcio cita a herança que não se
+# comunica, e o inventário não cita divórcio.
+_PISTAS_DA_SUCESSAO = ("inventari", "espolio", "heranca", "causa mortis", "arrolamento",
+                       "de cujus", "sobrepartilha")
+_PISTAS_DO_DIVORCIO = ("divorci", "separacao", "dissolucao", "uniao estavel")
+
+
+def _partilha_da_sucessao(ato: dict) -> bool:
+    texto = _sem_acento(f"{ato.get('natureza_titulo') or ''} "
+                        f"{re.sub(r'<[^<>]+>', ' ', str(ato.get('teor') or ''))}")
+    return (any(p in texto for p in _PISTAS_DA_SUCESSAO)
+            and not any(p in texto for p in _PISTAS_DO_DIVORCIO))
+
+
 def operacao_sugerida(ato: dict) -> tuple[str, str]:
     """Devolve (codigo, origem_do_palpite). Codigo vazio = nao e transacao.
 
@@ -193,7 +211,15 @@ def operacao_sugerida(ato: dict) -> tuple[str, str]:
       1. o modelo usado na lavratura — certeza;
       2. a natureza batendo exatamente com o vocabulario do SAUIN — certeza;
       3. pista no texto livre — palpite, e a tela diz que e.
+    A partilha (70) que o título mostra ser de inventário vira 69, em qualquer caminho.
     """
+    codigo, origem = _operacao_sugerida(ato)
+    if codigo == "70" and _partilha_da_sucessao(ato):
+        return "69", origem
+    return codigo, origem
+
+
+def _operacao_sugerida(ato: dict) -> tuple[str, str]:
     codigo = (ato.get("modelo_codigo") or "").strip().upper()
     if codigo in OPERACAO_POR_MODELO:
         return OPERACAO_POR_MODELO[codigo], "modelo"
@@ -308,6 +334,25 @@ def conferir(ato: dict, m: dict, partes: list[dict], dados: dict) -> list[str]:
     if (dados.get("forma_pagamento") or "") not in FORMA_PAGAMENTO:
         faltas.append("forma de pagamento não informada")
 
+    faltas += _faltas_do_imovel(m, dados)
+
+    alienantes = [p for p in partes if _papel(p) == "ALIENANTE"]
+    adquirentes = [p for p in partes if _papel(p) == "ADQUIRENTE"]
+    if not alienantes:
+        faltas.append("nenhuma parte marcada como transmitente")
+    if not adquirentes:
+        faltas.append("nenhuma parte marcada como adquirente")
+    for p in alienantes + adquirentes:
+        if not so_digitos(p.get("documento_numero")) and not (dados.get("motivo_sem_ni") or ""):
+            faltas.append(f"{p.get('nome')} sem CPF/CNPJ — informe o motivo")
+            break
+    return faltas
+
+
+def _faltas_do_imovel(m: dict, dados: dict) -> list[str]:
+    """O cadastro do imóvel que a CTP e a DOI pedem. É também a trava do registro
+    de transmissão (`faltas_do_cadastro`): uma régua só para as duas pontas."""
+    faltas: list[str] = []
     if not so_digitos(m.get("numero")):
         faltas.append("matrícula sem número utilizável")
     if not (m.get("cidade") or "").strip() and not so_digitos(dados.get("codigo_ibge")):
@@ -329,18 +374,121 @@ def conferir(ato: dict, m: dict, partes: list[dict], dados: dict) -> list[str]:
 
     if _area(m.get("area_valor")) is None and not _bool(dados.get("area_nao_consta")):
         faltas.append("área do imóvel não informada (ou marque «não consta»)")
-
-    alienantes = [p for p in partes if _papel(p) == "ALIENANTE"]
-    adquirentes = [p for p in partes if _papel(p) == "ADQUIRENTE"]
-    if not alienantes:
-        faltas.append("nenhuma parte marcada como transmitente")
-    if not adquirentes:
-        faltas.append("nenhuma parte marcada como adquirente")
-    for p in alienantes + adquirentes:
-        if not so_digitos(p.get("documento_numero")) and not (dados.get("motivo_sem_ni") or ""):
-            faltas.append(f"{p.get('nome')} sem CPF/CNPJ — informe o motivo")
-            break
     return faltas
+
+
+# ------------------------------------------- o cadastro no registro de transmissão
+#
+# O REGISTRO DE TRANSMISSÃO SÓ SE LAVRA COM O CADASTRO QUE A DOI E A CTP PEDEM —
+# DOI de 11/2026, pedido do titular em 04/12/2026 («garanta que esses erros não
+# aconteçam mais»). Dois R-02 de matrículas rurais foram lavrados com o cadastro vazio,
+# e o sistema tratou os imóveis como urbanos, sem área, INCRA, CIB nem município. Duas
+# urbanas tinham na área só a medida da frente (11 m² e 8 m²), vinda da importação, e
+# estavam sem logradouro, bairro e CEP. A régua é a da CTP (`_faltas_do_imovel`), mais a
+# pergunta que ela supunha respondida: rural ou urbano.
+
+ONDE_CORRIGIR_O_CADASTRO = "corrija em «Editar cadastro» da matrícula e lavre de novo"
+
+
+def faltas_do_cadastro(m: dict) -> list[str]:
+    """O que falta no cadastro da matrícula para a DOI e a CTP do ato de transmissão."""
+    faltas: list[str] = []
+    ru = (m.get("rural_urbano") or "").strip().upper()
+    if not ru.startswith(("R", "U")):
+        faltas.append("o cadastro não diz se o imóvel é rural ou urbano")
+        if not so_digitos(m.get("numero")):
+            faltas.append("matrícula sem número utilizável")
+        if not (m.get("cidade") or "").strip():
+            faltas.append("município do imóvel não identificado")
+        if _area(m.get("area_valor")) is None:
+            faltas.append("área do imóvel não informada")
+    else:
+        faltas += [f.replace(" (ou marque «não consta»)", "")
+                   for f in _faltas_do_imovel(m, {})]
+    cib = re.sub(r"[^0-9A-Za-z]", "", str(m.get("cib") or m.get("nirf") or ""))
+    if cib and len(cib) != 8:
+        faltas.append("o CIB do imóvel não tem oito caracteres")
+    return faltas
+
+
+# «frente com 11,00 m» e «11,00 m de frente»: as duas redações.
+_FRENTE = re.compile(r"frente[^\d]{0,60}?(\d+(?:[.,]\d+)?)\s*(?:m\b|metros)"
+                     r"|(\d+(?:[.,]\d+)?)\s*(?:m|metros)\.?\s+(?:de\s+)?frente", re.I)
+
+
+def avisos_do_cadastro(m: dict) -> list[str]:
+    """A área que parece errada: não impede, mas a DOI declararia o número como está."""
+    avisos: list[str] = []
+    area = _area(m.get("area_valor"))
+    if area is None:
+        return avisos
+    unidade = (m.get("area_unidade") or "").lower()
+    urbano = not (m.get("rural_urbano") or "").upper().startswith("R")
+    if urbano and "ha" not in unidade and area < 20:
+        avisos.append(f"a área do imóvel é {m.get('area_valor')} m², menor que 20 m²: confira "
+                      "se não entrou só uma das medidas")
+    texto = re.sub(r"<[^<>]+>", " ", f"{m.get('descricao_perimetro') or ''} {m.get('teor') or ''}")
+    frente = _FRENTE.search(texto)
+    if frente and _decimal(frente.group(1) or frente.group(2)) == area:
+        avisos.append(f"a área do imóvel ({m.get('area_valor')}) é igual à medida da frente "
+                      "na descrição: confira se a importação não trouxe só a frente")
+    return avisos
+
+
+# O endereço que a CTP lê quando a matrícula se encerrou no mesmo mês, com transporte para
+# a matrícula nova (DOI de 11/2026): a ficha encerrada não aceita edição, e o ato do mês
+# ficava sem logradouro, bairro e CEP.
+CAMPOS_DO_ENDERECO = ("logradouro", "numero_predial", "complemento_endereco", "bairro",
+                      "cep", "cidade", "uf")
+
+
+def cadastro_para_a_ctp(m: dict, destino: dict | None, dados: dict) -> dict:
+    """O cadastro que a CTP e a DOI do ato usam. Só calcula.
+
+    Na ordem: o que a própria matrícula tem; o que falta nela e a matrícula para onde ela
+    foi transportada tem; e, acima dos dois, o endereço digitado no próprio ato da CTP.
+    """
+    saida = dict(m)
+    if destino:
+        for campo in CAMPOS_DO_ENDERECO:
+            if not str(saida.get(campo) or "").strip() and str(destino.get(campo) or "").strip():
+                saida[campo] = destino[campo]
+    for campo in CAMPOS_DO_ENDERECO:
+        if str(dados.get(campo) or "").strip():
+            saida[campo] = dados[campo].strip()
+    return saida
+
+
+# ------------------------------------------------------------ a data do negócio
+#
+# A DATA DO NEGÓCIO É A DO TÍTULO, E NÃO A DO REGISTRO — DOI de 11/2026: a CTP saiu com
+# 30/11 (o registro) onde o título era a escritura de 12/11. O teor dos modelos diz
+# «escritura pública lavrada em [DATA]» e «formal de partilha expedido em [DATA]».
+_MESES = {"janeiro": 1, "fevereiro": 2, "marco": 3, "abril": 4, "maio": 5, "junho": 6,
+          "julho": 7, "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11,
+          "dezembro": 12}
+_DATA_DO_TITULO = re.compile(
+    r"(?:lavrad|expedid|datad|firmad|celebrad|passad|assinad|outorgad)[oa]s?\s+"
+    r"(?:em|de|aos?)\s+(?:(\d{1,2})[/.](\d{1,2})[/.](\d{4})"
+    r"|(\d{1,2})\s*(?:º|o)?\s+de\s+([a-zç]+)\s+de\s+(\d{4}))", re.I)
+
+
+def data_do_titulo(teor: Any) -> str:
+    """A data do título lida do teor, em AAAA-MM-DD. Vazio quando não há."""
+    texto = _sem_acento(re.sub(r"<[^<>]+>", " ", str(teor or "")))
+    for achado in _DATA_DO_TITULO.finditer(texto):
+        try:
+            if achado.group(1):
+                d = date(int(achado.group(3)), int(achado.group(2)), int(achado.group(1)))
+            else:
+                mes = _MESES.get(achado.group(5).lower())
+                if not mes:
+                    continue
+                d = date(int(achado.group(6)), mes, int(achado.group(4)))
+        except ValueError:
+            continue
+        return d.isoformat()
+    return ""
 
 
 def _papel(parte: dict) -> str:

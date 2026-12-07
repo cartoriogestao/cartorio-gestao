@@ -66,7 +66,8 @@ CANAIS: tuple[Canal, ...] = (
          "Escolher o serviço e o cartório, e enviar o documento em PDF assinado "
          "eletronicamente.",
          "Pagar pelo próprio site e acompanhar por lá até o registro ou a entrega."),
-        "esta serventia não registra pessoa jurídica"),
+        "empresa se registra na Junta Comercial; associação, fundação e sociedade "
+        "simples, no Registro Civil de Pessoas Jurídicas desta serventia"),
     Canal(
         "e-Notariado", "e-Notariado", "e-notariado.org.br",
         "certificado digital notarizado gratuito e atos de notas por videoconferência "

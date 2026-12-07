@@ -890,10 +890,19 @@ CENTRAIS_QUE_TRAVAM = ("CEP",)
 # Inventário, sobrepartilha, nomeação, partilha e inventário com menor —
 # a carga pede Advogado (e o tipo 8 também, embora o mínimo do layout cite
 # só Inventariante + Falecido).
-TIPOS_CESDI_QUE_EXIGEM_ADVOGADO = frozenset({5, 6, 8, 9, 10})
-
-# Separação, conversão e divórcio direto — data do casamento e regime na ficha.
+#
+# Separação, conversão e divórcio direto (1, 3 e 4) também: o Código de Normas
+# do TJMA, art. 822, § 5º, e art. 823, III, só deixa lavrar essas escrituras
+# com os cônjuges assistidos por advogado (comum ou de cada um), defensor
+# público ou em causa própria. Até a C004 a exigência do layout era descartada
+# em `impedimentos_cesdi_corrigiveis` (que a supunha coberta aqui) e o divórcio
+# lavrava sem advogado. A reconciliação (2) fica de fora: os arts. 828 a 830
+# não pedem advogado — a remessa continua acusando o que o layout pede.
 TIPOS_CESDI_DIVORCIO_SEPARACAO = frozenset({1, 3, 4})
+TIPOS_CESDI_QUE_EXIGEM_ADVOGADO = frozenset({5, 6, 8, 9, 10}) | TIPOS_CESDI_DIVORCIO_SEPARACAO
+
+# Separação, conversão e divórcio direto — data do casamento e regime na ficha
+# (TIPOS_CESDI_DIVORCIO_SEPARACAO, acima).
 
 # Campos da conferência CESDI que a lavratura já consegue corrigir na tela.
 CAMPOS_CESDI_NA_LAVRATURA = frozenset({
@@ -1070,17 +1079,21 @@ def impedimentos_qualidade_cesdi_invalida(
 
 def impedimentos_do_advogado_cesdi(
         ato: dict, partes: list[dict]) -> list[Impedimento]:
-    """Inventário e afins: ao menos um ADVOGADO(A) com nome e OAB (nº + UF)."""
+    """Inventário, separação, divórcio e afins: ao menos um ADVOGADO(A) com
+    nome e OAB (nº + UF)."""
     tipo = _tipo_cesdi(ato)
     if tipo not in TIPOS_CESDI_QUE_EXIGEM_ADVOGADO:
         return []
     nome_tipo = TIPO_ATO_CESDI.get(tipo, "ato")
     advogados = [p for p in partes if p.get("qualidade_cesdi") == "Advogado"]
     if not advogados:
-        return [Impedimento(
-            "partes.qualidade",
-            f"{nome_tipo} exige ao menos uma parte ADVOGADO(A) com nome e OAB "
-            "no quadro «Partes»")]
+        motivo = (f"{nome_tipo} exige ao menos uma parte ADVOGADO(A) com nome e OAB "
+                  "no quadro «Partes»")
+        if tipo in TIPOS_CESDI_DIVORCIO_SEPARACAO:
+            motivo += (" — Código de Normas, art. 822, § 5º, e art. 823, III: só se "
+                       "lavra com os cônjuges assistidos por advogado (comum ou de "
+                       "cada um), defensor público ou em causa própria")
+        return [Impedimento("partes.qualidade", motivo)]
     saida: list[Impedimento] = []
     for adv in advogados:
         if not _texto(adv.get("nome")):
@@ -1099,7 +1112,7 @@ def impedimentos_cesdi_corrigiveis(
     """O que a CESDI recusaria e a ficha já tem onde corrigir antes de lavrar.
 
     Não puxa livro/folha/data (a lavratura preenche). Qualidade inválida vem
-    com sugestão; Advogado dos tipos 5–6/8–10 exige nome e OAB.
+    com sugestão; Advogado dos tipos 1, 3–6 e 8–10 exige nome e OAB.
     """
     if _tipo_cesdi(ato) is None:
         return []

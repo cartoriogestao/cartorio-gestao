@@ -76,7 +76,9 @@ from __future__ import annotations
 from contextlib import AbstractContextManager, contextmanager
 from datetime import date
 import hashlib
+import json
 import logging
+import os
 from pathlib import Path
 import re
 from typing import Any, Callable, Iterator
@@ -390,6 +392,58 @@ def respostas_fora_do_banco(con, pasta: Any, *,
     apagadas = [s for s in todas if not s["pede_acao"]][:max(0, int(limite))]
     mostrar = {id(s) for s in apagadas}
     return [s for s in todas if s["pede_acao"] or id(s) in mostrar]
+
+
+# --------------------------------- conferir a resposta fora do banco (A4)
+#
+# A VERMELHA SÓ SAÍA SE A CRA MANDASSE O MESMO ARQUIVO DE NOVO (verificação do
+# #741, A4; escolha do titular em 07/12/2026: «neste PR»). Baixar pela API
+# marca o arquivo como baixado do lado de lá, e a casa conferia no portal ou
+# lavrava à mão sem ter como dizer isso ao sistema — a linha ficava vermelha
+# para sempre, e só o TI apagando o arquivo resolvia. É também a saída para os
+# arquivos que o Windows gravou em modo texto antes desta correção (CR CR LF),
+# que nunca casam pelo hash com o que entrou no banco.
+#
+# O ARQUIVO NÃO SE APAGA: vai para `conferidas/`, com a decisão ao lado
+# (`.conferida.json`: quem, quando, por quê e o hash). Quem chama registra a
+# auditoria. Só o oficial e o substituto (`QUEM_ENCERRA_O_GRAVE`): pode ser
+# uma desistência que a casa decidiu não lavrar.
+
+#: Para onde vai a resposta da reserva que alguém conferiu.
+PASTA_DAS_CONFERIDAS = "conferidas"
+
+
+def conferir_resposta_fora_do_banco(pasta: Any, nome_do_arquivo: str, *,
+                                    motivo: Any, agora: str,
+                                    usuario: str | None, papel: str) -> dict:
+    """Tira da lista uma resposta da reserva que alguém conferiu. ESCREVE no
+    disco (e não no banco). `PedidoCraError` com a frase para a tela."""
+    if papel not in QUEM_ENCERRA_O_GRAVE:
+        raise PedidoCraError("Só o oficial ou o substituto registram a "
+                             "conferência de uma resposta que não entrou no banco.")
+    texto = _conferir_motivo(motivo)
+    nome = str(nome_do_arquivo or "").strip()
+    if not pasta or not _NOME_DA_RESERVA.match(nome):
+        raise PedidoCraError("Essa resposta não está na pasta da reserva.")
+    raiz = Path(pasta) / PASTA_DA_RESERVA
+    origem = raiz / nome
+    if not (origem.is_file() or origem.is_symlink()):
+        raise PedidoCraError("Essa resposta não está mais na pasta da reserva — "
+                             "alguém já a conferiu?")
+    linha = _uma_da_reserva(raiz, nome)
+    destino = raiz / PASTA_DAS_CONFERIDAS
+    destino.mkdir(parents=True, exist_ok=True)
+    if (destino / nome).exists():
+        raise PedidoCraError("Já há uma resposta conferida com este nome; "
+                             "avise o TI.")
+    registro = {"arquivo": nome, "tipo": linha["tipo"], "nome": linha["nome"],
+                "recebida_em": linha["quando"], "resultado": linha["resultado"],
+                "hash": linha["hash"], "motivo": texto, "conferida_por": usuario,
+                "papel": papel, "conferida_em": agora}
+    (destino / f"{nome}.conferida.json").write_text(
+        json.dumps(registro, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(origem, destino / nome)
+    return registro
 
 
 def _guardar_bruto(transacao: Callable[[], AbstractContextManager], consulta: dict,

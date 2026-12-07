@@ -21,8 +21,11 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime
 import json
+
 import sqlite3
 from types import SimpleNamespace
+
+import pytest
 
 import centrais_http as HTTP
 import centrais_log as CLOG
@@ -342,3 +345,97 @@ def test_a_tela_abre_com_um_arquivo_estragado_na_reserva(s):
     assert "Esperando a casa" in html
     assert "não abriu inteiro" in html
     assert html.count("data-pede-acao") == 1
+
+
+# ------------------------------- A4: «conferido» tira a resposta da lista
+
+
+def _uma_vermelha(pasta, quando="2026-10-29T10:30:00"):
+    return PCP._gravar_em_disco(pasta, {"tipo": "DP"}, "DP0002910.261",
+                                "<sustacao/>", quando)
+
+
+def test_conferir_tira_da_lista_e_guarda_o_arquivo_com_a_decisao(con, tmp_path):
+    arquivo = _uma_vermelha(tmp_path)
+    [r] = PCP.respostas_fora_do_banco(con, tmp_path)
+    assert r["pede_acao"]
+    feito = PCP.conferir_resposta_fora_do_banco(
+        tmp_path, arquivo.name, motivo="conferido no portal da CRA, lavrado à mão",
+        agora=AGORA, usuario="mario", papel="ADMIN")
+    assert PCP.respostas_fora_do_banco(con, tmp_path) == []
+    guardado = tmp_path / PCP.PASTA_DA_RESERVA / PCP.PASTA_DAS_CONFERIDAS / arquivo.name
+    assert guardado.read_text(encoding="utf-8") == "<sustacao/>"
+    decisao = json.loads((guardado.parent / f"{arquivo.name}.conferida.json")
+                         .read_text(encoding="utf-8"))
+    assert decisao["motivo"] == "conferido no portal da CRA, lavrado à mão"
+    assert decisao["conferida_por"] == "mario" and decisao["papel"] == "ADMIN"
+    assert decisao["hash"] == r["hash"] == feito["hash"]
+    assert decisao["tipo"] == "DP" and decisao["conferida_em"] == AGORA
+
+
+def test_conferir_pede_motivo_papel_e_um_arquivo_da_reserva(con, tmp_path):
+    arquivo = _uma_vermelha(tmp_path)
+    k = dict(agora=AGORA, usuario="carla")
+    motivo = "conferido no portal da CRA"
+    with pytest.raises(PCP.PedidoCraError, match="oficial ou o substituto"):
+        PCP.conferir_resposta_fora_do_banco(tmp_path, arquivo.name, motivo=motivo,
+                                            papel="USER", **k)
+    with pytest.raises(PCP.PedidoCraError):
+        PCP.conferir_resposta_fora_do_banco(tmp_path, arquivo.name, motivo="ok",
+                                            papel="MANAGER", **k)
+    for ruim in ("../de_fora.txt", "qualquer.txt", ""):
+        with pytest.raises(PCP.PedidoCraError, match="não está na pasta"):
+            PCP.conferir_resposta_fora_do_banco(tmp_path, ruim, motivo=motivo,
+                                                papel="MANAGER", **k)
+    assert [r["arquivo"] for r in PCP.respostas_fora_do_banco(con, tmp_path)] \
+        == [arquivo.name]
+    PCP.conferir_resposta_fora_do_banco(tmp_path, arquivo.name, motivo=motivo,
+                                        papel="MANAGER", **k)
+    with pytest.raises(PCP.PedidoCraError, match="não está mais"):
+        PCP.conferir_resposta_fora_do_banco(tmp_path, arquivo.name, motivo=motivo,
+                                            papel="MANAGER", **k)
+
+
+def test_o_botao_conferido_na_tela_grava_a_auditoria(s):
+    from database import Database
+    from test_protesto_aviso_web import _token
+    pasta = _pasta_dos_arquivos(s)
+    arquivo = _uma_vermelha(pasta, "2026-12-07T12:39:41")
+    conferido = (pasta / PCP.PASTA_DA_RESERVA / PCP.PASTA_DAS_CONFERIDAS / arquivo.name)
+    try:
+        tela = s["c"].get("/protesto/cra/pedidos").get_data(as_text=True)
+        assert "/protesto/cra/pedidos/fora-do-banco/conferir" in tela
+        r = s["c"].post("/protesto/cra/pedidos/fora-do-banco/conferir",
+                        data={"csrf_token": _token(tela), "arquivo": arquivo.name,
+                              "motivo": "conferido no portal da CRA, nada a lavrar"},
+                        follow_redirects=True)
+        html = r.get_data(as_text=True)
+        assert r.status_code == 200 and "saiu da lista" in html
+        assert "data-pede-acao" not in html
+        assert conferido.is_file() and not arquivo.exists()
+        logs = [l for l in Database(s["banco"]).list_logs(50)
+                if l["action"] == "PROTESTO_CRA_RESERVA_CONFERIDA"]
+        assert len(logs) == 1
+        detalhe = json.loads(logs[0]["details"])
+        assert detalhe["arquivo"] == arquivo.name
+        assert detalhe["motivo"] == "conferido no portal da CRA, nada a lavrar"
+    finally:
+        for f in (arquivo, conferido, conferido.with_name(f"{arquivo.name}.conferida.json")):
+            f.unlink(missing_ok=True)
+
+
+def test_o_escrevente_nao_confere_a_resposta_fora_do_banco(cg_casa):
+    from test_protesto_aviso_web import _sessao, _token
+    u = _sessao(cg_casa, "USER")
+    with u["app"].app_context():
+        pasta = u["app"].extensions["archive_root"]()
+    arquivo = _uma_vermelha(pasta, "2026-12-07T12:39:42")
+    try:
+        tela = u["c"].get("/protesto/remessas").get_data(as_text=True)
+        r = u["c"].post("/protesto/cra/pedidos/fora-do-banco/conferir",
+                        data={"csrf_token": _token(tela), "arquivo": arquivo.name,
+                              "motivo": "conferido no portal da CRA"})
+        assert r.status_code == 403
+        assert arquivo.exists()
+    finally:
+        arquivo.unlink(missing_ok=True)

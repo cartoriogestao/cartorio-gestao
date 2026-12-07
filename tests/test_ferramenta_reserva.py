@@ -387,3 +387,36 @@ def test_bloco_do_recibo_do_backup_usa_o_criterio_da_tela():
     assert len(recibo["avisos"]) == 1 and "réplica atrasada" in recibo["avisos"][0]
     ok = R.marcar_o_recibo({"banco": {}}, em_dia)
     assert ok["replica_atrasada"] is False and "avisos" not in ok
+
+
+# ------------------------------------------------------------------ as regras CHECK (07/12/2026)
+# A 3.7.24 trocou a regra de `cm_aviso_eventos` ao subir o principal; a reserva, que só lê,
+# ficou com a velha e parou cinco horas na primeira linha com o evento novo.
+
+VELHA = "CHECK ((evento = ANY (ARRAY['CRIADA'::text, 'FEITO'::text])))"
+NOVA = "CHECK ((evento = ANY (ARRAY['CRIADA'::text, 'FEITO'::text, 'CIENTE'::text])))"
+
+
+def test_regra_trocada_de_nome_sai_a_velha_e_entra_a_nova():
+    principal = {("cm_aviso_eventos", "evento_v2"): NOVA}
+    reserva = {("cm_aviso_eventos", "evento_check"): VELHA}
+    tirar, por = R.diferenca_de_regras(principal, reserva, {"cm_aviso_eventos"})
+    assert tirar == [("cm_aviso_eventos", "evento_check")]
+    assert por == [("cm_aviso_eventos", "evento_v2", NOVA)]
+
+
+def test_regra_com_o_mesmo_nome_e_outra_definicao_e_trocada():
+    tirar, por = R.diferenca_de_regras({("cb", "situacao_check"): NOVA},
+                                       {("cb", "situacao_check"): VELHA}, {"cb"})
+    assert tirar == [("cb", "situacao_check")] and por == [("cb", "situacao_check", NOVA)]
+
+
+def test_not_valid_nao_conta_e_regra_igual_fica():
+    principal = {("ge_rotina", "destino_ck"): NOVA, ("aj", "id_check"): "CHECK ((id = 1))"}
+    reserva = {("ge_rotina", "destino_ck"): NOVA + " NOT VALID", ("aj", "id_check"): "CHECK ((id = 1))"}
+    assert R.diferenca_de_regras(principal, reserva, {"ge_rotina", "aj"}) == ([], [])
+
+
+def test_tabela_que_so_um_lado_tem_fica_fora():
+    # tabela nova vem pelo pg_dump, já com as regras; tabela velha que sobrou não se mexe
+    assert R.diferenca_de_regras({("nova", "c"): NOVA}, {("velha", "c"): VELHA}, set()) == ([], [])

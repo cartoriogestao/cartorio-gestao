@@ -24,12 +24,13 @@ end repeat
 if modo is "PRINCIPAL" then
 	set escolha to button returned of (display dialog "ESTE MAC ESTÁ COMO SERVIDOR PRINCIPAL" & return & return & detalhes buttons {"Fechar", "Desligar…"} default button "Fechar" cancel button "Fechar" with title titulo with icon caution)
 	if escolha is "Desligar…" then
-		set aviso to "Desligar devolve tudo ao servidor Windows:" & return & ¬
-			"1. o Windows e este Mac ficam só lendo;" & return & ¬
-			"2. o que o Mac gravou é transmitido ao Windows e conferido tabela por tabela;" & return & ¬
-			"3. a cópia Windows → Mac é religada, e o Windows volta a lançar." & return & return & ¬
-			"Antes: o Windows ligado, com o banco no ar, e os balcões sem lançar." & return & ¬
-			"Se o Windows tiver gravado algo depois da queda, para sem transmitir nada." & return & return & ¬
+		set aviso to "Desligar leva ao servidor Windows o que só este Mac gravou:" & return & ¬
+			"1. primeiro, a prévia: o que só o Mac gravou, tabela por tabela, sem gravar nada;" & return & ¬
+			"2. na janela do Terminal, digitando GRAVAR, o Mac para de lançar e isso vai ao Windows," & return & ¬
+			"   numa transação só, conferida linha a linha;" & return & ¬
+			"3. a cópia Windows → Mac é refeita, e este Mac volta a ser a reserva." & return & return & ¬
+			"O que o Windows gravou nesse meio-tempo fica no Windows. Se a mesma linha mudou" & return & ¬
+			"nos dois, ou um número (selo, recibo) repetir, não grava nada e mostra a diferença." & return & return & ¬
 			"Para confirmar, digite DESLIGAR:"
 		set resposta to text returned of (display dialog aviso default answer "" buttons {"Cancelar", "Desligar"} default button "Desligar" cancel button "Cancelar" with title titulo with icon caution)
 		if resposta is "DESLIGAR" then

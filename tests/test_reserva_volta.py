@@ -33,12 +33,12 @@ def test_o_windows_que_gravou_depois_da_queda_e_conflito():
     windows = {1: "a", 2: "W", 5: "w"}      # alterou a 2 e criou a 5 depois da queda
     mac = {1: "a", 2: "M", 3: "m"}
     plano = V.decidir_por_chave("t", mac, windows, marco)
-    assert plano.conflitos == [2, 5]
-    assert plano.levar == [3]               # o resto vem no plano, mas nada é transmitido
+    assert plano.conflitos == [2]           # a mesma linha mudada nos dois
+    assert plano.levar == [3]               # a 5 é só do Windows e fica lá; nada vai com conflito
 
 
 def test_o_windows_que_apagou_depois_da_queda_e_conflito():
-    plano = V.decidir_por_chave("t", {1: "a"}, {}, {1: "a"})
+    plano = V.decidir_por_chave("t", {1: "M"}, {}, {1: "a"})   # o Mac mudou o que o Windows apagou
     assert plano.conflitos == [1]
 
 
@@ -89,26 +89,27 @@ def test_o_env_volta_ao_modo_reserva_so_na_conexao_do_sistema():
 # ------------------------------------------------------------------ a ordem
 
 def _passos(registro, *, faltas=(), problemas=(), divergentes=()):
+    """Os passos do desligar com o «sim» (--gravar). O Windows não é mais travado: a transação
+    condicionada linha a linha é que impede gravar por cima de quem lançou nele."""
     def passo(nome, volta=None):
         def f(*_):
             registro.append(nome)
             return volta
         return f
-    return dict(conferir=passo("conferir", list(faltas)), travar_windows=passo("travar_windows"),
-                mac_so_le=passo("mac_so_le"), despejar_mac=passo("despejar_mac"),
-                separar_arquivos=passo("separar_arquivos"), montar_marco=passo("montar_marco"),
-                devolver_pastas=passo("devolver_pastas"),
-                planejar=passo("planejar", ([], list(problemas))), transmitir=passo("transmitir"),
-                novo_marco=passo("novo_marco"), conferir_igual=passo("conferir_igual", list(divergentes)),
-                remontar=passo("remontar"), soltar_windows=passo("soltar_windows"), limpar=passo("limpar"))
+    return dict(gravar=True, conferir=passo("conferir", list(faltas)), mac_so_le=passo("mac_so_le"),
+                despejar_mac=passo("despejar_mac"), separar_arquivos=passo("separar_arquivos"),
+                montar_marco=passo("montar_marco"), planejar=passo("planejar", ([], list(problemas))),
+                mostrar=passo("mostrar"), apagar_marco=passo("apagar_marco"),
+                transmitir=passo("transmitir", 0),
+                conferir_levadas=passo("conferir_levadas", list(divergentes)),
+                refazer_replica=passo("refazer_replica"), limpar=passo("limpar"))
 
 
 def test_a_ordem_do_desligar():
     feito = []
     assert V.executar_desligar(confirmacao="DESLIGAR", **_passos(feito)) == 0
-    assert feito == ["conferir", "travar_windows", "mac_so_le", "despejar_mac", "separar_arquivos",
-                     "montar_marco", "devolver_pastas", "planejar", "transmitir", "novo_marco",
-                     "conferir_igual", "remontar", "soltar_windows", "limpar"]
+    assert feito == ["conferir", "mac_so_le", "despejar_mac", "separar_arquivos", "montar_marco",
+                     "planejar", "mostrar", "transmitir", "conferir_levadas", "refazer_replica", "limpar"]
 
 
 def test_sem_a_frase_ou_sem_condicao_nada_se_mexe():
@@ -121,13 +122,13 @@ def test_sem_a_frase_ou_sem_condicao_nada_se_mexe():
 def test_conflito_para_antes_de_transmitir():
     feito = []
     assert V.executar_desligar(confirmacao="DESLIGAR", **_passos(feito, problemas=["c"])) == 3
-    assert "transmitir" not in feito and "soltar_windows" not in feito and feito[-1] == "planejar"
+    assert "transmitir" not in feito and "refazer_replica" not in feito and feito[-1] == "mostrar"
 
 
 def test_conferencia_que_nao_fecha_nao_solta_o_windows():
     feito = []
     assert V.executar_desligar(confirmacao="DESLIGAR", **_passos(feito, divergentes=["t"])) == 1
-    assert feito[-1] == "conferir_igual" and "remontar" not in feito and "soltar_windows" not in feito
+    assert feito[-1] == "conferir_levadas" and "refazer_replica" not in feito and "limpar" not in feito
 
 
 # ------------------------------------------------------------------ os arquivos

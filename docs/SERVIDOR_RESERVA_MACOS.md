@@ -245,8 +245,8 @@ nome; pode ficar no Dock). Ele diz se o Mac está como reserva ou como principal
 seguinte:
 
 - **Ligar como principal…** — o Windows caiu: o Mac assume (o mesmo que o `assumir.sh`, abaixo);
-- **Desligar…** — o Windows voltou: o Mac transmite a ele tudo o que gravou e volta a ser reserva
-  (ver «A volta do principal»).
+- **Desligar…** — o Windows voltou: mostra o que só o Mac gravou e, com GRAVAR digitado no
+  Terminal, leva isso ao Windows e volta a ser reserva (ver «A volta do principal»).
 
 Cada um pede que se digite LIGAR ou DESLIGAR e roda numa janela do Terminal, para se ver cada
 passo; o registro fica em `logs/principal-<ação>-<data>.log`. Por baixo está
@@ -285,30 +285,40 @@ O balcão lança. O que depende dessas peças espera o principal voltar ou a mig
 
 ## A volta do principal
 
-Depois de um `assumir`, **o Mac passou a ser o principal**, e o banco do Windows ficou para trás.
-Não ligue o serviço do Cartório Gestão no Windows para lançar. A volta é o **Desligar…** do
-aplicativo (ou `principal.sh desligar DESLIGAR`), que chama `reserva.py desligar`
-(`tools/reserva_volta.py`):
+Depois de um `assumir`, **o Mac passou a ser o principal**. O Windows pode não ter parado: em
+08/12/2026 só a rede dele caiu, o banco seguiu no ar e a automação de lá gravou a tarde inteira.
+A volta é o **Desligar…** do aplicativo (ou `principal.sh desligar DESLIGAR`), que chama
+`reserva.py desligar` (`tools/reserva_volta.py`) e leva ao Windows **só o que o Mac gravou**:
 
-1. confere, sem mexer em nada, a conexão e as permissões no Windows;
-2. o Windows fica somente leitura, e o Mac também (o `reserva.env` volta ao modo reserva e o
-   servidor reinicia): ninguém lança durante a volta;
-3. guarda um pg_dump do Mac e separa em `contingencia/arquivos-da-volta-<data>/` os arquivos que o
-   Mac gravou nas pastas de arquivos (a cópia para o Windows é à mão: o compartilhamento de lá não
-   é gravável daqui; o `LEIA-ME.txt` lista cada um);
-4. compara cada linha nos três bancos — o Mac, o Windows e o marco — e leva ao Windows as novas,
-   as alteradas e as apagadas, numa transação só (como a réplica aplica: sem gatilho);
-5. confere tabela por tabela, refaz a réplica sem copiar de novo, e solta o Windows.
+1. **a prévia**, sem gravar nada: compara cada linha nos três bancos — o Mac, o Windows e o marco
+   — e mostra, tabela por tabela, o que iria ao Windows (o plano fica em
+   `contingencia/plano-da-volta-<data>.txt`);
+2. **o «sim» na tela**: no Terminal, digitando GRAVAR. Sem isso, nada é gravado;
+3. o Mac fica somente leitura (o `reserva.env` volta ao modo reserva e o servidor reinicia),
+   guarda um pg_dump e separa em `contingencia/arquivos-da-volta-<data>/` os arquivos que gravou
+   nas pastas de arquivos (a cópia para o Windows é à mão; o `LEIA-ME.txt` lista cada um);
+4. planeja de novo (o Mac já não grava) e grava no Windows numa transação só, pelo `psql` de lá,
+   com o usuário do sistema (`cg_sistema`) e o arquivo de senha do próprio serviço;
+5. confere cada linha levada, refaz a réplica do zero (`montar --refazer`) e apaga o banco
+   temporário.
 
-**Se o Windows gravou depois que a réplica parou** (o marco mostra a linha de um jeito e o Windows
-de outro), nada é transmitido: a lista vai para `contingencia/conflitos-<data>.txt` e a decisão é
-do oficial. Se parar no meio, os dois ficam só lendo e nada se perde; o **Ligar** devolve o
-lançamento ao Mac, e o **Desligar** pode ser repetido.
+**Linha a linha:** a que só o Windows mexeu fica no Windows; a que só o Mac mexeu vai (nova ou
+alterada; a apagada, apagada); a que o Windows já tem igual não vai de novo. A auditoria do Mac
+entra com id novo, e o gatilho de lá refaz o encadeamento. As configurações de pasta que o
+assumir apontou para o Mac (`archive_root` e as outras) nunca vão.
 
-**Antes do primeiro desligar**, o `reserva.env` precisa de `CG_RESERVA_VOLTA_DSN`: a conexão do
-Windows por um usuário que grava nas tabelas e pode `SET session_replication_role` (o dono, `cg`),
-com a senha no `~/.pgpass`. O `cg_replica` só lê. Sem isso, o desligar para no passo 1 e diz o que
-falta.
+**Não grava nada, e mostra a diferença,** quando a mesma linha mudou nos dois (um protocolo lançado
+no Mac e lançado de novo no Windows) ou quando a linha do Mac traz um número próprio — selo, recibo,
+número do protocolo, ou o que um índice único de lá protege — que o Windows já deu a outra linha.
+Dentro da transação, cada linha é conferida de novo antes de gravar: se alguém lançou nela depois
+da prévia, o Windows desfaz tudo. Se parar depois do «sim», o Mac fica só lendo e tem tudo; o
+**Ligar** devolve o lançamento a ele, e o **Desligar** pode ser repetido.
+
+**Antes do primeiro desligar**, o `reserva.env` precisa de `CG_RESERVA_VOLTA_SSH` (o apelido do
+Windows no `~/.ssh/config` deste Mac), `CG_RESERVA_VOLTA_PSQL` (o `psql.exe` de lá),
+`CG_RESERVA_VOLTA_PGPASS` (o `PGPASSFILE` do serviço do sistema, o mesmo que o script de início do
+serviço usa) e `CG_RESERVA_VOLTA_PASTA` (uma pasta de trabalho no Windows). Sem isso, o desligar
+para no começo e diz o que falta. O Windows é lido pela conexão da réplica (`cg_replica`), que só lê.
 
 O caminho à mão (pg_dump do Mac e pg_restore no Windows, `docs/BACKUP.md`) continua valendo se o
 desligar não servir: pare o servidor do Mac, restaure, apague o slot velho no Windows

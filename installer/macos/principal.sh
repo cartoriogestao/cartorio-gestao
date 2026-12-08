@@ -4,8 +4,9 @@
 #
 #   principal.sh estado              a primeira linha diz PRINCIPAL ou RESERVA; as outras, o porquê
 #   principal.sh ligar LIGAR         o Windows caiu: este Mac assume (o emergencia.sh)
-#   principal.sh desligar DESLIGAR   o Windows voltou: o Mac transmite a ele tudo o que gravou,
-#                                    confere e volta a ser reserva (reserva.py desligar)
+#   principal.sh desligar DESLIGAR   o Windows voltou: mostra o que só o Mac gravou (a prévia) e,
+#                                    com GRAVAR digitado na tela, grava no Windows, confere e
+#                                    volta a ser reserva (reserva.py desligar)
 #
 # Cada ação grava o que fez em logs/principal-<ação>-<data>.log.
 set -uo pipefail
@@ -78,17 +79,40 @@ case "${1:-estado}" in
   desligar)
     [ "${2:-}" = "DESLIGAR" ] || { echo "Uso: $0 desligar DESLIGAR"; exit 2; }
     LOG="$PASTA/logs/principal-desligar-$DATA.log"
+    # 1. A prévia: mostra o que só o Mac gravou e o que iria ao Windows. Não grava nada.
     {
-      echo "$(date '+%d/%m/%Y %H:%M:%S') DESLIGAR: o Mac devolve ao Windows o que gravou"
+      echo "$(date '+%d/%m/%Y %H:%M:%S') DESLIGAR (prévia): o que só o Mac gravou desde que assumiu"
       "$PY" "$FERRAMENTA" desligar --confirmo DESLIGAR
     } 2>&1 | tee "$LOG"
+    CODIGO=${PIPESTATUS[0]}
+    if [ "$CODIGO" != "0" ]; then
+      echo
+      case "$CODIGO" in
+        2) echo "NÃO COMEÇOU: nada foi mexido (o motivo está acima). Registro: $LOG" ;;
+        3) echo "NÃO GRAVA: há conflito ou número repetido (acima). Nada foi mexido. Registro: $LOG" ;;
+        *) echo "A PRÉVIA PAROU (código $CODIGO). Nada foi mexido. Registro: $LOG" ;;
+      esac
+      exit "$CODIGO"
+    fi
+    # 2. O «sim» na tela. Sem ele, fica só a prévia.
+    echo
+    printf 'Para gravar isso no Windows e o Mac voltar a ser reserva, digite GRAVAR: '
+    read -r RESPOSTA || RESPOSTA=""
+    if [ "$RESPOSTA" != "GRAVAR" ]; then
+      echo "Não confirmado: nada foi gravado. O Mac continua como principal." | tee -a "$LOG"
+      exit 0
+    fi
+    {
+      echo "$(date '+%d/%m/%Y %H:%M:%S') DESLIGAR: gravando no Windows"
+      "$PY" "$FERRAMENTA" desligar --confirmo DESLIGAR --gravar
+    } 2>&1 | tee -a "$LOG"
     CODIGO=${PIPESTATUS[0]}
     echo
     case "$CODIGO" in
       0) echo "PRONTO. Os balcões voltam ao servidor Windows. Registro: $LOG" ;;
       2) echo "NÃO COMEÇOU: nada foi mexido (o motivo está acima). Registro: $LOG" ;;
-      *) echo "PAROU no meio (código $CODIGO): o Windows e o Mac estão só lendo, e nada se perdeu."
-         echo "Para os balcões voltarem a lançar no Mac: abra o aplicativo e escolha Ligar."
+      *) echo "PAROU (código $CODIGO): nada foi gravado no Windows, ou foi desfeito por inteiro."
+         echo "O Mac está só lendo e tem tudo. Para os balcões voltarem a lançar no Mac: Ligar."
          echo "Registro: $LOG" ;;
     esac
     exit "$CODIGO"

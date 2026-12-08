@@ -1511,37 +1511,43 @@ def test_cra_que_recusou_a_credencial_nao_vira_lenta(casa, tmp_path, monkeypatch
     assert PROC.verificar_cra(_ctx(casa["db"], tmp_path))["situacao"] == SCH.ERRO
 
 
-# ------------- T054: lenta rodada após rodada e nada da CRA certo no dia é ERRO
+# ------------- T054: lenta rodada após rodada e nada da CRA certo nelas é ERRO
 
 _LENTA = {"ligacao": "lenta", "motivo": _LEITURA_PAROU, "silencio_s": 45, "teto_s": 60,
           "parou_na_leitura": True}
+# As rodadas anteriores sem hora vão de 3 em 3 h antes de SEG (09:00 de 26/10):
+# com três antes, 00:00, 03:00 e 06:00 — e a janela das 3 lentas começa às 03:00.
 _TRAVADA = ("A CRA aceita o pedido e não responde há 3 rodadas seguidas, e nenhuma chamada "
-            "à CRA deu certo hoje (nesta rodada, aceitou o pedido da lista de apresentantes "
-            "e ficou 45 s sem mandar nada).")
+            "à CRA deu certo desde a rodada de 26/10 às 03:00 (nesta rodada, aceitou o "
+            "pedido da lista de apresentantes e ficou 45 s sem mandar nada).")
 
 
-def _rodadas_antes(db, *achados_por_rodada):
+def _rodadas_antes(db, *rodadas, agora=SEG):
     """As rodadas anteriores do PROTESTO_CRA, a mais velha primeiro, e a de
-    agora (RODANDO). Devolve o id da rodada de agora."""
+    agora (RODANDO, às `agora`). Cada rodada é a lista de achados (de 3 em 3 h
+    antes de `agora`) ou (hora de início, achados). Devolve o id da de agora."""
     p = _processo(db, "PROTESTO_CRA")
     with db.transaction() as con:
         bd = banco(con)
-        for i, achados in enumerate(achados_por_rodada):
+        for i, rodada in enumerate(rodadas):
+            inicio, achados = (rodada if isinstance(rodada, tuple)
+                               else (agora - timedelta(hours=3 * (len(rodadas) - i)), rodada))
             bd.escrever(
                 """INSERT INTO au_execucoes(processo_id, iniciada_em, terminada_em, situacao,
                                             achados) VALUES (%s, %s, %s, %s, %s)""",
-                (p["id"], f"2026-10-{20 + i}T11:30:00", f"2026-10-{20 + i}T11:31:00",
+                (p["id"], inicio.isoformat(timespec="seconds"),
+                 (inicio + timedelta(minutes=1)).isoformat(timespec="seconds"),
                  SCH.OK, json.dumps(achados)))
-        [agora] = bd.escrever(
+        [nova] = bd.escrever(
             """INSERT INTO au_execucoes(processo_id, iniciada_em, situacao)
                VALUES (%s, %s, %s) RETURNING id""",
-            (p["id"], SEG.isoformat(timespec="seconds"), SCH.RODANDO))
-    return agora["id"]
+            (p["id"], agora.isoformat(timespec="seconds"), SCH.RODANDO))
+    return nova["id"]
 
 
-def _ctx_da_rodada(db, tmp_path, execucao_id, timeout_s=120):
+def _ctx_da_rodada(db, tmp_path, execucao_id, timeout_s=120, agora=SEG):
     p = _processo(db, "PROTESTO_CRA")
-    return PROC.Contexto(db=db, agora=SEG, pasta_dados=tmp_path, raiz=RAIZ,
+    return PROC.Contexto(db=db, agora=agora, pasta_dados=tmp_path, raiz=RAIZ,
                          processo={"id": p["id"], "codigo": "PROTESTO_CRA", "parametros": {},
                                    "timeout_s": timeout_s},
                          execucao_id=int(execucao_id))
@@ -1575,13 +1581,15 @@ def test_cra_lenta_em_n_menos_1_rodadas_seguidas_continua_lenta(casa, tmp_path, 
     assert _LENTA in r["achados"]
 
 
-def test_cra_lenta_em_n_rodadas_seguidas_sem_nada_certo_hoje_e_erro(casa, tmp_path,
-                                                                   monkeypatch):
+def test_cra_lenta_em_n_rodadas_seguidas_sem_nada_certo_nelas_e_erro(casa, tmp_path,
+                                                                    monkeypatch):
     """A CRA travada de vez: aceita o pedido, nunca entrega, e nada dela deu
-    certo hoje. O 200 de ontem e as chamadas de hoje que falharam não contam."""
+    certo desde a primeira das 3 rodadas. O 200 de antes da janela (ontem, ou
+    hoje às 02:00) e as chamadas da janela que falharam não contam."""
     db = casa["db"]
     _calada_depois_de_aceitar(monkeypatch)
     _chamada_da_cra(db, (SEG - timedelta(days=1)).isoformat(), "RemessaPendente", 200)
+    _chamada_da_cra(db, SEG.replace(hour=2).isoformat(), "Cancelamento", 200)
     _chamada_da_cra(db, SEG.replace(hour=8).isoformat(), "Desistencia", None, "ERRO")
     _chamada_da_cra(db, SEG.replace(hour=8, minute=5).isoformat(), "Autorizacao", 503, "ERRO")
     rodada = _rodadas_antes(db, [{"ligacao": "ok"}], [_LENTA], [_LENTA])
@@ -1590,9 +1598,11 @@ def test_cra_lenta_em_n_rodadas_seguidas_sem_nada_certo_hoje_e_erro(casa, tmp_pa
     assert r["relato"].startswith(_TRAVADA), r["relato"]
     assert "Ninguém baixou a remessa da CRA hoje" in r["relato"]
     assert "Confira a internet" not in r["relato"]
-    assert r["erro"].startswith("CRA travada: lenta em 3 rodadas seguidas")
+    assert r["erro"] == ("CRA travada: lenta em 3 rodadas seguidas e nenhuma chamada 2xx "
+                         "desde 2026-10-26T03:00:00")
     [lenta] = [a for a in r["achados"] if a.get("ligacao") == "lenta"]
     assert lenta["travada"] is True and lenta["rodadas_lentas_seguidas"] == 3
+    assert lenta["chamadas_certas_desde"] == "2026-10-26T03:00:00"
     assert lenta["parou_na_leitura"] is True
     # A próxima rodada continua a conta (o ERRO também é «lenta»): 4 seguidas.
     with db.transaction() as con:
@@ -1655,8 +1665,41 @@ def test_cra_que_manda_devagar_em_n_rodadas_sem_nada_certo_hoje_tambem_e_erro(
     assert r["situacao"] == SCH.ERRO, r["relato"]
     assert r["relato"].startswith(
         "A CRA aceita o pedido e não responde há 3 rodadas seguidas, e nenhuma chamada à "
-        "CRA deu certo hoje (nesta rodada, a lista de apresentantes não chegou inteira em "
-        "1 s, sem ficar 1 s calada).")
+        "CRA deu certo desde a rodada de 26/10 às 03:00 (nesta rodada, a lista de "
+        "apresentantes não chegou inteira em 1 s, sem ficar 1 s calada).")
+
+
+@pytest.mark.parametrize("dia1, dia2", [
+    (datetime(2026, 10, 27), datetime(2026, 10, 28)),     # terça → quarta
+    (datetime(2026, 10, 23), datetime(2026, 10, 26)),     # sexta → segunda
+])
+def test_cra_que_respondeu_na_vespera_nao_e_travada_as_11h30(casa, tmp_path, monkeypatch,
+                                                              dia1, dia2):
+    """Verificação do #755 (R1): de 28/11 a 08/12, as chamadas da CRA que deram
+    certo caíram entre 12:36 e 19:15, e às 11:30 «nada deu certo hoje» vale
+    quase sempre. Lenta às 11:30 e às 14:10 do dia 1 (com 200 às 13:00) e
+    lenta às 11:30 do dia 2 não é CRA travada; numa janela de 24 h, a
+    segunda-feira depois da sexta também daria ERRO. Às 14:10 do dia 2, sem
+    nada certo desde as 14:10 do dia 1, é."""
+    db = casa["db"]
+    _calada_depois_de_aceitar(monkeypatch)
+    _chamada_da_cra(db, dia1.replace(hour=13).isoformat(), "RemessaPendente", 200)
+    as_11h30 = dia2.replace(hour=11, minute=30)
+    rodada = _rodadas_antes(db, (dia1.replace(hour=11, minute=30), [_LENTA]),
+                            (dia1.replace(hour=14, minute=10), [_LENTA]), agora=as_11h30)
+    r = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, rodada, agora=as_11h30))
+    assert r["situacao"] == SCH.AVISO, r["relato"]
+    assert "A CRA respondeu devagar" in r["relato"] and not r.get("erro")
+    assert not any(a.get("travada") for a in r["achados"])
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_execucoes SET situacao=%s, achados=%s WHERE id=%s",
+                            (r["situacao"], json.dumps(r["achados"]), rodada))
+    as_14h10 = dia2.replace(hour=14, minute=10)
+    seguinte = _rodadas_antes(db, agora=as_14h10)
+    r = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, seguinte, agora=as_14h10))
+    assert r["situacao"] == SCH.ERRO, r["relato"]
+    assert (f"nenhuma chamada à CRA deu certo desde a rodada de {dia1:%d/%m} às 14:10"
+            in r["relato"])
 
 
 def test_o_sirc_vazio_esta_em_dia(casa, tmp_path):

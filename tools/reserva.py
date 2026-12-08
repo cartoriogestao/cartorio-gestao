@@ -591,7 +591,10 @@ def receber_chaves(local: str, schema: str, privada: Path, pasta_dados: Path) ->
     except ValueError as erro:
         print(f"chaves: {erro} — a pública no principal é a deste Mac? (`chave-da-reserva`)")
         return 1
-    gravados = RCH.gravar(pasta_dados, arquivos)
+    # Depois de assumir, o cofre da automação deste Mac é o que vale: o do pacote (do Windows
+    # parado) não o cobre.
+    assumiu = (os.environ.get("CG_MODO_RESERVA") or "").strip() == "0"
+    gravados = RCH.gravar(pasta_dados, arquivos, com_cofre=not assumiu)
     marca.write_text(linha[0] + "\n", encoding="ascii")
     print(f"chaves: {len(gravados)} arquivo(s) recebidos ({', '.join(gravados)})")
     return 0

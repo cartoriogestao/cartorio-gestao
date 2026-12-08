@@ -198,12 +198,37 @@ PRAZO_DO_TESTE_DA_CRA_S = 45
 
 def _prazo_do_teste_da_cra(ctx: Contexto) -> int:
     """Metade da rodada, no máximo `PRAZO_DO_TESTE_DA_CRA_S`: sobra tempo para o
-    resto da rodada dizer o que mediu mesmo quando a CRA não responde."""
+    resto da rodada dizer o que mediu mesmo quando a CRA não responde. Desde a
+    T052 é o prazo do SILÊNCIO (o do socket); o do relógio é
+    `_teto_do_teste_da_cra`."""
     try:
         rodada = int(ctx.processo.get("timeout_s") or 120)
     except (TypeError, ValueError):
         rodada = 120
     return max(1, min(PRAZO_DO_TESTE_DA_CRA_S, rodada // 2))
+
+
+#: LENTA NÃO É FORA DO AR (T052, 08/12/2026). Na 3.7.24 o teto do relógio era
+#: igual ao prazo do socket, e a CRA que mandava a lista devagar dava o mesmo
+#: ERRO da CRA calada: 07/12 às 11:30 e às 14:10 e 08/12 às 11:30, enquanto às
+#: 12:48 de 07/12 a mesma lista chegou em 16,7 s e as chamadas pequenas da CRA
+#: respondiam em menos de 3 s. Desde 14/10, 7 das 11 rodadas de terça foram
+#: lentas (quarta e quinta, nenhuma); a lista não cresceu (≈3,1 MB). Agora o
+#: socket é o prazo do SILÊNCIO (`_prazo_do_teste_da_cra`, sem retentativa) e o
+#: relógio ganha esta folga: calada por esse prazo, a CRA não respondeu (ERRO);
+#: falando até o fim do relógio sem terminar a lista, ela está lenta.
+FOLGA_DA_CRA_LENTA_S = 15
+
+
+def _teto_do_teste_da_cra(ctx: Contexto, silencio: int) -> int:
+    """O relógio da chamada inteira: o prazo do silêncio mais a folga, sem
+    passar de 3/4 da rodada (120 s → 60 s), para o resto da rodada ainda
+    dizer o que mediu."""
+    try:
+        rodada = int(ctx.processo.get("timeout_s") or 120)
+    except (TypeError, ValueError):
+        rodada = 120
+    return max(silencio, min(silencio + FOLGA_DA_CRA_LENTA_S, rodada * 3 // 4))
 
 
 def _com_teto(medir, segundos: float, estourou: str) -> dict:
@@ -311,34 +336,47 @@ def verificar_cra(ctx: Contexto) -> dict:
                  f"{str(linha['ultima'])[11:16]}).")
     else:
         feito = f"Ninguém baixou a remessa da CRA hoje até as {ctx.agora:%H:%M}."
+    lenta = ""
     if ctx.parametros.get("testar_conexao", True):
         import cra21_api as CRA
-        segundos = _prazo_do_teste_da_cra(ctx)
+        silencio = _prazo_do_teste_da_cra(ctx)
+        teto = _teto_do_teste_da_cra(ctx, silencio)
+        # SEM RETENTATIVA: com uma segunda tentativa, a CRA calada na primeira
+        # chegaria ao fim do relógio e passaria por lenta.
         diag = _com_teto(
-            lambda: CRA.diagnostico(CRED.PRODUCAO, pasta=ctx.pasta_dados, prazo=segundos,
-                                    tentativas=1),
-            segundos, f"a lista de apresentantes não chegou inteira em {segundos} s")
-        if not diag.get("ok"):
+            lambda: CRA.diagnostico(CRED.PRODUCAO, pasta=ctx.pasta_dados, prazo=silencio,
+                                    tentativas=0),
+            teto, f"a lista de apresentantes não chegou inteira em {teto} s")
+        if diag.get("estourou"):
+            # Não ficou `silencio` segundos calada (o socket teria estourado
+            # antes, e isso volta como «não respondeu»): está mandando, devagar.
+            # A ligação está de pé; o veredito é o do banco.
+            lenta = (f" A CRA respondeu devagar: {str(diag.get('motivo')).rstrip('. ')}, "
+                     f"sem ficar {silencio} s calada.")
+            achados.append({"ligacao": "lenta", "motivo": diag.get("motivo"),
+                            "silencio_s": silencio, "teto_s": teto})
+        elif not diag.get("ok"):
             achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"]})
             motivo = str(diag.get("motivo") or "").rstrip(". ")
             return resultado(SCH.ERRO, (f"A CRA não respondeu como devia: {motivo}. "
                                         + feito + atraso)[:600],
                              achados, erro=str(diag.get("motivo"))[:500])
-        achados.append({"ligacao": "ok", "motivo": diag.get("motivo")})
+        else:
+            achados.append({"ligacao": "ok", "motivo": diag.get("motivo")})
     achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"],
                     "copias_conferidas": medida["lidas"], "dias_das_copias": medida["dias"]})
     if not baixadas:
         return resultado(
             SCH.AVISO,
             feito + " Pelo roteiro das Centrais, o retorno e o andamento vão até as 11:30 e a "
-            "confirmação até as 14:10. Baixe em Protesto → O dia da CRA." + atraso,
+            "confirmação até as 14:10. Baixe em Protesto → O dia da CRA." + atraso + lenta,
             achados, acoes)
     if falta_receber or atrasadas:
-        return resultado(SCH.AVISO, feito + atraso, achados, acoes)
+        return resultado(SCH.AVISO, feito + atraso + lenta, achados, acoes)
     return resultado(
         SCH.OK, feito + f" Toda remessa baixada nos últimos {medida['dias']} dias está recebida "
         f"({medida['lidas']} cópia(s) conferida(s)). Nenhum prazo da casa com a CRA passou da "
-        "hora.", achados, acoes)
+        "hora." + lenta, achados, acoes)
 
 
 def verificar_roteiro_do_protesto(ctx: Contexto) -> dict:

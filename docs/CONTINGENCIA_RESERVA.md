@@ -40,11 +40,19 @@ O que acontece, nesta ordem:
 4. As sequências sobem ao maior id, as pastas apontam para as cópias do Mac,
    o `reserva.env` passa a modo principal e o serviço reinicia.
 
-`assumir.sh ASSUMIR` faz o mesmo: ele chama o botão.
+`assumir.sh ASSUMIR` faz o mesmo: ele chama o botão. No Mac, o aplicativo **Servidor
+reserva** (em `/Applications`) faz os dois lados — ligar e desligar — com confirmação
+(`docs/SERVIDOR_RESERVA_MACOS.md`).
 
 Não ligue o Windows para gravar enquanto o Mac estiver lançando.
 
 ## A volta
+
+O caminho de agora é o **Desligar…** do aplicativo (`reserva.py desligar`): leva
+ao Windows as linhas novas, alteradas e apagadas, e para se o Windows tiver
+gravado depois da queda (`docs/SERVIDOR_RESERVA_MACOS.md`, «A volta do
+principal»). O `voltar` abaixo leva só as linhas de id novo; serve quando o
+Mac só acrescentou.
 
 Com os dois bancos no ar e o Windows ainda somente leitura, no Mac, com as
 variáveis do `reserva.env`:

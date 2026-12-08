@@ -27,7 +27,10 @@ COMANDOS
     assumir            a reserva vira o principal (o principal caiu e não volta hoje)
     emergencia         o botão: trava a escrita do principal se ele responder, desliga a
                        assinatura, despeja a reserva e promove (é o que o assumir.sh chama)
-    voltar             devolve ao principal o que a reserva gravou e religa a réplica
+    desligar           o Mac, que assumiu, devolve TUDO ao Windows (linhas novas, alteradas e
+                       apagadas), confere e volta a ser reserva (tools/reserva_volta.py)
+    voltar             devolve ao principal só as linhas novas e religa a réplica (o desligar
+                       substitui: em horas de balcão o Mac também altera linhas)
     chave-da-reserva   sorteia o par de chaves da reserva (uma vez) e mostra a pública
     chaves             abre o pacote de segredos que o principal cifrou para a reserva
     pastas             copia as pastas configuradas FORA da pasta de arquivos (--apontar: assumir)
@@ -36,6 +39,7 @@ AS CONEXÕES (nunca com senha na linha: a senha vai no `~/.pgpass`, como no prin
 `docs/SEGURANCA_REDE.md`, item 3):
     CG_RESERVA_PRINCIPAL_DSN   o banco do principal, pelo usuário `cg_replica`
     CG_RESERVA_LOCAL_DSN       o banco da reserva, pelo dono dele (`cg`)
+    CG_RESERVA_VOLTA_DSN       o banco do principal, por um usuário que pode gravar (só o desligar)
 """
 from __future__ import annotations
 
@@ -1017,6 +1021,8 @@ def _remontar(local: str, principal: str) -> None:
             except Exception as erro:  # noqa: BLE001 — publicação ausente: o SQL do principal a recria
                 print(f"publicação não ajustada ({erro}). Rode antes `sql-do-principal` no Windows.")
             continue
+        if comando.startswith("CREATE SUBSCRIPTION"):
+            _apagar_slot_velho(principal)
         try:
             with _abrir(local) as pg, pg.cursor() as c:
                 c.execute(comando)
@@ -1026,6 +1032,138 @@ def _remontar(local: str, principal: str) -> None:
             print(f"passo já feito ou sem assinatura antiga: {comando.split()[0]} ({erro})")
     print("assinatura cg_reserva recriada, sem copiar de novo as linhas já conferidas")
 
+
+
+def _apagar_slot_velho(principal: str) -> None:
+    """O `SET (slot_name = NONE)` larga o slot no principal. Ele continuaria segurando log, e o
+    CREATE SUBSCRIPTION seguinte esbarraria no mesmo nome. Só apaga se ninguém o usa."""
+    try:
+        with _abrir(principal) as pg, pg.cursor() as c:
+            c.execute("SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
+                      "WHERE slot_name = %s AND NOT active", (ASSINATURA,))
+            if c.rowcount:
+                print(f"slot velho {ASSINATURA} apagado no principal")
+    except Exception as erro:  # noqa: BLE001 — sem o slot, o CREATE segue
+        print(f"slot velho não apagado ({erro})")
+
+
+# ------------------------------------------------------------------ desligar (o Mac devolve)
+
+def desligar(local: str, principal: str, volta: str, schema: str, confirmacao: str, *,
+             marco: Path, env: Path, dados: Path) -> int:
+    """O Mac, que assumiu, devolve tudo ao Windows e volta a ser reserva (tools/reserva_volta.py)."""
+    import reserva_volta as V
+    schema = _schema_valido(schema)
+    pasta = dados / "contingencia"
+    pasta.mkdir(parents=True, exist_ok=True)
+    carimbo = V.carimbo()
+    despejo = pasta / f"antes-da-volta-{carimbo}.dump"
+    marcador = pasta / "marco.txt"
+    em_andamento = pasta / "volta-em-andamento"
+    guardado: dict = {}
+
+    def conferir() -> list[str]:
+        faltas = []
+        if not env.is_file():
+            faltas.append(f"não achei o {env}")
+        elif not V.modo_principal(env.read_text(encoding="utf-8")) and not em_andamento.exists():
+            # um desligar que parou no meio já pôs o Mac no modo reserva: repetir termina a volta
+            faltas.append("este Mac não está como principal (CG_MODO_RESERVA=0): não há o que desligar")
+        if not marco.is_file():
+            faltas.append(f"falta a cópia do Mac de quando assumiu (o marco): {marco}")
+        if not volta:
+            faltas.append("falta CG_RESERVA_VOLTA_DSN no reserva.env: a conexão do Windows que pode "
+                          "gravar (senha no ~/.pgpass)")
+        else:
+            try:
+                with V.abrir(volta) as w, w.cursor() as c:
+                    faltas.extend(V.faltas_no_windows(c, schema))
+            except Exception as erro:  # noqa: BLE001
+                faltas.append(f"o banco do Windows não responde pela conexão da volta ({erro})")
+        if not _principal_responde(principal):
+            faltas.append("o Windows não responde pela conexão da réplica (CG_RESERVA_PRINCIPAL_DSN)")
+        if not faltas and not marcador.exists():
+            marcador.write_text(f"{marco}\n", encoding="utf-8")
+        return faltas
+
+    def travar_windows() -> None:
+        with _abrir(volta) as pg, pg.cursor() as c:
+            marcar_somente_leitura(c)
+        print("Windows somente leitura")
+
+    def mac_so_le() -> None:
+        em_andamento.write_text(carimbo + "\n", encoding="utf-8")
+        shutil.copy2(env, env.with_name(env.name + f".antes-da-volta-{carimbo}"))
+        env.write_text(V.env_de_reserva(env.read_text(encoding="utf-8")), encoding="utf-8")
+        prefixo = os.environ.get("CG_LAUNCHD_PREFIXO") or "br.com.cartoriogestao"
+        subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{prefixo}.servidor"],
+                       check=False)
+        print("Mac somente leitura (reserva.env no modo reserva; servidor reiniciado)")
+
+    def despejar_mac() -> None:
+        argv = comando_de_despejo(_binario("pg_dump"), local, schema, despejo)
+        feito = subprocess.run(argv, capture_output=True, text=True, check=False)
+        if feito.returncode != 0:
+            raise SystemExit(f"o pg_dump do Mac falhou:\n{feito.stderr[-2000:]}")
+        print(f"cópia do Mac antes da volta: {despejo}")
+
+    def separar_arquivos() -> None:
+        raizes = {}
+        for nome, variavel in (("arquivos", "CG_RESERVA_ARQUIVOS"), ("pastas", "CG_RESERVA_PASTAS")):
+            valor = (os.environ.get(variavel) or "").strip()
+            if valor:
+                raizes[nome] = Path(valor).expanduser()
+        # dez minutos de folga: o despejo do marco termina um pouco depois de o Mac parar de copiar
+        V.separar_arquivos(raizes, marco.stat().st_mtime - 600, pasta / f"arquivos-da-volta-{carimbo}")
+
+    def montar_marco() -> None:
+        V.montar_marco(local, marco, _binario("pg_restore"))
+
+    def devolver_pastas() -> None:
+        with _abrir(local) as m, m.cursor() as cm, V.abrir(V.dsn_do_marco(local)) as s, s.cursor() as cs:
+            V.devolver_pastas(cm, cs, schema, ("archive_root",) + PASTAS_DA_CONFIGURACAO)
+
+    def planejar():
+        with (V.abrir(local) as m, m.cursor() as cm, V.abrir(volta) as w, w.cursor() as cw,
+              V.abrir(V.dsn_do_marco(local)) as s, s.cursor() as cs):
+            planos, problemas, tabs = V.planejar(cm, cw, cs, schema)
+        guardado["tabs"] = tabs
+        mexe = [p for p in planos if p.mexe]
+        print(f"plano: {len(mexe)} tabela(s) a transmitir")
+        if problemas:
+            relatorio = pasta / f"conflitos-{carimbo}.txt"
+            relatorio.write_text("\n".join(problemas) + "\n", encoding="utf-8")
+            print(f"lista completa em {relatorio}")
+        return planos, problemas
+
+    def transmitir(planos) -> None:
+        V.transmitir(local, volta, schema, planos, guardado["tabs"], acertar_sequencias)
+
+    def novo_marco() -> None:
+        # Daqui em diante o Windows tem o que o Mac tinha neste despejo: se o Mac voltar a lançar
+        # antes de a volta terminar, a próxima volta compara com ele.
+        marcador.write_text(f"{despejo}\n", encoding="utf-8")
+
+    def conferir_igual() -> list[str]:
+        return V.conferir_igual(local, volta, schema)
+
+    def soltar_windows() -> None:
+        with _abrir(volta) as pg, pg.cursor() as c:
+            soltar_somente_leitura(c)
+        print("Windows pode gravar de novo")
+
+    def limpar() -> None:
+        V.apagar_marco(local)
+        marcador.rename(pasta / f"marco-fechado-{carimbo}.txt")
+        em_andamento.unlink(missing_ok=True)
+        print("PRONTO: o Windows é o principal, e este Mac voltou a ser a reserva.")
+
+    return V.executar_desligar(
+        confirmacao=confirmacao, conferir=conferir, travar_windows=travar_windows,
+        mac_so_le=mac_so_le, despejar_mac=despejar_mac, separar_arquivos=separar_arquivos,
+        montar_marco=montar_marco, devolver_pastas=devolver_pastas, planejar=planejar,
+        transmitir=transmitir, novo_marco=novo_marco, conferir_igual=conferir_igual,
+        remontar=lambda: _remontar(local, principal), soltar_windows=soltar_windows, limpar=limpar)
 
 
 def _versao_no_banco(c, schema: str) -> str:
@@ -1086,6 +1224,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("emergencia")
     p.add_argument("--confirmo", default="")
     p.add_argument("--dump", default="", help="arquivo do pg_dump da reserva")
+    p = sub.add_parser("desligar", help="o Mac devolve tudo ao Windows e volta a ser reserva")
+    p.add_argument("--confirmo", default="")
+    p.add_argument("--volta", help="conexão do Windows que pode gravar (ou CG_RESERVA_VOLTA_DSN)")
+    p.add_argument("--marco", help="a cópia do Mac de quando assumiu (padrão: contingencia/marco.txt)")
+    p.add_argument("--env", help="o reserva.env (padrão: o da pasta de dados)")
     p = sub.add_parser("voltar")
     p.add_argument("--confirmo", default="")
     p.add_argument("--remontar", action="store_true",
@@ -1115,6 +1258,26 @@ def main(argv: list[str] | None = None) -> int:
             destino = destino / "contingencia" / "reserva.dump"
         try:
             return emergencia(local, principal, a.schema, a.confirmo, destino)
+        except TRAVA.ProducaoProtegida as erro:
+            print(f"Recuso: {erro}", file=sys.stderr)
+            return 2
+    if a.comando == "desligar":
+        principal = _dsn("CG_RESERVA_PRINCIPAL_DSN", a.principal)
+        volta = (a.volta or os.environ.get("CG_RESERVA_VOLTA_DSN") or "").strip()
+        if re.search(r"password\s*=", volta, re.I):
+            sys.exit("a senha não vai na conexão: use o ~/.pgpass")
+        dados = Path((os.environ.get("CARTORIO_GESTAO_DATA") or "").strip() or ".").expanduser()
+        marcador = dados / "contingencia" / "marco.txt"
+        if a.marco:
+            marco = Path(a.marco).expanduser()
+        elif marcador.is_file():
+            marco = Path(marcador.read_text(encoding="utf-8").strip())
+        else:
+            marco = dados / "contingencia" / "reserva.dump"
+        env = Path(a.env).expanduser() if a.env else dados / "reserva.env"
+        try:
+            return desligar(local, principal, volta, a.schema, a.confirmo,
+                            marco=marco, env=env, dados=dados)
         except TRAVA.ProducaoProtegida as erro:
             print(f"Recuso: {erro}", file=sys.stderr)
             return 2

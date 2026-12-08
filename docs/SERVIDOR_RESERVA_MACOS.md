@@ -238,15 +238,33 @@ que falta. Abra `http://<IP do Mac>:8775`: a faixa vermelha diz «SERVIDOR RESER
 - **Reserva desligada por dias:** passados os 20 GB, o principal descarta o log, e a réplica não
   retoma sozinha. Remonte com `reserva.py montar --refazer` (minutos).
 
+## O aplicativo «Servidor reserva»
+
+O instalador põe em `/Applications` o aplicativo **Servidor reserva** (o Spotlight o acha pelo
+nome; pode ficar no Dock). Ele diz se o Mac está como reserva ou como principal e oferece o passo
+seguinte:
+
+- **Ligar como principal…** — o Windows caiu: o Mac assume (o mesmo que o `assumir.sh`, abaixo);
+- **Desligar…** — o Windows voltou: o Mac transmite a ele tudo o que gravou e volta a ser reserva
+  (ver «A volta do principal»).
+
+Cada um pede que se digite LIGAR ou DESLIGAR e roda numa janela do Terminal, para se ver cada
+passo; o registro fica em `logs/principal-<ação>-<data>.log`. Por baixo está
+`installer/macos/principal.sh` (`estado`, `ligar LIGAR`, `desligar DESLIGAR`), que também serve no
+Terminal. Para reinstalar só o aplicativo: `bash installer/macos/instalar_aplicativo.sh`.
+
 ## Assumir — o principal caiu
 
 1. **Garanta que o Windows não volta a lançar:** desligue a máquina, ou pare o serviço do Cartório
    Gestão nela. Se os dois lançarem, o mesmo número sai duas vezes.
-2. No Mac:
+2. No aplicativo, **Ligar como principal…**; ou, no Terminal:
 
    ```
    bash ~/Library/Application\ Support/CartorioGestao/sistema/installer/macos/assumir.sh ASSUMIR
    ```
+
+   O pg_dump do Mac na hora de assumir é o **marco** da volta (`contingencia/marco.txt` diz qual
+   é): não o apague enquanto o Mac for o principal.
 
    O script:
    - desliga a réplica;
@@ -268,17 +286,34 @@ O balcão lança. O que depende dessas peças espera o principal voltar ou a mig
 ## A volta do principal
 
 Depois de um `assumir`, **o Mac passou a ser o principal**, e o banco do Windows ficou para trás.
-Não ligue o serviço do Cartório Gestão no Windows. Para devolver o papel ao Windows:
+Não ligue o serviço do Cartório Gestão no Windows para lançar. A volta é o **Desligar…** do
+aplicativo (ou `principal.sh desligar DESLIGAR`), que chama `reserva.py desligar`
+(`tools/reserva_volta.py`):
 
-1. numa janela sem movimento, pare o servidor do Mac (`launchctl bootout gui/$(id -u)/br.com.cartoriogestao.servidor`);
-2. copie o banco do Mac para o Windows (`pg_dump` do schema `producao` no Mac e `pg_restore` no
-   Windows: `docs/BACKUP.md`) e confira as contagens;
-3. no Windows, apague o slot velho, que continuaria segurando log:
-   `SELECT pg_drop_replication_slot('cg_reserva');`
-4. ligue o Windows e reinstale a reserva no Mac:
-   - `reserva.env` de volta ao modo reserva (há uma cópia em `reserva.env.antes-de-assumir`);
-   - `reserva.py montar --refazer`;
-   - `launchctl kickstart -k gui/$(id -u)/br.com.cartoriogestao.servidor`.
+1. confere, sem mexer em nada, a conexão e as permissões no Windows;
+2. o Windows fica somente leitura, e o Mac também (o `reserva.env` volta ao modo reserva e o
+   servidor reinicia): ninguém lança durante a volta;
+3. guarda um pg_dump do Mac e separa em `contingencia/arquivos-da-volta-<data>/` os arquivos que o
+   Mac gravou nas pastas de arquivos (a cópia para o Windows é à mão: o compartilhamento de lá não
+   é gravável daqui; o `LEIA-ME.txt` lista cada um);
+4. compara cada linha nos três bancos — o Mac, o Windows e o marco — e leva ao Windows as novas,
+   as alteradas e as apagadas, numa transação só (como a réplica aplica: sem gatilho);
+5. confere tabela por tabela, refaz a réplica sem copiar de novo, e solta o Windows.
+
+**Se o Windows gravou depois que a réplica parou** (o marco mostra a linha de um jeito e o Windows
+de outro), nada é transmitido: a lista vai para `contingencia/conflitos-<data>.txt` e a decisão é
+do oficial. Se parar no meio, os dois ficam só lendo e nada se perde; o **Ligar** devolve o
+lançamento ao Mac, e o **Desligar** pode ser repetido.
+
+**Antes do primeiro desligar**, o `reserva.env` precisa de `CG_RESERVA_VOLTA_DSN`: a conexão do
+Windows por um usuário que grava nas tabelas e pode `SET session_replication_role` (o dono, `cg`),
+com a senha no `~/.pgpass`. O `cg_replica` só lê. Sem isso, o desligar para no passo 1 e diz o que
+falta.
+
+O caminho à mão (pg_dump do Mac e pg_restore no Windows, `docs/BACKUP.md`) continua valendo se o
+desligar não servir: pare o servidor do Mac, restaure, apague o slot velho no Windows
+(`SELECT pg_drop_replication_slot('cg_reserva');`), volte o `reserva.env` ao modo reserva e
+rode `reserva.py montar --refazer`.
 
 ## O ensaio de 07/11/2026
 

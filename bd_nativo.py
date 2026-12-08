@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator, Mapping, Sequence
 
 import banco_pg
+import caminhos_reserva
 
 try:
     import psycopg
@@ -138,6 +139,8 @@ class Banco:
             self.linhas_afetadas = -1      # servidor reserva: ver `banco_pg.ignorado_na_reserva`
             return []
         protege = self._ponte is not None and self._ponte._em_transacao
+        # no Mac: o caminho do Windows vira o da cópia ao ler, e volta à forma do Windows ao gravar
+        parametros = caminhos_reserva.parametros_para_o_banco(parametros)
         try:
             with self._pg.cursor(row_factory=dict_row) as c:
                 if protege:
@@ -150,6 +153,8 @@ class Banco:
                         c.execute("RELEASE SAVEPOINT cg_nativo")
                     raise
                 linhas = c.fetchall() if c.description else []
+                if linhas and caminhos_reserva.mapa():
+                    linhas = [caminhos_reserva.linha_do_banco(linha) for linha in linhas]
                 # banco novo sendo GRAVADO (ver banco_pg.criar_por_reproducao):
                 # o que o nativo executa entra na gravação, senão a reprodução sai sem.
                 if self._ponte is not None:

@@ -33,6 +33,8 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+import caminhos_reserva
+
 try:  # o sistema roda sem o driver enquanto o PostgreSQL não estiver ligado
     import psycopg
     from psycopg import errors as _pgerr
@@ -370,6 +372,8 @@ def _valor_do_banco(v: Any) -> Any:
         return int(v) if v == v.to_integral_value() else float(v)
     if isinstance(v, memoryview):
         return bytes(v)
+    if isinstance(v, str):
+        return caminhos_reserva.do_banco(v)   # no Mac: o caminho do Windows vira o da cópia
     return v
 
 
@@ -387,6 +391,8 @@ def _valor_para_o_banco(v: Any) -> Any:
         return v.isoformat(" ")
     if isinstance(v, _dt.date):
         return v.isoformat()
+    if isinstance(v, str):
+        return caminhos_reserva.para_o_banco(v)   # no Mac: o banco guarda a forma do Windows
     return v
 
 

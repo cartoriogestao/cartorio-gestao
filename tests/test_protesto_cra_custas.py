@@ -679,6 +679,9 @@ def test_titulo_sem_apresentante_e_sem_valor_diz_os_dois_motivos():
     assert not r["itens"] and len(r["fora"]) == 1
     motivo = r["fora"][0]["motivo"]
     assert "apresentante" in motivo and "sem valor" in motivo, motivo
+    # Os motivos de um título não usam o «; » que separa os títulos na tela.
+    assert motivo.startswith("sem o código do apresentante e sem valor"), motivo
+    assert ";" not in motivo, motivo
 
 
 def test_com_pode_agir_o_relato_e_os_achados_dizem_qual_ficou_de_fora(monkeypatch, credencial):

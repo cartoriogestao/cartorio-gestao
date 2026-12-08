@@ -355,7 +355,7 @@ def _ainda_retido(retido: dict | None, t: dict) -> bool:
 
 
 def _o_que_falta(t: dict, data_prot: str) -> str | None:
-    """TUDO o que falta ao título para ir à CRA, separado por «; », ou `None`.
+    """TUDO o que falta ao título para ir à CRA, unido por « e », ou `None`.
 
     Todos os motivos, e não só o primeiro: o título migrado sem apresentante e
     sem valor (08/12/2026) aparecia só como «sem o código do apresentante», e
@@ -372,7 +372,9 @@ def _o_que_falta(t: dict, data_prot: str) -> str | None:
         faltas.append("sem a data do protocolo (nem o apontamento, nem protocolo AAMMDD)")
     if int(t["valor_centavos"] or 0) <= 0:
         faltas.append("sem valor — é dele que sai a faixa da tabela")
-    return "; ".join(faltas) or None
+    # « e », e não «; »: a tela e o relato já separam os TÍTULOS por «; » e
+    # « · », e os motivos de um título não podem parecer outro título.
+    return " e ".join(faltas) or None
 
 
 def pendentes(con: Any, *, hoje: str) -> dict:

@@ -84,12 +84,37 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             guias = REP.guias(con)
             rotina = RA.situacao_da_rotina(con)
             robo = RA.situacao_da_rotina(con, codigo=PRP.CODIGO)
+            marcas = PRP.marcas_da_geracao(con) if robo.get("existe") else []
         return render_template(
             "protesto_repasses.html", rel=rel, guias=guias, hoje=hoje(),
-            faltam=faltam, rotina=rotina, robo=robo, portais=REP.PASSO_NO_PORTAL,
+            faltam=faltam, rotina=rotina, robo=robo, marcas=marcas,
+            so_o_admin=SO_O_ADMIN, portais=REP.PASSO_NO_PORTAL,
             formas=REP.FORMAS_DE_REPASSE_DIRETO, reais=reais,
             fundamento=REP.FUNDAMENTO_DO_PRAZO,
             pode_mexer=QUEM_MEXE_NO_DINHEIRO)
+
+    @app.route("/protesto/repasses/robo/destravar", methods=["POST"])
+    @login_required
+    @roles_required(*SO_O_ADMIN)
+    def protesto_repasse_robo_destravar():
+        """Destrava a geração não confirmada do robô da CRA. ESCREVE. Só o ADMIN.
+
+        Sem a marca, a rodada seguinte volta a poder gerar o boleto daquela data,
+        com as conferências de sempre (verificação da 07, achado B2).
+        """
+        try:
+            with db.transaction() as con:
+                r = PRP.destravar_marca(con, _campo("chave"), motivo=_campo("motivo"),
+                                        usuario=usuario_nome(), agora=agora())
+        except RECUSAS as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("protesto_repasses"))
+        audit("PROTESTO_REPASSE_MARCA_DESTRAVADA", "au_processos", r["processo_id"],
+              {k: r[k] for k in ("chave", "movimento", "desde", "motivo")})
+        flash(f"Geração do retorno de {r['movimento_br']} destravada: na próxima rodada "
+              f"o robô pode gerar o boleto, se o portal ainda o der como pendente e o "
+              f"valor bater.", "success")
+        return redirect(url_for("protesto_repasses"))
 
     @app.route("/protesto/repasses/pendencias.csv")
     @login_required

@@ -1511,6 +1511,154 @@ def test_cra_que_recusou_a_credencial_nao_vira_lenta(casa, tmp_path, monkeypatch
     assert PROC.verificar_cra(_ctx(casa["db"], tmp_path))["situacao"] == SCH.ERRO
 
 
+# ------------- T054: lenta rodada após rodada e nada da CRA certo no dia é ERRO
+
+_LENTA = {"ligacao": "lenta", "motivo": _LEITURA_PAROU, "silencio_s": 45, "teto_s": 60,
+          "parou_na_leitura": True}
+_TRAVADA = ("A CRA aceita o pedido e não responde há 3 rodadas seguidas, e nenhuma chamada "
+            "à CRA deu certo hoje (nesta rodada, aceitou o pedido da lista de apresentantes "
+            "e ficou 45 s sem mandar nada).")
+
+
+def _rodadas_antes(db, *achados_por_rodada):
+    """As rodadas anteriores do PROTESTO_CRA, a mais velha primeiro, e a de
+    agora (RODANDO). Devolve o id da rodada de agora."""
+    p = _processo(db, "PROTESTO_CRA")
+    with db.transaction() as con:
+        bd = banco(con)
+        for i, achados in enumerate(achados_por_rodada):
+            bd.escrever(
+                """INSERT INTO au_execucoes(processo_id, iniciada_em, terminada_em, situacao,
+                                            achados) VALUES (%s, %s, %s, %s, %s)""",
+                (p["id"], f"2026-10-{20 + i}T11:30:00", f"2026-10-{20 + i}T11:31:00",
+                 SCH.OK, json.dumps(achados)))
+        [agora] = bd.escrever(
+            """INSERT INTO au_execucoes(processo_id, iniciada_em, situacao)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (p["id"], SEG.isoformat(timespec="seconds"), SCH.RODANDO))
+    return agora["id"]
+
+
+def _ctx_da_rodada(db, tmp_path, execucao_id, timeout_s=120):
+    p = _processo(db, "PROTESTO_CRA")
+    return PROC.Contexto(db=db, agora=SEG, pasta_dados=tmp_path, raiz=RAIZ,
+                         processo={"id": p["id"], "codigo": "PROTESTO_CRA", "parametros": {},
+                                   "timeout_s": timeout_s},
+                         execucao_id=int(execucao_id))
+
+
+def _chamada_da_cra(db, quando, operacao, status, nivel="INFO"):
+    with db.transaction() as con:
+        banco(con).escrever(
+            """INSERT INTO centrais_log(quando, central, operacao, nivel, evento, status_http)
+               VALUES (%s, 'CRA', %s, %s, 'REQUISICAO', %s)""",
+            (quando, operacao, nivel, status))
+
+
+def _calada_depois_de_aceitar(monkeypatch):
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    monkeypatch.setattr(CRA, "diagnostico",
+                        lambda ambiente, **k: {"ok": False, "motivo": _LEITURA_PAROU})
+
+
+def test_cra_lenta_em_n_menos_1_rodadas_seguidas_continua_lenta(casa, tmp_path, monkeypatch):
+    """Duas lentas seguidas (esta e a anterior; a de antes foi OK) não bastam."""
+    db = casa["db"]
+    assert PROC.RODADAS_LENTAS_PARA_ERRO == 3
+    _calada_depois_de_aceitar(monkeypatch)
+    rodada = _rodadas_antes(db, [_LENTA], [{"ligacao": "ok"}], [_LENTA])
+    r = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, rodada))
+    assert r["situacao"] == SCH.AVISO, r["relato"]       # ninguém baixou; não é ERRO
+    assert "A CRA respondeu devagar: aceitou o pedido" in r["relato"]
+    assert "não responde há" not in r["relato"] and not r.get("erro")
+    assert _LENTA in r["achados"]
+
+
+def test_cra_lenta_em_n_rodadas_seguidas_sem_nada_certo_hoje_e_erro(casa, tmp_path,
+                                                                   monkeypatch):
+    """A CRA travada de vez: aceita o pedido, nunca entrega, e nada dela deu
+    certo hoje. O 200 de ontem e as chamadas de hoje que falharam não contam."""
+    db = casa["db"]
+    _calada_depois_de_aceitar(monkeypatch)
+    _chamada_da_cra(db, (SEG - timedelta(days=1)).isoformat(), "RemessaPendente", 200)
+    _chamada_da_cra(db, SEG.replace(hour=8).isoformat(), "Desistencia", None, "ERRO")
+    _chamada_da_cra(db, SEG.replace(hour=8, minute=5).isoformat(), "Autorizacao", 503, "ERRO")
+    rodada = _rodadas_antes(db, [{"ligacao": "ok"}], [_LENTA], [_LENTA])
+    r = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, rodada))
+    assert r["situacao"] == SCH.ERRO, r["relato"]
+    assert r["relato"].startswith(_TRAVADA), r["relato"]
+    assert "Ninguém baixou a remessa da CRA hoje" in r["relato"]
+    assert "Confira a internet" not in r["relato"]
+    assert r["erro"].startswith("CRA travada: lenta em 3 rodadas seguidas")
+    [lenta] = [a for a in r["achados"] if a.get("ligacao") == "lenta"]
+    assert lenta["travada"] is True and lenta["rodadas_lentas_seguidas"] == 3
+    assert lenta["parou_na_leitura"] is True
+    # A próxima rodada continua a conta (o ERRO também é «lenta»): 4 seguidas.
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE au_execucoes SET situacao=%s, achados=%s WHERE id=%s",
+                            (SCH.ERRO, json.dumps(r["achados"]), rodada))
+    seguinte = _rodadas_antes(db)
+    r2 = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, seguinte))
+    assert r2["situacao"] == SCH.ERRO and "há 4 rodadas seguidas" in r2["relato"]
+
+
+def test_cra_lenta_em_n_rodadas_com_um_200_hoje_continua_lenta(casa, tmp_path, monkeypatch):
+    """Qualquer operação da CRA que deu 200 hoje mostra a CRA de pé."""
+    db = casa["db"]
+    _calada_depois_de_aceitar(monkeypatch)
+    _chamada_da_cra(db, SEG.replace(hour=8).isoformat(), "Desistencia", 200)
+    rodada = _rodadas_antes(db, [_LENTA], [_LENTA])
+    r = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, rodada))
+    assert r["situacao"] == SCH.AVISO, r["relato"]
+    assert "A CRA respondeu devagar" in r["relato"] and "não responde há" not in r["relato"]
+    assert not r.get("erro")
+    assert not any(a.get("travada") for a in r["achados"])
+
+
+def test_cra_lenta_em_n_rodadas_com_o_200_so_fora_do_banco_continua_lenta(casa, tmp_path,
+                                                                         monkeypatch):
+    """A chamada que deu certo e o banco não aceitou no log (#746) também conta;
+    a recusada que falhou, não."""
+    import centrais_log as CLOG
+    db = casa["db"]
+    _calada_depois_de_aceitar(monkeypatch)
+    arquivo = tmp_path / "fora.log"
+    monkeypatch.setattr(CLOG, "registro_fora_do_banco", lambda _db: arquivo)
+
+    def linha(operacao, status, nivel):
+        return json.dumps({"quando": SEG.replace(hour=8).isoformat(timespec="seconds"),
+                           "central": "CRA", "operacao": operacao, "nivel": nivel,
+                           "status_http": status,
+                           "erro": "OperationalError: database is locked"}) + "\n"
+
+    arquivo.write_text(linha("Autorizacao", None, "ERRO"), encoding="utf-8")
+    rodada = _rodadas_antes(db, [_LENTA], [_LENTA])
+    assert PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, rodada))["situacao"] == SCH.ERRO
+    arquivo.write_text(linha("Autorizacao", None, "ERRO") + linha("Cancelamento", 200, "INFO"),
+                       encoding="utf-8")
+    r = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, rodada))
+    assert r["situacao"] == SCH.AVISO, r["relato"]
+    assert "A CRA respondeu devagar" in r["relato"] and not r.get("erro")
+
+
+def test_cra_que_manda_devagar_em_n_rodadas_sem_nada_certo_hoje_tambem_e_erro(
+        casa, tmp_path, monkeypatch):
+    """A outra lenta do T052 (manda aos pedaços e não termina no relógio) entra
+    na mesma conta."""
+    db = casa["db"]
+    _com_credencial(monkeypatch)
+    rodada = _rodadas_antes(db, [_LENTA], [{"ligacao": "lenta", "silencio_s": 45}])
+    solta = _cra_que_manda_devagar(monkeypatch, [])
+    r = PROC.verificar_cra(_ctx_da_rodada(db, tmp_path, rodada, timeout_s=2))
+    solta.set()
+    assert r["situacao"] == SCH.ERRO, r["relato"]
+    assert r["relato"].startswith(
+        "A CRA aceita o pedido e não responde há 3 rodadas seguidas, e nenhuma chamada à "
+        "CRA deu certo hoje (nesta rodada, a lista de apresentantes não chegou inteira em "
+        "1 s, sem ficar 1 s calada).")
+
+
 def test_o_sirc_vazio_esta_em_dia(casa, tmp_path):
     assert PROC.verificar_sirc(_ctx(casa["db"], tmp_path))["situacao"] == SCH.OK
 

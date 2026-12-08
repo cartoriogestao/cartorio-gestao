@@ -364,9 +364,12 @@ def _guardar_fora_do_banco(db: Any, central: str, operacao: str, resposta: Any,
         pass
 
 
-def fora_do_banco(db: Any, *, central: str, operacoes: tuple[str, ...],
+def fora_do_banco(db: Any, *, central: str, operacoes: tuple[str, ...] | None,
                   desde: str) -> list[dict]:
     """As linhas recusadas desta Central e operações, desde `desde`. Só LÊ.
+
+    `operacoes=None` é toda operação (T054: «alguma chamada da CRA deu certo
+    hoje?»).
 
     Arquivo que não existe, ou linha que não se lê, é nenhuma linha. Lê o
     girado (`.1`) antes do atual, para a ordem ser a da gravação.
@@ -389,7 +392,7 @@ def fora_do_banco(db: Any, *, central: str, operacoes: tuple[str, ...],
         except ValueError:
             continue
         if (isinstance(linha, dict) and linha.get("central") == qual
-                and linha.get("operacao") in operacoes
+                and (operacoes is None or linha.get("operacao") in operacoes)
                 and str(linha.get("quando") or "") >= desde):
             saida.append(linha)
     return saida

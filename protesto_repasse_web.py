@@ -85,9 +85,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             rotina = RA.situacao_da_rotina(con)
             robo = RA.situacao_da_rotina(con, codigo=PRP.CODIGO)
             marcas = PRP.marcas_da_geracao(con) if robo.get("existe") else []
+            destravadas = PRP.destravadas_recentes(con) if robo.get("existe") else []
         return render_template(
             "protesto_repasses.html", rel=rel, guias=guias, hoje=hoje(),
-            faltam=faltam, rotina=rotina, robo=robo, marcas=marcas,
+            faltam=faltam, rotina=rotina, robo=robo, marcas=marcas, destravadas=destravadas,
             so_o_admin=SO_O_ADMIN, portais=REP.PASSO_NO_PORTAL,
             formas=REP.FORMAS_DE_REPASSE_DIRETO, reais=reais,
             fundamento=REP.FUNDAMENTO_DO_PRAZO,
@@ -105,15 +106,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         try:
             with db.transaction() as con:
                 r = PRP.destravar_marca(con, _campo("chave"), motivo=_campo("motivo"),
+                                        conferi=_campo("conferi") == "1",
                                         usuario=usuario_nome(), agora=agora())
         except RECUSAS as erro:
             flash(str(erro), "danger")
             return redirect(url_for("protesto_repasses"))
         audit("PROTESTO_REPASSE_MARCA_DESTRAVADA", "au_processos", r["processo_id"],
               {k: r[k] for k in ("chave", "movimento", "desde", "motivo")})
-        flash(f"Geração do retorno de {r['movimento_br']} destravada: na próxima rodada "
-              f"o robô pode gerar o boleto, se o portal ainda o der como pendente e o "
-              f"valor bater.", "success")
+        flash(f"Geração {r['rotulo']} destravada. Na próxima rodada o robô volta a "
+              f"gerar o boleto, se o portal ainda o der como pendente e o valor bater. "
+              f"Se o boleto do primeiro «OK» existir no portal, sairá um segundo.",
+              "warning")
         return redirect(url_for("protesto_repasses"))
 
     @app.route("/protesto/repasses/pendencias.csv")

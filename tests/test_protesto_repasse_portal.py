@@ -1493,10 +1493,11 @@ MARCA_26 = {"desde": "2026-10-29T14:30:00", "conta": CONTA, "movimento": "2026-1
 MOTIVO = "conferi no portal: o boleto do retorno de 26/10 não saiu"
 
 
-def _destravar(db, chave: str = CHAVE_26, motivo: str = MOTIVO) -> dict:
+def _destravar(db, chave: str = CHAVE_26, motivo: str = MOTIVO, *, conferi: bool = True,
+               agora: str = "2026-10-30T09:00:00") -> dict:
     with db.transaction() as con:
-        return PRP.destravar_marca(con, chave, motivo=motivo, usuario="mario",
-                                   agora="2026-10-30T09:00:00")
+        return PRP.destravar_marca(con, chave, motivo=motivo, conferi=conferi,
+                                   usuario="mario", agora=agora)
 
 
 def _estado_inteiro(db) -> dict:
@@ -1614,22 +1615,34 @@ def test_b2_a_tela_mostra_a_marca_e_o_admin_destrava(cg_casa_logada):
     html = _tela(casa)
     assert "Gerações não confirmadas" in html and "26/10/2026" in html
     assert 'action="/protesto/repasses/robo/destravar"' in html
+    assert "pode ter" in html and "outro\n      boleto do mesmo repasse" in html
+    assert 'name="conferi" value="1" required' in html
     token = _re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
     r = casa["c"].post("/protesto/repasses/robo/destravar",
-                       data={"csrf_token": token, "chave": CHAVE_26, "motivo": "curto"},
+                       data={"csrf_token": token, "chave": CHAVE_26, "motivo": "curto",
+                             "conferi": "1"},
                        follow_redirects=True)
     assert "Escreva o motivo" in r.get_data(as_text=True)
     assert _marcas_no_banco(casa["db"]) == {CHAVE_26: MARCA_26}
     r = casa["c"].post("/protesto/repasses/robo/destravar",
                        data={"csrf_token": token, "chave": CHAVE_26, "motivo": MOTIVO},
                        follow_redirects=True)
-    assert "destravada" in r.get_data(as_text=True)
+    assert "Marque que conferiu" in r.get_data(as_text=True)
+    assert _marcas_no_banco(casa["db"]) == {CHAVE_26: MARCA_26}
+    r = casa["c"].post("/protesto/repasses/robo/destravar",
+                       data={"csrf_token": token, "chave": CHAVE_26, "motivo": MOTIVO,
+                             "conferi": "1"},
+                       follow_redirects=True)
+    texto = r.get_data(as_text=True)
+    assert "destravada" in texto and "sairá um segundo" in texto
     assert _marcas_no_banco(casa["db"]) == {}
     with casa["db"].connect() as con:
         [a] = nativo(con).ler("SELECT * FROM audit_logs WHERE action=%s",
                               ("PROTESTO_REPASSE_MARCA_DESTRAVADA",))
     assert MOTIVO in a["details"]
-    assert "Gerações não confirmadas" not in _tela(casa)
+    html = _tela(casa)
+    assert "Gerações não confirmadas" not in html
+    assert "Destravadas por último" in html and MOTIVO in html
 
 
 def test_b2_quem_nao_e_admin_ve_a_marca_e_nao_destrava(cg_casa):
@@ -1646,5 +1659,66 @@ def test_b2_quem_nao_e_admin_ve_a_marca_e_nao_destrava(cg_casa):
     assert 'action="/protesto/repasses/robo/destravar"' not in html
     token = _re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
     casa["c"].post("/protesto/repasses/robo/destravar",
-                   data={"csrf_token": token, "chave": CHAVE_26, "motivo": MOTIVO})
+                   data={"csrf_token": token, "chave": CHAVE_26, "motivo": MOTIVO,
+                         "conferi": "1"})
     assert _marcas_no_banco(casa["db"]) == {CHAVE_26: MARCA_26}
+
+
+# Verificação da 07 do #752 (08/12/2026): M1 (conferência explícita), M2 (marca de
+# há pouco), B1 (letras), B2 (histórico na tela), B3 (marca antiga) e o teto de 30.
+
+
+def test_b2_sem_marcar_que_conferiu_nao_destrava(robo):
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    with pytest.raises(PRP.MarcaError, match="outro boleto do mesmo repasse"):
+        _destravar(robo, conferi=False)
+    assert _marcas_no_banco(robo) == {CHAVE_26: MARCA_26}
+
+
+def test_b2_motivo_sem_letras_nao_passa(robo):
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    with pytest.raises(PRP.MarcaError, match="motivo"):
+        _destravar(robo, motivo="..... 12345 .....  ////")
+    assert _marcas_no_banco(robo) == {CHAVE_26: MARCA_26}
+
+
+def test_b2_marca_de_ha_pouco_espera_o_prazo_da_rodada(robo):
+    """A rodada órfã (corredor morto, filho vivo) pode estar prestes a clicar: a
+    marca só se destrava depois do prazo da rodada mais a folga do corredor."""
+    import automacao as AU
+    recente = {**MARCA_26, "desde": "2026-10-30T08:59:00"}
+    _gravar_marcas(robo, {CHAVE_26: recente})
+    espera = AU.prazo_total_s(_processo_do_banco(robo)) + AU.FOLGA_DO_PRAZO_S
+    assert espera == 420
+    with pytest.raises(PRP.MarcaError, match="Espere até 09:06"):
+        _destravar(robo, agora="2026-10-30T09:05:59")
+    assert _marcas_no_banco(robo) == {CHAVE_26: recente}
+    _destravar(robo, agora="2026-10-30T09:06:00")
+    assert _marcas_no_banco(robo) == {}
+
+
+def test_b2_marca_antiga_por_conta_diz_a_conta(robo):
+    _gravar_marcas(robo, {CONTA: {"desde": "2026-10-28T14:30:00", "nossos_antes": []}})
+    r = _destravar(robo, chave=CONTA)
+    assert r["rotulo"] == f"da conta {CONTA}"
+    with robo.connect() as con:
+        [d] = PRP.destravadas_recentes(con)
+    assert (d["retorno"], d["por"], d["motivo"]) == ("—", "mario", MOTIVO)
+
+
+def test_b2_o_historico_guarda_as_ultimas_30(robo):
+    _gravar_marcas(robo, {})
+    for i in range(31):
+        chave = f"{CRA.normalizar(CONTA)}|2026-09-{i % 28 + 1:02d}"
+        estado = _estado_inteiro(robo)
+        with robo.transaction() as con:
+            nativo(con).escrever(
+                "UPDATE au_processos SET estado=%s WHERE codigo=%s",
+                (json.dumps({**estado, PRP.CHAVE_DO_ESTADO: {chave: {
+                    **MARCA_26, "desde": f"2026-10-01T00:{i:02d}:00"}}}), PRP.CODIGO))
+        _destravar(robo, chave=chave, motivo=f"{MOTIVO} número {i}")
+    lista = _estado_inteiro(robo)[PRP.CHAVE_DAS_DESTRAVADAS]
+    assert len(lista) == PRP.HISTORICO_DE_DESTRAVADAS == 30
+    assert lista[0]["motivo"].endswith("número 1") and lista[-1]["motivo"].endswith("número 30")
+    with robo.connect() as con:
+        assert len(PRP.destravadas_recentes(con)) == 5

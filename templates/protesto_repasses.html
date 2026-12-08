@@ -140,10 +140,14 @@
        sozinho. Destravar é do ADMIN, com o motivo (achado B2 da 07). #}
     {% if marcas %}
     <h4>Gerações não confirmadas</h4>
-    <p><small>O robô clicou em «OK» e o boleto não apareceu na lista. Enquanto a marca
-      existir, ele não gera de novo o boleto daquela data. Confira no portal da CRA:
-      se o boleto saiu, a marca sai sozinha na próxima rodada; se não saiu, gere à mão
-      ou destrave para o robô tentar de novo.</small></p>
+    <p><small>O robô clicou em «OK» e não viu o boleto na lista: <strong>ele pode ter
+      saído</strong>. Enquanto a marca existir, o robô não gera de novo o boleto daquela
+      data. Antes de destravar, procure no portal da CRA, em todos os períodos e
+      situações, um boleto deste retorno e deste valor, com qualquer data. Se houver,
+      não destrave: o robô o registra quando ele aparecer na lista com a data deste
+      retorno; se aparecer com outra data, a marca não sai sozinha, e também não se
+      destrava. <strong>Destravar com o boleto já emitido faz o robô gerar outro
+      boleto do mesmo repasse.</strong></small></p>
     <table class="table">
       <thead><tr><th>Retorno</th><th>Conta</th><th>Repasse</th><th>Títulos</th><th>Desde</th><th></th></tr></thead>
       <tbody>
@@ -158,12 +162,26 @@
             <label>O que você conferiu no portal
               <input type="text" name="motivo" required minlength="15" maxlength="500"
                      placeholder="ex.: conferi no portal, o boleto deste retorno não saiu"></label>
+            <label><input type="checkbox" name="conferi" value="1" required>
+              Conferi no portal da CRA e não há boleto deste retorno</label>
             <button type="submit" class="btn">Destravar</button>
           </form>
           {% else %}
           <small>Só o administrador destrava.</small>
           {% endif %}
           </td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if destravadas %}
+    <h4>Destravadas por último</h4>
+    <table class="table">
+      <thead><tr><th>Retorno</th><th>Conta</th><th>Quando</th><th>Quem</th><th>Motivo</th></tr></thead>
+      <tbody>
+      {% for d in destravadas %}
+      <tr><td>{{ d.retorno }}</td><td>{{ d.conta or '—' }}</td><td>{{ d.em }}</td>
+          <td>{{ d.por }}</td><td>{{ d.motivo }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

@@ -608,29 +608,40 @@ def marcas_da_geracao(con) -> list[dict]:
     return sorted(saida, key=lambda m: (m["desde"], m["chave"]))
 
 
-def destravar_marca(con, chave: str, *, motivo: str, usuario: str | None,
-                    agora: str) -> dict:
+def destravar_marca(con, chave: str, *, motivo: str, conferi: bool,
+                    usuario: str | None, agora: str) -> dict:
     """Tira a marca de uma geração não confirmada. ESCREVE.
 
-    Com a marca fora, a rodada seguinte volta a poder gerar o boleto daquela
-    data — e só gera se o portal ainda o der como pendente, se não houver
-    boleto daquele retorno na lista e se o valor bater com o que a casa
-    recebeu (as mesmas conferências de sempre). Por isso a tela pede o motivo:
-    quem destrava diz que conferiu no portal que o boleto não saiu.
+    DESTRAVAR É PARA O ROBÔ CLICAR DE NOVO. Com a marca fora, a rodada seguinte
+    volta a poder gerar o boleto daquela data, com as conferências de sempre
+    (pendente na lista, nenhum boleto daquele retorno na lista, valor igual ao
+    recebido). Se o primeiro «OK» gerou o boleto e ele não aparece na lista —
+    ou aparece com outra data de retorno —, sai um SEGUNDO boleto do mesmo
+    repasse. Por isso quem destrava marca que conferiu no portal que não há
+    boleto deste retorno (`conferi`), além de escrever o motivo
+    (verificação da 07 do #752, 08/12/2026, achado M1).
 
-    Recusa com rodada do robô em curso: ela pode estar no meio do «OK» daquela
-    mesma data. A linha do processo fica presa (`FOR UPDATE`), como na
-    gravação da marca pela rodada.
+    Recusa:
+      - sem a conferência, ou com motivo de menos de `MOTIVO_MINIMO` letras;
+      - com rodada do robô em curso: ela pode estar no meio do «OK»;
+      - com a marca mais nova que o prazo de uma rodada mais a folga: a rodada
+        que a gravou pode estar viva, órfã do corredor, prestes a clicar
+        (achado M2 da mesma verificação).
+    A linha do processo fica presa (`FOR UPDATE`), como na gravação da marca.
     """
+    if not conferi:
+        raise MarcaError("Marque que conferiu no portal da CRA que não há boleto deste "
+                         "retorno. Se houver, não destrave: destravar faz o robô gerar "
+                         "outro boleto do mesmo repasse.")
     razao = " ".join(str(motivo or "").split())
-    if len(razao) < MOTIVO_MINIMO:
+    if sum(ch.isalpha() for ch in razao) < MOTIVO_MINIMO:
         raise MarcaError("Escreva o motivo: o que você conferiu no portal da CRA "
                          "(por exemplo, que o boleto daquele retorno não saiu).")
     bd = banco(con)
     if not bd.tem_tabela("au_processos"):
         raise MarcaError("A central de automação não está instalada nesta casa.")
-    linha = bd.um("SELECT id, estado FROM au_processos WHERE codigo=%s FOR UPDATE",
-                  (CODIGO,))
+    linha = bd.um("SELECT id, estado, timeout_s, max_tentativas FROM au_processos "
+                  "WHERE codigo=%s FOR UPDATE", (CODIGO,))
     if not linha:
         raise MarcaError("O robô do boleto da CRA não está cadastrado na automação.")
     if bd.tem_tabela("au_execucoes") and bd.um(
@@ -643,8 +654,14 @@ def destravar_marca(con, chave: str, *, motivo: str, usuario: str | None,
     if chave not in marcas:
         raise MarcaError("Esta marca já não existe: a rodada a resolveu ou alguém "
                          "já a destravou. Recarregue a tela.")
-    marca = marcas.pop(chave)
-    marca = marca if isinstance(marca, dict) else {}
+    marca = marcas[chave] if isinstance(marcas[chave], dict) else {}
+    liberada = _liberada_em(marca, linha)
+    if liberada and _instante(agora) and _instante(agora) < liberada:
+        raise MarcaError(
+            f"A marca é de há pouco ({str(marca.get('desde'))[11:16]}): a rodada que a "
+            f"gravou pode ainda estar clicando. Espere até {liberada:%H:%M}, confira o "
+            f"portal e só então destrave.")
+    marcas.pop(chave)
     registro = {"chave": chave, "desde": str(marca.get("desde")),
                 "movimento": marca.get("movimento"), "conta": marca.get("conta"),
                 "repasse_centavos": int(marca.get("repasse_centavos") or 0),
@@ -657,8 +674,36 @@ def destravar_marca(con, chave: str, *, motivo: str, usuario: str | None,
                 (json.dumps(estado, ensure_ascii=False), int(linha["id"])))
     return {"processo_id": int(linha["id"]), "chave": chave,
             "movimento": marca.get("movimento"),
-            "movimento_br": _dia_br(marca.get("movimento")),
+            "rotulo": (f"do retorno de {_dia_br(marca.get('movimento'))}"
+                       if marca.get("movimento") else f"da conta {marca.get('conta') or chave}"),
             "desde": registro["desde"], "motivo": registro["motivo"]}
+
+
+def _instante(texto: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(texto)[:19])
+    except ValueError:
+        return None
+
+
+def _liberada_em(marca: dict, processo: dict) -> datetime | None:
+    """A partir de quando a marca se destrava: o `desde` mais o prazo de uma
+    rodada inteira e a folga do corredor. Marca sem `desde` legível: já."""
+    desde = _instante(marca.get("desde"))
+    if desde is None:
+        return None
+    import automacao as AU
+    return desde + timedelta(seconds=AU.prazo_total_s(processo) + AU.FOLGA_DO_PRAZO_S)
+
+
+def destravadas_recentes(con, limite: int = 5) -> list[dict]:
+    """As últimas marcas destravadas, da mais nova à mais velha. Só LÊ."""
+    estado = _estado_no_banco(con, {"codigo": CODIGO}) or {}
+    lista = [d for d in (estado.get(CHAVE_DAS_DESTRAVADAS) or []) if isinstance(d, dict)]
+    return [{"retorno": _dia_br(d.get("movimento")) if d.get("movimento") else "—",
+             "conta": d.get("conta") or "", "em": str(d.get("em") or "")[:16],
+             "por": d.get("por") or "", "motivo": d.get("motivo") or ""}
+            for d in reversed(lista[-int(limite):])]
 
 
 def _pasta_dos_arquivos(contexto) -> Path:

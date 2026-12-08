@@ -156,7 +156,7 @@ def normalizar(texto: Any) -> str:
 
 
 def centavos(texto: Any) -> int | None:
-    """«1.632,93» → 163293. None quando não é dinheiro."""
+    """«4.321,09» → 432109. None quando não é dinheiro."""
     achado = re.search(r"(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})(?!\d)", str(texto or ""))
     if not achado:
         return None
@@ -634,9 +634,9 @@ def ler_boletos(pagina: Pagina) -> dict[str, list[dict]]:
 
 
 def _centavos_da_lista(valor: Any) -> int | None:
-    """O valor do JSON: «1.632,93», «1632.93» ou número. None quando é outra coisa.
+    """O valor do JSON: «4.321,09», «4321.09» ou número. None quando é outra coisa.
 
-    «1.632» não se lê: tanto pode ser mil e tantos como um e pouco."""
+    «4.321» não se lê: tanto pode ser mil e tantos como um e pouco."""
     if isinstance(valor, bool):
         return None
     texto = re.sub(r"^R\$\s*", "", str(valor if valor is not None else "").strip())
@@ -677,6 +677,15 @@ def _ler_lista_de_pendentes(pagina: Pagina) -> list[dict]:
               else None)
     if not isinstance(linhas, list):
         raise recusa
+    # O CARTÓRIO DA LINHA (`idCartorio`): a lista é a do cartório que entrou, e
+    # uma linha de outro cartório seria um boleto de outro cartório gerado por
+    # este. O robô não sabe o número do seu, mas sabe que é um só: lista com
+    # mais de um é recusa (verificação da 07, 07/12/2026, achado B4).
+    cartorios = {str(x.get("idCartorio")).strip() for x in linhas
+                 if isinstance(x, dict) and str(x.get("idCartorio") or "").strip()}
+    if len(cartorios) > 1:
+        raise PaginaDesconhecida("A lista dos boletos pendentes de geração traz linhas de "
+                                 "mais de um cartório: o robô não gera nada por ela.")
     saida = []
     for x in linhas:
         if not isinstance(x, dict):
@@ -689,7 +698,8 @@ def _ler_lista_de_pendentes(pagina: Pagina) -> list[dict]:
         saida.append({"conta": conta, "movimento": dia, "movimento_em": dia,
                       "repasse": str(x.get("valor")), "repasse_centavos": valor,
                       "situacao": "Aguardando remessa" if aguarda else "BOLETO NÃO GERADO",
-                      "aguarda_remessa": aguarda, "origem": DA_LISTA, "links": []})
+                      "aguarda_remessa": aguarda, "origem": DA_LISTA, "links": [],
+                      "id_cartorio": str(x.get("idCartorio") or "").strip() or None})
     return saida
 
 
@@ -898,7 +908,8 @@ def ler_boleto_pdf(conteudo: bytes) -> dict:
         raise PortalError(f"A linha digitável do PDF não confere: {erro}") from erro
     norm = normalizar(plano)
     # Até 80 letras entre o rótulo e a data: o boleto da CRA-MA imprime
-    # «Vencimento Pagável preferencialmente nas agências Bradesco 30/10/2026».
+    # «Vencimento Pagável preferencialmente nas agências Bradesco 05/11/2026»
+    # (data fictícia).
     venc = re.search(r"vencimento\D{0,80}?(\d{2}/\d{2}/\d{4})", norm)
     valor = re.search(r"valor do documento\D{0,30}?(\d{1,3}(?:\.\d{3})*,\d{2})", norm)
     return {"linha_digitavel": linha, "barras": lido["barras"],
@@ -910,7 +921,8 @@ def ler_boleto_pdf(conteudo: bytes) -> dict:
             "beneficiario": _beneficiario_do_pdf(norm)}
 
 
-#: Carteira, número e dígito, como o boleto do Bradesco imprime: «09/00000011778-4».
+#: Carteira, número e dígito, como o boleto do Bradesco imprime:
+#: «09/00000043210-9» (número fictício).
 _RX_NOSSO_COM_CARTEIRA = re.compile(r"(?<![\d/])\d{2,3}/(\d{6,17})-\s?([0-9p])\b")
 
 #: Rótulos do boleto que a régua antiga tomava por nome do beneficiário.
@@ -920,11 +932,12 @@ _RX_ROTULO = re.compile(r"agencia|codigo|especie|quantidade|nosso numero|data d"
 def _nosso_numero_do_pdf(norm: str) -> str:
     """O nosso número impresso, com o dígito, como a lista do portal o mostra.
 
-    O PDF REAL DA CRA-MA (02/12/2026, boleto 117784) imprime «Data do
+    O PDF REAL DA CRA-MA (lido em 02/12/2026) imprime «Data do
     processamento» e «Nosso número» lado a lado, e o texto sai «nosso numero
-    02/12/2026 00000011778 … 09/00000011778-4». A régua antiga juntava a data
-    com o número (`0212202600000011778`), e a conferência com a lista
-    (`00000117784`) recusava o boleto verdadeiro. A data é a da impressão e
+    02/12/2026 00000043210 … 09/00000043210-9» (números fictícios). A régua
+    antiga juntava a data com o número (`0212202600000043210`), e a
+    conferência com a lista
+    (`00000432109`) recusava o boleto verdadeiro. A data é a da impressão e
     muda a cada download: não entra. Vale primeiro a forma carteira/número-
     dígito; sem ela, o número depois do rótulo, sem as datas do caminho.
     """

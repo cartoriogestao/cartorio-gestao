@@ -1449,6 +1449,68 @@ def test_cra_calada_continua_erro(casa, tmp_path, monkeypatch):
     assert not any(a.get("ligacao") == "lenta" for a in r["achados"])
 
 
+# ------------------- T053: calada depois de aceitar o pedido é lenta (08/12/2026)
+
+_LEITURA_PAROU = ("Não consegui falar com a CRA em crama.crabr.com.br: The read operation "
+                  "timed out. Confira a internet da serventia antes de tentar de novo.")
+
+
+def test_cra_que_aceitou_e_ficou_calada_esta_lenta_e_nao_fora_do_ar(casa, tmp_path,
+                                                                   monkeypatch):
+    """08/12/2026 às 13:25, com o T052 já na produção: ERRO «The read operation
+    timed out» depois de as chamadas pequenas das 13:00 voltarem 200 em 0,3 s."""
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    _remessa_baixada(casa["db"])
+    monkeypatch.setattr(CRA, "diagnostico",
+                        lambda ambiente, **k: {"ok": False, "motivo": _LEITURA_PAROU})
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path, timeout_s=120))
+    assert r["situacao"] == SCH.OK, r["relato"]
+    assert ("A CRA respondeu devagar: aceitou o pedido da lista de apresentantes e "
+            "ficou 45 s sem mandar nada.") in r["relato"]
+    assert "Confira a internet" not in r["relato"]
+    assert not r.get("erro")
+    assert {"ligacao": "lenta", "motivo": _LEITURA_PAROU, "silencio_s": 45, "teto_s": 60,
+            "parou_na_leitura": True} in r["achados"]
+
+
+def test_cra_que_aceitou_e_ficou_calada_sem_baixa_continua_aviso(casa, tmp_path,
+                                                                 monkeypatch):
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    monkeypatch.setattr(CRA, "diagnostico",
+                        lambda ambiente, **k: {"ok": False, "motivo": _LEITURA_PAROU})
+    r = PROC.verificar_cra(_ctx(casa["db"], tmp_path))
+    assert r["situacao"] == SCH.AVISO
+    assert "Ninguém baixou a remessa" in r["relato"] and "respondeu devagar" in r["relato"]
+
+
+def test_cra_que_parou_antes_do_pedido_chegar_continua_erro(casa, tmp_path, monkeypatch):
+    """Sem ligação, sem TLS ou sem conseguir mandar o pedido, a CRA não está ao
+    alcance: isso segue ERRO, com o texto do transporte."""
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    _remessa_baixada(casa["db"])
+    for causa in ("timed out", "_ssl.c:1011: The handshake operation timed out",
+                  "The write operation timed out", "[Errno 61] Connection refused",
+                  "[Errno 8] nodename nor servname provided, or not known"):
+        motivo = f"Não consegui falar com a CRA em crama.crabr.com.br: {causa}."
+        monkeypatch.setattr(CRA, "diagnostico",
+                            lambda ambiente, _m=motivo, **k: {"ok": False, "motivo": _m})
+        r = PROC.verificar_cra(_ctx(casa["db"], tmp_path))
+        assert r["situacao"] == SCH.ERRO, causa
+        assert not any(a.get("ligacao") == "lenta" for a in r["achados"]), causa
+
+
+def test_cra_que_recusou_a_credencial_nao_vira_lenta(casa, tmp_path, monkeypatch):
+    import cra21_api as CRA
+    _com_credencial(monkeypatch)
+    _remessa_baixada(casa["db"])
+    monkeypatch.setattr(CRA, "diagnostico", lambda ambiente, **k: {
+        "ok": False, "motivo": "A CRA recusou a credencial. Confira o usuário e a senha."})
+    assert PROC.verificar_cra(_ctx(casa["db"], tmp_path))["situacao"] == SCH.ERRO
+
+
 def test_o_sirc_vazio_esta_em_dia(casa, tmp_path):
     assert PROC.verificar_sirc(_ctx(casa["db"], tmp_path))["situacao"] == SCH.OK
 

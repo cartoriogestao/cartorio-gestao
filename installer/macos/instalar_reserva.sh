@@ -46,7 +46,7 @@ if [ ! -f "$PASTA/reserva.env" ]; then
 fi
 # instalação antiga (antes das chaves e das pastas): acrescenta o que falta, sem mexer no resto
 for var in CG_RESERVA_SMB_PASTAS CG_RESERVA_PASTAS CG_RESERVA_CHAVE CG_RESERVA_VOLTA_SSH \
-           CG_RESERVA_VOLTA_PSQL CG_RESERVA_VOLTA_PGPASS CG_RESERVA_VOLTA_PASTA; do
+           CG_RESERVA_VOLTA_PSQL CG_RESERVA_VOLTA_PGPASS CG_RESERVA_VOLTA_PASTA CG_CAMINHOS_WINDOWS; do
   grep -q "^$var=" "$PASTA/reserva.env" || grep "^$var=" "$PASTA/sistema/installer/macos/reserva.env.exemplo" \
     | sed -e "s#\$HOME/Library/Application Support/CartorioGestao#$PASTA#" >> "$PASTA/reserva.env"
 done

@@ -99,8 +99,9 @@ O CONTRATO, CONFERIDO EM 26/11/2026 (A008)
       dezoito: o décimo nono é o espaço que a extração do PDF comeu. Vai
       `AAAA-MM-DD HH:MM:SS` — e é a CHAMADA DE PROVA que confirma.
     - No WSDL, `ValorDeposito` e `ValorEmolumentos` são `decimal` com
-      minOccurs=1, embora o manual os diga opcionais; não vão (o .NET os lê
-      como zero). A prova confirma também isso.
+      minOccurs=1, embora o manual os diga opcionais. Desde 09/12/2026 vão
+      sempre (o depósito prévio da prenotação; emolumentos zerados), depois de
+      duas provas sem eles voltarem com «código 0».
 
 O CÓDIGO VERIFICADOR É OBRIGATÓRIO — A PROVA DE 27/11/2026
     A primeira chamada real (`InsertTituloAT` do título de prova) voltou com
@@ -727,7 +728,24 @@ def telefone_do_onr(telefone: Any) -> tuple[str, str] | None:
     return d[:2], d[2:]
 
 
-def campos_do_titulo(p: dict, ev: dict, senha: str | None = None) -> dict:
+def valor_do_onr(centavos: int) -> str:
+    """`decimal` do contrato: ponto decimal, duas casas, sem milhar."""
+    c = max(0, int(centavos or 0))
+    return f"{c // 100}.{c % 100:02d}"
+
+
+def deposito_do_titulo(bd, protocolo_id: int) -> int:
+    """O depósito prévio ligado à prenotação (`cx_depositos.ri_protocolo_id`),
+    em centavos. Sem a tabela ou sem depósito, zero."""
+    if not (bd.tem_tabela("cx_depositos") and bd.tem_coluna("cx_depositos", "ri_protocolo_id")):
+        return 0
+    from caixa_schema import centavos
+    return sum(centavos(d["valor"]) for d in bd.ler(
+        "SELECT valor FROM cx_depositos WHERE ri_protocolo_id=%s", (int(protocolo_id),)))
+
+
+def campos_do_titulo(p: dict, ev: dict, senha: str | None = None,
+                     deposito_centavos: int = 0) -> dict:
     """Os campos do `InsertTituloAT` — o título como está NESTE banco, e o
     evento da fila como status inicial. Recusa (`AcompanhamentoError`) o que
     o manual exige e a prenotação não tem: melhor a fila esperar com a frase
@@ -740,7 +758,8 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None) -> dict:
       - `DataPrevisaoEntrega` é o fim do prazo da prenotação (`data_limite`).
       - `ModoNotificacaoStatus` é «E» quando há e-mail e «S» quando só há
         telefone: **o ONR avisa o apresentante a cada status** por esse meio.
-      - Valores de depósito e de emolumentos não vão (são opcionais)."""
+      - Os valores vão sempre (09/12/2026): o depósito prévio da prenotação
+        e os emolumentos zerados — ver o comentário no dicionário abaixo."""
     numero = _digitos(p.get("numero"))
     if not numero or len(numero) > 11:
         raise AcompanhamentoError(f"O número do protocolo «{p.get('numero')}» não cabe no ONR "
@@ -775,6 +794,13 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None) -> dict:
         "ApresentanteDDDTelefone": fone[0] if (fone and modo == "S") else None,
         "ApresentanteNumeroTelefone": fone[1] if (fone and modo == "S") else None,
         "ApresentanteCPFCNPJ": doc or None,
+        # OS VALORES VÃO SEMPRE (09/12/2026). O WSDL os declara `decimal` com
+        # minOccurs=1, embora o manual os diga opcionais, e duas provas sem eles
+        # voltaram com «código 0 — Erro de sistema». O depósito é o prévio da
+        # prenotação; os emolumentos do título só se conhecem no registro, e
+        # vão zerados.
+        "ValorDeposito": valor_do_onr(deposito_centavos),
+        "ValorEmolumentos": valor_do_onr(0),
         "DataProtocolo": data_protocolo,
         "DataPrevisaoEntrega": data_do_onr(p["data_limite"], "23:59:59"),
         "ModoNotificacaoStatus": modo,
@@ -1007,7 +1033,8 @@ def avaliar(bd, ev: dict, *, titulo: dict | None, p: dict | None = None,
     campos = None
     if titulo is None:
         try:
-            campos = campos_do_titulo(p, dict(ev, descricao=texto))
+            campos = campos_do_titulo(p, dict(ev, descricao=texto),
+                                      deposito_centavos=deposito_do_titulo(bd, pid))
         except AcompanhamentoError as erro:
             return espera("DADO", f"Esperando dado: {erro}")
     return {"acao": "SOBE", "espera": "", "frase": "", "texto": texto, "campos": campos}
@@ -1364,6 +1391,45 @@ def previa_da_prova(con, protocolo_id: int, *, amb: str) -> dict:
         break
     return {"protocolo": p, "titulo": titulo, "ambiente": amb, "vai": vai, "segura": segura,
             "anulados": anulados, "texto_curto": curto}
+
+
+def ler_titulos_no_onr(sessao, *, de: str, ate: str, protocolo: str = "") -> dict:
+    """SÓ LÊ NO ONR (`ListTitulosAT`): os títulos que o Acompanhamento tem
+    desta serventia entre `de` e `ate` (AAAA-MM-DD), ou só o do `protocolo`.
+
+    É O DIAGNÓSTICO DA PROVA RECUSADA (09/12/2026). A segunda prova voltou
+    com «código 0 — Não foi possível prosseguir», que o manual chama de «Erro
+    de sistema» e não diz o campo. Uma leitura que também devolva erro aponta
+    para o serviço (habilitação da serventia no ONR, acesso), e não para os
+    dados do título; uma leitura que responda mostra se algo do título ficou
+    lá. Nada se grava aqui, nem no ONR nem no banco.
+
+    Devolve {ok, codigo, descricao, qtde, titulos: [{IDTitulo, Protocolo,
+    DataUltimoStatus, IDTipoStatus, status}]}. A recusa do ONR vem como
+    `ok=False` com o código; a falha de rede ou de login sobe (`WSOficioError`)."""
+    try:
+        r = sessao.titulos_no_acompanhamento(de=de, ate=ate, protocolo=_digitos(protocolo),
+                                             por_pagina=50)
+    except WS.WSOficioRecusou as e:
+        return {"ok": False, "codigo": str(e.codigo), "descricao": str(e.descricao or ""),
+                "qtde": 0, "titulos": []}
+    brutos = r.get("Titulos")
+    if isinstance(brutos, dict):
+        brutos = [brutos]
+    titulos = []
+    for t in brutos if isinstance(brutos, list) else []:
+        if not isinstance(t, dict):
+            continue
+        titulos.append({"IDTitulo": str(t.get("IDTitulo") or ""),
+                        "Protocolo": str(t.get("Protocolo") or ""),
+                        "DataUltimoStatus": str(t.get("DataUltimoStatus") or ""),
+                        "IDTipoStatus": str(t.get("IDTipoStatus") or ""),
+                        "status": rotulo_do_status(t.get("IDTipoStatus"))})
+    try:
+        qtde = int(str(r.get("QtdeRegistros") or len(titulos)))
+    except ValueError:
+        qtde = len(titulos)
+    return {"ok": True, "codigo": "", "descricao": "", "qtde": qtde, "titulos": titulos}
 
 
 #: O que a prévia mostra no lugar da senha de consulta.

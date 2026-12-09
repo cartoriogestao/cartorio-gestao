@@ -35,6 +35,8 @@ transações curtas DEPOIS de cada resposta do ONR.
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from flask import flash, redirect, render_template, request, url_for
 
 import onr_acompanhamento as ACOMP
@@ -207,6 +209,49 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             flash("«Prenotado» retroativo anotado na fila." if anotou
                   else "Não deu para anotar o «prenotado» deste título.", "ok" if anotou else "danger")
         return redirect(url_for("onr_acompanhamento"))
+
+    @app.route("/ri/onr/acompanhamento/prova/leitura", methods=["POST"])
+    @roles_required("ADMIN")
+    def onr_acompanhamento_prova_leitura():
+        """SÓ LÊ NO ONR (09/12/2026): a lista de títulos do Acompanhamento desta
+        serventia (`ListTitulosAT`). Não envia, não grava, não avisa ninguém —
+        e por isso não pede o envio ligado. Serve para separar «o serviço não
+        responde à serventia» de «o ONR não aceitou os dados do título»."""
+        amb = _amb()
+        hoje = date.today()
+        de = (request.form.get("de") or "").strip() or (hoje - timedelta(days=120)).isoformat()
+        ate = (request.form.get("ate") or "").strip() or hoje.isoformat()
+        protocolo = (request.form.get("protocolo") or "").strip()
+        pid = numero_digitado(request.form.get("protocolo_id"))
+        try:
+            date.fromisoformat(de), date.fromisoformat(ate)
+        except ValueError:
+            flash("Datas da leitura em AAAA-MM-DD. Nada foi consultado.", "danger")
+            return redirect(url_for("onr_acompanhamento_prova", protocolo_id=pid))
+        try:
+            lido = ACOMP.ler_titulos_no_onr(WS.Sessao(ambiente=amb), de=de, ate=ate,
+                                            protocolo=protocolo)
+        except WS.WSOficioError as erro:
+            audit("ONR_ACOMPANHAMENTO_LEITURA", "onr_at_titulos", None,
+                  {"ambiente": amb, "de": de, "ate": ate, "falhou": str(erro)[:300]})
+            flash(f"Leitura no ONR ({amb.lower()}) não completou: {erro}", "danger")
+            return redirect(url_for("onr_acompanhamento_prova", protocolo_id=pid))
+        audit("ONR_ACOMPANHAMENTO_LEITURA", "onr_at_titulos", None,
+              {"ambiente": amb, "de": de, "ate": ate, "protocolo": protocolo,
+               "ok": lido["ok"], "codigo": lido["codigo"], "qtde": lido["qtde"]})
+        periodo = f"de {de} a {ate}" + (f", protocolo {protocolo}" if protocolo else "")
+        if not lido["ok"]:
+            flash(f"Leitura no ONR ({amb.lower()}, {periodo}): o ONR recusou a LEITURA — "
+                  f"código {lido['codigo']}, «{lido['descricao']}». Se a leitura também falha, "
+                  "o problema é do serviço para a serventia (habilitação, acesso), e não dos "
+                  "dados do título.", "danger")
+        else:
+            lista = "; ".join(f"{t['Protocolo']} (título {t['IDTitulo']}, {t['status']}, "
+                              f"{t['DataUltimoStatus']})" for t in lido["titulos"][:20])
+            flash(f"Leitura no ONR ({amb.lower()}, {periodo}): o serviço RESPONDEU. "
+                  f"{lido['qtde']} título(s) desta serventia no Acompanhamento"
+                  + (f": {lista}." if lista else "."), "ok")
+        return redirect(url_for("onr_acompanhamento_prova", protocolo_id=pid))
 
     @app.route("/ri/onr/acompanhamento/prova", methods=["GET", "POST"])
     @roles_required("ADMIN")

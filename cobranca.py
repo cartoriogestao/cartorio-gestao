@@ -250,10 +250,15 @@ def init_cobranca_schema(con) -> None:
                     "ON CONFLICT (key) DO NOTHING",
                     (CORTE_DAS_TAREFAS, _carimbo(datetime.now())))
     if bd.tem_tabela("cb_cobrancas"):
+        # A restrição DESTA tabela, como a da situação logo abaixo: só pelo nome,
+        # a consulta via a de outro schema do mesmo banco (e, nos testes, a de
+        # um schema que o limpador apagava no meio da leitura: «could not open
+        # relation with OID», no bloco local de 05 e 07/12).
         definicao = bd.um(
             """SELECT pg_get_constraintdef(oid) AS definicao
                  FROM pg_constraint
-                WHERE conname = 'cb_cobrancas_banco_check'""")
+                WHERE conname = 'cb_cobrancas_banco_check'
+                  AND conrelid = 'cb_cobrancas'::regclass""")
         texto = str((definicao or {}).get("definicao") or "")
         if texto and "PARCELA" not in texto:
             bd.escrever("ALTER TABLE cb_cobrancas DROP CONSTRAINT cb_cobrancas_banco_check")

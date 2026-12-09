@@ -144,7 +144,8 @@
         <td>{{ (r.quando or '')[:16] | replace('T', ' ') }}<div><small>{{ r.arquivo }}</small></div></td>
         <td>{{ nome_do_tipo.get(r.tipo, r.tipo) }}<div><small>{{ r.nome }}</small></div></td>
         <td>
-          {% if r.pede_acao %}<strong class="danger">Veio conteúdo e ele não entrou no sistema.</strong>
+          {% if r.nao_abriu %}<strong class="danger" data-nao-abriu>O arquivo não se leu inteiro: confira a resposta no portal da CRA.</strong>
+          {% elif r.pede_acao %}<strong class="danger">Veio conteúdo e ele não entrou no sistema.</strong>
           {% elif r.no_banco %}<small>O mesmo conteúdo está no banco, por outra consulta.</small>
           {% endif %}
           <div><small>{{ r.frase }}</small></div>
@@ -166,6 +167,33 @@
             {% endif %}
           {% endif %}
         </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{#
+  AS JÁ CONFERIDAS (T051, seguimento). Só leitura: o que o oficial ou o
+  substituto registraram no botão «Conferido», para se ver depois quem
+  conferiu e o que se fez. O arquivo fica em `cra_pedidos/conferidas/`.
+#}
+{% if conferidas %}
+<section class="panel" data-cra-conferidas>
+  <div class="panel-head"><span>Respostas fora do banco já conferidas</span>
+    <small>as {{ conferidas | length }} mais recentes</small></div>
+  <table class="table">
+    <thead><tr><th>Chegou</th><th>O quê</th><th>Conferida</th><th>O que se fez</th></tr></thead>
+    <tbody>
+    {% for r in conferidas %}
+      <tr data-conferida>
+        <td>{{ (r.recebida_em or '')[:16] | replace('T', ' ') }}<div><small>{{ r.arquivo }}</small></div></td>
+        <td>{{ nome_do_tipo.get(r.tipo, r.tipo) }}<div><small>{{ r.nome }}</small></div></td>
+        <td>{{ r.conferida_por or '—' }}{% if r.papel %} <small>({{ r.papel }})</small>{% endif %}
+            <div><small>{{ (r.conferida_em or '')[:16] | replace('T', ' ') }}</small></div></td>
+        <td>{{ r.motivo or '—' }}
+            {% if r.hash %}<div><small title="{{ r.hash }}">conteúdo {{ r.hash[:12] }}…</small></div>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

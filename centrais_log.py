@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -307,6 +309,24 @@ def anotar_resposta(central: str, operacao: str, resposta: Any, *,
 
 NOME_DO_REGISTRO_FORA_DO_BANCO = "centrais_log_fora_do_banco.log"
 
+#: O ARQUIVO NÃO CRESCE SEM FIM (T051, seguimento). Passado o teto, o atual
+#: vira `<nome>.1` (o `.1` anterior se perde) e começa outro; a leitura olha
+#: os dois.
+TETO_DO_REGISTRO_FORA_DO_BANCO = 1_000_000
+
+#: UM GIRO SÓ (verificação do #746, D1). Sem trava, duas gravações que viam o
+#: teto juntas giravam duas vezes, e o segundo giro punha o arquivo recém-
+#: criado (quase vazio) por cima do `.1` — perdia-se a geração inteira que
+#: acabara de girar, e com ela a linha de hoje que o `verificar_cra` procura.
+#: Dentro da trava, o tamanho se confere de novo. A trava é entre threads: o
+#: servidor roda num processo só. Dois PROCESSOS gravando no mesmo arquivo
+#: não estão cobertos.
+_TRAVA_DO_REGISTRO = threading.Lock()
+
+
+def _o_girado(arquivo: Path) -> Path:
+    return arquivo.with_name(arquivo.name + ".1")
+
 
 def registro_fora_do_banco(db: Any) -> Path | None:
     """O arquivo das linhas que o banco recusou: na pasta do banco, ou None."""
@@ -328,8 +348,18 @@ def _guardar_fora_do_banco(db: Any, central: str, operacao: str, resposta: Any,
             "nivel": _nivel_da_resposta(resposta, vazio_e_404=vazio_e_404),
             "status_http": getattr(resposta, "status", None),
             "erro": erro[:300]})
-        with arquivo.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(linha, ensure_ascii=False, default=str) + "\n")
+        with _TRAVA_DO_REGISTRO:
+            try:
+                if arquivo.stat().st_size >= TETO_DO_REGISTRO_FORA_DO_BANCO:
+                    os.replace(arquivo, _o_girado(arquivo))
+            except OSError:
+                # O GIRO RECUSADO NÃO LEVA A LINHA (D2): no Windows, o
+                # `os.replace` de um arquivo aberto por outro (um leitor, o
+                # antivírus) dá PermissionError. O arquivo passa um pouco do
+                # teto e gira na próxima gravação.
+                pass
+            with arquivo.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(linha, ensure_ascii=False, default=str) + "\n")
     except Exception:  # noqa: BLE001 — o aviso no `logging` já saiu
         pass
 
@@ -338,15 +368,19 @@ def fora_do_banco(db: Any, *, central: str, operacoes: tuple[str, ...],
                   desde: str) -> list[dict]:
     """As linhas recusadas desta Central e operações, desde `desde`. Só LÊ.
 
-    Arquivo que não existe, ou linha que não se lê, é nenhuma linha.
+    Arquivo que não existe, ou linha que não se lê, é nenhuma linha. Lê o
+    girado (`.1`) antes do atual, para a ordem ser a da gravação.
     """
     arquivo = registro_fora_do_banco(db)
     if arquivo is None:
         return []
-    try:
-        texto = arquivo.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
+    texto = ""
+    for qual_arquivo in (_o_girado(arquivo), arquivo):
+        try:
+            texto += qual_arquivo.read_text(encoding="utf-8",
+                                            errors="replace") + "\n"
+        except OSError:
+            continue
     qual = str(central or "").strip().upper()
     saida = []
     for crua in texto.splitlines():

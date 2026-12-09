@@ -91,7 +91,9 @@ def exige_requerimento(especie: Any) -> bool:
 # integral do registro só com a maternidade (Lei 8.560/1992, art. 2º). Ela
 # passa pela mesma trava, como remessa ao juízo: fica uma linha aqui, com
 # auditoria, e o destinatário é o próprio juiz — por isso vale também na
-# matéria reservada a ele. Ver `registrar_remessa_judicial`.
+# matéria reservada a ele. Ver `registrar_remessa_judicial`. A certidão que a
+# remessa autoriza sai SELADA, pela emissão da ficha (decisão do titular de
+# 06/12/2026), dizendo «de ofício» no lugar de «a pedido de parte interessada».
 TIPOS = ("REQUERIMENTO", "REQUISICAO_JUDICIAL", "REMESSA_JUDICIAL")
 FUNDAMENTO_REQUISICAO = (
     "decisão do titular (02/12/2026): a requisição judicial substitui o "

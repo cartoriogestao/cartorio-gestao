@@ -42,10 +42,12 @@ A VIA ASSINADA FECHA O TERMO — RC014, 05/12/2026 (o titular aprovou)
     assinatura é remeter papel que não vale — e `registrar_remessa` recusa.
 
 O OFÍCIO AO JUIZ — RC014
-    O ofício de remessa, com o termo e a certidão integral do registro, sai do
-    papel `RC_OFICIO_AVERIGUACAO_PATERNIDADE` (`rc_averiguacao_oficiosa`). A
-    certidão vai como documento de remessa, sem selo, e passa pela trava do
-    inteiro teor como REMESSA ao juízo (`rc_requerimento_inteiro_teor`).
+    A remessa se abre na trava do inteiro teor como REMESSA ao juízo
+    (`rc_requerimento_inteiro_teor`). A certidão de inteiro teor vai SELADA,
+    emitida pela ficha com a linha da remessa (decisão do titular de
+    06/12/2026). O ofício, numerado na série única da casa
+    (`oficios_expedidos`), sai do papel `RC_OFICIO_AVERIGUACAO_PATERNIDADE`
+    (`rc_averiguacao_oficiosa`) e cita a certidão selada.
 
 O QUE ELE NÃO FAZ
     Não remete nada ao juiz — a remessa é do balcão, pelo PJe. O que o sistema

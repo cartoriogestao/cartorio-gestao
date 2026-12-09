@@ -889,6 +889,9 @@ ACHADAS_EM_09_12_2026: dict[str, str] = {
     # O instrumento dos protestos selados emitido sem o clique (PR012, fase 2):
     # test_protesto_instrumento_automacao guarda.
     "emitir_os_instrumentos": f"protesto_instrumento_automacao — {_CATALOGO}",
+    # O arquivo de emolumentos à CENPROT sem o clique (PR012, fase 4):
+    # test_protesto_emolumentos_automacao guarda.
+    "enviar_os_emolumentos": f"protesto_emolumentos_automacao — {_CATALOGO}",
 }
 
 

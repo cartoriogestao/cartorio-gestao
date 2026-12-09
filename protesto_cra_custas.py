@@ -355,17 +355,26 @@ def _ainda_retido(retido: dict | None, t: dict) -> bool:
 
 
 def _o_que_falta(t: dict, data_prot: str) -> str | None:
+    """TUDO o que falta ao título para ir à CRA, unido por « e », ou `None`.
+
+    Todos os motivos, e não só o primeiro: o título migrado sem apresentante e
+    sem valor (08/12/2026) aparecia só como «sem o código do apresentante», e
+    quem completasse o apresentante daria com o valor na rodada seguinte.
+    """
+    faltas = []
     if not str(t["apresentante_codigo"] or "").strip():
-        return "sem o código do apresentante"
+        faltas.append("sem o código do apresentante")
     if not _digitos(t["protocolo"]):
-        return "sem protocolo"
+        faltas.append("sem protocolo")
     if not _digitos(t["documento"]):
-        return "sem CPF/CNPJ do devedor"
+        faltas.append("sem CPF/CNPJ do devedor")
     if not data_prot:
-        return "sem a data do protocolo (nem o apontamento, nem protocolo AAMMDD)"
+        faltas.append("sem a data do protocolo (nem o apontamento, nem protocolo AAMMDD)")
     if int(t["valor_centavos"] or 0) <= 0:
-        return "sem valor — é dele que sai a faixa da tabela"
-    return None
+        faltas.append("sem valor — é dele que sai a faixa da tabela")
+    # « e », e não «; »: a tela e o relato já separam os TÍTULOS por «; » e
+    # « · », e os motivos de um título não podem parecer outro título.
+    return " e ".join(faltas) or None
 
 
 def pendentes(con: Any, *, hoje: str) -> dict:
@@ -864,6 +873,32 @@ def _reter(bd: Any, casados: list[dict], envio_id: int, agora: str) -> int:
     return n
 
 
+#: Quantos títulos de fora a execução guarda nos achados (o relato diz 3).
+DE_FORA_NOS_ACHADOS = 20
+
+
+def _de_fora_nos_achados(fora: list[dict]) -> list[dict]:
+    """Os títulos de fora como a execução os guarda: id, protocolo e motivo.
+    Só calcula. Nada do devedor: o achado aparece na tela da automação."""
+    return [{"titulo_id": f["titulo_id"], "protocolo": f["protocolo"],
+             "motivo": f["motivo"]} for f in fora[:DE_FORA_NOS_ACHADOS]]
+
+
+def _frase_dos_de_fora(fora: list[dict]) -> str:
+    """«N título(s) ficaram de fora …: protocolo X (motivos)» para o relato.
+
+    Só calcula. Antes o relato dizia só a contagem, e o AVISO de toda rodada
+    não deixava saber qual título era nem o que faltava nele.
+    """
+    if not fora:
+        return ""
+    exemplos = " · ".join(f"protocolo {f['protocolo'] or '—'} ({f['motivo']})"
+                          for f in fora[:3])
+    mais = f" · e mais {len(fora) - 3}" if len(fora) > 3 else ""
+    return (f"{len(fora)} título(s) ficaram de fora por falta de dado: "
+            f"{exemplos}{mais}.")
+
+
 def _frase_dos_retidos(retidos: list[dict]) -> str:
     """«N título(s) retidos …» para o relato e a tela. Só calcula."""
     if not retidos:
@@ -1165,7 +1200,8 @@ def rodar(contexto) -> dict:
         achados = [{"a_informar": len(p["itens"]), "nesta_rodada": len(p["vao"]),
                     "limite": p["limite"], "filtro": p["so_titulos"],
                     "fora": len(p["fora"]), "retidos": len(retidos),
-                    "em_dia": p["em_dia"]}]
+                    "em_dia": p["em_dia"],
+                    "fora_titulos": _de_fora_nos_achados(p["fora"])}]
         if p["itens"]:
             filtro = (f", só os {len(p['so_titulos'])} do filtro"
                       if p["so_titulos"] else "")
@@ -1218,7 +1254,8 @@ def rodar(contexto) -> dict:
     achados = [{"titulos": r["titulos"], "informados": r["informados"],
                 "recusas": r["recusas"][:20], "fora": len(r["fora"]),
                 "retidos": len(retidos),
-                "em_dia": r["em_dia"], "ficam": r["ficam"], "limite": r["limite"]}]
+                "em_dia": r["em_dia"], "ficam": r["ficam"], "limite": r["limite"],
+                "fora_titulos": _de_fora_nos_achados(r["fora"])}]
     acoes = ([{"acao": "enviou as custas à CRA", "arquivo": r["nome_arquivo"],
                "titulos": r["titulos"], "informados": r["informados"]}]
              if r["enviado"] else [])
@@ -1226,7 +1263,7 @@ def rodar(contexto) -> dict:
                             or retidos or r.get("sem_resposta")) else "OK")
     relato = r["motivo"]
     if r["fora"]:
-        relato += f" {len(r['fora'])} título(s) ficaram de fora por falta de dado."
+        relato += " " + _frase_dos_de_fora(r["fora"])
     if retidos:
         relato += " " + _frase_dos_retidos(retidos)
     return {"situacao": situacao, "relato": relato[:600],

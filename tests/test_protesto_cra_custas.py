@@ -663,3 +663,67 @@ def test_a_tela_confirma_a_quantidade_e_o_botao_recusa_se_mudou(cg_casa, monkeyp
     html = s["c"].get("/protesto/cra/api?custas_titulos=abc").get_data(as_text=True)
     assert "não é o número de um título" in html
     assert 'data-custas-nesta-rodada="0"' in html
+
+
+# ------------------------------------- o título de fora: qual é, e tudo o que falta
+#
+# 08/12/2026: a rotina dava AVISO em toda rodada com «1 título(s) ficaram de
+# fora por falta de dado», sem dizer qual nem por quê. Era um título migrado,
+# sem apresentante e sem valor; a tela dizia só o primeiro dos dois motivos.
+
+
+def test_titulo_sem_apresentante_e_sem_valor_diz_os_dois_motivos():
+    con = banco()
+    titulo(con, apresentante="", valor=0, protocolo="2007170001")
+    r = CC.pendentes(con, hoje="2026-11-18")
+    assert not r["itens"] and len(r["fora"]) == 1
+    motivo = r["fora"][0]["motivo"]
+    assert "apresentante" in motivo and "sem valor" in motivo, motivo
+    # Os motivos de um título não usam o «; » que separa os títulos na tela.
+    assert motivo.startswith("sem o código do apresentante e sem valor"), motivo
+    assert ";" not in motivo, motivo
+
+
+def test_com_pode_agir_o_relato_e_os_achados_dizem_qual_ficou_de_fora(monkeypatch, credencial):
+    import identidade_do_robo  # noqa: F401 — a auditoria do robô o usa
+    con = banco()
+    titulo(con)
+    de_fora = titulo(con, apresentante="", valor=0, protocolo="2007170001",
+                     numero="DM-2", documento="000.000.002-72")
+    monkeypatch.setattr(API, "enviar_custas_titulo", lambda *a, **k: OK)
+    ctx = _Ctx(con, pode_agir=True)
+    for rodada in (CC.rodar(ctx), CC.rodar(ctx)):  # a que envia e a «Nada mudou»
+        assert rodada["situacao"] == "AVISO", rodada
+        assert "protocolo 2007170001" in rodada["relato"], rodada["relato"]
+        assert "apresentante" in rodada["relato"] and "sem valor" in rodada["relato"]
+        achado = rodada["achados"][0]
+        assert achado["fora"] == 1
+        assert achado["fora_titulos"] == [{
+            "titulo_id": de_fora, "protocolo": "2007170001",
+            "motivo": CC.pendentes(con, hoje="2026-11-18")["fora"][0]["motivo"]}]
+        # Nada do devedor no que a tela da automação mostra.
+        assert "DEVEDOR" not in str(achado) and "00000000272" not in str(achado)
+    assert rodada["relato"].startswith("Nada mudou")
+
+
+def test_sem_pode_agir_os_achados_tambem_trazem_os_de_fora(monkeypatch, credencial):
+    con = banco()
+    titulo(con)
+    de_fora = titulo(con, documento=None, protocolo="2611170002", numero="DM-2")
+    monkeypatch.setattr(API, "enviar_custas_titulo",
+                        lambda *a, **k: pytest.fail("não podia enviar"))
+    r = CC.rodar(_Ctx(con, pode_agir=False))
+    assert r["situacao"] == "AVISO"
+    (achado,) = r["achados"][0]["fora_titulos"]
+    assert achado["titulo_id"] == de_fora and achado["protocolo"] == "2611170002"
+    assert "CPF/CNPJ" in achado["motivo"]
+
+
+def test_muitos_de_fora_o_relato_diz_tres_e_os_achados_ate_o_teto():
+    fora = [{"titulo_id": n, "protocolo": f"26111700{n:02d}", "numero_titulo": "X",
+             "situacao": "APONTADO", "motivo": "sem protocolo"} for n in range(1, 26)]
+    frase = CC._frase_dos_de_fora(fora)
+    assert frase.startswith("25 título(s) ficaram de fora por falta de dado: ")
+    assert frase.count("protocolo 261117") == 3 and "e mais 22" in frase
+    assert len(CC._de_fora_nos_achados(fora)) == CC.DE_FORA_NOS_ACHADOS
+    assert CC._frase_dos_de_fora([]) == ""

@@ -76,7 +76,9 @@ from __future__ import annotations
 from contextlib import AbstractContextManager, contextmanager
 from datetime import date
 import hashlib
+import json
 import logging
+import os
 from pathlib import Path
 import re
 from typing import Any, Callable, Iterator
@@ -197,6 +199,11 @@ _OCORRENCIA = re.compile(
     re.DOTALL | re.IGNORECASE)
 
 
+#: O fim da frase da resposta vazia, que só vale quando a consulta entrou no
+#: banco: `_fora_do_banco` o tira (T051).
+_FICOU_REGISTRADA = "; a consulta ficou registrada"
+
+
 def classificar(tipo: str, bruto: str) -> tuple[str, str | None, str]:
     """O que a CRA respondeu, sem ler título nenhum: (resultado, código, frase).
 
@@ -208,7 +215,7 @@ def classificar(tipo: str, bruto: str) -> tuple[str, str | None, str]:
     if not texto:
         return (AVISO, None,
                 "a CRA respondeu vazio — o que isso quer dizer nesta "
-                "operação não está medido; a consulta ficou registrada")
+                "operação não está medido" + _FICOU_REGISTRADA)
     achado = _RAIZ.match(texto)
     raiz = (achado.group(1).lower() if achado else "")
     if raiz not in ("relatorio", "erro"):
@@ -260,14 +267,261 @@ def _hash(bruto: str) -> str:
 
 def _gravar_em_disco(pasta: Any, consulta: dict, nome: str, bruto: str,
                      agora: str) -> Path:
-    """A reserva do bruto quando o banco recusou. O nome é todo nosso."""
+    """A reserva do bruto quando o banco recusou. O nome é todo nosso.
+
+    OS BYTES SÃO OS DO BANCO (T051): sem tradução de fim de linha
+    (`newline=""`), o arquivo é exatamente `bruto` em UTF-8, e o hash dele
+    bate com o `hash_bruto` que a mesma resposta ganha ao entrar no banco —
+    no Windows o modo texto gravava CR CR LF onde a CRA mandou CR LF.
+    """
     marca = re.sub(r"[^0-9]", "", str(agora))[:14] or "0"
     seguro = re.sub(r"[^A-Za-z0-9._-]", "_", nome)[:40]
-    destino = Path(pasta) / "cra_pedidos"
+    destino = Path(pasta) / PASTA_DA_RESERVA
     destino.mkdir(parents=True, exist_ok=True)
     arquivo = destino / f"{marca}_{consulta['tipo']}_{seguro}.txt"
-    arquivo.write_text(bruto, encoding="utf-8", errors="surrogatepass")
+    arquivo.write_text(bruto, encoding="utf-8", errors="surrogatepass",
+                       newline="")
     return arquivo
+
+
+# ------------------------------------------ as respostas fora do banco
+#
+# A RESERVA NÃO TINHA LEITOR (T051, 07/12/2026). O bruto que o banco recusava
+# ia para `cra_pedidos/` e nenhuma tela o mostrava: sem linha em
+# `pt_cra_consultas`, nenhuma pendência nascia. Se fosse uma desistência de
+# verdade — que a CRA já marcou como baixada —, a única cópia ficaria num
+# arquivo que ninguém abre. Agora «Pedidos da CRA» lista a pasta.
+
+#: A pasta da reserva, dentro da pasta dos arquivos (`_gravar_em_disco`).
+PASTA_DA_RESERVA = "cra_pedidos"
+_NOME_DA_RESERVA = re.compile(r"^(\d{1,14})_([A-Z]{2})_([A-Za-z0-9._-]{0,40})\.txt$")
+
+
+def _quando_da_marca(marca: str) -> str:
+    if len(marca) < 12:
+        return marca
+    return (f"{marca[0:4]}-{marca[4:6]}-{marca[6:8]}T{marca[8:10]}:"
+            f"{marca[10:12]}" + (f":{marca[12:14]}" if len(marca) >= 14 else ""))
+
+
+#: Quanto do conteúdo a tela mostra de cada resposta fora do banco. O arquivo
+#: inteiro continua na pasta; a tela é para saber o que veio.
+MOSTRA_NA_TELA = 6000
+
+#: Quantas respostas SEM pendência (nada veio, aviso, a que já está no banco)
+#: a tela mostra. A que pede ação aparece SEMPRE, fora desta conta.
+APAGADAS_NA_TELA = 50
+
+
+def _uma_da_reserva(raiz: Path, nome_do_arquivo: str) -> dict:
+    """Uma resposta da reserva, lida e classificada. Nunca estoura.
+
+    LÊ OS BYTES (T051, verificação do #741): o hash é o dos bytes, que é o do
+    banco (`_hash` do mesmo texto em UTF-8) — ler em modo texto trocava
+    CR LF por LF e a resposta CRLF nunca saía do vermelho. E o arquivo
+    ilegível (UTF-8 cortado, sem permissão, link) vira linha vermelha, e não
+    erro da tela inteira.
+    """
+    marca, tipo, pedido = _NOME_DA_RESERVA.match(nome_do_arquivo).groups()
+    linha = {"arquivo": nome_do_arquivo, "tipo": tipo, "nome": pedido,
+             "quando": _quando_da_marca(marca), "tamanho": None,
+             "resultado": None, "codigo": None, "frase": "",
+             "com_conteudo": True, "hash": None, "conteudo": "",
+             "cortado": False, "no_banco": False, "pede_acao": True,
+             # O que não se leu inteiro pede outro título na tela: «veio
+             # conteúdo» seria afirmar o que não se sabe (T051, seguimento).
+             "nao_abriu": False}
+    caminho = raiz / nome_do_arquivo
+    try:
+        # O LINK NÃO SE SEGUE: a reserva é só do que `_gravar_em_disco` grava.
+        if caminho.is_symlink():
+            linha["frase"] = "o arquivo não abriu: é um atalho, e não uma resposta gravada aqui"
+            linha["nao_abriu"] = True
+            return linha
+        dados = caminho.read_bytes()
+    except OSError as erro:
+        linha["frase"] = f"o arquivo não abriu: {erro}"
+        linha["nao_abriu"] = True
+        return linha
+    try:
+        bruto = dados.decode("utf-8", errors="surrogatepass")
+        estragado = ""
+    except UnicodeDecodeError as erro:
+        bruto = dados.decode("utf-8", errors="replace")
+        estragado = f"o arquivo não abriu inteiro (UTF-8 inválido: {erro.reason})"
+    resultado, codigo, frase = classificar(tipo, bruto)
+    if estragado:
+        # Arquivo cortado não se classifica: pode ser o começo de qualquer coisa.
+        resultado, codigo, frase = None, None, estragado
+    linha.update({"tamanho": len(bruto), "resultado": resultado, "codigo": codigo,
+                  "frase": frase or "veio arquivo com conteúdo, que não foi lido",
+                  "com_conteudo": resultado is None,
+                  "hash": hashlib.sha256(dados).hexdigest(),
+                  "conteudo": bruto[:MOSTRA_NA_TELA] if resultado is None else "",
+                  "cortado": resultado is None and len(bruto) > MOSTRA_NA_TELA,
+                  "nao_abriu": bool(estragado)})
+    return linha
+
+
+def respostas_fora_do_banco(con, pasta: Any, *,
+                            limite: int = APAGADAS_NA_TELA) -> list[dict]:
+    """As respostas da CRA que ficaram SÓ no disco, mais novas primeiro. Só LÊ.
+
+    Cada uma diz o que a CRA respondeu (`classificar`) e se o MESMO conteúdo
+    está no banco (pelo hash, de uma consulta de antes ou de depois).
+    `pede_acao` é a resposta com conteúdo que não está no banco: essa é
+    pendência de verdade, vem com o `conteudo` (até `MOSTRA_NA_TELA`
+    caracteres) e aparece SEMPRE. O `limite` corta só as outras — antes, o
+    corte vinha antes de classificar, e uma desistência sumia atrás de
+    cinquenta «nada veio» (verificação do #741).
+    """
+    if not pasta:
+        return []
+    raiz = Path(pasta) / PASTA_DA_RESERVA
+    try:
+        nomes = sorted((a.name for a in raiz.glob("*.txt")
+                        if _NOME_DA_RESERVA.match(a.name)), reverse=True)
+    except OSError:
+        return []
+    todas = [_uma_da_reserva(raiz, n) for n in nomes]
+    hashes = sorted({s["hash"] for s in todas if s["hash"]})
+    ja: set[str] = set()
+    if hashes and banco(con).tem_tabela("pt_cra_consultas"):
+        for i in range(0, len(hashes), 500):
+            parte = hashes[i:i + 500]
+            ja |= {r["hash_bruto"] for r in banco(con).ler(
+                "SELECT DISTINCT hash_bruto FROM pt_cra_consultas WHERE hash_bruto IN ("
+                + ",".join(["%s"] * len(parte)) + ")", tuple(parte))}
+    for s in todas:
+        s["no_banco"] = bool(s["hash"]) and s["hash"] in ja
+        s["pede_acao"] = s["com_conteudo"] and not s["no_banco"]
+    apagadas = [s for s in todas if not s["pede_acao"]][:max(0, int(limite))]
+    mostrar = {id(s) for s in apagadas}
+    return [s for s in todas if s["pede_acao"] or id(s) in mostrar]
+
+
+# --------------------------------- conferir a resposta fora do banco (A4)
+#
+# A VERMELHA SÓ SAÍA SE A CRA MANDASSE O MESMO ARQUIVO DE NOVO (verificação do
+# #741, A4; escolha do titular em 07/12/2026: «neste PR»). Baixar pela API
+# marca o arquivo como baixado do lado de lá, e a casa conferia no portal ou
+# lavrava à mão sem ter como dizer isso ao sistema — a linha ficava vermelha
+# para sempre, e só o TI apagando o arquivo resolvia. É também a saída para os
+# arquivos que o Windows gravou em modo texto antes desta correção (CR CR LF),
+# que nunca casam pelo hash com o que entrou no banco.
+#
+# O ARQUIVO NÃO SE APAGA: vai para `conferidas/`, com a decisão ao lado
+# (`.conferida.json`: quem, quando, por quê e o hash). Quem chama registra a
+# auditoria. Só o oficial e o substituto (`QUEM_ENCERRA_O_GRAVE`): pode ser
+# uma desistência que a casa decidiu não lavrar.
+
+#: Para onde vai a resposta da reserva que alguém conferiu.
+PASTA_DAS_CONFERIDAS = "conferidas"
+
+
+def conferir_resposta_fora_do_banco(pasta: Any, nome_do_arquivo: str, *,
+                                    motivo: Any, agora: str,
+                                    usuario: str | None, papel: str) -> dict:
+    """Tira da lista uma resposta da reserva que alguém conferiu. ESCREVE no
+    disco (e não no banco). `PedidoCraError` com a frase para a tela."""
+    if papel not in QUEM_ENCERRA_O_GRAVE:
+        raise PedidoCraError("Só o oficial ou o substituto registram a "
+                             "conferência de uma resposta que não entrou no banco.")
+    texto = _conferir_motivo(motivo)
+    nome = str(nome_do_arquivo or "").strip()
+    if not pasta or not _NOME_DA_RESERVA.match(nome):
+        raise PedidoCraError("Essa resposta não está na pasta da reserva.")
+    raiz = Path(pasta) / PASTA_DA_RESERVA
+    # O NOME VEM DA PASTA, E NÃO DO FORMULÁRIO (CodeQL py/path-injection, no
+    # #741): a regex já barra a barra, mas o caminho só se monta com o nome
+    # que a própria pasta devolve — o do formulário só serve para achá-lo.
+    try:
+        listados = list(raiz.iterdir())
+    except OSError:
+        listados = []
+    achado = next((a for a in listados if a.name == nome), None)
+    if achado is None and any(a.name.lower() == nome.lower() for a in listados):
+        # A FRASE NÃO MENTE (verificação do #746): o arquivo está lá, só com
+        # outra caixa — e o nome tem de ser o exato.
+        raise PedidoCraError("Esse nome não é exatamente o do arquivo da "
+                             "reserva (maiúsculas e minúsculas): recarregue "
+                             "a tela e tente de novo.")
+    if achado is None or not (achado.is_file() or achado.is_symlink()):
+        raise PedidoCraError("Essa resposta não está mais na pasta da reserva — "
+                             "alguém já a conferiu?")
+    nome, origem = achado.name, achado
+    linha = _uma_da_reserva(raiz, nome)
+    destino = raiz / PASTA_DAS_CONFERIDAS
+    destino.mkdir(parents=True, exist_ok=True)
+    if (destino / nome).exists():
+        raise PedidoCraError("Já há uma resposta conferida com este nome; "
+                             "avise o TI.")
+    registro = {"arquivo": nome, "tipo": linha["tipo"], "nome": linha["nome"],
+                "recebida_em": linha["quando"], "resultado": linha["resultado"],
+                "hash": linha["hash"], "motivo": texto, "conferida_por": usuario,
+                "papel": papel, "conferida_em": agora}
+    # A DECISÃO RESERVA O NOME (reconferência do #741, R1 e R2): o `.json`
+    # nasce só se não existir («x»), e o segundo clique simultâneo para aqui,
+    # sem trocar o autor do primeiro. Se o arquivo não puder ser movido, a
+    # decisão sai junto — não fica `.json` de uma resposta que segue vermelha.
+    decisao = destino / f"{nome}.conferida.json"
+    try:
+        with decisao.open("x", encoding="utf-8") as f:
+            f.write(json.dumps(registro, ensure_ascii=False, indent=1))
+    except FileExistsError:
+        raise PedidoCraError("Outra pessoa já está registrando a conferência "
+                             "desta resposta.") from None
+    try:
+        os.replace(origem, destino / nome)
+    except OSError:
+        decisao.unlink(missing_ok=True)
+        raise
+    return registro
+
+
+#: Quantas conferidas a tela mostra, das mais novas.
+CONFERIDAS_NA_TELA = 50
+#: O motivo que a tela mostra: a rota de conferir já limita o que grava, mas
+#: um `.conferida.json` posto à mão não passa por ela (verificação do #746, D5).
+MOTIVO_NA_TELA = 500
+
+
+def respostas_conferidas(pasta: Any, *, limite: int = CONFERIDAS_NA_TELA) -> list[dict]:
+    """As respostas da reserva que alguém conferiu, mais novas primeiro. Só LÊ.
+
+    É a decisão gravada ao lado de cada uma (`.conferida.json`): quem, quando,
+    por quê. A tela de «Pedidos da CRA» as mostra sem botão nenhum — a
+    conferência não se desfaz por ela (T051, R4 da verificação do #741).
+    Decisão que não se lê vira linha com o aviso, e não erro da tela.
+    """
+    if not pasta:
+        return []
+    raiz = Path(pasta) / PASTA_DA_RESERVA / PASTA_DAS_CONFERIDAS
+    try:
+        decisoes = [a for a in raiz.glob("*.conferida.json")
+                    if not a.is_symlink()]
+    except OSError:
+        return []
+    saida = []
+    for arquivo in decisoes:
+        nome = arquivo.name[:-len(".conferida.json")]
+        try:
+            dados = json.loads(arquivo.read_bytes().decode("utf-8", errors="replace"))
+            if not isinstance(dados, dict):
+                raise ValueError("não é um registro")
+        except (OSError, ValueError) as erro:
+            dados = {"motivo": f"a decisão não se lê: {erro}"}
+        saida.append({"arquivo": nome, "tipo": dados.get("tipo") or nome[15:17],
+                      "nome": dados.get("nome") or "",
+                      "recebida_em": dados.get("recebida_em") or "",
+                      "resultado": dados.get("resultado"),
+                      "motivo": _cortar(dados.get("motivo"), MOTIVO_NA_TELA),
+                      "conferida_por": dados.get("conferida_por") or "",
+                      "papel": str(dados.get("papel") or ""),
+                      "hash": str(dados.get("hash") or ""),
+                      "conferida_em": str(dados.get("conferida_em") or "")})
+    saida.sort(key=lambda d: (d["conferida_em"], d["arquivo"]), reverse=True)
+    return saida[:max(0, int(limite))]
 
 
 def _guardar_bruto(transacao: Callable[[], AbstractContextManager], consulta: dict,
@@ -560,13 +814,28 @@ def _frase(c: dict, linha: dict) -> tuple[str, str]:
     """
     r = linha["resultado"]
     rotulo = c["rotulo"]
-    mensagem = str(linha.get("mensagem") or "")[:300]
+    # A DE FORA DO BANCO NÃO SE CORTA AQUI (T051, seguimento): o corte em
+    # 300 levava o fim — onde estava o arquivo e o que a CRA respondeu. Cada
+    # pedaço dela já tem teto próprio em `_fora_do_banco`.
+    mensagem = str(linha.get("mensagem") or "")
+    if not linha.get("fora_do_banco"):
+        mensagem = mensagem[:300]
     if r == FALHA:
         extra = (" Não se sabe se a CRA marcou o arquivo como baixado: confira "
                  "no portal antes de repetir." if linha.get("incerta") else "")
         return f"{rotulo} — falhou: {mensagem}{extra}", "danger"
     if r == EM_ANDAMENTO:
         return f"{rotulo}: {mensagem}.", "info"
+    if r == NAO_LIDO and linha.get("fora_do_banco"):
+        # NÃO «FICOU GUARDADO» (T051): sem linha no banco, nenhuma pendência
+        # nasce, e a única cópia é o arquivo da reserva (ou esta tela).
+        onde = (" Ele aparece em «Pedidos da CRA», em «Respostas que não "
+                "entraram no banco»." if linha.get("onde") else "")
+        return (f"{rotulo}: o arquivo veio e NÃO entrou no sistema "
+                f"({mensagem}).{onde} Baixar de novo pode não trazê-lo: a CRA "
+                f"pode já tê-lo marcado como baixado.", "danger")
+    if r in (NADA, AVISO) and linha.get("fora_do_banco"):
+        return f"{rotulo}: {mensagem}.", "warning"
     if r in (NAO_LIDO, GUARDADO):
         return (f"{rotulo}: o arquivo veio e ficou guardado, mas não foi lido "
                 f"({mensagem}). Abra «Pedidos da CRA».", "danger")
@@ -770,21 +1039,16 @@ def _uma_com_a_vez(transacao, trazer, c: dict, *, dia: Any, agora: str,
                                       usuario=usuario,
                                       pasta_reserva=pasta_reserva)
     linha["consulta_id"], linha["onde"] = cid, onde
-    if cid is None:
-        linha["resultado"] = NAO_LIDO
-        if onde:
-            linha["mensagem"] = (f"o banco não aceitou ({falha}); a resposta "
-                                 f"ficou em {onde}")
-        else:
-            linha["mensagem"] = (f"nem o banco nem o disco aceitaram ({falha}); "
-                                 f"a resposta está nesta tela — copie-a")
-            linha["bruto_sem_lugar"] = bruto
-        linha["frase"], linha["cor"] = _frase(c, linha)
-        return linha
-
-    # 3) LER.
+    # A CLASSIFICAÇÃO SÓ OLHA O TEXTO (T051, 07/12/2026): ela vem antes de
+    # saber se o banco aceitou, para a tela dizer O QUE a CRA respondeu mesmo
+    # quando a consulta não ficou registrada.
     resultado, codigo, frase = classificar(c["tipo"], bruto)
     linha["codigo"] = codigo
+    if cid is None:
+        return _fora_do_banco(c, linha, bruto, resultado=resultado,
+                              frase=frase, onde=onde, falha=falha)
+
+    # 3) LER.
     try:
         with transacao() as con:
             if resultado is not None:
@@ -828,6 +1092,90 @@ def _uma_com_a_vez(transacao, trazer, c: dict, *, dia: Any, agora: str,
                         mensagem=linha["mensagem"], lida_em=agora)
         except Exception:  # noqa: BLE001 — fica GUARDADO, que também cobra
             pass
+    linha["frase"], linha["cor"] = _frase(c, linha)
+    return linha
+
+
+#: Tetos dos pedaços da frase da resposta fora do banco: o aviso mora no
+#: cookie da sessão (`_frase`).
+FRASE_DA_CRA_NA_TELA = 200
+FALHA_NA_TELA = 120
+
+
+def _cortar(texto: str, teto: int) -> str:
+    texto = str(texto or "")
+    return texto if len(texto) <= teto else texto[:teto - 1] + "…"
+
+
+def _cortar_sem_perder_o_codigo(frase: str, codigo: str | None, teto: int) -> str:
+    """Corta a frase da CRA no `teto`, mas o «(código 0006)» fica.
+
+    O CÓDIGO É O QUE SE CONFERE (verificação do #746, D3): `classificar` o
+    põe depois da ocorrência, e uma ocorrência longa o levava no corte. Corta
+    só a ocorrência; o código e o que vem depois dele ficam inteiros.
+    """
+    marca = f" (código {codigo})" if codigo else ""
+    if len(frase) <= teto or not marca or marca not in frase:
+        return _cortar(frase, teto)
+    antes, _, depois = frase.partition(marca)
+    resto = _cortar(marca + depois, teto // 2)
+    return _cortar(antes, teto - len(resto)) + resto
+
+
+def _com_maiuscula(texto: str) -> str:
+    return texto[:1].upper() + texto[1:]
+
+
+def _fora_do_banco(c: dict, linha: dict, bruto: str, *, resultado: str | None,
+                   frase: str, onde: str | None, falha: str) -> dict:
+    """A resposta que o banco NÃO aceitou (T051, 07/12/2026). Só calcula.
+
+    ATÉ AQUI TODA RESPOSTA SEM LINHA VIRAVA NAO_LIDO antes de alguém olhar o
+    texto: um «nada veio» (DP 0006), com o banco ocupado por outra gravação,
+    saía em vermelho como «o arquivo veio e ficou guardado, mas não foi lido.
+    Abra Pedidos da CRA» — e aquela tela não lia a pasta da reserva. Agora:
+
+    - a resposta que se classifica sozinha (nada veio, aviso, recusa) fica com
+      o resultado DELA, e a frase diz que a consulta não ficou registrada;
+    - só a resposta COM CONTEÚDO é NAO_LIDO, e a frase diz onde ela está — o
+      arquivo da reserva aparece em «Pedidos da CRA»
+      (`respostas_fora_do_banco`).
+    """
+    linha["fora_do_banco"] = True
+    # «a consulta ficou registrada», da resposta vazia, aqui seria mentira.
+    frase = _cortar_sem_perder_o_codigo(frase.removesuffix(_FICOU_REGISTRADA),
+                                        linha.get("codigo"), FRASE_DA_CRA_NA_TELA)
+    falha = _cortar(falha, FALHA_NA_TELA)
+    # SÓ O NOME DO ARQUIVO (T051, seguimento): o caminho inteiro da pasta dos
+    # arquivos tomava a frase; o caminho fica em `linha["onde"]`.
+    if onde:
+        lugar = (f"a resposta ficou no arquivo {Path(onde).name}, na pasta "
+                 f"{PASTA_DA_RESERVA} dos arquivos")
+    else:
+        lugar = "nem o disco aceitou: a resposta está nesta tela — copie-a"
+    if resultado is not None:
+        linha["resultado"] = resultado
+        nao_registrada = (f"a consulta NÃO ficou registrada no sistema — o "
+                          f"banco não aceitou ({falha}); {lugar}")
+        # SEM «A CRA respondeu: a CRA respondeu» (D4): a frase de
+        # `classificar` que já fala da CRA entra sem o prefixo.
+        da_cra = (_com_maiuscula(frase) if frase.lower().startswith("a cra ")
+                  else f"A CRA respondeu: {frase}")
+        if resultado == FALHA:
+            # NA RECUSA, A RECUSA PRIMEIRO: «falhou: a CRA recusou …», e
+            # depois o que não se registrou.
+            linha["mensagem"] = f"{frase}. {_com_maiuscula(nao_registrada)}"
+        else:
+            # NO RESTO, O QUE NÃO SE FEZ VEM PRIMEIRO: é o que pede atenção.
+            linha["mensagem"] = f"{nao_registrada}. {da_cra}"
+        # O «nada veio» que não coube em lugar nenhum não tem o que perder.
+        if not onde and resultado != NADA:
+            linha["bruto_sem_lugar"] = bruto
+    else:
+        linha["resultado"] = NAO_LIDO
+        linha["mensagem"] = f"o banco não aceitou ({falha}); {lugar}"
+        if not onde:
+            linha["bruto_sem_lugar"] = bruto
     linha["frase"], linha["cor"] = _frase(c, linha)
     return linha
 

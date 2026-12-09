@@ -1162,7 +1162,7 @@ def test_editar_sem_os_campos_da_barra_nao_desfaz_a_barra(cg_casa):
                           vigencia_inicio=None, vigencia_fim=None, agora=db.now(),
                           modo=NAV.MODO_JANELA, manter_barra=False)
         except NAV.AvisoGestaoError as erro:
-            assert "sempre barra fixa mensal" in str(erro)
+            assert "sempre barra fixa" in str(erro)
         else:
             raise AssertionError("o FERJ/FERC virou janela")
 
@@ -1334,3 +1334,150 @@ def test_nome_de_arquivo_com_caminho_fica_dentro_da_pasta(cg_casa):
     pasta = (Path(cg_casa["app"].extensions["archive_root"]()) / "Avisos").resolve()
     assert Path(anexo["stored_path"]).is_relative_to(pasta)
     assert len(_guardados(cg_casa)) == 1
+
+
+# ---------------------------------------------------------------------------
+# A VOLTA DO AVISO DE PAGAR O FERJ/FERC NAS SEGUNDAS — 07/12/2026.
+# O oficial: «garanta a volta dos avisos para pagar a ferj nas segundas». As
+# guias do Portal do Selo vencem toda segunda, mas a barra era MENSAL: pago em
+# 1º/12, ela sumia o mês inteiro, e a recorrência de segunda só reativava aviso
+# DESATIVADO (e barra não se desativa na baixa). Barra com recorrência vale por
+# SEMANA: nasce na segunda, 08h, e persiste até a baixa daquela semana.
+
+def _ferj_nas_segundas(db, **extra) -> int:
+    aid = int(_ferj(db)["id"])
+    with db.transaction() as con:
+        NAV.atualizar(con, aid, titulo=NAV.FERJ_TITULO, corpo=NAV.FERJ_CORPO,
+                      ativo=True, prioridade=2, vigencia_inicio=None,
+                      vigencia_fim=None, agora=db.now(), recorrente=True,
+                      recorrencia_dias=1, recorrencia_hora="08:00", **extra)
+    return aid
+
+
+def _pagar(db, aid: int, uid: int, dia: str, hora: str = "10:00:00") -> str:
+    with db.transaction() as con:
+        return NAV.marcar_pago(con, aid, user_id=uid, papel="ADMIN",
+                               data_pagamento=dia, guia=None,
+                               agora=f"{dia}T{hora}", hoje=dia)
+
+
+def test_barra_semanal_volta_na_segunda_mesmo_com_o_mes_pago(cg_casa):
+    """O caso de produção: dezembro pago em 1º/12 (terça) e a segunda 07/12 sem aviso."""
+    db = cg_casa["db"]
+    db.create_user("bs1", "Oficial Semanal", SENHA, "ADMIN")
+    uid, aid = _uid(db, "bs1"), _ferj_nas_segundas(db)
+    assert int(_ferj(db)["barra_dia_mes"]) == 1, "a recorrência manda sobre o dia do mês"
+    # o «Pago» de 1º/12 (terça) paga a semana de 30/11 — e não o mês inteiro
+    assert _pagar(db, aid, uid, "2026-12-01") == "2026-11-30"
+    with db.connect() as con:
+        # a semana de 30/11 está paga; o resto da semana segue sem barra
+        assert NAV.barras_para_usuario(con, uid, hoje="2026-12-06") == []
+        # segunda 07/12, 07h59: ainda é a semana paga
+        assert NAV.barras_para_usuario(
+            con, uid, hoje="2026-12-07", agora="2026-12-07T07:59:59") == []
+        # segunda 07/12, 08h: a barra volta, com o ciclo da segunda
+        barras = NAV.barras_para_usuario(
+            con, uid, hoje="2026-12-07", agora="2026-12-07T08:00:00", papel="ADMIN")
+    assert [b["mes_ref"] for b in barras] == ["2026-12-07"]
+    assert barras[0]["periodo_rotulo"] == "semana de 07/12/2026"
+    assert barras[0]["pode_marcar_pago"] and barras[0]["aceita_avisei"]
+
+
+def test_barra_semanal_persiste_ate_a_baixa_e_volta_na_segunda_seguinte(cg_casa):
+    db = cg_casa["db"]
+    db.create_user("bs2", "Oficial Persiste", SENHA, "ADMIN")
+    uid, aid = _uid(db, "bs2"), _ferj_nas_segundas(db)
+    with db.connect() as con:
+        # sem baixa nenhuma, a barra fica de segunda a domingo (não some à meia-noite)
+        for dia in ("2026-12-07", "2026-12-08", "2026-12-11", "2026-12-13"):
+            barras = NAV.barras_para_usuario(con, uid, hoje=dia)
+            assert [b["mes_ref"] for b in barras] == ["2026-12-07"], dia
+    assert _pagar(db, aid, uid, "2026-12-09") == "2026-12-07"
+    with db.connect() as con:
+        assert NAV.barras_para_usuario(con, uid, hoje="2026-12-10") == []
+        assert NAV.barras_para_usuario(con, uid, hoje="2026-12-14",
+                                       agora="2026-12-14T07:00:00") == []
+        seguinte = NAV.barras_para_usuario(con, uid, hoje="2026-12-14",
+                                           agora="2026-12-14T08:00:00")
+    assert [b["mes_ref"] for b in seguinte] == ["2026-12-14"]
+
+
+def test_barra_semanal_nao_paga_duas_vezes_a_mesma_semana(cg_casa):
+    db = cg_casa["db"]
+    db.create_user("bs3", "Oficial Duas", SENHA, "ADMIN")
+    uid, aid = _uid(db, "bs3"), _ferj_nas_segundas(db)
+    _pagar(db, aid, uid, "2026-12-07", "09:00:00")
+    with pytest.raises(NAV.AvisoGestaoError, match="já foi marcado pago"):
+        _pagar(db, aid, uid, "2026-12-08")
+    assert _pagar(db, aid, uid, "2026-12-14", "09:00:00") == "2026-12-14"
+
+
+def test_barra_antiga_sem_dia_do_mes_com_recorrencia_volta_toda_segunda(cg_casa):
+    """O aviso nº 1 de produção («REALIZAR PAGAMENTO FERJ e FERC»): sem dia do mês,
+    com segunda 08h. Uma baixa em outubro o escondia PARA SEMPRE."""
+    db = cg_casa["db"]
+    db.create_user("bs4", "Oficial Antigo", SENHA, "ADMIN")
+    uid = _uid(db, "bs4")
+    aid = _barra(db, "REALIZAR PAGAMENTO FERJ e FERC", recorrente=True,
+                 recorrencia_dias=1, recorrencia_hora="08:00")
+    assert _pagar(db, aid, uid, "2026-10-29") == "2026-10-26"
+    with db.connect() as con:
+        assert [b["mes_ref"] for b in NAV.barras_para_usuario(
+            con, uid, hoje="2026-11-02", agora="2026-11-02T08:30:00")
+                if b["id"] == aid] == ["2026-11-02"]
+
+
+def test_barra_semanal_desativada_nao_e_reativada_pela_recorrencia(cg_casa):
+    """Quem desativa a barra a quer desligada: a recorrência só reativa JANELA."""
+    db = cg_casa["db"]
+    aid = _ferj_nas_segundas(db)
+    with db.transaction() as con:
+        NAV.desativar(con, aid, agora="2026-12-01T00:00:00")
+    with db.transaction() as con:
+        assert NAV.processar_recorrencias(con, agora="2026-12-07T09:00:00") == 0
+    assert int(_ferj(db)["ativo"]) == 0
+
+
+def test_ferj_aceita_recorrencia_semanal_sem_dia_do_mes_mas_nao_vira_janela(cg_casa):
+    db = cg_casa["db"]
+    aid = int(_ferj(db)["id"])
+    with db.transaction() as con:
+        NAV.atualizar(con, aid, titulo="FERJ/FERC", corpo="Pagar.", ativo=True,
+                      prioridade=2, vigencia_inicio=None, vigencia_fim=None,
+                      agora=db.now(), modo=NAV.MODO_BARRA, barra_dia_mes="",
+                      barra_papeis=["ADMIN", "MANAGER"], avisei_dias=1,
+                      recorrente=True, recorrencia_dias=1, recorrencia_hora="08:00",
+                      manter_barra=False)
+    assert _ferj(db)["barra_dia_mes"] is None and int(_ferj(db)["recorrente"]) == 1
+    with db.transaction() as con:
+        with pytest.raises(NAV.AvisoGestaoError, match="sempre barra fixa"):
+            NAV.atualizar(con, aid, titulo="FERJ/FERC", corpo="Pagar.", ativo=True,
+                          prioridade=2, vigencia_inicio=None, vigencia_fim=None,
+                          agora=db.now(), modo=NAV.MODO_BARRA, barra_dia_mes="",
+                          barra_papeis=["ADMIN"], avisei_dias=1, manter_barra=False)
+
+
+def test_baixa_semanal_tem_pasta_propria_e_o_historico_lista_a_semana_sem_baixa(cg_casa):
+    db = cg_casa["db"]
+    db.create_user("bs5", "Oficial Pasta", SENHA, "ADMIN")
+    uid, aid = _uid(db, "bs5"), _ferj_nas_segundas(db)
+    assert NAV.pasta_do_mes(aid, "2026-12-07") == f"aviso-{aid:05d}/2026-12-07"
+    assert NAV.pasta_do_mes(aid, "2026-12") == f"aviso-{aid:05d}/2026-12"
+    for ruim in ("2026-13-07", "2026-12-7x", "../../etc", ""):
+        with pytest.raises(NAV.AvisoGestaoError):
+            NAV.pasta_do_mes(aid, ruim)
+    _pagar(db, aid, uid, "2026-12-07")
+    with db.connect() as con:
+        linhas = NAV.historico_barras(con, hoje="2026-12-16")
+    ferj = {l["mes_ref"]: l for l in linhas if l["aviso_id"] == aid}
+    assert ferj["2026-12-07"]["baixa"] and ferj["2026-12-07"]["mes_rotulo"] == "07/12/2026"
+    assert ferj["2026-12-14"]["baixa"] is None, "a semana que ninguém pagou tem de aparecer"
+
+
+def test_a_tela_mostra_a_semana_da_barra_na_segunda(cg_casa, monkeypatch):
+    db = cg_casa["db"]
+    _ferj_nas_segundas(db)
+    c = _entrar(cg_casa, "bs6", "ADMIN", "Oficial Tela")
+    monkeypatch.setattr(db, "now", lambda: "2026-12-07T08:05:00")
+    html = c.get("/").get_data(as_text=True)
+    assert "(semana de 07/12/2026)" in _so_a_barra(html)

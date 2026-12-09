@@ -198,12 +198,131 @@ PRAZO_DO_TESTE_DA_CRA_S = 45
 
 def _prazo_do_teste_da_cra(ctx: Contexto) -> int:
     """Metade da rodada, no máximo `PRAZO_DO_TESTE_DA_CRA_S`: sobra tempo para o
-    resto da rodada dizer o que mediu mesmo quando a CRA não responde."""
+    resto da rodada dizer o que mediu mesmo quando a CRA não responde. Desde a
+    T052 é o prazo do SILÊNCIO (o do socket); o do relógio é
+    `_teto_do_teste_da_cra`."""
     try:
         rodada = int(ctx.processo.get("timeout_s") or 120)
     except (TypeError, ValueError):
         rodada = 120
     return max(1, min(PRAZO_DO_TESTE_DA_CRA_S, rodada // 2))
+
+
+#: LENTA NÃO É FORA DO AR (T052, 08/12/2026). Na 3.7.24 o teto do relógio era
+#: igual ao prazo do socket, e a CRA que mandava a lista devagar dava o mesmo
+#: ERRO da CRA calada: 07/12 às 11:30 e às 14:10 e 08/12 às 11:30, enquanto às
+#: 12:48 de 07/12 a mesma lista chegou em 16,7 s e as chamadas pequenas da CRA
+#: respondiam em menos de 3 s. Desde 14/10, 7 das 11 rodadas de terça foram
+#: lentas (quarta e quinta, nenhuma); a lista não cresceu (≈3,1 MB). Agora o
+#: socket é o prazo do SILÊNCIO (`_prazo_do_teste_da_cra`, sem retentativa) e o
+#: relógio ganha esta folga: calada por esse prazo, a CRA não respondeu (ERRO);
+#: falando até o fim do relógio sem terminar a lista, ela está lenta.
+FOLGA_DA_CRA_LENTA_S = 15
+
+#: CALADA DEPOIS DE ACEITAR É LENTA (T053, 08/12/2026). Com o T052 já na
+#: produção, a rodada antecipada das 13:25 deu ERRO com «The read operation
+#: timed out»: a CRA abriu a ligação, passou o TLS, recebeu o pedido e ficou
+#: 45 s sem mandar a lista — enquanto as chamadas pequenas das 13:00
+#: (RemessaPendente, Desistencia, Cancelamento, Autorizacao) tinham voltado
+#: 200 em 0,3 s. A CRA não tem chamada pequena que não mexa em nada (as outras
+#: marcam o arquivo como baixado), e por isso quem diz se ela está no ar é a
+#: fase em que a ligação parou: antes de o pedido chegar (DNS, recusa, prazo
+#: da conexão, aperto de mão do TLS, escrita) é ERRO; esperando a resposta,
+#: ela está lenta. O texto é o do `ssl` do Python, o mesmo em toda versão.
+LEITURA_DA_CRA_PAROU = "the read operation timed out"
+
+
+def _cra_calou_depois_de_aceitar(diag: dict) -> bool:
+    return (not diag.get("ok") and not diag.get("estourou")
+            and LEITURA_DA_CRA_PAROU in str(diag.get("motivo") or "").lower())
+
+
+#: LENTA TODO DIA PODE SER TRAVADA (T054, 08/12/2026). Com o T053, a CRA que
+#: aceita o pedido e não entrega a lista é «lenta», e a rodada fica com o
+#: veredito do banco. Se a CRA travar de vez, a rotina diria «lenta» para
+#: sempre e nunca mais daria ERRO. Volta a ser ERRO quando as duas coisas
+#: valem juntas: esta rodada e as anteriores, sem interrupção, foram lentas
+#: (`RODADAS_LENTAS_PARA_ERRO` ao todo; a agenda roda às 11:30 e às 14:10,
+#: então três é pelo menos um dia e meio), e nenhuma chamada da CRA deu certo
+#: DESDE A PRIMEIRA DESSAS RODADAS — qualquer operação, no banco ou no arquivo
+#: de `CLOG.fora_do_banco`. Uma chamada que deu certo nesse meio-tempo mostra a
+#: CRA de pé, e a lentidão continua só lentidão. A conta vem de `au_execucoes`,
+#: e não do `estado` do processo, porque a rodada que morre no prazo ou sai
+#: cedo não grava estado e deixaria o contador velho de pé.
+#:
+#: A JANELA NÃO É «HOJE» NEM 24 H (verificação do #755, R1). De 28/11 a 08/12,
+#: as chamadas da CRA que deram certo caíram entre 12:36 e 19:15. Às 11:30,
+#: «nada deu certo hoje» vale quase sempre. Com «hoje», a sequência
+#: lenta 11:30 → lenta 14:10 (com 200 às 13:00) → lenta 11:30 do dia seguinte
+#: dava ERRO com a CRA respondendo na véspera. Com 24 h, o mesmo erro
+#: aparecia na segunda depois da sexta. A janela começa na mais velha das
+#: `RODADAS_LENTAS_PARA_ERRO` rodadas contadas, e não no começo da sequência
+#: inteira: um 200 de dias atrás não segura a CRA travada para sempre.
+RODADAS_LENTAS_PARA_ERRO = 3
+#: Até onde a conta das rodadas lentas olha para trás (≈ 2 semanas de agenda).
+RODADAS_LENTAS_OLHADAS = 20
+
+
+def _rodadas_lentas_antes(ctx: Contexto) -> list[str]:
+    """Quando começou cada rodada deste processo que, logo antes desta e sem
+    interrupção, achou a ligação lenta; a mais nova primeiro. SÓ LÊ
+    `au_execucoes`; sem o id do processo, nenhuma."""
+    processo_id = ctx.processo.get("id")
+    if not processo_id:
+        return []
+    with ctx.db.connect() as con:
+        linhas = banco(con).ler(
+            """SELECT iniciada_em, achados FROM au_execucoes
+                WHERE processo_id=%s AND id < %s AND situacao <> %s
+                ORDER BY id DESC LIMIT %s""",
+            (processo_id, int(ctx.execucao_id) or 2 ** 62, SCH.RODANDO,
+             RODADAS_LENTAS_OLHADAS))
+    inicios = []
+    for linha in linhas:
+        try:
+            achados = json.loads(linha["achados"] or "[]")
+        except (TypeError, ValueError):
+            break
+        if not (isinstance(achados, list) and any(
+                isinstance(a, dict) and a.get("ligacao") == "lenta" for a in achados)):
+            break
+        inicios.append(str(linha["iniciada_em"] or ""))
+    return inicios
+
+
+def _deu_certo(status: Any, nivel: Any) -> bool:
+    try:
+        return 200 <= int(status) < 300 and nivel != "ERRO"
+    except (TypeError, ValueError):
+        return False
+
+
+def _chamadas_da_cra_que_deram_certo(ctx: Contexto, desde: str) -> int:
+    """As chamadas da CRA desde `desde` que voltaram 2xx sem nível ERRO, de
+    qualquer operação, no `centrais_log` e no arquivo das que o banco recusou.
+    SÓ LÊ."""
+    import centrais_cred as CRED
+    import centrais_log as CLOG
+    with ctx.db.connect() as con:
+        linha = banco(con).um(
+            """SELECT COUNT(*) AS n FROM centrais_log
+                WHERE central=%s AND quando >= %s AND nivel <> 'ERRO'
+                  AND status_http BETWEEN 200 AND 299""", (CRED.CRA, desde))
+    fora = [x for x in CLOG.fora_do_banco(ctx.db, central=CRED.CRA, operacoes=None,
+                                         desde=desde)
+            if _deu_certo(x.get("status_http"), x.get("nivel"))]
+    return int(linha["n"] or 0) + len(fora)
+
+
+def _teto_do_teste_da_cra(ctx: Contexto, silencio: int) -> int:
+    """O relógio da chamada inteira: o prazo do silêncio mais a folga, sem
+    passar de 3/4 da rodada (120 s → 60 s), para o resto da rodada ainda
+    dizer o que mediu."""
+    try:
+        rodada = int(ctx.processo.get("timeout_s") or 120)
+    except (TypeError, ValueError):
+        rodada = 120
+    return max(silencio, min(silencio + FOLGA_DA_CRA_LENTA_S, rodada * 3 // 4))
 
 
 def _com_teto(medir, segundos: float, estourou: str) -> dict:
@@ -306,39 +425,105 @@ def verificar_cra(ctx: Contexto) -> dict:
                   AND nivel <> 'ERRO' AND quando >= %s""",
             (CRED.CRA, ctx.hoje.isoformat()))
     baixadas = int(linha["n"] or 0)
+    ultima = linha["ultima"]
+    # A CHAMADA QUE O BANCO NÃO ACEITOU NO LOG (T051, 07/12/2026): com o banco
+    # ocupado, a linha de `centrais_log` desiste em 800 ms e vai para o
+    # arquivo ao lado do banco. Sem contá-la, a rodada das 12:42 de 07/12 disse
+    # «ninguém baixou» sobre a remessa baixada às 12:39.
+    import centrais_log as CLOG
+    fora = [x for x in CLOG.fora_do_banco(ctx.db, central=CRED.CRA,
+                                         operacoes=("Remessa", "RemessaPendente"),
+                                         desde=ctx.hoje.isoformat())
+            if x.get("nivel") != "ERRO"]
+    if fora:
+        baixadas += len(fora)
+        ultima = max([str(ultima or "")] + [str(x.get("quando") or "") for x in fora])
     if baixadas:
         feito = (f"A CRA foi consultada hoje ({baixadas} chamada(s), a última às "
-                 f"{str(linha['ultima'])[11:16]}).")
+                 f"{str(ultima)[11:16]}).")
+        if fora:
+            feito += (f" {len(fora)} dessas chamada(s) não entrou no log das Centrais "
+                      "no banco, que estava ocupado por outra gravação: ficou em "
+                      f"{CLOG.NOME_DO_REGISTRO_FORA_DO_BANCO}, na pasta do banco.")
     else:
         feito = f"Ninguém baixou a remessa da CRA hoje até as {ctx.agora:%H:%M}."
+    lenta = ""
     if ctx.parametros.get("testar_conexao", True):
         import cra21_api as CRA
-        segundos = _prazo_do_teste_da_cra(ctx)
+        silencio = _prazo_do_teste_da_cra(ctx)
+        teto = _teto_do_teste_da_cra(ctx, silencio)
+        # SEM RETENTATIVA: com uma segunda tentativa, a CRA calada na primeira
+        # chegaria ao fim do relógio e passaria por lenta.
         diag = _com_teto(
-            lambda: CRA.diagnostico(CRED.PRODUCAO, pasta=ctx.pasta_dados, prazo=segundos,
-                                    tentativas=1),
-            segundos, f"a lista de apresentantes não chegou inteira em {segundos} s")
-        if not diag.get("ok"):
-            achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"]})
+            lambda: CRA.diagnostico(CRED.PRODUCAO, pasta=ctx.pasta_dados, prazo=silencio,
+                                    tentativas=0),
+            teto, f"a lista de apresentantes não chegou inteira em {teto} s")
+        if diag.get("estourou"):
+            # Não ficou `silencio` segundos calada (o socket teria estourado
+            # antes, e isso volta como «não respondeu»): está mandando, devagar.
+            # A ligação está de pé; o veredito é o do banco.
+            nesta = f"{str(diag.get('motivo')).rstrip('. ')}, sem ficar {silencio} s calada"
+            lenta = f" A CRA respondeu devagar: {nesta}."
+            achados.append({"ligacao": "lenta", "motivo": diag.get("motivo"),
+                            "silencio_s": silencio, "teto_s": teto})
+        elif _cra_calou_depois_de_aceitar(diag):
+            # O pedido chegou e a CRA não começou (ou parou) de mandar: está no
+            # ar, devagar. O «confira a internet» do transporte não cabe aqui.
+            nesta = (f"aceitou o pedido da lista de apresentantes e ficou {silencio} s "
+                     "sem mandar nada")
+            lenta = f" A CRA respondeu devagar: {nesta}."
+            achados.append({"ligacao": "lenta", "motivo": diag.get("motivo"),
+                            "silencio_s": silencio, "teto_s": teto,
+                            "parou_na_leitura": True})
+        elif not diag.get("ok"):
+            achados.append({"baixadas_hoje": baixadas, "ultima": ultima,
+                            **({"fora_do_banco": len(fora)} if fora else {})})
             motivo = str(diag.get("motivo") or "").rstrip(". ")
             return resultado(SCH.ERRO, (f"A CRA não respondeu como devia: {motivo}. "
                                         + feito + atraso)[:600],
                              achados, erro=str(diag.get("motivo"))[:500])
-        achados.append({"ligacao": "ok", "motivo": diag.get("motivo")})
-    achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"],
+        else:
+            achados.append({"ligacao": "ok", "motivo": diag.get("motivo")})
+        if lenta:
+            antes = _rodadas_lentas_antes(ctx)
+            seguidas = 1 + len(antes)
+            # A janela começa na mais velha das N rodadas contadas (esta é a mais nova).
+            desde = (antes[RODADAS_LENTAS_PARA_ERRO - 2]
+                     if seguidas >= RODADAS_LENTAS_PARA_ERRO >= 2 else "")
+            if desde and not _chamadas_da_cra_que_deram_certo(ctx, desde):
+                # TRAVADA (T054): lenta de novo e de novo, e nada da CRA deu
+                # certo nesse tempo. O achado continua `ligacao: lenta`, para a
+                # conta seguir na próxima rodada enquanto ela não se mexer.
+                mais = " ou mais" if seguidas > RODADAS_LENTAS_OLHADAS else ""
+                quando = (f"{desde[8:10]}/{desde[5:7]} às {desde[11:16]}"
+                          if len(desde) >= 16 else desde)
+                achados[-1].update(travada=True, rodadas_lentas_seguidas=seguidas,
+                                   chamadas_certas_desde=desde)
+                achados.append({"baixadas_hoje": baixadas, "ultima": ultima,
+                                **({"fora_do_banco": len(fora)} if fora else {})})
+                return resultado(
+                    SCH.ERRO,
+                    (f"A CRA aceita o pedido e não responde há {seguidas}{mais} rodadas "
+                     f"seguidas, e nenhuma chamada à CRA deu certo desde a rodada de "
+                     f"{quando} (nesta rodada, {nesta}). " + feito + atraso)[:600],
+                    achados,
+                    erro=(f"CRA travada: lenta em {seguidas}{mais} rodadas seguidas e "
+                          f"nenhuma chamada 2xx desde {desde}")[:500])
+    achados.append({"baixadas_hoje": baixadas, "ultima": ultima,
+                    **({"fora_do_banco": len(fora)} if fora else {}),
                     "copias_conferidas": medida["lidas"], "dias_das_copias": medida["dias"]})
     if not baixadas:
         return resultado(
             SCH.AVISO,
             feito + " Pelo roteiro das Centrais, o retorno e o andamento vão até as 11:30 e a "
-            "confirmação até as 14:10. Baixe em Protesto → O dia da CRA." + atraso,
+            "confirmação até as 14:10. Baixe em Protesto → O dia da CRA." + atraso + lenta,
             achados, acoes)
     if falta_receber or atrasadas:
-        return resultado(SCH.AVISO, feito + atraso, achados, acoes)
+        return resultado(SCH.AVISO, feito + atraso + lenta, achados, acoes)
     return resultado(
         SCH.OK, feito + f" Toda remessa baixada nos últimos {medida['dias']} dias está recebida "
         f"({medida['lidas']} cópia(s) conferida(s)). Nenhum prazo da casa com a CRA passou da "
-        "hora.", achados, acoes)
+        "hora." + lenta, achados, acoes)
 
 
 def verificar_roteiro_do_protesto(ctx: Contexto) -> dict:

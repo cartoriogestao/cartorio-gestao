@@ -53,8 +53,8 @@ LOG = logging.getLogger("cartorio.wa_ferramentas")
 POR = "atendente com IA"
 TAMANHO_DO_RESUMO = 300
 TAMANHO_DO_QUE_FALTA = 300
-TETO_DA_NORMA = 6_000
-ARTIGOS = 3
+TETO_DA_NORMA = 10_000
+ARTIGOS = 5
 
 ABRIR_PEDIDO = "abrir_pedido"
 CONSULTAR_VALOR = "consultar_valor"
@@ -144,17 +144,28 @@ def definicoes() -> list[dict]:
          }},
         {"nome": CONSULTAR_NORMA,
          "descricao": (
-             "Busca na base normativa da casa (Lei de Registros Públicos, Lei dos "
-             "Cartórios, Lei de Protesto, Código Civil, Código de Normas do Maranhão, "
-             "Código Nacional de Normas) os artigos sobre um assunto. Use quando a "
-             "pergunta é sobre uma regra ou um prazo de lei que o manual não traz. Não "
-             "use para pergunta de balcão que o manual responde. Achado que não responde "
-             "à pergunta não é resposta: encaminhe."),
+             "Busca os artigos sobre um assunto no Código de Normas do TJMA (CN-MA), no "
+             "Código Nacional de Normas do CNJ (CNN) e na Lei 6.015/1973 (LRP); só "
+             "quando eles não têm nada, nas outras leis da base (Código Civil, Lei de "
+             "Protesto, Lei dos Cartórios…). Use para toda pergunta de regra que o "
+             "manual não responde: documentos exigidos, prazo, quem pode pedir, se dá "
+             "para fazer no cartório, se vale documento digital, gratuidade. Escreva o "
+             "termo com as palavras que a norma usaria («habilitação casamento "
+             "documentos», «registro tardio nascimento», «autenticação documento "
+             "digital»), e não a frase do cliente. Não achou? Busque de novo com outras "
+             "palavras antes de desistir. Para ler um artigo citado, mande norma e "
+             "artigo («CN-MA», «259»)."),
          "schema": {
              "type": "object",
-             "properties": {"termo": {"type": "string",
-                                      "description": "O assunto, em poucas palavras."}},
-             "required": ["termo"],
+             "properties": {
+                 "termo": {"type": "string",
+                           "description": "O assunto, em poucas palavras, como a norma diz."},
+                 "norma": {"type": "string",
+                           "description": "Para ler um artigo pelo número: CN-MA, CNN ou "
+                                          "LRP (ou outra lei da base)."},
+                 "artigo": {"type": "string",
+                            "description": "O número do artigo, com «norma»."},
+             },
          }},
     ]
 
@@ -439,24 +450,43 @@ def consultar_valor(ctx: Contexto, args: dict) -> tuple[str, bool]:
 # ------------------------------------------------------------- consultar_norma
 
 
+COMO_USAR_A_NORMA = (
+    "=== DA BASE NORMATIVA DA CASA (texto oficial; cite o artigo como veio na citação) ===\n"
+    "Se algum artigo abaixo responde à pergunta, responda você, em palavras simples, "
+    "dizendo de onde vem («pelo art. 259 do Código de Normas do TJMA…»). O que a norma "
+    "diz em geral você pode dizer; se o caso da pessoa depende de conferir documento ou "
+    "de decisão, diga a regra e que o escrevente confere o caso dela.\n\n")
+
+
 def consultar_norma(ctx: Contexto, args: dict) -> tuple[str, bool]:
-    termo = _texto(args.get("termo"), 200)
-    if len(termo) < 3:
-        return ("Diga o assunto em poucas palavras.", True)
     import normativa as NORMA
-    setor = FILA.setor_valido(ctx.conversa.get("setor")) or ""
-    atribuicao = {"RI": "RI", "NOTAS": "NOTAS"}.get(setor, "")
+    import ajuda_privacidade as PRIV
+    qual, numero = _texto(args.get("norma"), 60), _texto(args.get("artigo"), 20)
+    termo = _texto(args.get("termo"), 200)
     try:
-        achado = NORMA.trechos_para_o_pedido(termo, atribuicao=atribuicao, limite=ARTIGOS)
+        if numero:
+            if not qual:
+                return ("Para ler um artigo, diga a norma também: CN-MA, CNN ou LRP.", True)
+            a = NORMA.artigo(qual, numero)
+            achados = [a]
+        else:
+            if len(termo) < 3:
+                return ("Diga o assunto em poucas palavras.", True)
+            achados = NORMA.busca_do_balcao(termo, limite=ARTIGOS)
+    except NORMA.NormaError as erro:
+        return (str(erro), True)
     except Exception:                               # noqa: BLE001
         LOG.exception("a base normativa não respondeu ao atendimento")
         return ("A base normativa não respondeu agora. Não cite artigo: encaminhe.", True)
-    if not achado:
-        return ("Nada achado na base normativa para esse assunto. Ausência de achado não "
-                "prova ausência de regra: não afirme, encaminhe ao escrevente.", False)
-    if len(achado) > TETO_DA_NORMA:
-        achado = achado[:TETO_DA_NORMA] + "\n[…]"
-    return (achado, False)
+    if not achados:
+        return ("Nada achado com essas palavras. Busque de novo com outras (o nome do ato "
+                "como a norma o chama). Se ainda assim não achar, não afirme nada: "
+                "encaminhe ao escrevente.", False)
+    corpo = PRIV.sanitizar_para_modelo(NORMA.para_o_modelo(achados), nomes_livres=False,
+                                       texto_publico=True)
+    if len(corpo) > TETO_DA_NORMA:
+        corpo = corpo[:TETO_DA_NORMA] + "\n[…]"
+    return (COMO_USAR_A_NORMA + corpo, False)
 
 
 # ------------------------------------------------------------- pedir_urgencia

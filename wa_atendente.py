@@ -836,8 +836,10 @@ def instrucao_do_escrevente(cfg: dict, conhecimento: str) -> str:
         "é robô, inteligência artificial, resposta automática ou sistema. Não fale "
         "em lavrar, selar, conferir documento, «eu oriento por aqui» nem «anotei o "
         "seu pedido».\n"
-        "9. Esta serventia não registra empresa nem pessoa jurídica. Não ofereça "
-        "empresa, contrato social, estatuto nem ata de assembleia.\n"
+        "9. Empresa (LTDA, MEI, sociedade empresária) se registra na Junta Comercial, "
+        "e não aqui: não ofereça registro de empresa nem de contrato social. Associação, "
+        "fundação, organização religiosa e sociedade simples se registram aqui, no "
+        "Registro Civil de Pessoas Jurídicas.\n"
         "10. O HISTÓRICO É O ATENDIMENTO. Continue do que a pessoa já disse. "
         "Não peça de novo o que ela já respondeu. No máximo uma pergunta, e só "
         "se ainda não deu para saber o serviço.\n"
@@ -1645,6 +1647,41 @@ def _triagem(con: Any, conversa: dict, *, agora: str) -> dict:
             "pendente": bool(ultimo) and ultimo["caso"] == CASO_PERGUNTA}
 
 
+def despedida_repetida(con: Any, conversa: dict, texto: str, *, antes_de: int) -> bool:
+    """A mensagem é só agradecimento («blz», «tá bom», 👍), a última resposta da IA
+    foi a uma cortesia e não fez pergunta, e de lá para cá a pessoa só mandou
+    cortesia? Então não se responde de novo (07/12/2026: «Até mais!», «Até logo!»
+    a cada «blz»). SÓ LÊ."""
+    cortesia = BALCAO.TEXTOS.tipo_de_cortesia
+    if cortesia(texto) != BALCAO.TEXTOS.AGRADECIMENTO:
+        return False
+    bd = banco(con)
+    cid, desde = int(conversa["id"]), int(conversa.get("atendimento_desde_id") or 0)
+    resposta = bd.um(
+        """SELECT id, texto FROM wa_mensagem
+            WHERE conversa_id=%s AND direcao=%s AND autor=%s AND id < %s AND id >= %s
+              AND COALESCE(tipo, '') <> 'aviso'
+            ORDER BY id DESC LIMIT 1""",
+        (cid, BALCAO.DIR_OUT, AUTOR_IA, int(antes_de), desde))
+    if not resposta or "?" in str(resposta.get("texto") or ""):
+        return False
+    respondida = bd.um(
+        """SELECT texto, transcricao FROM wa_mensagem
+            WHERE conversa_id=%s AND direcao=%s AND id < %s AND id >= %s
+            ORDER BY id DESC LIMIT 1""",
+        (cid, BALCAO.DIR_IN, int(resposta["id"]), desde))
+    depois = bd.ler(
+        """SELECT texto, transcricao FROM wa_mensagem
+            WHERE conversa_id=%s AND direcao=%s AND id > %s AND id < %s""",
+        (cid, BALCAO.DIR_IN, int(resposta["id"]), int(antes_de)))
+
+    def _texto(m: dict) -> str:
+        return (m.get("texto") or "").strip() or (m.get("transcricao") or "").strip()
+
+    return (bool(respondida) and bool(cortesia(_texto(respondida)))
+            and all(cortesia(_texto(m)) for m in depois))
+
+
 def _ia_ja_falou(con: Any, conversa: dict, *, agora: str) -> bool:
     """A IA já respondeu neste atendimento? O rodapé só vai na primeira. SÓ LÊ."""
     inicio = ((FILA._dt(agora) or datetime.now()) - timedelta(hours=JANELA_HORAS)
@@ -1936,6 +1973,13 @@ def respostas_automaticas(con: Any, conversa_id: int, *, agora: str) -> int:
          inicio)) or 0)
 
 
+def _escrevente_atende(db: Any, conversa_id: int) -> bool:
+    """A conversa está com uma pessoa AGORA? Relida na hora de enviar. SÓ LÊ."""
+    with db.connect() as con:
+        c = banco(con).um("SELECT modo FROM wa_conversa WHERE id=%s", (int(conversa_id),))
+    return bool(c) and c.get("modo") == WA.MODO_PESSOA
+
+
 def _soltar_presas(db: Any, *, agora: str) -> None:
     limite = ((FILA._dt(agora) or datetime.now()) - timedelta(minutes=PRESO_MINUTOS)
               ).strftime("%Y-%m-%dT%H:%M:%S")
@@ -2015,7 +2059,16 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
         import wa_rotina as ROTINA
         rotina = ROTINA.config(con)
     teto = RESPOSTAS_DO_ESCREVENTE if cfg.get("escrevente") else RESPOSTAS_ANTES_DE_PESSOA
-    if cfg.get("escrevente"):
+    repetida = False
+    if cfg.get("escrevente") and len(pegas) == 1:
+        with db.connect() as con:
+            repetida = despedida_repetida(con, conversa, texto, antes_de=min(ids))
+    if repetida:
+        # o «blz» depois do «até mais»: lido, sem resposta, sem alerta e sem custo
+        decisao = {**_decisao_base(), "caso": CASO_CORTESIA, "resposta": "",
+                   "lido": "(despedida repetida — não subiu à IA)",
+                   "motivo": BALCAO.TEXTOS.AGRADECIMENTO}
+    elif cfg.get("escrevente"):
         # 15/11/2026: a conversa inteira, com ferramentas (`wa_escrevente`). O
         # arquivo não passa mais por regra — o modelo sabe que ele chegou — e o
         # teto de respostas é o dele, que entrega a conversa a uma pessoa.
@@ -2066,6 +2119,13 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
             enviar = TEXTO_PASSAGEM.format(setor=setor)
         e_aviso = True
     meta_id, enviado, texto_saida = None, False, ""
+    # O ESCREVENTE ENTROU ENQUANTO A IA PENSAVA (07/12/2026): a resposta pode levar
+    # segundos, e nesse tempo ele escreveu ao cliente ou assumiu. A IA não fala por
+    # cima: o que ela escreveu não sai, e as mensagens ficam para ele.
+    com_pessoa = bool(enviar) and _escrevente_atende(db, conversa_id)
+    if com_pessoa:
+        enviar = ""
+        decisao["erro"] = "o escrevente entrou na conversa enquanto a IA respondia"
     if enviar:
         # o rodapé só na primeira resposta do atendimento: a conversa não repete a frase
         rodape = RODAPE_ESCREVENTE if cfg.get("escrevente") else RODAPE
@@ -2093,7 +2153,9 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
                                    or WA.SETOR_PADRAO,
                                    razao=RAZAO_FALHA, resumo=RAZOES[RAZAO_FALHA],
                                    motivo="a resposta automática não saiu")
-    if e_cortesia:
+    if com_pessoa:
+        situacao = WA.IA_FORA
+    elif e_cortesia:
         situacao = WA.IA_CORTESIA
     elif decisao.get("passar"):
         situacao = WA.IA_PASSADA
@@ -2124,7 +2186,7 @@ def atender_conversa(db: Any, conversa_id: int, cfg: dict, *, agora: str,
         banco(con).escrever(
             "UPDATE wa_mensagem SET ia_situacao=%s WHERE id = ANY(%s)",
             (situacao, ids))
-        if e_cortesia:
+        if e_cortesia and not com_pessoa:
             # A sugestão do «bom dia» não serve a ninguém. E, sem nada mais esperando, a
             # conversa não fica aberta: é o que deixa a rotina resolver a parada depois.
             banco(con).escrever("UPDATE wa_conversa SET sugestao=NULL WHERE id=%s",

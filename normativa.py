@@ -352,6 +352,42 @@ NORMAS_DA_ATRIBUICAO: dict[str, tuple[str, ...]] = {
 }
 
 
+# O BALCÃO DO WHATSAPP (07/12/2026, ordem do titular): «a IA consiga efetivamente
+# responder todas as questões que podem ser respondidas diretamente pelo código
+# de normas, do TJMA e Nacional, ou pela lei 6015. O resto pode passar para
+# escrevente». A busca do atendimento vai primeiro a estas três, e às outras
+# normas só quando elas não têm nada.
+NORMAS_DO_BALCAO = ("codigo_de_normas_tjma", "codigo_nacional_de_normas_cnj",
+                    "lei-6015-1973-12-31")
+# Artigos que casam com quase toda busca e não respondem a nenhuma: o art. 11 da
+# Lei 14.382/2022 só reescreve a LRP (que já está aqui consolidada), e o art. 40
+# da lei de emolumentos do MA carrega a tabela inteira (valor é do consultar_valor).
+RUIDO_DO_BALCAO = {("lei-14382-2022-06-27", "11"), ("lei-9109-2009", "40")}
+LIMITE_DO_BALCAO = 5
+
+
+def busca_do_balcao(termo: str, *, limite: int = LIMITE_DO_BALCAO) -> list[dict]:
+    """Os artigos para o atendimento do WhatsApp: os das três normas do balcão
+    primeiro, pela pontuação; as outras normas só completam quando aquelas
+    trazem menos de dois achados. **Só lê.** Termo vazio levanta `NormaError`."""
+    chaves_de = {n["nome"]: n["chave"] for n in normas()}
+
+    def limpo(achados: list[dict]) -> list[dict]:
+        return [a for a in achados
+                if (chaves_de.get(a["norma"]), a["artigo"]) not in RUIDO_DO_BALCAO]
+
+    principais = sorted((a for chave in NORMAS_DO_BALCAO
+                         for a in buscar(termo, em=chave, limite=limite)),
+                        key=lambda a: -a["pontos"])[:limite]
+    if len(principais) >= 2:
+        return principais
+    vistos = {(a["norma"], a["artigo"]) for a in principais}
+    outros = [a for a in limpo(buscar(termo, limite=limite + len(RUIDO_DO_BALCAO) + 4))
+              if (a["norma"], a["artigo"]) not in vistos
+              and chaves_de.get(a["norma"]) not in NORMAS_DO_BALCAO]
+    return principais + outros[:limite - len(principais)]
+
+
 def trechos_para_o_pedido(termo: str, *, atribuicao: str = "",
                           limite: int = LIMITE_PARA_O_PEDIDO) -> str:
     """O bloco da norma pertinente para ir junto no pedido ao modelo. Só lê.

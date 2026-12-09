@@ -23,7 +23,11 @@ set -a; source "$ENV"; set +a
 export PGPASSFILE="${PGPASSFILE:-$HOME/.pgpass}"
 PY="$PASTA/venv/bin/python"
 
-"$PY" "$PASTA/sistema/tools/reserva.py" emergencia --confirmo EMERGENCIA
+# CG_DESPEJO: onde guardar o pg_dump (o principal.sh dá um nome com data, para o de uma
+# contingência não cobrir o da anterior). Sem ele, contingencia/reserva.dump.
+DESPEJO=()
+[ -n "${CG_DESPEJO:-}" ] && DESPEJO=(--dump "$CG_DESPEJO")
+"$PY" "$PASTA/sistema/tools/reserva.py" emergencia --confirmo EMERGENCIA ${DESPEJO[@]+"${DESPEJO[@]}"}
 
 "$CG_PG_BIN/psql" -X -q -v ON_ERROR_STOP=1 -d "$CG_RESERVA_LOCAL_DSN" \
   -v pasta="$CG_RESERVA_ARQUIVOS" -v schema="$CG_PG_SCHEMA" <<'SQL'

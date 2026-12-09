@@ -191,7 +191,8 @@ def pagina_dos_boletos(boletos: list[dict], pendentes: list[dict],
 </form></body></html>"""
 
 
-def pagina_real(boletos: list[dict], periodo: tuple[str, str] = HOJE_NO_PORTAL) -> str:
+def pagina_real(boletos: list[dict], periodo: tuple[str, str] = HOJE_NO_PORTAL,
+                conta: str = CONTA) -> str:
     """A estrutura da página como o portal a mostra (vista em 01/12/2026), com
     dados fictícios: os pendentes chegam depois, pelo script."""
     cab = "".join(f"<th>{t}</th>" for t in ("Conta", "Geração", "Retorno", "Nosso número",
@@ -203,7 +204,7 @@ def pagina_real(boletos: list[dict], periodo: tuple[str, str] = HOJE_NO_PORTAL) 
               ("Detalhamento do repasse - Sintético", "U0lO", "fa-file-pdf-o"),
               ("Detalhamento do repasse - Analitico", "QU5B", "fa-file-pdf-o"))
     linhas = "".join(
-        f"<tr><td>{CONTA}</td><td>29/10/2026 - 09:45</td>"
+        f"<tr><td>{conta}</td><td>29/10/2026 - 09:45</td>"
         f"<td>{b.get('retorno', '26/10/2026')}</td><td>{b['nosso']}</td><td>{b['repasse']}</td><td>0,00</td><td>{b['valor']}</td>"
         f"<td><span class='label'>{b['situacao']}</span></td><td>"
         + "".join(f"<a title=\"{r}\" href=\"?acao={t}{b['nosso']}\" target=\"_blank\">"
@@ -263,12 +264,14 @@ class PortalFalso:
                  ignora_periodo: bool = False, fila: list[dict] | None = None,
                  tela_gerar: str = TELA_GERAR, resposta_ok: str | None = None,
                  valor_gerado: str | None = None, retorno_gerado: str | None = None,
-                 consome: bool = True):
+                 consome: bool = True, status_ok: int = 200,
+                 conta_na_tabela: str = CONTA):
         self.real, self.lista, self.mensagem = real, lista, mensagem
         self.fila = list(fila or [])
         self.tela_gerar, self.resposta_ok = tela_gerar, resposta_ok
         self.valor_gerado, self.retorno_gerado = valor_gerado, retorno_gerado
         self.consome = consome
+        self.status_ok, self.conta_na_tabela = status_ok, conta_na_tabela
         self.ignora_periodo = ignora_periodo
         self.periodo = HOJE_NO_PORTAL
         self.captcha, self.gera, self.pdf = captcha, gera, pdf
@@ -286,7 +289,7 @@ class PortalFalso:
 
     def boletos_da_pagina(self) -> str:
         if self.real:
-            return pagina_real(self.boletos, self.periodo)
+            return pagina_real(self.boletos, self.periodo, self.conta_na_tabela)
         return pagina_dos_boletos(self.boletos, self.pendentes, self.periodo)
 
     def __call__(self, pedido, timeout=None):
@@ -320,6 +323,8 @@ class PortalFalso:
                                      "situacao": "AGUARDANDO PAGAMENTO",
                                      "retorno": (self.retorno_gerado
                                                  or achado.group(1).decode())})
+            if self.status_ok >= 400:
+                return _Resposta(url, b"erro interno", status=self.status_ok)
             return self.html(self.resposta_ok if self.resposta_ok is not None
                              else self.boletos_da_pagina(), url)
         if metodo == "GET" and "acao=Q0FEQVNUUk8" in consulta:
@@ -386,12 +391,12 @@ def test_o_portal_so_se_abre_por_https():
 
 def test_as_tres_listas_se_leem_pelo_titulo():
     pagina = CRA.Pagina(BASE, 200, "text/html", pagina_dos_boletos(
-        [{"nosso": NOSSO, "repasse": "1.632,93", "valor": "1.632,93",
+        [{"nosso": NOSSO, "repasse": "4.321,09", "valor": "4.321,09",
           "situacao": "AGUARDANDO PAGAMENTO"}], [{"repasse": "10,00"}]).encode())
     q = CRA.ler_boletos(pagina)
     [b] = q[CRA.BOLETOS]
     assert (b["nosso_numero"], b["repasse_centavos"], b["retorno_em"]) == (
-        NOSSO, 163293, "2026-10-26")
+        NOSSO, 432109, "2026-10-26")
     assert CRA.em_aberto(b) and not CRA.pago(b)
     assert CRA.pago({"situacao_norm": "pago"})
     assert [p["repasse_centavos"] for p in q[CRA.PENDENTES]] == [1000]
@@ -438,12 +443,12 @@ def test_mensagem_por_ler_se_diz_pelo_nome():
 
 def test_os_pendentes_vem_da_lista_do_script():
     lista = json.dumps({"data": [_linha_da_lista(), _linha_da_lista(
-        dataMovimento="27/10/2026", valor="1632.93", registroViaRemessa="1")]})
+        dataMovimento="27/10/2026", valor="4321.09", registroViaRemessa="1")]})
     portal = PortalFalso(real=True, lista=lista)
     q = _quadro(portal)
     assert [(p["conta"], p["movimento_em"], p["repasse_centavos"], p["aguarda_remessa"])
             for p in q[CRA.PENDENTES]] == [(CONTA, "2026-10-26", 20000, False),
-                                           (CONTA, "2026-10-27", 163293, True)]
+                                           (CONTA, "2026-10-27", 432109, True)]
     [(metodo, url, _)] = [p for p in portal.pedidos if "CraAjax" in p[1]]
     assert metodo == "GET"
     assert url == ("https://crama.crabr.com.br/cra/site/"
@@ -454,7 +459,7 @@ def test_os_pendentes_vem_da_lista_do_script():
     LOGIN, "", "[]", '{"data": [], "error": "falhou"}', '{"data": null}', '{"erro": 1}', '{"data": [1]}',
     json.dumps({"data": [{"contaCraNome": CONTA}]}),
     json.dumps({"data": [{"contaCraNome": CONTA, "dataMovimento": "2026-10-26",
-                          "valor": "1.632"}]}),
+                          "valor": "4.321"}]}),
     json.dumps({"data": [{"contaCraNome": CONTA, "dataMovimento": "2026-13-26",
                           "valor": "1,00"}]}),
 ])
@@ -637,8 +642,8 @@ def test_o_pdf_no_leiaute_real_le_o_nosso_numero_sem_a_data_e_o_nome_do_cedente(
 
 
 def test_o_nosso_numero_com_digito_p_fica_com_o_p():
-    norm = CRA.normalizar("Nosso número 02/12/2026 09/00000008102-P")
-    assert CRA._nosso_numero_do_pdf(norm) == "00000008102P"
+    norm = CRA.normalizar("Nosso número 02/12/2026 09/00000004321-P")
+    assert CRA._nosso_numero_do_pdf(norm) == "00000004321P"
 
 
 # ------------------------------------------------------------ o robô, com o banco
@@ -792,7 +797,8 @@ def test_tela_de_geracao_que_mudou_e_erro_e_nada_se_envia(robo, tmp_path):
     r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
     assert r["situacao"] == "ERRO" and "Nada foi enviado" in r["relato"]
     assert portal.abriu_a_tela_de_geracao() and portal.posts_de_geracao() == 0
-    assert r["estado"] is None
+    # A marca foi gravada antes de abrir a tela e saiu: não houve clique.
+    assert not (r["estado"] or {}).get(PRP.CHAVE_DO_ESTADO)
 
 
 def test_o_boleto_gerado_a_mao_na_tela_real_vira_guia(robo, tmp_path):
@@ -1069,3 +1075,650 @@ def test_o_robo_nunca_paga():
         assert not re.search(r"^\s*(?:import|from)\s+(despesas_inter|cobranca_banco)\b",
                              fonte, re.MULTILINE), nome
         assert not re.search(r"\b(autorizar|pagar_autorizadas)\s*\(", fonte), nome
+
+
+# ------------------------------------------------------------ correções da 07
+#
+# Verificação da 07 (07/12/2026) sobre os PRs #598, #650 e #697, antes de ligar
+# «pode agir»: A1 (despesa em dobro), A2 (guia sem despesa), M1 (a marca no
+# BANCO antes do «OK»), M2 (o clique na lista do que fez), M3 (trava contra
+# outra rodada), B1 (conta escrita de outro jeito), B4 (lista de outro
+# cartório) e a janela em dias úteis (decisão do titular de 08/12/2026).
+
+
+class Queda(BaseException):
+    """O processo que morre no meio — nada a apanha no robô."""
+
+
+CHAVE_26 = f"{CRA.normalizar(CONTA)}|2026-10-26"
+
+
+def _processo_do_banco(db) -> dict:
+    import automacao as AU
+    with db.transaction() as con:
+        AU.semear(con)
+    with db.connect() as con:
+        return AU.por_codigo(con, PRP.CODIGO)
+
+
+def _contexto_do_banco(db, portal, tmp_path, *, pode_agir: bool = True):
+    """O contexto como o corredor o monta: o processo lido do banco, com id e
+    o `estado` de lá."""
+    processo = {**_processo_do_banco(db), "pode_agir": pode_agir, "alterado_por": "mario"}
+    return SimpleNamespace(
+        db=db, agora=datetime(2026, 10, 29, 14, 30), pasta_dados=tmp_path,
+        processo=processo, navegador=CRA.Navegador(abrir=portal),
+        setting=lambda chave, padrao="": "")
+
+
+def _marcas_no_banco(db) -> dict:
+    with db.connect() as con:
+        estado = PRP._estado_no_banco(con, {"codigo": PRP.CODIGO})
+    return dict((estado or {}).get(PRP.CHAVE_DO_ESTADO) or {})
+
+
+def _gravar_marcas(db, marcas: dict) -> None:
+    _processo_do_banco(db)
+    with db.transaction() as con:
+        nativo(con).escrever("UPDATE au_processos SET estado=%s WHERE codigo=%s",
+                             (json.dumps({PRP.CHAVE_DO_ESTADO: marcas}), PRP.CODIGO))
+
+
+def _despesas(db) -> list[dict]:
+    with db.connect() as con:
+        return nativo(con).ler("SELECT * FROM dp_despesas WHERE situacao <> 'CANCELADA' "
+                               "ORDER BY id")
+
+
+def _boleto_gerado_a_mao(portal: PortalFalso) -> None:
+    portal.boletos = [{"nosso": NOSSO, "repasse": "200,00", "valor": "200,00",
+                       "situacao": "AGUARDANDO PAGAMENTO"}]
+
+
+def test_m1_a_marca_esta_no_banco_antes_do_ok_e_a_queda_depois_nao_repete(
+        robo, tmp_path, monkeypatch):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    real = CRA.enviar_geracao
+
+    def cai_depois_do_ok(*args, **kwargs):
+        real(*args, **kwargs)
+        raise Queda()
+
+    monkeypatch.setattr(CRA, "enviar_geracao", cai_depois_do_ok)
+    with pytest.raises(Queda):
+        PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert list(_marcas_no_banco(robo)) == [CHAVE_26]
+    assert portal.posts_de_geracao() == 1
+    monkeypatch.setattr(CRA, "enviar_geracao", real)
+    r2 = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 1, "a rodada seguinte não clica de novo"
+    assert [a["acao"] for a in r2["acoes"]] == ["registrou a guia do boleto"], r2["relato"]
+    assert r2["estado"][PRP.CHAVE_DO_ESTADO] == {}
+
+
+def test_m1_a_queda_antes_do_ok_deixa_a_marca_e_ninguem_clica(robo, tmp_path, monkeypatch):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+
+    def cai_antes_do_ok(*args, **kwargs):
+        raise Queda()
+
+    monkeypatch.setattr(CRA, "enviar_geracao", cai_antes_do_ok)
+    with pytest.raises(Queda):
+        PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert list(_marcas_no_banco(robo)) == [CHAVE_26]
+    monkeypatch.undo()
+    monkeypatch.setattr(PRP, "_credencial",
+                        lambda contexto: {"usuario": USUARIO, "senha": SENHA_DE_TESTE})
+    import centrais_trava_sandbox as TRAVA
+    monkeypatch.setattr(TRAVA, "e_sandbox", lambda: False)
+    r2 = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 0
+    assert [a["tipo"] for a in r2["achados"]] == ["GERACAO_INCERTA"]
+    assert list(_marcas_no_banco(robo)) == [CHAVE_26]
+
+
+def test_m1_ok_com_erro_http_a_marca_fica_e_o_ok_nao_se_repete(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila(), gera=False,
+                         status_ok=500)
+    r1 = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert r1["situacao"] == "ERRO" and "A marca fica" in r1["relato"]
+    assert [a["acao"] for a in r1["acoes"]] == ["clicou «OK» em «Gerar boleto» (não confirmado)"]
+    assert list(_marcas_no_banco(robo)) == [CHAVE_26]
+    r2 = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 1
+    assert [a["tipo"] for a in r2["achados"]] == ["GERACAO_INCERTA"]
+
+
+def test_m2_ok_sem_confirmacao_a_rodada_diz_que_clicou(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, gera=False, pdf=pdf_do_boleto(), fila=_fila())
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    [clique] = r["acoes"]
+    assert clique["acao"] == "clicou «OK» em «Gerar boleto» (não confirmado)"
+    assert (clique["movimento"], clique["repasse"]) == ("2026-10-26", "200,00")
+    assert "Feito: clicou «OK»" in r["relato"]
+
+
+def test_m3_marca_de_outra_rodada_no_banco_o_robo_nao_clica(robo, tmp_path):
+    _pago_da_cra(robo)
+    outra = {"desde": "2026-10-29T14:29:50", "conta": CONTA, "movimento": "2026-10-26",
+             "repasse_centavos": 20000, "nossos_antes": [], "titulos": []}
+    _gravar_marcas(robo, {CHAVE_26: outra})
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    contexto = _contexto_do_banco(robo, portal, tmp_path)
+    contexto.processo["estado"] = {}          # o que esta rodada leu antes da outra
+    r = PRP.emitir_boletos_da_cra(contexto)
+    assert portal.posts_de_geracao() == 0
+    assert [(a["tipo"], a["desde"]) for a in r["achados"]] == [
+        ("GERACAO_INCERTA", "outra rodada")]
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {CHAVE_26: outra}
+    assert _marcas_no_banco(robo) == {CHAVE_26: outra}
+
+
+def test_m3_a_marca_de_outra_rodada_nao_some_no_fim(robo, tmp_path):
+    _pago_da_cra(robo)
+    chave_20 = f"{CRA.normalizar(CONTA)}|2026-10-20"
+    outra = {"desde": "2026-10-29T14:29:50", "conta": CONTA, "movimento": "2026-10-20",
+             "repasse_centavos": 999, "nossos_antes": [NOSSO], "titulos": []}
+    _gravar_marcas(robo, {chave_20: outra})
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    contexto = _contexto_do_banco(robo, portal, tmp_path)
+    contexto.processo["estado"] = {}
+    r = PRP.emitir_boletos_da_cra(contexto)
+    assert [a["acao"] for a in r["acoes"]][0] == "gerou o boleto no portal", r["relato"]
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {chave_20: outra}
+    assert _marcas_no_banco(robo) == {chave_20: outra}
+
+
+def _despesa_a_mao(db, *, valor: int = 20000, documento: str = "") -> int:
+    import despesas as DP
+    with db.transaction() as con:
+        return DP.cadastrar(
+            con, agora=datetime(2026, 10, 29, 10, 0), por="mario", origem="MANUAL",
+            chave_origem=None, beneficiario_nome="INSTITUTO DE TESTE",
+            beneficiario_documento="", valor_centavos=valor,
+            vencimento=VENCIMENTO.isoformat(), forma=DP.BOLETO,
+            codigo=linha_digitavel(valor), descricao="repasse lançado à mão",
+            categoria=PRP.CATEGORIA_DA_DESPESA, documento_especie="Boleto",
+            documento_numero=documento)
+
+
+def test_a1_despesa_lancada_a_mao_nao_se_duplica(robo, tmp_path):
+    _pago_da_cra(robo)
+    manual = _despesa_a_mao(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    _boleto_gerado_a_mao(portal)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    [feito] = r["acoes"]
+    assert feito["acao"] == "registrou a guia do boleto", r["relato"]
+    assert feito["despesa_existente"] == manual and "despesa_id" not in feito
+    assert [d["id"] for d in _despesas(robo)] == [manual]
+    assert "esperando o pagamento" in r["relato"]
+
+
+def test_a1_despesa_a_mao_com_outro_valor_e_aviso_e_nao_se_lanca_outra(robo, tmp_path):
+    _pago_da_cra(robo)
+    manual = _despesa_a_mao(robo, valor=19900, documento=NOSSO)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    _boleto_gerado_a_mao(portal)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert "DESPESA_DIFERENTE" in [a["tipo"] for a in r["achados"]]
+    assert f"já há a despesa {manual}" in r["relato"]
+    assert [d["id"] for d in _despesas(robo)] == [manual]
+    assert "esperando o pagamento" not in r["relato"]
+
+
+def _cadastro_que_falha(monkeypatch):
+    import despesas as DP
+
+    def falha(*args, **kwargs):
+        raise DP.DespesaError("o cadastro falhou")
+
+    monkeypatch.setattr(DP, "cadastrar", falha)
+
+
+def test_a2_guia_sem_despesa_avisa_e_a_rodada_seguinte_lanca(robo, tmp_path, monkeypatch):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    _boleto_gerado_a_mao(portal)
+    with monkeypatch.context() as m:
+        _cadastro_que_falha(m)
+        r1 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    [g] = _guias(robo)
+    assert g["situacao"] == "REGISTRADA" and _despesas(robo) == []
+    assert "GUIA_SEM_DESPESA" in [a["tipo"] for a in r1["achados"]]
+    assert "esperando o pagamento" not in r1["relato"]
+    r2 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["acao"] for a in r2["acoes"]] == ["lançou a despesa da guia"], r2["relato"]
+    [d] = _despesas(robo)
+    assert (d["situacao"], int(d["valor"])) == ("AGUARDANDO_AUTORIZACAO", 20000)
+    r3 = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert r3["acoes"] == [] and len(_despesas(robo)) == 1
+    assert "esperando o pagamento" in r3["relato"]
+
+
+def test_a2_sem_pode_agir_a_guia_sem_despesa_vira_achado_sem_baixar(robo, tmp_path,
+                                                                    monkeypatch):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    _boleto_gerado_a_mao(portal)
+    with monkeypatch.context() as m:
+        _cadastro_que_falha(m)
+        PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    antes = len(portal.pedidos)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path, pode_agir=False))
+    assert [a["tipo"] for a in r["achados"]] == ["GUIA_SEM_DESPESA"]
+    assert not any("acao=Qk9M" in u for _, u, _ in portal.pedidos[antes:])
+    assert _despesas(robo) == [] and r["acoes"] == []
+
+
+def test_o_pdf_com_valor_diferente_da_lista_nao_registra_nada(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(valor="210,00", centavos=21000))
+    _boleto_gerado_a_mao(portal)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert r["situacao"] == "ERRO" and "R$ 210,00" in r["relato"]
+    assert [g for g in _guias(robo) if g["situacao"] == "REGISTRADA"] == []
+    assert _despesas(robo) == []
+
+
+@pytest.mark.parametrize(("aceito", "boleto", "cabe"), [
+    ("2026-10-23", "2026-10-26", True),    # sexta → segunda: 1 dia útil
+    ("2026-10-26", "2026-10-26", True),    # o mesmo dia
+    ("2026-10-30", "2026-11-03", True),    # Finados no meio
+    ("2027-02-05", "2027-02-10", True),    # carnaval: 5 corridos, 1 útil
+    ("2027-02-05", "2027-02-11", True),    # carnaval sem a quarta de cinzas: 2 úteis
+    ("2027-05-26", "2027-05-31", True),    # Corpus Christi com ponte: 2 úteis
+    ("2026-10-19", "2026-10-22", False),   # 3 dias úteis
+    ("2026-10-27", "2026-10-26", False),   # retorno depois do boleto
+])
+def test_a_janela_do_retorno_conta_dias_uteis(aceito, boleto, cabe):
+    assert PRP.na_janela_do_retorno(date.fromisoformat(aceito),
+                                    date.fromisoformat(boleto)) is cabe
+
+
+def test_a_janela_tem_teto_de_dias_corridos():
+    # Feriados locais que deixariam 2 dias úteis em 9 corridos: passa do teto.
+    locais = {date(2026, 11, d) for d in (3, 4, 5, 6)}
+    assert PRP.na_janela_do_retorno(date(2026, 10, 30), date(2026, 11, 9), locais) is False
+    assert PRP.na_janela_do_retorno(date(2026, 11, 2), date(2026, 11, 9), locais) is True
+
+
+def test_o_carnaval_nao_faz_o_robo_recusar_o_boleto():
+    candidatos = [{"ato_id": 1, "valor_centavos": 20000, "retorno_em": "2027-02-05"}]
+    [ato] = PRP.titulos_do_boleto(candidatos, retorno_em="2027-02-10",
+                                  repasse_centavos=20000)
+    assert ato["ato_id"] == 1
+    with pytest.raises(PRP.BoletoNaoConfere, match="de 04/02/2027 a 10/02/2027"):
+        PRP.titulos_do_boleto(candidatos, retorno_em="2027-02-10", repasse_centavos=20001)
+
+
+def test_b1_conta_escrita_de_outro_jeito_na_tabela_confirma_o_boleto(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila(),
+                         conta_na_tabela="BANCO DE TESTE S/A")
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["acao"] for a in r["acoes"]] == ["gerou o boleto no portal",
+                                               "registrou a guia do boleto"], r["relato"]
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {}
+    assert "não apareceu" not in r["relato"]
+
+
+def test_b1_boleto_do_retorno_em_outra_conta_trava_a_geracao(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila(),
+                         conta_na_tabela="Outra Conta")
+    _boleto_gerado_a_mao(portal)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert "JA_HA_BOLETO_DO_RETORNO" in [a["tipo"] for a in r["achados"]]
+    assert portal.posts_de_geracao() == 0
+
+
+def test_b4_lista_com_mais_de_um_cartorio_e_recusa():
+    lista = json.dumps({"data": [_linha_da_lista(),
+                                 _linha_da_lista(dataMovimento="2026-10-27", idCartorio="2")]})
+    with pytest.raises(CRA.PaginaDesconhecida, match="mais de um cartório"):
+        _quadro(PortalFalso(real=True, lista=lista))
+
+
+# ------------------------------- revisão das correções da 07 (08/12/2026)
+
+def _todas_as_despesas(db) -> list[dict]:
+    with db.connect() as con:
+        return nativo(con).ler("SELECT * FROM dp_despesas ORDER BY id")
+
+
+def test_despesa_do_robo_cancelada_nao_se_relanca(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    _boleto_gerado_a_mao(portal)
+    PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    with robo.transaction() as con:
+        nativo(con).escrever("UPDATE dp_despesas SET situacao='CANCELADA'")
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert r["acoes"] == [], r["relato"]
+    assert "foi cancelada" in r["relato"]
+    assert "GUIA_SEM_DESPESA" in [a["tipo"] for a in r["achados"]]
+    assert len(_todas_as_despesas(robo)) == 1 and _despesas(robo) == []
+
+
+class PortalQueMudaAntesDoOk(PortalFalso):
+    """Outra rodada gera o boleto entre a leitura desta e o «OK» dela."""
+
+    leituras_da_lista = 0
+
+    def __call__(self, pedido, timeout=None):
+        if "CraAjaxCartorioListaBoleto.php" in pedido.full_url:
+            self.leituras_da_lista += 1
+            if self.leituras_da_lista == 2 and self.fila:
+                linha = self.fila.pop(0)
+                self.boletos.append({"nosso": NOSSO, "repasse": linha["valor"],
+                                     "valor": linha["valor"],
+                                     "situacao": "AGUARDANDO PAGAMENTO"})
+        return super().__call__(pedido, timeout)
+
+
+def test_portal_que_muda_entre_a_leitura_e_o_ok_o_robo_nao_clica(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalQueMudaAntesDoOk(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    r = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 0, r["relato"]
+    assert not portal.abriu_a_tela_de_geracao()
+    assert "mudou entre a leitura e o clique" in r["relato"]
+    assert _marcas_no_banco(robo) == {}
+    assert not (r["estado"] or {}).get(PRP.CHAVE_DO_ESTADO)
+
+
+def test_falha_inesperada_ao_lancar_a_despesa_nao_derruba_a_rodada(robo, tmp_path,
+                                                                   monkeypatch):
+    import despesas as DP
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+
+    def disco_cheio(*args, **kwargs):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(DP, "cadastrar", disco_cheio)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["acao"] for a in r["acoes"]] == ["gerou o boleto no portal",
+                                               "registrou a guia do boleto"], r["relato"]
+    assert "falha inesperada: OSError: disco cheio" in r["relato"]
+    assert "GUIA_SEM_DESPESA" in [a["tipo"] for a in r["achados"]]
+    [g] = _guias(robo)
+    assert g["situacao"] == "REGISTRADA" and _despesas(robo) == []
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {}
+
+
+def test_falha_inesperada_ao_registrar_nao_derruba_a_rodada(robo, tmp_path, monkeypatch):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+
+    def disco_cheio(*args, **kwargs):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(PRP, "anexar_pdf", disco_cheio)
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert [a["acao"] for a in r["acoes"]] == ["gerou o boleto no portal"], r["relato"]
+    assert "BOLETO_NAO_REGISTRADO" in [a["tipo"] for a in r["achados"]]
+    assert _guias(robo) == [] and _despesas(robo) == []
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {}
+
+
+def test_guia_a_mao_com_a_despesa_paga_a_mao_concilia_com_o_dia_dela(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto())
+    _boleto_gerado_a_mao(portal)
+    PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    with robo.transaction() as con:
+        nativo(con).escrever("UPDATE dp_despesas SET origem='MANUAL', chave_origem=NULL, "
+                             "situacao='PAGA_FORA', paga_em='2026-10-29'")
+    portal.boletos[0]["situacao"] = "PAGO"
+    r = PRP.emitir_boletos_da_cra(_contexto(robo, portal, tmp_path))
+    assert "PAGO_SEM_DIA" not in [a["tipo"] for a in r["achados"]], r["relato"]
+    assert [a["acao"] for a in r["acoes"]] == ["conciliou a guia pelo portal"]
+    [g] = _guias(robo)
+    assert str(g["paga_em"])[:10] == "2026-10-29"
+    assert "dia do pagamento da despesa" in json.dumps(g, default=str)
+
+
+# ------------------------------------------------- B2: destravar a marca pela tela
+# Verificação da 07 (07/12/2026), achado B2; ordem do titular de 08/12/2026:
+# «Destravar a marca». Só o ADMIN, com o motivo, e nunca com rodada em curso.
+
+MARCA_26 = {"desde": "2026-10-29T14:30:00", "conta": CONTA, "movimento": "2026-10-26",
+            "repasse_centavos": 20000, "nossos_antes": [], "titulos": []}
+MOTIVO = "conferi no portal: o boleto do retorno de 26/10 não saiu"
+
+
+def _destravar(db, chave: str = CHAVE_26, motivo: str = MOTIVO, *, conferi: bool = True,
+               agora: str = "2026-10-30T09:00:00") -> dict:
+    with db.transaction() as con:
+        return PRP.destravar_marca(con, chave, motivo=motivo, conferi=conferi,
+                                   usuario="mario", agora=agora)
+
+
+def _estado_inteiro(db) -> dict:
+    with db.connect() as con:
+        return PRP._estado_no_banco(con, {"codigo": PRP.CODIGO}) or {}
+
+
+def test_b2_destravar_tira_a_marca_e_guarda_quem_quando_e_por_que(robo):
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    with robo.connect() as con:
+        [m] = PRP.marcas_da_geracao(con)
+    assert (m["chave"], m["movimento_br"], m["repasse_centavos"]) == (
+        CHAVE_26, "26/10/2026", 20000)
+    r = _destravar(robo)
+    assert (r["chave"], r["movimento"]) == (CHAVE_26, "2026-10-26")
+    estado = _estado_inteiro(robo)
+    assert estado[PRP.CHAVE_DO_ESTADO] == {}
+    [d] = estado[PRP.CHAVE_DAS_DESTRAVADAS]
+    assert (d["chave"], d["desde"], d["por"], d["em"], d["motivo"]) == (
+        CHAVE_26, MARCA_26["desde"], "mario", "2026-10-30T09:00:00", MOTIVO)
+    with robo.connect() as con:
+        assert PRP.marcas_da_geracao(con) == []
+
+
+def test_b2_sem_motivo_nao_destrava(robo):
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    with pytest.raises(PRP.MarcaError, match="motivo"):
+        _destravar(robo, motivo="  ok   ")
+    assert _marcas_no_banco(robo) == {CHAVE_26: MARCA_26}
+
+
+def test_b2_marca_que_ja_saiu_e_recusa(robo):
+    _gravar_marcas(robo, {})
+    with pytest.raises(PRP.MarcaError, match="já não existe"):
+        _destravar(robo)
+
+
+def test_b2_com_a_rodada_em_curso_nao_destrava(robo):
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    pid = _processo_do_banco(robo)["id"]
+    with robo.transaction() as con:
+        nativo(con).escrever(
+            "INSERT INTO au_execucoes(processo_id, iniciada_em, situacao) "
+            "VALUES (%s, '2026-10-30T08:59:00', 'RODANDO')", (pid,))
+    with pytest.raises(PRP.MarcaError, match="rodando agora"):
+        _destravar(robo)
+    assert _marcas_no_banco(robo) == {CHAVE_26: MARCA_26}
+
+
+def test_b2_destravada_a_rodada_seguinte_gera_de_novo(robo, tmp_path):
+    _pago_da_cra(robo)
+    portal = PortalFalso(real=True, gera=False, pdf=pdf_do_boleto(), fila=_fila())
+    r1 = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 1
+    assert list(_marcas_no_banco(robo)) == [CHAVE_26], r1["relato"]
+    _destravar(robo)
+    portal.gera = True
+    r2 = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 2
+    assert [a["acao"] for a in r2["acoes"]] == ["gerou o boleto no portal",
+                                                "registrou a guia do boleto"], r2["relato"]
+    assert r2["estado"][PRP.CHAVE_DO_ESTADO] == {}
+    assert len(r2["estado"][PRP.CHAVE_DAS_DESTRAVADAS]) == 1
+
+
+def test_b2_destravada_com_boleto_do_retorno_na_lista_o_robo_nao_gera(robo, tmp_path):
+    """Destravar não passa por cima da conferência: o boleto que saiu e o portal
+    ainda dá o retorno como pendente continua sendo recusa."""
+    _pago_da_cra(robo)
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    _destravar(robo)
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    _boleto_gerado_a_mao(portal)
+    r = PRP.emitir_boletos_da_cra(_contexto_do_banco(robo, portal, tmp_path))
+    assert portal.posts_de_geracao() == 0, r["relato"]
+
+
+def test_b2_a_rodada_que_tinha_a_marca_na_memoria_nao_a_devolve(robo, tmp_path):
+    """A rodada leu o estado com a marca; o ADMIN destravou no meio. A rodada
+    não gera (ainda vê a marca), mas no fim não a grava de volta, nem apaga o
+    registro de quem destravou."""
+    _pago_da_cra(robo)
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    portal = PortalFalso(real=True, pdf=pdf_do_boleto(), fila=_fila())
+    contexto = _contexto_do_banco(robo, portal, tmp_path)
+    assert contexto.processo["estado"]          # a rodada já tem a marca
+    _destravar(robo)
+    r = PRP.emitir_boletos_da_cra(contexto)
+    assert portal.posts_de_geracao() == 0
+    assert r["estado"][PRP.CHAVE_DO_ESTADO] == {}
+    assert [d["chave"] for d in r["estado"][PRP.CHAVE_DAS_DESTRAVADAS]] == [CHAVE_26]
+
+
+def test_b2_marca_nova_da_mesma_data_continua_valendo(robo):
+    """A destravada se reconhece pela chave E pelo instante: a marca que nasce
+    depois para a mesma data não é apagada pelo registro antigo."""
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    _destravar(robo)
+    nova = {**MARCA_26, "desde": "2026-10-30T14:30:00"}
+    with robo.connect() as con:
+        no_banco = PRP._estado_no_banco(con, {"codigo": PRP.CODIGO})
+    assert PRP._juntar_marcas(no_banco, {CHAVE_26: nova}, set()) == {CHAVE_26: nova}
+    assert PRP._juntar_marcas(no_banco, {CHAVE_26: MARCA_26}, set()) == {}
+
+
+def _tela(casa) -> str:
+    return casa["c"].get("/protesto/repasses").get_data(as_text=True)
+
+
+def test_b2_a_tela_mostra_a_marca_e_o_admin_destrava(cg_casa_logada):
+    import re as _re
+    casa = cg_casa_logada
+    casa["db"].set_settings({"modulo_protesto_ligado": "1"})
+    _gravar_marcas(casa["db"], {CHAVE_26: MARCA_26})
+    html = _tela(casa)
+    assert "Gerações não confirmadas" in html and "26/10/2026" in html
+    assert 'action="/protesto/repasses/robo/destravar"' in html
+    assert "pode ter" in html and "outro\n      boleto do mesmo repasse" in html
+    assert 'name="conferi" value="1" required' in html
+    token = _re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
+    r = casa["c"].post("/protesto/repasses/robo/destravar",
+                       data={"csrf_token": token, "chave": CHAVE_26, "motivo": "curto",
+                             "conferi": "1"},
+                       follow_redirects=True)
+    assert "Escreva o motivo" in r.get_data(as_text=True)
+    assert _marcas_no_banco(casa["db"]) == {CHAVE_26: MARCA_26}
+    r = casa["c"].post("/protesto/repasses/robo/destravar",
+                       data={"csrf_token": token, "chave": CHAVE_26, "motivo": MOTIVO},
+                       follow_redirects=True)
+    assert "Marque que conferiu" in r.get_data(as_text=True)
+    assert _marcas_no_banco(casa["db"]) == {CHAVE_26: MARCA_26}
+    r = casa["c"].post("/protesto/repasses/robo/destravar",
+                       data={"csrf_token": token, "chave": CHAVE_26, "motivo": MOTIVO,
+                             "conferi": "1"},
+                       follow_redirects=True)
+    texto = r.get_data(as_text=True)
+    assert "destravada" in texto and "sairá um segundo" in texto
+    assert _marcas_no_banco(casa["db"]) == {}
+    with casa["db"].connect() as con:
+        [a] = nativo(con).ler("SELECT * FROM audit_logs WHERE action=%s",
+                              ("PROTESTO_REPASSE_MARCA_DESTRAVADA",))
+    assert MOTIVO in a["details"]
+    html = _tela(casa)
+    assert "Gerações não confirmadas" not in html
+    assert "Destravadas por último" in html and MOTIVO in html
+
+
+def test_b2_quem_nao_e_admin_ve_a_marca_e_nao_destrava(cg_casa):
+    import re as _re
+    from conftest import cg_login
+    casa = cg_casa
+    casa["db"].set_settings({"modulo_protesto_ligado": "1"})
+    casa["db"].create_user("lucia", "LUCIA EXEMPLO", "Senha#12345", "MANAGER")
+    cg_login(casa["c"], "lucia", "Senha#12345")
+    _gravar_marcas(casa["db"], {CHAVE_26: MARCA_26})
+    html = _tela(casa)
+    assert "Gerações não confirmadas" in html
+    assert "Só o administrador destrava" in html
+    assert 'action="/protesto/repasses/robo/destravar"' not in html
+    token = _re.search(r'name="csrf_token"[^>]*value="([^"]+)"', html).group(1)
+    casa["c"].post("/protesto/repasses/robo/destravar",
+                   data={"csrf_token": token, "chave": CHAVE_26, "motivo": MOTIVO,
+                         "conferi": "1"})
+    assert _marcas_no_banco(casa["db"]) == {CHAVE_26: MARCA_26}
+
+
+# Verificação da 07 do #752 (08/12/2026): M1 (conferência explícita), M2 (marca de
+# há pouco), B1 (letras), B2 (histórico na tela), B3 (marca antiga) e o teto de 30.
+
+
+def test_b2_sem_marcar_que_conferiu_nao_destrava(robo):
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    with pytest.raises(PRP.MarcaError, match="outro boleto do mesmo repasse"):
+        _destravar(robo, conferi=False)
+    assert _marcas_no_banco(robo) == {CHAVE_26: MARCA_26}
+
+
+def test_b2_motivo_sem_letras_nao_passa(robo):
+    _gravar_marcas(robo, {CHAVE_26: MARCA_26})
+    with pytest.raises(PRP.MarcaError, match="motivo"):
+        _destravar(robo, motivo="..... 12345 .....  ////")
+    assert _marcas_no_banco(robo) == {CHAVE_26: MARCA_26}
+
+
+def test_b2_marca_de_ha_pouco_espera_o_prazo_da_rodada(robo):
+    """A rodada órfã (corredor morto, filho vivo) pode estar prestes a clicar: a
+    marca só se destrava depois do prazo da rodada mais a folga do corredor."""
+    import automacao as AU
+    recente = {**MARCA_26, "desde": "2026-10-30T08:59:00"}
+    _gravar_marcas(robo, {CHAVE_26: recente})
+    espera = AU.prazo_total_s(_processo_do_banco(robo)) + AU.FOLGA_DO_PRAZO_S
+    assert espera == 420
+    with pytest.raises(PRP.MarcaError, match="Espere até 09:06"):
+        _destravar(robo, agora="2026-10-30T09:05:59")
+    assert _marcas_no_banco(robo) == {CHAVE_26: recente}
+    _destravar(robo, agora="2026-10-30T09:06:00")
+    assert _marcas_no_banco(robo) == {}
+
+
+def test_b2_marca_antiga_por_conta_diz_a_conta(robo):
+    _gravar_marcas(robo, {CONTA: {"desde": "2026-10-28T14:30:00", "nossos_antes": []}})
+    r = _destravar(robo, chave=CONTA)
+    assert r["rotulo"] == f"da conta {CONTA}"
+    with robo.connect() as con:
+        [d] = PRP.destravadas_recentes(con)
+    assert (d["retorno"], d["por"], d["motivo"]) == ("—", "mario", MOTIVO)
+
+
+def test_b2_o_historico_guarda_as_ultimas_30(robo):
+    _gravar_marcas(robo, {})
+    for i in range(31):
+        chave = f"{CRA.normalizar(CONTA)}|2026-09-{i % 28 + 1:02d}"
+        estado = _estado_inteiro(robo)
+        with robo.transaction() as con:
+            nativo(con).escrever(
+                "UPDATE au_processos SET estado=%s WHERE codigo=%s",
+                (json.dumps({**estado, PRP.CHAVE_DO_ESTADO: {chave: {
+                    **MARCA_26, "desde": f"2026-10-01T00:{i:02d}:00"}}}), PRP.CODIGO))
+        _destravar(robo, chave=chave, motivo=f"{MOTIVO} número {i}")
+    lista = _estado_inteiro(robo)[PRP.CHAVE_DAS_DESTRAVADAS]
+    assert len(lista) == PRP.HISTORICO_DE_DESTRAVADAS == 30
+    assert lista[0]["motivo"].endswith("número 1") and lista[-1]["motivo"].endswith("número 30")
+    with robo.connect() as con:
+        assert len(PRP.destravadas_recentes(con)) == 5

@@ -178,7 +178,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 papel = usuario_papel()
                 # A barra fixa não depende da janela nem da caixa de areia:
                 # vale em toda tela, para todo usuário, até a baixa do mês.
-                barras = NAV.barras_para_usuario(con, uid, hoje=_hoje(), papel=papel)
+                barras = NAV.barras_para_usuario(
+                    con, uid, hoje=_hoje(), papel=papel, agora=agora())
                 tarefas_crit = TP.contagem_tier_critico_tarefas(con, uid)
                 tarefas_alta = TP.contagem_tier_alta_tarefas(con, uid)
                 tarefas_media, tarefas_baixa = TP.contagem_media_baixa_notificacao(con, uid)

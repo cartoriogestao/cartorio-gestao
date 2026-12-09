@@ -15774,9 +15774,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             pendentes = DS.pendencias_da_cra(con)
             aguardando = PCP.aguardando_o_devedor(con)
             recentes = PCP.recentes(con, limite=80)
+            # A RESERVA EM DISCO (T051): a resposta que o banco recusou não
+            # tem linha, e só aparece aqui.
+            fora_do_banco = PCP.respostas_fora_do_banco(con, pasta_dos_arquivos())
+        # E AS QUE ALGUÉM CONFERIU (T051, R4): só para rever, sem botão.
+        conferidas = PCP.respostas_conferidas(pasta_dos_arquivos())
         return render_template(
             "protesto_cra_pedidos.html", quadro=quadro, cra_do_dia=quadro,
             pendentes=pendentes, aguardando=aguardando, recentes=recentes,
+            fora_do_banco=fora_do_banco, conferidas=conferidas,
             hoje=hoje(),
             minimo=PCP.MINIMO_DE_LETRAS, papel=_papel_atual(),
             quem_encerra_o_grave=PCP.QUEM_ENCERRA_O_GRAVE,
@@ -15834,6 +15840,35 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                             "motivo": r["motivo"]})
         flash("Registrado: a consulta saiu da lista com o seu motivo.",
               "success")
+        return redirect(url_for("protesto_cra_pedidos"))
+
+    @app.route("/protesto/cra/pedidos/fora-do-banco/conferir", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def protesto_cra_reserva_conferir():
+        """Registra que a resposta que não entrou no banco foi conferida, e a
+        tira da lista vermelha (T051, A4). ESCREVE no disco e na auditoria.
+
+        O arquivo não se apaga: vai para `cra_pedidos/conferidas/`, com quem,
+        quando e por quê ao lado. A auditoria abre transação própria, FORA da
+        gravação — e, se o banco estiver ocupado, a decisão continua no disco.
+        """
+        try:
+            r = PCP.conferir_resposta_fora_do_banco(
+                pasta_dos_arquivos(), _campo("arquivo"), motivo=_campo("motivo"),
+                agora=agora(), usuario=usuario_nome(), papel=_papel_atual())
+        except PCP.PedidoCraError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("protesto_cra_pedidos"))
+        except OSError as erro:
+            flash(f"A resposta não pôde ser movida para as conferidas: {erro}",
+                  "danger")
+            return redirect(url_for("protesto_cra_pedidos"))
+        audit("PROTESTO_CRA_RESERVA_CONFERIDA", None, None,
+              {"arquivo": r["arquivo"], "tipo": r["tipo"], "nome": r["nome"],
+               "recebida_em": r["recebida_em"], "resultado": r["resultado"],
+               "hash": r["hash"], "motivo": r["motivo"]})
+        flash("Registrado: a resposta saiu da lista com o seu motivo; o arquivo "
+              "ficou guardado em «conferidas».", "success")
         return redirect(url_for("protesto_cra_pedidos"))
 
     @app.route("/protesto/cra/consultas/<int:consulta_id>/arquivo")

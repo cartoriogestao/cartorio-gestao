@@ -45,7 +45,8 @@ if [ ! -f "$PASTA/reserva.env" ]; then
   echo "   criado $PASTA/reserva.env — ponha nele o IP do servidor Windows"
 fi
 # instalação antiga (antes das chaves e das pastas): acrescenta o que falta, sem mexer no resto
-for var in CG_RESERVA_SMB_PASTAS CG_RESERVA_PASTAS CG_RESERVA_CHAVE; do
+for var in CG_RESERVA_SMB_PASTAS CG_RESERVA_PASTAS CG_RESERVA_CHAVE CG_RESERVA_VOLTA_SSH \
+           CG_RESERVA_VOLTA_PSQL CG_RESERVA_VOLTA_PGPASS CG_RESERVA_VOLTA_PASTA CG_CAMINHOS_WINDOWS; do
   grep -q "^$var=" "$PASTA/reserva.env" || grep "^$var=" "$PASTA/sistema/installer/macos/reserva.env.exemplo" \
     | sed -e "s#\$HOME/Library/Application Support/CartorioGestao#$PASTA#" >> "$PASTA/reserva.env"
 done
@@ -111,6 +112,8 @@ SQL
 chmod +x "$PASTA/sistema/installer/macos/"*.sh
 plist servidor /bin/bash "$PASTA/sistema/installer/macos/iniciar_reserva.sh"
 SEGUNDOS=300 plist sincronia /bin/bash "$PASTA/sistema/installer/macos/sincronizar.sh"
+# o aplicativo «Servidor reserva» (ligar e desligar este Mac como principal)
+/bin/bash "$PASTA/sistema/installer/macos/instalar_aplicativo.sh" || echo "   o aplicativo não instalou (ver acima)"
 
 echo
 echo "Instalado. Falta (roteiro, parte B):"

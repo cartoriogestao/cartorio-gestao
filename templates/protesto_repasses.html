@@ -136,6 +136,56 @@
     {% else %}
     <p><small>Ainda não rodou.</small></p>
     {% endif %}
+    {# A GERAÇÃO QUE NÃO SE CONFIRMOU trava a data: o robô não clica de novo
+       sozinho. Destravar é do ADMIN, com o motivo (achado B2 da 07). #}
+    {% if marcas %}
+    <h4>Gerações não confirmadas</h4>
+    <p><small>O robô clicou em «OK» e não viu o boleto na lista: <strong>ele pode ter
+      saído</strong>. Enquanto a marca existir, o robô não gera de novo o boleto daquela
+      data. Antes de destravar, procure no portal da CRA, em todos os períodos e
+      situações, um boleto deste retorno e deste valor, com qualquer data. Se houver,
+      não destrave: o robô o registra quando ele aparecer na lista com a data deste
+      retorno; se aparecer com outra data, a marca não sai sozinha, e também não se
+      destrava. <strong>Destravar com o boleto já emitido faz o robô gerar outro
+      boleto do mesmo repasse.</strong></small></p>
+    <table class="table">
+      <thead><tr><th>Retorno</th><th>Conta</th><th>Repasse</th><th>Títulos</th><th>Desde</th><th></th></tr></thead>
+      <tbody>
+      {% for m in marcas %}
+      <tr><td>{{ m.movimento_br }}</td><td>{{ m.conta or '—' }}</td>
+          <td>R$ {{ reais(m.repasse_centavos) }}</td><td>{{ m.titulos }}</td><td>{{ m.desde }}</td>
+          <td>
+          {% if user.role in so_o_admin %}
+          <form method="post" action="{{ url_for('protesto_repasse_robo_destravar') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="chave" value="{{ m.chave }}">
+            <label>O que você conferiu no portal
+              <input type="text" name="motivo" required minlength="15" maxlength="500"
+                     placeholder="ex.: conferi no portal, o boleto deste retorno não saiu"></label>
+            <label><input type="checkbox" name="conferi" value="1" required>
+              Conferi no portal da CRA e não há boleto deste retorno</label>
+            <button type="submit" class="btn">Destravar</button>
+          </form>
+          {% else %}
+          <small>Só o administrador destrava.</small>
+          {% endif %}
+          </td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if destravadas %}
+    <h4>Destravadas por último</h4>
+    <table class="table">
+      <thead><tr><th>Retorno</th><th>Conta</th><th>Quando</th><th>Quem</th><th>Motivo</th></tr></thead>
+      <tbody>
+      {% for d in destravadas %}
+      <tr><td>{{ d.retorno }}</td><td>{{ d.conta or '—' }}</td><td>{{ d.em }}</td>
+          <td>{{ d.por }}</td><td>{{ d.motivo }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
   {% endif %}
   </div>
 {% endset %}
@@ -252,7 +302,7 @@
 
 {% macro nota_da_rotina(r, ligada, desligada) %}{% if not r.existe %}não disponível{% else %}{% if r.ativo %}{{ ligada }}{% else %}<strong class="danger">{{ desligada }}</strong>{% endif %} ({{ r.agenda }}){% if r.ultima %} · última rodada: {% if r.ultima.situacao == 'ERRO' %}<strong class="danger">{{ r.ultima.situacao }}</strong>{% else %}{{ r.ultima.situacao }}{% endif %}{% else %} · ainda não rodou{% endif %}{% endif %}{% endmacro %}
 {{ abre('rotina', 'Rotina automática da relação', nota_da_rotina(rotina, 'Ligada', 'Desligada'), aberto=rotina.existe and rotina.ultima and rotina.ultima.situacao == 'ERRO') }}{{ a_rotina }}</details>
-{{ abre('robo', 'Robô do boleto de repasse da CRA', nota_da_rotina(robo, 'Ligado', 'Desligado'), aberto=robo.existe and robo.ultima and robo.ultima.situacao == 'ERRO') }}{{ o_robo }}</details>
+{{ abre('robo', 'Robô do boleto de repasse da CRA', nota_da_rotina(robo, 'Ligado', 'Desligado'), aberto=robo.existe and ((robo.ultima and robo.ultima.situacao == 'ERRO') or marcas)) }}{{ o_robo }}</details>
 {{ abre('onde-se-emite', 'Onde a guia se emite', 'o sistema não entra no portal — confira o passo na primeira vez') }}<div class="cg-quadro-corpo">{{ onde_se_emite }}</div></details>
 {{ abre('resumo', 'Resumo', (rel.pendentes | length) ~ ' pendente(s), ' ~ rel.vencidos ~ ' com o prazo vencido') }}<div class="cg-quadro-corpo">{{ o_resumo }}</div></details>
 {{ abre('como-funciona', 'Como funciona o repasse', 'o prazo, a guia do IEPTB e o repasse direto') }}<div class="cg-quadro-corpo">{{ como_funciona }}</div></details>

@@ -18,6 +18,9 @@ LOG="$PASTA/sincronia.log"
 set -a; source "$PASTA/reserva.env"; set +a
 export PGPASSFILE="${PGPASSFILE:-$HOME/.pgpass}"
 [ "${CG_MODO_RESERVA:-0}" = "1" ] || exit 0
+# No meio de um desligar (o Mac devolvendo ao Windows), a sincronia espera: o esquema e a
+# versão não mudam debaixo da transmissão.
+[ -e "${CARTORIO_GESTAO_DATA:-$PASTA}/contingencia/volta-em-andamento" ] && exit 0
 PY="$PASTA/venv/bin/python"; FERRAMENTA="$PASTA/sistema/tools/reserva.py"
 agora() { date "+%Y-%m-%d %H:%M:%S"; }
 

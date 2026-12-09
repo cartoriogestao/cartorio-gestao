@@ -121,6 +121,86 @@
   {% endif %}
 </section>
 
+{#
+  AS RESPOSTAS QUE NÃO ENTRARAM NO BANCO (T051, 07/12/2026). Com o banco
+  ocupado por outra gravação, a resposta da CRA vai para a pasta
+  `cra_pedidos/` e não ganha linha nem pendência. Antes, nenhuma tela a
+  mostrava. A de conteúdo que nunca entrou vem em vermelho; o «nada veio» e a
+  que entrou depois, apagados.
+#}
+{% if fora_do_banco %}
+<section class="panel" data-cra-fora-do-banco>
+  <div class="panel-head"><span>Respostas que não entraram no banco</span>
+    <small>{{ fora_do_banco | selectattr('pede_acao') | list | length }} com conteúdo a conferir</small></div>
+  <p class="small" style="padding:0 14px">O banco estava ocupado quando a resposta chegou, e ela ficou
+    só na pasta <code>cra_pedidos</code> dos arquivos. A CRA pode já tê-la marcado como baixada:
+    a resposta com conteúdo não volta num novo clique. Confira-a no portal da CRA e registre aqui
+    o que se fez: ela sai da lista, e o arquivo fica guardado em <code>conferidas</code>.</p>
+  <table class="table">
+    <thead><tr><th>Chegou</th><th>O quê</th><th>O que a CRA respondeu</th></tr></thead>
+    <tbody>
+    {% for r in fora_do_banco %}
+      <tr{% if r.pede_acao %} data-pede-acao{% endif %}>
+        <td>{{ (r.quando or '')[:16] | replace('T', ' ') }}<div><small>{{ r.arquivo }}</small></div></td>
+        <td>{{ nome_do_tipo.get(r.tipo, r.tipo) }}<div><small>{{ r.nome }}</small></div></td>
+        <td>
+          {% if r.nao_abriu %}<strong class="danger" data-nao-abriu>O arquivo não se leu inteiro: confira a resposta no portal da CRA.</strong>
+          {% elif r.pede_acao %}<strong class="danger">Veio conteúdo e ele não entrou no sistema.</strong>
+          {% elif r.no_banco %}<small>O mesmo conteúdo está no banco, por outra consulta.</small>
+          {% endif %}
+          <div><small>{{ r.frase }}</small></div>
+          {% if r.conteudo %}
+          <details><summary>ver o conteúdo{% if r.cortado %} (o começo){% endif %}</summary>
+            <pre style="white-space:pre-wrap;max-height:24em;overflow:auto">{{ r.conteudo }}</pre></details>
+          {% endif %}
+          {% if r.pede_acao %}
+            {% if papel in quem_encerra_o_grave %}
+            <form method="post" action="{{ url_for('protesto_cra_reserva_conferir') }}" class="stack">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="arquivo" value="{{ r.arquivo }}">
+              <textarea name="motivo" rows="2" required
+                        placeholder="O que se fez — por exemplo, conferido no portal da CRA (pelo menos {{ minimo }} letras)"></textarea>
+              <div><button class="button" type="submit">Conferido</button></div>
+            </form>
+            {% else %}
+            <small>Só o oficial ou o substituto registram a conferência: avise-os.</small>
+            {% endif %}
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{#
+  AS JÁ CONFERIDAS (T051, seguimento). Só leitura: o que o oficial ou o
+  substituto registraram no botão «Conferido», para se ver depois quem
+  conferiu e o que se fez. O arquivo fica em `cra_pedidos/conferidas/`.
+#}
+{% if conferidas %}
+<section class="panel" data-cra-conferidas>
+  <div class="panel-head"><span>Respostas fora do banco já conferidas</span>
+    <small>as {{ conferidas | length }} mais recentes</small></div>
+  <table class="table">
+    <thead><tr><th>Chegou</th><th>O quê</th><th>Conferida</th><th>O que se fez</th></tr></thead>
+    <tbody>
+    {% for r in conferidas %}
+      <tr data-conferida>
+        <td>{{ (r.recebida_em or '')[:16] | replace('T', ' ') }}<div><small>{{ r.arquivo }}</small></div></td>
+        <td>{{ nome_do_tipo.get(r.tipo, r.tipo) }}<div><small>{{ r.nome }}</small></div></td>
+        <td>{{ r.conferida_por or '—' }}{% if r.papel %} <small>({{ r.papel }})</small>{% endif %}
+            <div><small>{{ (r.conferida_em or '')[:16] | replace('T', ' ') }}</small></div></td>
+        <td>{{ r.motivo or '—' }}
+            {% if r.hash %}<div><small title="{{ r.hash }}">conteúdo {{ r.hash[:12] }}…</small></div>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <section class="panel">
   <div class="panel-head"><span>O que chegou</span><small>os {{ recentes | length }} mais recentes</small></div>
   {% if not recentes %}

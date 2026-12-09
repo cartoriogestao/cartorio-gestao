@@ -306,9 +306,26 @@ def verificar_cra(ctx: Contexto) -> dict:
                   AND nivel <> 'ERRO' AND quando >= %s""",
             (CRED.CRA, ctx.hoje.isoformat()))
     baixadas = int(linha["n"] or 0)
+    ultima = linha["ultima"]
+    # A CHAMADA QUE O BANCO NÃO ACEITOU NO LOG (T051, 07/12/2026): com o banco
+    # ocupado, a linha de `centrais_log` desiste em 800 ms e vai para o
+    # arquivo ao lado do banco. Sem contá-la, a rodada das 12:42 de 07/12 disse
+    # «ninguém baixou» sobre a remessa baixada às 12:39.
+    import centrais_log as CLOG
+    fora = [x for x in CLOG.fora_do_banco(ctx.db, central=CRED.CRA,
+                                         operacoes=("Remessa", "RemessaPendente"),
+                                         desde=ctx.hoje.isoformat())
+            if x.get("nivel") != "ERRO"]
+    if fora:
+        baixadas += len(fora)
+        ultima = max([str(ultima or "")] + [str(x.get("quando") or "") for x in fora])
     if baixadas:
         feito = (f"A CRA foi consultada hoje ({baixadas} chamada(s), a última às "
-                 f"{str(linha['ultima'])[11:16]}).")
+                 f"{str(ultima)[11:16]}).")
+        if fora:
+            feito += (f" {len(fora)} dessas chamada(s) não entrou no log das Centrais "
+                      "no banco, que estava ocupado por outra gravação: ficou em "
+                      f"{CLOG.NOME_DO_REGISTRO_FORA_DO_BANCO}, na pasta do banco.")
     else:
         feito = f"Ninguém baixou a remessa da CRA hoje até as {ctx.agora:%H:%M}."
     if ctx.parametros.get("testar_conexao", True):
@@ -319,13 +336,15 @@ def verificar_cra(ctx: Contexto) -> dict:
                                     tentativas=1),
             segundos, f"a lista de apresentantes não chegou inteira em {segundos} s")
         if not diag.get("ok"):
-            achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"]})
+            achados.append({"baixadas_hoje": baixadas, "ultima": ultima,
+                            **({"fora_do_banco": len(fora)} if fora else {})})
             motivo = str(diag.get("motivo") or "").rstrip(". ")
             return resultado(SCH.ERRO, (f"A CRA não respondeu como devia: {motivo}. "
                                         + feito + atraso)[:600],
                              achados, erro=str(diag.get("motivo"))[:500])
         achados.append({"ligacao": "ok", "motivo": diag.get("motivo")})
-    achados.append({"baixadas_hoje": baixadas, "ultima": linha["ultima"],
+    achados.append({"baixadas_hoje": baixadas, "ultima": ultima,
+                    **({"fora_do_banco": len(fora)} if fora else {}),
                     "copias_conferidas": medida["lidas"], "dias_das_copias": medida["dias"]})
     if not baixadas:
         return resultado(

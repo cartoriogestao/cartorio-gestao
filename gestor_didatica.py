@@ -147,6 +147,15 @@ GUIA: dict[str, tuple[str, list[str]]] = {
          "item que pagou o selo paga o retificador, sem cobrança nova.",
          "Retifique o selo antigo no Portal do Selo com o número do retificador e "
          "confirme na ficha."]),
+    "CREDITO_SELO_CANCELADO": (
+        "O selo foi cancelado e o pagamento dele voltou ao caixa como crédito do "
+        "protocolo. O próximo selo do mesmo ato, ou do mesmo item, usa o crédito "
+        "sozinho; este aviso fica enquanto ninguém o usou.",
+        ["Se o ato vai ser refeito, refaça-o pelo mesmo protocolo: o selo novo usa "
+         "o crédito.",
+         "Se o serviço mudou, ajuste o item no caixa antes de selar.",
+         "Se o cliente não volta, devolva o valor pelo caixa (estorno ou saída, com "
+         "recibo) e feche o crédito na ficha do protocolo, com o motivo."]),
     "SELO_RETIFICADOR_PENDENTE": (
         "O selo retificador já foi emitido, mas a retificação no Portal do Selo "
         "ainda não foi confirmada: o selo antigo continua nas contas.",

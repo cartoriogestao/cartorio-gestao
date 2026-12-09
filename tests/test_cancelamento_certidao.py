@@ -48,7 +48,9 @@ def test_concluir_cancela_selo_local_e_recupera_folha_do_mesmo_item():
         usuario="BEATRIZ")
 
     assert r == {"selos_cancelados_localmente": ["CERTID000000ABC"],
-                 "folhas_recuperadas": ["100"]}
+                 "folhas_recuperadas": ["100"],
+                 # sem cobertura no caixa (banco montado à mão), sem crédito (F016)
+                 "creditos_no_caixa": []}
     selo = con.execute("SELECT * FROM sd_selos WHERE id=1").fetchone()
     assert selo["cancelado_em"] == "2026-09-10T09:00:00"
     assert selo["cancelado_por"] == "BEATRIZ"

@@ -252,10 +252,16 @@ def test_a_serializacao_que_perde_um_campo_recusa(con, especie, monkeypatch):
     assert r["recusas"] == ["«dataRegistro»: perdeu-se ao montar o XML"]
 
 
+def _conjuge1_chamado(con, aid, nome):
+    _pessoa(con, aid, "NUBENTE1", nome=nome, nome_norm=nome.lower())
+
+
 @pytest.mark.parametrize("la, vai", [("Não", True), ("false", True),
                                      ("Sim", False), ("true", False)])
 def test_o_nome_especial_da_sirc_nao_se_desfaz(con, la, vai):
     aid = _casamento_cheio(con)
+    # «FULANO» é palavra especial do manual (4.1): o nome tem de ser comum.
+    _conjuge1_chamado(con, aid, "BELTRANO EXEMPLO")
     caminho = "conjuge1/nomeEspecial"
     r = _montar(con, aid, {caminho: la}, informados=INFO_CASAMENTO)
     assert bool(r["xml"]) is vai
@@ -263,6 +269,20 @@ def test_o_nome_especial_da_sirc_nao_se_desfaz(con, la, vai):
         r = _montar(con, aid, {caminho: la},
                     informados={**INFO_CASAMENTO, caminho: "true"})
         assert "<nomeEspecial>true</nomeEspecial>" in r["xml"]
+
+
+@pytest.mark.parametrize("nome, especial", [("BELTRANO EXEMPLO", "false"),
+                                            ("FULANO EXEMPLO", "true"),
+                                            ("JOSE NAO DECLARADO", "true")])
+def test_o_nome_especial_sai_pela_regua_da_remessa(con, nome, especial):
+    """Sem ato, o `nomeEspecial` segue `sirc_remessa.nome_especial` (T057), e
+    não um «false» fixo: o SIRC recusa o nome especial sem a marca."""
+    aid = _casamento_cheio(con)
+    _conjuge1_chamado(con, aid, nome)
+    r = _montar(con, aid, informados=INFO_CASAMENTO)
+    assert r["recusas"] == []
+    _valida("CASAMENTO", r["xml"])
+    assert ALT.no_xml("CASAMENTO", r["xml"])["conjuge1/nomeEspecial"] == especial
 
 
 def test_informar_o_que_a_sirc_tem_leva(con):

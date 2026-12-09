@@ -504,7 +504,11 @@ def _completar(especie: str, valores: dict[str, str]) -> dict[str, str]:
         nomes = {c.nome for c in campos}
         for c in campos:
             if c.nome + "Especial" in nomes and prefixo + c.nome in v:
-                v.setdefault(f"{prefixo}{c.nome}Especial", "false")
+                # A régua da remessa (`sirc_remessa.nome_especial`, T057), e não
+                # um «false» fixo: o SIRC recusa o nome especial sem a marca.
+                v.setdefault(f"{prefixo}{c.nome}Especial",
+                             "true" if SIRC.nome_especial(v[prefixo + c.nome])
+                             else "false")
             if c.filhos and c.repete:
                 for k in _chaves(c):
                     if c.nome.startswith("filiacoes"):

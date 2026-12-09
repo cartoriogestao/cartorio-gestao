@@ -42,6 +42,18 @@
   </p>
 </div>
 
+{# **A CARGA FEITA DIRETO NO SITE DA CRC TAMBÉM SE REGISTRA AQUI (T057,
+   12/2026).** O sistema não sabe do que foi digitado ou subido no site; sem
+   o clique abaixo o assento fica pendente para sempre e pode subir de novo.
+   O botão grava o lote MANUAL em `rc_crc_lotes` (`rcpn_crc_marcar_enviado`). #}
+<div class="notice">
+  <strong>Fez a carga direto no site da CRC?</strong> Registre também aqui:
+  marque os assentos na <a href="#assentos-pendentes">lista abaixo</a> e
+  clique em <strong>«Já enviei estes, no site da CRC»</strong>. Sem isso o
+  sistema continua achando que eles estão pendentes. O registro aparece no
+  <a href="{{ url_for('rcpn_crc_historico') }}">histórico de envios</a>.
+</div>
+
 {% if resultado %}
 <div class="card">
   <h2 style="margin-top:0">{{ resultado.quantos }} registro(s)
@@ -293,7 +305,7 @@
 </div>
 {% endif %}
 
-<h2>Assentos ({{ candidatos|length }})</h2>
+<h2 id="assentos-pendentes">Assentos ({{ candidatos|length }})</h2>
 {# **O NÚMERO ACIMA JÁ FOI UM CORTE DISFARÇADO DE TOTAL** — até 13/09/2026 a
    consulta parava em 500, e esta contagem mostrava "500" mesmo havendo
    milhares. `pendentes_de_carga`/`em_quarentena` agora vão até 20.000; este

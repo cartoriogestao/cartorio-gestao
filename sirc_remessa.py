@@ -1397,14 +1397,16 @@ def nome_especial(valor: Any) -> bool:
     return bool(re.search(r"\w'(?:\s|\.|$)", bruto))
 
 
-def _tag_nome_especial(nome: Any) -> str:
+def _tag_nome_especial(nome: Any, tag: str = "nomeEspecial") -> str:
     """`<nomeEspecial>` de um nome que vai no arquivo — e nada sem nome.
 
     **O ÚNICO LUGAR DESTE MÓDULO QUE ESCREVE A TAG** (há teste que confere):
-    nenhum ponto de emissão decide `true`/`false` por conta própria."""
+    nenhum ponto de emissão decide `true`/`false` por conta própria. `tag` é
+    o nome do irmão no XSD — `nomeDeclaranteEspecial` no declarante do óbito
+    (T057, 12/2026) —, e a régua é a mesma."""
     if not _texto(nome):
         return ""
-    return _tag("nomeEspecial", "true" if nome_especial(nome) else "false")
+    return _tag(tag, "true" if nome_especial(nome) else "false")
 
 
 def _conferir_um_pedaco(xml: str) -> list[str]:
@@ -1984,6 +1986,10 @@ def _registro(con, r: dict) -> str:
          if cod_local in LOCAL_NASCIMENTO_SIRC else ""),
         campo("logradouroFiliacao", domicilio.get("logradouro", "")[:255]),
         campo("nome", r.get("nome")),
+        # `nomeEspecial` do REGISTRADO, logo depois de `nome` no `xs:sequence`
+        # de `registroNascimentoAbstrato` (T057, 12/2026) — a regra das
+        # filiações (`_tag_nome_especial`), e não outra.
+        _tag_nome_especial(r.get("nome")),
         campo("numeroLogradouroFiliacao", domicilio.get("numero", "")[:20]),
         campo("sexo", SEXO.get(sexo_bruto, "")),
         # **AVERBAÇÃO/ANOTAÇÃO/RETIFICAÇÃO, SE HOUVER** — ver
@@ -2100,6 +2106,9 @@ def _conjuge(con, assento_id: Any,
         _tag("cpfConjugeIgnorado", "false" if documento else "true"),
         _filiacoes_casamento(con, assento_id, indice),
         _tag("nome", nome),
+        # `nomeEspecial` do CÔNJUGE, logo depois de `nome` em `conjugeAbstrato`
+        # (T057, 12/2026) — a mesma régua das filiações.
+        _tag_nome_especial(nome),
         campo("sexo", SEXO.get(sexo_bruto, "")),
     ]
     return f"<conjuge{indice}>" + "".join(partes) + f"</conjuge{indice}>"
@@ -2268,6 +2277,8 @@ def _registro_obito(con, r: dict) -> str:
     # exemplo do próprio manual (10.4). Ver `nome_ausente`.
     nome_falecido = ("" if nome_ausente(falecido.get("nome"))
                      else _texto(falecido.get("nome")))
+    nome_declarante = ("" if nome_ausente(declarante.get("nome"))
+                       else _texto(declarante.get("nome")))
     sexo_bruto = _texto(falecido.get("sexo")).upper()
     estado_civil = _estado_civil_sirc(falecido.get("estado_civil"))
     idade = falecido.get("idade_no_fato")
@@ -2380,7 +2391,12 @@ def _registro_obito(con, r: dict) -> str:
         # continua aqui porque esta função também é chamada direto em teste.
         (_tag("nome", nome_falecido) if nome_falecido else ""),
         _tag_nome_especial(nome_falecido),
-        campo("nomeDeclarante", declarante.get("nome")),
+        # O DECLARANTE: `nomeDeclarante`, `nomeDeclaranteEspecial` e
+        # `nomeDeclaranteIgnorado`, nessa ordem no `registroObitoAbstrato`
+        # (T057, 12/2026). A ausência declarada vai ignorada, e o nome leva a
+        # mesma régua de «especial» das filiações e do falecido.
+        campo("nomeDeclarante", nome_declarante),
+        _tag_nome_especial(nome_declarante, "nomeDeclaranteEspecial"),
         ("" if nome_falecido else _tag("nomeIgnorado", "true")),
         campo("nomeLocalObito", nome_local[:255]),
         campo("numeroLogradouro", end_falecido["numero"][:20]),

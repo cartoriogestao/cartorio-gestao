@@ -37,6 +37,13 @@ UMA TENTATIVA POR REGISTRO, E ELA FICA ESCRITA ANTES DE SAIR
     em diante é gente. A exceção é a falha SOAP (a Central respondeu que não
     processou): ela desfaz a tentativa.
 
+«JÁ EXISTE REGISTRO CIVIL COM A MESMA MATRÍCULA» (T057, 12/2026)
+    Não é recusa do dado: o registro já estava no SIRC (a CRC repassa o que
+    recebe). Grava-se em `ge_envios` com a situação `JA_NO_SIRC`, o relato
+    avisa, e a cobrança (`verificar_sirc`) para — antes, só a auditoria sabia,
+    e o registro seguia cobrado para sempre. Quem reconhece a frase é
+    `sirc_cliente.ja_estava_no_sirc`, a mesma da tela.
+
 QUANDO PARA TUDO
     Falha SOAP (senha recusada, por exemplo), rede que caiu no meio ou resposta
     que não se lê: a rodada acaba ali e as seguintes não mandam, até alguém
@@ -62,6 +69,7 @@ import sirc_remessa as SIRC
 from bd_nativo import banco
 
 CODIGO = "RCPN_SIRC_ENVIO"
+JA_NO_SIRC = GENV.JA_NO_SIRC
 TENTATIVA, RESULTADO = "SIRC_AUTO_TENTATIVA", "SIRC_AUTO_RESULTADO"
 ENTIDADE = "rc_assentos"
 PILOTO, GERAL = "PILOTO", "GERAL"
@@ -189,8 +197,9 @@ def candidatos(con, *, agora: datetime, carencia_h: int, dias_max: int) -> dict:
 def _enviar_um(db, p: dict, *, cns: str, pasta: Any) -> tuple[str, str]:
     """Manda UM registro. Devolve (desfecho, motivo).
 
-    Desfechos: ACEITO, RECUSADO, NAO_VAI (o arquivo não passou na conferência da casa, nada
-    saiu), SOAP (a Central disse não ao pedido), INCERTO (rede ou resposta ilegível).
+    Desfechos: ACEITO, JA_NO_SIRC (recusado porque já estava lá: tem baixa, com aviso),
+    RECUSADO, NAO_VAI (o arquivo não passou na conferência da casa, nada saiu), SOAP (a
+    Central disse não ao pedido), INCERTO (rede ou resposta ilegível).
     """
     ident, ref = int(p["assento_id"]), SIRC.referencia_do_envio(p)
     with db.connect() as con:
@@ -221,6 +230,16 @@ def _enviar_um(db, p: dict, *, cns: str, pasta: Any) -> tuple[str, str]:
         return "ACEITO", ""
     if r["recusados"]:
         motivo = r["recusados"][0][1]
+        if SC.ja_estava_no_sirc(motivo):
+            with db.transaction() as con:
+                GENV.registrar(con, "SIRC",
+                               protocolo=("SIRC API automática: já estava no SIRC "
+                                          f"(mesma matrícula {p.get('matricula')})"),
+                               registrado_por=AGENTE, referencias=[ref], canal="API",
+                               mensagem=f"rodada automática: {motivo}"[:1000],
+                               origem="SISTEMA", situacao=JA_NO_SIRC)
+            _auditar(db, RESULTADO, ident, {"desfecho": JA_NO_SIRC, "motivo": motivo[:300]})
+            return JA_NO_SIRC, motivo
         _auditar(db, RESULTADO, ident, {"desfecho": "RECUSADO", "motivo": motivo[:300]})
         return "RECUSADO", motivo
     _auditar(db, RESULTADO, ident, {"desfecho": "INCERTO"})
@@ -279,6 +298,10 @@ def rodar(ctx, *, dormir=time.sleep) -> dict:
             parou = {"em": ctx.agora.isoformat(timespec="seconds"), "motivo": motivo[:300]}
             break
     texto = ", ".join(f"{n} {k}" for k, n in sorted(contas.items()))
+    if contas.get(JA_NO_SIRC):
+        texto += (f" ({contas[JA_NO_SIRC]} já estava(m) no SIRC com a mesma matrícula: "
+                  "registrado(s) como «já no SIRC», saem da cobrança; confira no SIRC-Web "
+                  "se o que está lá confere com o livro)")
     if parou:
         return fim(SCH.ERRO, f"PAREI: {parou['motivo']}. {texto}. Confira no SIRC-Web antes de "
                    "qualquer reenvio.", acoes, estado={"parado": parou}, erro=parou["motivo"])

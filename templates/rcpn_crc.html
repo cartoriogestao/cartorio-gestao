@@ -140,6 +140,27 @@
     </tbody>
   </table>
   {% endif %}
+
+  {# O QUE JÁ ESTÁ NO SIRC VAI NA CARGA ASSIM MESMO (T057, 12/2026): a obrigação
+     com a CRC é própria. Mas a CRC repassa ao SIRC o que recebe, e o SIRC recusa
+     a matrícula repetida — quem sobe a carga tem de saber quais tirar da fila de
+     lá depois. #}
+  {% if resultado.ja_no_sirc %}
+  <h3>{{ resultado.ja_no_sirc|length }} registro(s) já estão no SIRC</h3>
+  <p class="small">Estes <strong>vão</strong> na carga — a obrigação com a CRC é
+     própria —, mas já têm envio ao SIRC registrado em Envios às Centrais. A CRC
+     repassa ao SIRC o que recebe: <strong>depois da carga, tire-os da fila «a
+     enviar» ao SIRC da CRC, ou da «Duplicidade»</strong>, senão o SIRC os recusa
+     por matrícula repetida.</p>
+  <table>
+    <thead><tr><th>Assento</th><th>Espécie</th></tr></thead>
+    <tbody>
+    {% for x in resultado.ja_no_sirc %}
+      <tr><td>{{ x.nome or x.assento_id }}</td><td>{{ x.especie|lower }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </div>
 
 {% if resultado.quantos %}

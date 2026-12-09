@@ -876,6 +876,16 @@ ACHADAS_EM_04_12_2026: dict[str, str] = {
 }
 
 
+ACHADAS_EM_09_12_2026: dict[str, str] = {
+    # O XML diário da CENPROT gerado sem o clique (PR012, fase 2):
+    # test_protesto_xml_automacao guarda.
+    "gerar_os_xml": f"protesto_xml_automacao — {_CATALOGO}",
+    # O instrumento dos protestos selados emitido sem o clique (PR012, fase 2):
+    # test_protesto_instrumento_automacao guarda.
+    "emitir_os_instrumentos": f"protesto_instrumento_automacao — {_CATALOGO}",
+}
+
+
 def _conhecidas() -> set[str]:
     """As medições datadas que formam o piso do varredor."""
     return (set(JA_SABIDAS) | set(NASCIDAS_DEPOIS_DA_3_6_51)
@@ -899,7 +909,8 @@ def _conhecidas() -> set[str]:
             | set(ACHADAS_EM_26_11_2026)
             | set(ACHADAS_EM_27_11_2026)
             | set(ACHADAS_EM_02_12_2026)
-            | set(ACHADAS_EM_04_12_2026))
+            | set(ACHADAS_EM_04_12_2026)
+            | set(ACHADAS_EM_09_12_2026))
 
 
 def test_nenhuma_funcao_nova_fica_sem_tela():

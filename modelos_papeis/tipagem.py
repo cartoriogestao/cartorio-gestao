@@ -169,6 +169,11 @@ TIPOS_POR_CHAVE.update({
     'RC_OFICIO_AVERIGUACAO_PATERNIDADE': ('TEXTO', 'Montado a cada impressão; o hash do último fica no termo'),
 })
 
+# RC015 (06/12/2026): o ofício da comunicação da alteração de prenome.
+TIPOS_POR_CHAVE.update({
+    'RC_OFICIO_ALTERACAO_PRENOME': ('TEXTO', 'Montado a cada impressão; o envio se registra na ficha'),
+})
+
 # LD02 (21/10/2026): a certidão das Notas em breve relato — a cópia resumida
 # do art. 851. Bloco à parte, pelo motivo dos de cima.
 TIPOS_POR_CHAVE.update({

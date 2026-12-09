@@ -1,0 +1,33 @@
+# {serventia}
+# CNS {cns}
+
+# OFÍCIO N.º {numero}
+
+{local_e_data}
+
+A(o) {destinatario}
+
+Assunto: comunicação de averbação de {objeto} ({fundamento})
+
+Senhor(a) Responsável,
+
+Comunico que, em {data_averbacao}, foi averbada nesta serventia a {objeto} no registro de nascimento lavrado no {onde}, matrícula {matricula}, com os seguintes dados:
+
+Nome anterior: {nome_anterior}
+Nome atual: {nome_atual}
+Gênero: {genero}
+Filiação: {filiacao}
+Data de nascimento: {data_nascimento}
+RG: {rg}
+CPF: {cpf}
+Título de eleitor: {titulo}
+Passaporte: {passaporte}
+
+{pedido}
+
+Respeitosamente,
+
+
+______________________________________________
+{oficial}
+{cargo}

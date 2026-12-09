@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Alteração de prenome — comunicações{% endblock %}
+{% block content %}
+<h1>Alteração de prenome — comunicações pendentes</h1>
+
+<div class="card">
+  <p class="small">
+    Depois de cada averbação de <strong>alteração de prenome a pedido</strong> (LRP art. 56) ou de
+    <strong>prenome e gênero</strong> (CNN arts. 516 a 523), a serventia comunica a alteração ao órgão de
+    identificação, à Receita Federal, à Justiça Eleitoral e à Polícia Federal (LRP art. 56, § 3º; CNN arts.
+    515-G, 522 e 184), publica a do art. 56 na CRC (CNN art. 515-F, § 4º) e comunica as serventias dos atos
+    anteriores (CNN art. 515-Q).
+  </p>
+  <p class="small muted">
+    Cada linha fica aqui até alguém registrar, na ficha do assento, que a comunicação saiu (meio, data e
+    protocolo ou comprovante) ou por que ela não é devida. A norma não dá prazo; o desta casa é de
+    {{ prazo_dias }} dias da averbação, por analogia ao art. 106 da LRP.
+  </p>
+</div>
+
+{% if linhas %}
+<table>
+  <thead>
+    <tr><th>Assento</th><th>Averbação</th><th>Comunicação</th><th>Prazo da casa</th><th></th></tr>
+  </thead>
+  <tbody>
+  {% for x in linhas %}
+    <tr>
+      <td>{{ x.nome_atual }}<br><span class="small muted">assento {{ x.assento_id }}</span></td>
+      <td class="small">{{ x.rotulo }}<br>{{ (x.data_ato or '')[:10] }} (ato {{ x.ato_id }})</td>
+      <td class="small"><strong>{{ x.orgao }}</strong><br><span class="muted">{{ x.fundamento }}</span></td>
+      <td class="small">{% if x.atrasada %}<strong class="danger">venceu em {{ x.vence_em }}</strong>{% else %}até {{ x.vence_em }}{% endif %}</td>
+      <td class="small"><a href="{{ url_for('rcpn_assento', assento_id=x.assento_id) }}#alteracao-prenome">abrir a ficha</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nenhuma comunicação de alteração de prenome esperando.</p>
+{% endif %}
+{% endblock %}

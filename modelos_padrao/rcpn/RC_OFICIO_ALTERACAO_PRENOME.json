@@ -1,0 +1,31 @@
+{
+  "chave": "RC_OFICIO_ALTERACAO_PRENOME",
+  "atribuicao": "Registro Civil das Pessoas Naturais",
+  "nome": "Ofício — comunicação da alteração de prenome",
+  "formato": "CHAVES",
+  "explica": "O ofício que comunica aos órgãos a averbação de alteração de prenome a pedido (Lei n.º 6.015/1973, art. 56, § 3º) ou de prenome e gênero (Provimento CNJ n.º 149/2023, arts. 515-G, 522 e 184; RC015). Sai da ficha do assento, um por órgão (identificação, Receita Federal, Justiça Eleitoral, Polícia Federal e as serventias dos atos anteriores), em PDF ou ODT. Não congela: é montado a cada impressão. {serventia}, {cns}, {oficial} e {cargo} vêm do cadastro da serventia; {numero} e {destinatario}, do que o balcão digitou (o número em branco sai como linha, o destinatário em branco é o nome do órgão); {local_e_data} é a cidade e a data de hoje; {objeto} e {fundamento}, da hipótese (art. 56 ou prenome e gênero); {data_averbacao}, {onde}, {matricula}, {nome_anterior}, {nome_atual}, {genero}, {filiacao}, {data_nascimento}, {rg}, {cpf}, {titulo} e {passaporte}, da averbação e do assento (o documento que a pessoa declarou não ter sai «não possui»); {pedido} é a peça do órgão, que diz o que se pede a ele. Linha que começa com «# » sai centrada e em negrito; com «## », em negrito. As peças «identificacao», «receita», «tse», «passaporte» e «anotacao» são deste papel.",
+  "campos": [
+    "serventia",
+    "cns",
+    "numero",
+    "local_e_data",
+    "destinatario",
+    "objeto",
+    "fundamento",
+    "data_averbacao",
+    "onde",
+    "matricula",
+    "nome_anterior",
+    "nome_atual",
+    "genero",
+    "filiacao",
+    "data_nascimento",
+    "rg",
+    "cpf",
+    "titulo",
+    "passaporte",
+    "pedido",
+    "oficial",
+    "cargo"
+  ]
+}

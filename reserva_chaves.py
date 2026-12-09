@@ -8,6 +8,12 @@ O PROBLEMA (07/11/2026)
         cofre.key    abre os *.cred
         *.cred       as senhas das integrações e a chave que cifra, NO BANCO, os códigos de
                      acompanhamento dos protocolos (`acompanhamento_cliente`)
+        cofre_automacao/cofre.json
+                     o cofre da automação (`automacao_cofre`): a credencial da Parcela
+                     Express, do Inter, o PIN do A3. Entrou em 08/12/2026: no dia em que o Mac
+                     assumiu, o cofre de lá era uma cópia velha, sem a Parcela Express. Ele
+                     já vem cifrado pela senha-mestra, que não viaja: no Mac, o oficial o
+                     desbloqueia com a mesma senha.
 
     Sem eles, o banco do Mac chega inteiro, mas no dia em que a reserva assume, as integrações
     perdem as senhas e os códigos entregues aos clientes deixam de abrir.
@@ -56,6 +62,8 @@ FORA = frozenset({"pgpass.conf"})
 #: Rótulo da cifra (dado associado): um pacote de outro uso não abre como este.
 ROTULO = b"cartorio-gestao/reserva/pacote/v1"
 INTERVALO_S = 300
+#: O cofre da automação mora numa pasta própria; no pacote vai com este nome.
+COFRE = "cofre_automacao/cofre.json"
 #: Um arquivo de segredo tem bytes, não megas: o que passar disto não é segredo, e não vai.
 TAMANHO_MAXIMO = 1 << 20
 
@@ -163,7 +171,31 @@ def juntar(pasta: Path) -> dict[str, bytes]:
         if item.is_file() and not item.is_symlink() and e_segredo(item.name) \
                 and item.stat().st_size <= TAMANHO_MAXIMO:
             achados[item.name] = item.read_bytes()
+    cofre = _cofre_da_automacao(pasta)
+    try:
+        if cofre.is_file() and not cofre.is_symlink() and cofre.stat().st_size <= TAMANHO_MAXIMO:
+            achados[COFRE] = cofre.read_bytes()
+    except OSError as erro:            # o cofre com permissão restrita que não abre: vai o resto
+        LOG.warning("pacote da reserva: o cofre da automação não foi lido (%s)", erro)
     return achados
+
+
+def _cofre_da_automacao(pasta: Path) -> Path:
+    """Onde o cofre mora: a mesma regra do `automacao_cofre` (`CG_COFRE_AUTOMACAO` ganha)."""
+    try:
+        import automacao_cofre
+        return Path(automacao_cofre.caminho_do_cofre(pasta))
+    except Exception:                  # noqa: BLE001 — sem o módulo, o lugar de sempre
+        return Path(pasta) / "cofre_automacao" / "cofre.json"
+
+
+def _e_cofre(conteudo: bytes) -> bool:
+    """O que chegou com o nome do cofre tem a forma de um cofre? (não troca o bom por lixo)"""
+    try:
+        dados = json.loads(conteudo)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return isinstance(dados, dict) and "kdf" in dados and "itens" in dados
 
 
 def impressao(arquivos: dict[str, bytes], publica_b64: str) -> str:
@@ -174,12 +206,33 @@ def impressao(arquivos: dict[str, bytes], publica_b64: str) -> str:
     return h.hexdigest()
 
 
-def gravar(pasta: Path, arquivos: dict[str, bytes]) -> list[str]:
-    """Grava os segredos na pasta de dados da reserva (chmod 600, troca atômica)."""
+def gravar(pasta: Path, arquivos: dict[str, bytes], *, com_cofre: bool = True) -> list[str]:
+    """Grava os segredos na pasta de dados da reserva (chmod 600, troca atômica).
+
+    `com_cofre=False`: o cofre da automação que veio fica de fora. É o Mac que ASSUMIU: o cofre
+    dele é o que está valendo, e o do Windows parado não o cobre.
+    """
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
     gravados = []
     for nome, conteudo in sorted(arquivos.items()):
+        if nome == COFRE:
+            if not com_cofre:
+                LOG.info("pacote da reserva: cofre da automação não gravado (este servidor assumiu)")
+            elif not _e_cofre(conteudo):
+                LOG.warning("pacote da reserva: o cofre que chegou não tem a forma de um cofre; ignorado")
+            else:
+                destino = _cofre_da_automacao(pasta)
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                if os.name == "posix":
+                    os.chmod(destino.parent, 0o700)
+                temporario = destino.parent / f".{destino.name}.recebendo"
+                fd = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(conteudo)
+                os.replace(temporario, destino)
+                gravados.append(COFRE)
+            continue
         if not e_segredo(nome):
             LOG.warning("pacote da reserva: %r não é nome de segredo; ignorado", nome)
             continue

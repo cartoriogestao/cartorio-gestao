@@ -1765,7 +1765,10 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          # o instrumento dos protestos selados emitido sem o
                          # clique; assinar com o A3 segue com o titular (PR012,
                          # fase 2, 09/12/2026)
-                         "protesto_instrumento_automacao")
+                         "protesto_instrumento_automacao",
+                         # o arquivo de emolumentos à CENPROT pela API, sem o
+                         # clique: o primeiro envio da fase 4 (PR012, 09/12/2026)
+                         "protesto_emolumentos_automacao")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

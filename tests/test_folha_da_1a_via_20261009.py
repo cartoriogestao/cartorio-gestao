@@ -30,6 +30,7 @@ import json
 import re
 import sqlite3
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,14 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import papel_seguranca as PP                                     # noqa: E402
+
+
+# O FATO A POUCOS DIAS DE HOJE (C004, 06/12/2026). A tela lavra com o relógio
+# de verdade, e o nascimento ou o óbito de data fixa sai do prazo legal com o
+# passar dos meses (arts. 229 e 258 do Código de Normas) — o teste apodreceria.
+def _dias_atras(dias: int) -> str:
+    return (date.today() - timedelta(days=dias)).isoformat()
+
 
 SENHA = "Senha#12345"
 AGORA = "2026-10-09T10:00:00"
@@ -95,13 +104,14 @@ def _con(casa):
 def _minimo(especie):
     if especie == "NASCIMENTO":
         return {"pessoa_nome": "CRIANCA TESTE FOLHA", "pessoa_sexo": "M",
-                "data_fato": "2026-10-01",
+                "data_fato": _dias_atras(20),
                 "local_fato_nome": "Hospital Municipal",
                 "ibge_local": "1",    # relato #130: o SIRC exige
+                "dnv": "30-00000000-1",   # art. 236 (C004)
                 "filiacao1_nome": "MARIA TESTE", "filiacao2_nome": "IGNORADO",
                 "declarante_nome": "MARIA TESTE",
                 "paternidade_tipo": "NEGATIVO"}   # pai ignorado: termo (23/10/2026)
-    return {"pessoa_nome": "FALECIDO TESTE FOLHA", "data_fato": "2026-10-01",
+    return {"pessoa_nome": "FALECIDO TESTE FOLHA", "data_fato": _dias_atras(5),
             "local_fato_nome": "Hospital Municipal", "numero_do": "98765",
             "local_sepultamento": "Cemitério Municipal",
             "filiacao1_nome": "IGNORADO", "filiacao2_nome": "IGNORADO",

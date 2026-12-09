@@ -105,9 +105,12 @@ def _assento(s) -> int:
     feito = RC.lavrar_assento(
         con, especie="NASCIMENTO", nome="FULANO DE TAL", sv=SV, agora=AGORA,
         data_extenso="tres de setembro de dois mil e vinte e seis",
-        data_fato="2020-01-15", usuario="MARIO", pessoas=PESSOAS,
+        # No prazo e com a DNV: fora dele, o nascimento segue o rito do
+        # tardio (CN-MA arts. 236 e 249; C004).
+        data_fato="2026-08-20", usuario="MARIO", pessoas=PESSOAS,
         termo_dados={"local_fato_nome": "Hospital Municipal"},
-        ibge={"local_nascimento": 1})     # relato #130: o SIRC exige
+        ibge={"local_nascimento": 1,      # relato #130: o SIRC exige
+              "dnv": "30-00000000-1"})
     con.execute("UPDATE rc_assentos SET matricula=? WHERE id=?",
                 (MATRICULA, feito["assento_id"]))
     con.commit()

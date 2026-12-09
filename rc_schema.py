@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS rc_assentos (
     teor TEXT,
     teor_formato TEXT NOT NULL DEFAULT 'texto',
 
-    situacao TEXT NOT NULL DEFAULT 'ATIVO', -- ATIVO | CANCELADO
+    situacao TEXT NOT NULL DEFAULT 'ATIVO', -- ATIVO | CANCELADO | BLOQUEADO
     origem TEXT NOT NULL DEFAULT 'MANUAL',  -- MANUAL | EOFICIO
     origem_chave TEXT,
     importacao_id INTEGER,
@@ -933,6 +933,19 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     # inteiro da matrícula CRC (7 dígitos); o sufixo distingue o assento no
     # livro físico e no `conferir` do lote, sem inventar outro termo numérico.
     ("rc_assentos", "numero_sufixo", "TEXT"),
+    # O ÓBITO FORA DO PRAZO (CN-MA art. 258; C004, 06/12/2026): a referência
+    # da determinação judicial — juízo, processo, data. Sem ela, a lavratura
+    # recusa o óbito fora do prazo (`rc_assento._conferir_o_prazo_do_obito`).
+    ("rc_assentos", "obito_determinacao_judicial", "TEXT"),
+    # O BLOQUEIO DO REGISTRO (CN-MA arts. 360 e 361; C004, 06/12/2026): a
+    # ordem do juiz que bloqueou e a que desbloqueou, com quem e quando.
+    # Bloqueado (situação BLOQUEADO), o assento não recebe ato nem certidão.
+    ("rc_assentos", "bloqueio_ordem", "TEXT"),
+    ("rc_assentos", "bloqueio_em", "TEXT"),
+    ("rc_assentos", "bloqueio_por", "TEXT"),
+    ("rc_assentos", "desbloqueio_ordem", "TEXT"),
+    ("rc_assentos", "desbloqueio_em", "TEXT"),
+    ("rc_assentos", "desbloqueio_por", "TEXT"),
 )
 
 #: O INSTANTE A PARTIR DO QUAL O REGISTRO LAVRADO TEM DE TER O TERMO

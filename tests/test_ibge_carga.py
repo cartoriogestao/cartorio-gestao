@@ -245,6 +245,8 @@ def _lavrar(con, especie="NASCIMENTO", gemeo_ordem=None, **ibge):
             ibge.setdefault("numero_do", "12345")
         else:
             extra["paternidade"] = {"tipo": "NEGATIVO"}   # termo (23/10/2026)
+            # A DNV é obrigatória no nascimento do balcão (CN-MA art. 236; C004).
+            ibge.setdefault("dnv", "30-00000000-1")
     elif especie == "OBITO":
         extra = {
             "termo_dados": {"local_fato_nome": "Hospital Municipal",
@@ -280,12 +282,12 @@ def _lavrar(con, especie="NASCIMENTO", gemeo_ordem=None, **ibge):
 
 
 def test_o_nascimento_guarda_o_que_o_ibge_pede(civil):
-    r = _lavrar(civil, local_nascimento=1, gemeo=2, gemeo_ordem="1", dnv="1234567890")
+    r = _lavrar(civil, local_nascimento=1, gemeo=2, gemeo_ordem="1", dnv="12345678901")
     linha = civil.execute("SELECT * FROM rc_assentos WHERE id=?",
                           (r["assento_id"],)).fetchone()
     assert linha["ibge_local_nascimento"] == 1
     assert linha["ibge_gemeo"] == 2
-    assert linha["dnv"] == "1234567890"
+    assert linha["dnv"] == "12345678901"
 
 
 def test_o_que_nao_se_informa_fica_nulo(civil):
@@ -294,12 +296,13 @@ def test_o_que_nao_se_informa_fica_nulo(civil):
 
     O LOCAL DO NASCIMENTO SAIU DESTE TESTE em 14/10/2026: o SIRC o exige, e
     desde o relato #130 a lavratura do balcão recusa sem ele (ver
-    `test_relato_130_centrais_na_lavratura.py`). Os outros continuam nulos."""
+    `test_relato_130_centrais_na_lavratura.py`). A DNV também saiu, em
+    06/12/2026: é obrigatória no nascimento (CN-MA art. 236; C004). Os outros
+    continuam nulos."""
     r = _lavrar(civil, local_nascimento=1)
     linha = civil.execute("SELECT * FROM rc_assentos WHERE id=?",
                           (r["assento_id"],)).fetchone()
     assert linha["ibge_gemeo"] is None
-    assert linha["dnv"] is None
 
 
 def test_codigo_fora_do_catalogo_e_recusado_no_balcao(civil):
@@ -447,7 +450,8 @@ def test_so_o_casamento_se_lavra_a_vista_de_habilitacao(civil):
                 termo_dados={"local_fato_nome": "Hospital Municipal",
                              **({"local_sepultamento": "Cemitério Municipal"}
                                 if especie == "OBITO" else {})},
-                ibge={"numero_do": "1"} if especie == "OBITO" else None,
+                ibge=({"numero_do": "1"} if especie == "OBITO"
+                      else {"dnv": "30-00000000-1"}),    # DNV: art. 236 (C004)
                 paternidade=({"tipo": "NEGATIVO"} if especie == "NASCIMENTO"
                              else None),          # termo (23/10/2026)
                 pessoas=(

@@ -886,6 +886,9 @@ ACHADAS_EM_09_12_2026: dict[str, str] = {
     # O arquivo de emolumentos à CENPROT sem o clique (PR012, fase 4):
     # test_protesto_emolumentos_automacao guarda.
     "enviar_os_emolumentos": f"protesto_emolumentos_automacao — {_CATALOGO}",
+    # O retorno da automação enviado à CRA (PR012, fase 4):
+    # test_protesto_retorno_envio_automacao guarda.
+    "enviar_os_retornos": f"protesto_retorno_envio_automacao — {_CATALOGO}",
 }
 
 

@@ -110,8 +110,10 @@ def texto_do_oficio() -> str:
         "certidão); Tabelionato de Notas (escritura, procuração, testamento, ata "
         "notarial, reconhecimento de firma e autenticação); Protesto (apontamento, "
         "intimação, pagamento, cancelamento, instrumento e certidão); Títulos e "
-        "Documentos (notificação e registro de título ou documento). Esta "
-        "serventia não registra empresa nem pessoa jurídica.",
+        "Documentos (notificação e registro de título ou documento); Pessoas "
+        "Jurídicas (associação, fundação, organização religiosa, sociedade simples: "
+        "estatuto e atas). Empresa (LTDA, MEI, sociedade empresária) se registra na "
+        "Junta Comercial, e não aqui.",
         "O valor em dinheiro só sai da tabela de emolumentos da casa, como "
         "estimativa, e só para o item da lista aprovada. Prazo, selo, livro e "
         "matrícula não se inventam: ou estão no texto-base, ou no trecho de norma "

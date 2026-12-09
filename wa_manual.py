@@ -147,7 +147,8 @@ IMÓVEL SEM ESCRITURA OU SEM REGISTRO
 === TÍTULOS E DOCUMENTOS ===
 - Notificação extrajudicial: trazer a carta em vias (uma para cada destinatário e uma para o cartório) e o endereço completo de quem será notificado. O cartório entrega e certifica.
 - Registro de contrato ou documento, para guardar e valer contra terceiros: trazer o original.
-- Esta serventia não registra empresa nem pessoa jurídica.
+- Associação, fundação, organização religiosa e sociedade simples: o registro do estatuto, da ata de fundação e das atas seguintes é feito aqui, no Registro Civil de Pessoas Jurídicas.
+- Empresa (LTDA, MEI, sociedade empresária) se registra na Junta Comercial, e não no cartório.
 
 === CASOS QUE VÃO SEMPRE AO ESCREVENTE ===
 - Análise de um documento ou de uma situação concreta; qualquer dúvida sobre se o ato pode ser feito.

@@ -751,6 +751,16 @@ def deposito_do_titulo(bd, protocolo_id: int) -> int:
         "SELECT valor FROM cx_depositos WHERE ri_protocolo_id=%s", (int(protocolo_id),)))
 
 
+#: A HORA DA PREVISÃO DE ENTREGA (09/12/2026). O formulário «Cadastrar pedido»
+#: do Acompanhamento no Portal do Ofício Eletrônico só deixa escolher horas de
+#: 07 a 19 (minutos de 00 a 59) na data do protocolo, na previsão de entrega e
+#: na data do status. Até aqui ia 23:59:59, uma hora que o próprio portal não
+#: produz. As sete provas recusadas com «código 0 — Erro de sistema» levavam
+#: essa hora, e nenhuma variante a mudou. Vai às 19:00 do último dia do prazo,
+#: o fim do expediente que o portal aceita.
+HORA_DA_PREVISAO = "19:00:00"
+
+
 def campos_do_titulo(p: dict, ev: dict, senha: str | None = None,
                      deposito_centavos: int = 0) -> dict:
     """Os campos do `InsertTituloAT` — o título como está NESTE banco, e o
@@ -762,7 +772,8 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None,
       - `InteressadoNome` é o APRESENTANTE: a prenotação não guarda
         interessado à parte, e o protocolo geral desta casa faz o mesmo
         (`caixa_protocolo.abrir(interessado=apresentante)`).
-      - `DataPrevisaoEntrega` é o fim do prazo da prenotação (`data_limite`).
+      - `DataPrevisaoEntrega` é o último dia do prazo da prenotação
+        (`data_limite`), às `HORA_DA_PREVISAO` (ver a constante).
       - `ModoNotificacaoStatus` é «E» quando há e-mail e «S» quando só há
         telefone: **o ONR avisa o apresentante a cada status** por esse meio.
       - Os valores vão sempre (09/12/2026): o depósito prévio da prenotação
@@ -809,7 +820,7 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None,
         "ValorDeposito": valor_do_onr(deposito_centavos),
         "ValorEmolumentos": valor_do_onr(0),
         "DataProtocolo": data_protocolo,
-        "DataPrevisaoEntrega": data_do_onr(p["data_limite"], "23:59:59"),
+        "DataPrevisaoEntrega": data_do_onr(str(p["data_limite"])[:10], HORA_DA_PREVISAO),
         "ModoNotificacaoStatus": modo,
         "InteressadoNome": apresentante,
         "InteressadoCPFCNPJ": doc or None,

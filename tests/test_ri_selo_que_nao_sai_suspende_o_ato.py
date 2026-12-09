@@ -38,6 +38,8 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "tests"))
+from cadastro_de_teste import completar_cadastro  # noqa: E402
 
 import selador_config as SELCFG
 
@@ -90,6 +92,8 @@ def casa(tmp_path):
     con.commit()
     mid = con.execute(
         "SELECT id FROM ri_matriculas WHERE numero='4019'").fetchone()[0]
+    completar_cadastro(con, mid)
+    con.commit()
     return {"c": c, "con": con, "mid": mid, "dados": dados}
 
 

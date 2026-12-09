@@ -20,6 +20,8 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "tests"))
+from cadastro_de_teste import completar_cadastro  # noqa: E402
 
 SENHA = "Senha#12345"
 
@@ -114,6 +116,8 @@ def abrir_matricula(s, livro="2", **campos) -> int:
     postar(s, "/registro-imoveis/nova", dados)
     con = banco(s)
     mid = con.execute("SELECT MAX(id) i FROM ri_matriculas").fetchone()["i"]
+    completar_cadastro(con, mid)
+    con.commit()
     con.close()
     return int(mid)
 
@@ -148,6 +152,8 @@ def semear_volumes(s):
                 origem, criado_em, teor_formato)
                VALUES (?,'',?,?,'ESTRUTURADA','ATIVA',0,'EOFICIO','2026-07-31','texto')""",
             (str(numero), livro, livro))
+        completar_cadastro(con, con.execute(
+            "SELECT MAX(id) i FROM ri_matriculas").fetchone()["i"])
         con.execute("""INSERT INTO ri_numeracao(livro, proximo_numero, maior_em_uso, fixado_em)
                        VALUES (?,?,?,'2026-08-13')""", (livro, numero + 1, numero))
     con.commit()

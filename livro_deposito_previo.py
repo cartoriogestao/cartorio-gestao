@@ -204,14 +204,16 @@ def _debitos_do_selo(bd) -> dict[int, list[dict]]:
 
     O estorno de uma reserva do selo que não saiu é a linha de valor NEGATIVO
     (`ato_selado._devolver_ao_deposito`): entra com o sinal, e a soma dos
-    usos chega ao saldo do cadastro.
+    usos chega ao saldo do cadastro. A volta do SELO CANCELADO (F016,
+    `selo_credito.devolver_ao_caixa`) é a mesma linha negativa, e o livro diz
+    qual das duas foi pelo motivo gravado nela.
     """
     if not bd.tem_tabela("cx_deposito_usos"):
         return {}
     saida: dict[int, list[dict]] = {}
     usos = bd.ler(
             """SELECT u.deposito_id, u.valor_centavos, u.criado_em, u.tabela, u.ato_id,
-                      p.numero AS protocolo_numero, i.codigo_ato
+                      u.motivo, p.numero AS protocolo_numero, i.codigo_ato
                  FROM cx_deposito_usos u
                  LEFT JOIN cx_protocolos p ON p.id = u.protocolo_id
                  LEFT JOIN cx_protocolo_atos i ON i.id = u.item_id
@@ -225,7 +227,10 @@ def _debitos_do_selo(bd) -> dict[int, list[dict]]:
         if u["tabela"] and u["ato_id"] is not None:
             ato.append(atos[(str(u["tabela"]), int(u["ato_id"]))])
         if int(u["valor_centavos"] or 0) < 0:
-            ato.append("estorno do selo que não saiu")
+            selo_cancelado = re.search(r"selo (\S+) cancelado", str(u["motivo"] or ""))
+            ato.append(f"volta do selo {selo_cancelado.group(1)} cancelado (crédito do "
+                       f"protocolo)" if selo_cancelado
+                       else "estorno do selo que não saiu")
         saida.setdefault(int(u["deposito_id"]), []).append({
             "tipo": "CONVERSAO", "data": str(u["criado_em"])[:10],
             "valor": int(u["valor_centavos"] or 0),

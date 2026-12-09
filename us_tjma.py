@@ -291,6 +291,21 @@ def inicio_do_prazo(disponibilizado_em: str, e_dia_util) -> str:
                          e_dia_util)
 
 
+def fim_do_prazo(inicio: str, dias: int, e_dia_util) -> str:
+    """O último dia do prazo em dias CORRIDOS que começa em `inicio`. Só calcula.
+
+    O dia do início é o primeiro do prazo — é o «a partir do primeiro dia útil
+    seguinte» do art. 755, § 1º —, e o fim que cai em dia sem expediente passa
+    ao primeiro dia útil (Lei 6.015/1973, art. 9º, § 3º). É a mesma conta da
+    purga da alienação fiduciária (`ri_intimacao_fiduciaria.fim_da_purga`).
+    """
+    from datetime import date, timedelta
+    fim = date.fromisoformat(str(inicio)[:10]) + timedelta(days=int(dias) - 1)
+    if e_dia_util(fim.isoformat()):
+        return fim.isoformat()
+    return _proximo_util(fim.isoformat(), e_dia_util)
+
+
 def _proximo_util(dia: str, e_dia_util) -> str:
     from datetime import date, timedelta
     d = date.fromisoformat(str(dia)[:10]) + timedelta(days=1)

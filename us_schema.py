@@ -280,6 +280,14 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     ("us_movimentos", "selo_por", "TEXT"),
     ("us_movimentos", "selo_item", "TEXT"),
     ("us_movimentos", "impresso_em", "TEXT"),
+    # O DESFECHO DA IMPUGNAÇÃO (arts. 739 e 756; C004, 06/12/2026): mora na
+    # linha do movimento que trouxe a resposta IMPUGNOU — conciliação ou
+    # afastada por injustificada, com o fundamento. Sem ele a usucapião não se
+    # julga procedente; a remessa ao juízo é a decisão REMESSA_JUIZO.
+    ("us_movimentos", "desfecho", "TEXT"),
+    ("us_movimentos", "desfecho_em", "TEXT"),
+    ("us_movimentos", "desfecho_teor", "TEXT"),
+    ("us_movimentos", "desfecho_por", "TEXT"),
 )
 
 

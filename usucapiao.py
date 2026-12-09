@@ -51,6 +51,7 @@ import json
 from typing import Any
 
 import modelos_da_casa as _MODELOS
+import us_tjma as US_TJMA
 from bd_nativo import banco
 from serventia import mascarar_documento
 
@@ -153,6 +154,20 @@ SENTIDOS: dict[str, str] = {
     "REMESSA_JUIZO": "Remessa ao juízo competente — houve impugnação",
 }
 
+# O QUE TIRA A IMPUGNAÇÃO DO CAMINHO DA DECISÃO (arts. 739 e 756; C004,
+# 06/12/2026). Com impugnação, o oficial tenta a conciliação ou a mediação; a
+# do órgão público que só alega terra devoluta é injustificada (art. 739, § 1º)
+# e se afasta com fundamento; sem acordo, os autos vão ao juízo — e isso é a
+# decisão REMESSA_JUIZO, que encerra o processo aqui. Enquanto a impugnação não
+# tem um destes desfechos, a usucapião não se julga procedente. É o modelo da
+# retificação (`retificacao.DESFECHOS_QUE_LIBERAM`).
+DESFECHOS_DA_IMPUGNACAO: dict[str, str] = {
+    "CONCILIACAO": "Conciliação ou mediação com acordo — a impugnação foi "
+                   "retirada (Código TJMA, arts. 739 e 756)",
+    "INJUSTIFICADA": "Afastada por injustificada, em decisão fundamentada "
+                     "(Código TJMA, art. 739, § 1º)",
+}
+
 
 # ---------------------------------------------------------- o checklist
 #
@@ -248,6 +263,10 @@ CHECKLIST: tuple[dict, ...] = (
 )
 
 ITENS_DO_CHECKLIST: dict[str, dict] = {c["item"]: c for c in CHECKLIST}
+
+#: Os itens que são vedação absoluta, e não exigência: cumprem-se ou o pedido
+#: se indefere; dispensar com motivo não cabe (Código TJMA, art. 749).
+ITENS_QUE_NAO_SE_DISPENSAM: frozenset[str] = frozenset({"NAO_E_GARANTIA_SFH"})
 
 # Quem tem de tomar ciencia, e e por isso que sao tres e nao um.
 ENTES_PUBLICOS: tuple[str, ...] = ("UNIAO", "ESTADO", "MUNICIPIO")
@@ -398,7 +417,10 @@ def _mover(con, processo_id: int, *, tipo: str,
                "endereco", "forma", "tentativa", "resultado_da_entrega",
                "entregue_em", "teor_expedido",
                "selo", "selo_texto", "selo_qr", "selo_em", "selo_por",
-               "selo_item", "impresso_em")
+               "selo_item", "impresso_em",
+               # O desfecho da impugnação (arts. 739 e 756) — ver
+               # `dar_desfecho_a_impugnacao`.
+               "desfecho", "desfecho_em", "desfecho_teor", "desfecho_por")
     extra = {k: campos[k] for k in aceitos if campos.get(k) is not None}
     colunas = ["processo_id", "tipo", "etapa", "descricao", "data_movimento",
                "criado_em", "criado_por", *extra]
@@ -559,16 +581,46 @@ def publicar_edital(con, processo_id: int, *, agora: str,
     teor = UN.montar_edital(processo=dict(p), serventia=serventia,
                             hoje_extenso=hoje_extenso,
                             imovel_sem_origem=imovel_sem_origem, con=bd)
+    # O PRAZO DOS TERCEIROS SE GRAVA, com início e fim (art. 755, § 1º; C004,
+    # 06/12/2026). Antes o movimento guardava só os 15 dias, e o processo não
+    # sabia até quando esperar — a decisão podia sair com o edital correndo.
+    # Os dois saltos de dia útil são os de `us_tjma.inicio_do_prazo`, com os
+    # feriados desta comarca.
+    disponibilizado = (_texto(disponibilizado_em) or str(agora))[:10]
+    util = _dia_util_da_casa(bd)
+    inicio = US_TJMA.inicio_do_prazo(disponibilizado, util)
+    fim = US_TJMA.fim_do_prazo(inicio, UN.PRAZO_DO_EDITAL["dias"], util)
     mov = _mover(
         bd, processo_id, tipo="EDITAL",
         descricao="Edital para terceiros interessados"
                   + (" — imóvel sem origem registrária consignada"
-                     if imovel_sem_origem else "") + ".",
+                     if imovel_sem_origem else "")
+                  + f". Prazo de {UN.PRAZO_DO_EDITAL['dias']} dias, de "
+                    f"{_dia_br(inicio)} a {_dia_br(fim)} (Código TJMA, art. "
+                    f"755, § 1º).",
         data_movimento=_texto(disponibilizado_em) or agora, agora=agora,
         etapa=p["etapa"], usuario=usuario,
         prazo_dias=UN.PRAZO_DO_EDITAL["dias"], prazo_uteis=0,
+        prazo_inicio=inicio, prazo_fim=fim,
         teor_expedido=teor)
-    return {"movimento_id": mov, "teor": teor}
+    return {"movimento_id": mov, "teor": teor,
+            "prazo_inicio": inicio, "prazo_fim": fim}
+
+
+def _dia_util_da_casa(con):
+    """`e_dia_util(AAAA-MM-DD)` com os feriados locais de Configurações. Só lê."""
+    from datetime import date
+
+    from ri_schema import eh_dia_util
+    from rotina_da_casa import feriados_da_casa
+    feriados = feriados_da_casa(con)
+    return lambda dia: eh_dia_util(date.fromisoformat(str(dia)[:10]), feriados)
+
+
+def _dia_br(iso: str) -> str:
+    """`2026-09-01` -> `01/09/2026`."""
+    a, m, d = str(iso)[:10].split("-")
+    return f"{d}/{m}/{a}"
 
 
 def dar_ciencia_aos_entes(con, processo_id: int, *,
@@ -700,6 +752,18 @@ def marcar_item(con, processo_id: int, item: str, *,
     if estado not in ("PENDENTE", "CUMPRIDO", "DISPENSADO"):
         raise UsucapiaoError(
             f"Estado inválido: {estado!r}. Use PENDENTE, CUMPRIDO ou DISPENSADO.")
+    # A VEDAÇÃO DO SFH NÃO SE DISPENSA (art. 749; C004, 06/12/2026). «É vedado
+    # o reconhecimento de usucapião de imóvel objeto de garantia no Sistema
+    # Financeiro da Habitação»: é a única vedação absoluta da Seção. O item se
+    # CUMPRE (o imóvel não é garantia do SFH) ou o pedido se indefere — um
+    # motivo escrito não afasta a lei.
+    if estado == "DISPENSADO" and item in ITENS_QUE_NAO_SE_DISPENSAM:
+        raise UsucapiaoError(
+            f"«{ITENS_DO_CHECKLIST[item]['rotulo']}» não se dispensa: é vedado o "
+            f"reconhecimento de usucapião de imóvel objeto de garantia no "
+            f"Sistema Financeiro da Habitação (Código TJMA, art. 749). Confira "
+            f"a matrícula: se o imóvel não é garantia do SFH, marque o item "
+            f"como cumprido; se é, o pedido se indefere.")
     if estado == "DISPENSADO" and len(_texto(motivo) or "") < 10:
         raise UsucapiaoError(
             "Dispensar item do rito exige motivo escrito, com pelo menos dez "
@@ -833,17 +897,75 @@ def proximos_passos(con, processo_id: int,
             "porque": "Há decisão procedente e o registro ainda não foi feito.",
             "urgencia": 3})
 
-    impugnou = [m for m in movimentos(bd, processo_id)
-                if m["resposta"] == "IMPUGNOU"]
+    impugnou = impugnacoes_sem_desfecho(bd, processo_id)
     if impugnou and p["situacao"] == "EM_ANDAMENTO":
         passos.append({
             "passo": "Remeter os autos ao juízo competente.",
-            "porque": ("Houve impugnação. O art. 216-A, § 10, manda remeter — "
-                       "o oficial não julga impugnação."),
+            "porque": ("Houve impugnação sem desfecho. O oficial tenta a "
+                       "conciliação ou a mediação; sem acordo, o art. 216-A, "
+                       "§ 10, manda remeter (Código TJMA, arts. 739 e 756). "
+                       "A injustificada do art. 739, § 1º, se afasta com "
+                       "fundamento. Antes disso, não se julga procedente."),
             "urgencia": 3})
 
     passos.sort(key=lambda x: -x["urgencia"])
     return passos
+
+
+def impugnacoes_sem_desfecho(con, processo_id: int) -> list[dict]:
+    """As impugnações que ainda não tiveram desfecho. Só LÊ.
+
+    Impugnação é o movimento cuja resposta é IMPUGNOU — a do confrontante, do
+    titular, do ente público ou do terceiro do edital.
+    """
+    return [m for m in movimentos(con, processo_id)
+            if m.get("resposta") == "IMPUGNOU" and not m.get("desfecho")]
+
+
+def dar_desfecho_a_impugnacao(con, processo_id: int, movimento_id: int, *,
+                              desfecho: str, fundamento: str, agora: str,
+                              usuario: str | None = None) -> None:
+    """Grava o desfecho de uma impugnação: conciliação ou injustificada. ESCREVE.
+
+    Arts. 739 e 756 do Código TJMA. O FUNDAMENTO É DO OFICIAL e é obrigatório:
+    afastar impugnação é decidir, e decisão sem fundamento é a que desfaz o
+    registro depois. Sem acordo e sem ser injustificada, o caminho é a remessa
+    ao juízo — `decidir(sentido="REMESSA_JUIZO")` —, e não um desfecho aqui.
+    """
+    bd = banco(con)
+    p = _exigir(bd, processo_id)
+    if p["situacao"] in SITUACOES_FINAIS:
+        raise UsucapiaoError(
+            f"O processo está {p['situacao']} — a impugnação fica como estava.")
+    if desfecho not in DESFECHOS_DA_IMPUGNACAO:
+        raise UsucapiaoError(
+            f"Desfecho desconhecido: {desfecho!r}. Os que existem: "
+            f"{', '.join(DESFECHOS_DA_IMPUGNACAO)}. Sem acordo e sem ser "
+            f"injustificada, a impugnação leva os autos ao juízo (decisão de "
+            f"remessa).")
+    if len(_texto(fundamento) or "") < 20:
+        raise UsucapiaoError(
+            "Escreva o fundamento do desfecho: o acordo obtido ou por que a "
+            "impugnação é injustificada (Código TJMA, art. 739, § 1º).")
+    m = bd.um("SELECT * FROM us_movimentos WHERE id=%s AND processo_id=%s",
+              (int(movimento_id), int(processo_id)))
+    if not m or m.get("resposta") != "IMPUGNOU":
+        raise UsucapiaoError(
+            "Este movimento não traz impugnação deste processo.")
+    if m.get("desfecho"):
+        raise UsucapiaoError(
+            f"Esta impugnação já teve desfecho em {m['desfecho_em']}: "
+            f"{DESFECHOS_DA_IMPUGNACAO.get(m['desfecho'], m['desfecho'])}.")
+    bd.escrever(
+        """UPDATE us_movimentos SET desfecho=%s, desfecho_em=%s,
+               desfecho_teor=%s, desfecho_por=%s WHERE id=%s""",
+        (desfecho, agora, _texto(fundamento), usuario, int(movimento_id)))
+    quem = m.get("destinatario") or "o impugnante"
+    _mover(bd, processo_id, tipo="OUTRO", etapa=p["etapa"],
+           descricao=(f"Impugnação de {quem}: "
+                      f"{DESFECHOS_DA_IMPUGNACAO[desfecho]}. "
+                      f"{_texto(fundamento)}"),
+           data_movimento=agora, agora=agora, usuario=usuario)
 
 
 def avancar(con, processo_id: int, *, etapa: str,
@@ -1225,6 +1347,30 @@ def decidir(con, processo_id: int, *, sentido: str,
                 f"Não dá para reconhecer a usucapião com {len(conf['pendentes'])} "
                 f"item(ns) do rito pendente(s): {faltam}. Cumpra ou dispense "
                 f"com motivo — dispensar é decisão, ignorar não é.")
+        # COM IMPUGNAÇÃO SEM DESFECHO NÃO SE DEFERE (arts. 739 e 756; C004,
+        # 06/12/2026). Antes só se avisava, em `proximos_passos`.
+        abertas = impugnacoes_sem_desfecho(bd, processo_id)
+        if abertas:
+            quem = ", ".join(_texto(m.get("destinatario")) or f"movimento {m['id']}"
+                             for m in abertas[:4])
+            raise UsucapiaoError(
+                f"Há {len(abertas)} impugnação(ões) sem desfecho ({quem}). Não se "
+                f"reconhece a usucapião com impugnação de pé: tente a "
+                f"conciliação ou a mediação e registre o acordo; afaste a "
+                f"injustificada com fundamento (art. 739, § 1º); ou, sem acordo, "
+                f"remeta os autos ao juízo (Código TJMA, arts. 739 e 756).")
+        # O EDITAL TEM DE TER CORRIDO (art. 755, § 1º; C004, 06/12/2026): os
+        # terceiros têm até o fim do prazo para se manifestar.
+        dia = str(agora)[:10]
+        correndo = [m for m in movimentos(bd, processo_id)
+                    if m.get("tipo") == "EDITAL" and m.get("prazo_fim")
+                    and str(m["prazo_fim"])[:10] >= dia]
+        if correndo:
+            fim = max(str(m["prazo_fim"])[:10] for m in correndo)
+            raise UsucapiaoError(
+                f"O prazo do edital para terceiros interessados corre até "
+                f"{_dia_br(fim)}. A decisão de deferimento só sai depois dele "
+                f"(Código TJMA, art. 755, § 1º; LRP, art. 216-A, § 4º).")
 
     if analise_id is not None:
         a = bd.um("SELECT * FROM us_analises WHERE id=%s AND processo_id=%s",

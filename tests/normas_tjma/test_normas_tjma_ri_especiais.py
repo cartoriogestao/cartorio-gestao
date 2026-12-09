@@ -25,6 +25,7 @@ import livros_obrigatorios as LIVROS
 import ra_registro as RA
 import retificacao as RT
 import ri_cnib as CNIB
+import ri_onus as ONUS
 import ri_intimacao_fiduciaria as INT
 import ri_prenotacao_prazo as PRAZO
 import rt_tjma as NORMA_RT
@@ -108,8 +109,6 @@ def test_art_612_I_sem_o_numero_da_certificacao_do_incra_nao_se_julga_procedente
         RT.decidir(con, pid, sentido="PROCEDENTE", fundamento=FUNDAMENTO, agora=AGORA, hoje=HOJE_ISO)
 
 
-@pytest.mark.xfail(strict=True, reason="LACUNA art. 617: a hipoteca registrada na matrícula não leva o "
-                                       "credor real à lista de notificação, e a retificação se julga sem ele")
 def test_art_617_credor_real_da_matricula_tem_de_ser_notificado(db):
     """Art. 617: havendo ônus ou direito real na matrícula (servidão, hipoteca, usufruto), os
     credores reais serão notificados do processo de retificação, desmembramento ou unificação."""
@@ -175,6 +174,30 @@ def test_art_627_livro_de_aquisicao_de_imovel_rural_por_estrangeiro(db):
     assert livro["situacao"] != LIVROS.FALTA
 
 
+# ============================================================ INCORPORAÇÃO (630 a 702)
+
+
+def test_art_643_incorporacao_se_recusa_com_penhora_averbada(db):
+    """Art. 643: será recusado o registro da incorporação quando houver ônus impeditivo da
+    construção ou da alienação, inclusive penhora. A hipoteca não está entre eles; a penhora
+    cancelada não conta."""
+    with db.transaction() as con:
+        mid = _matricula(con, numero="7151")
+        _ato(con, mid, tipo="R", numero=1, natureza="Compra e Venda")
+        _ato(con, mid, tipo="R", numero=2, natureza="Hipoteca", teor="R-2 HIPOTECA. Banco Exemplo S.A.")
+        pen = _ato(con, mid, tipo="AV", numero=3, natureza="Penhora",
+                   teor="AV-3 PENHORA. Execução movida por Maria Exemplo da Silva.")
+    with db.connect() as con:
+        r = ONUS.conferir_onus_impeditivo(con, mid, "Incorporações de Condomínio")
+        bens = ONUS.conferir_onus_impeditivo(con, mid, "Incorporação de Bens")
+    assert r is not None and r["barra"] is True and "643" in r["mensagem"]
+    assert bens is None, "a incorporação de bens (capital social) não é a incorporação imobiliária"
+    with db.transaction() as con:
+        banco(con).escrever("UPDATE ri_atos SET cancelado = 1 WHERE id = %s", (pen,))
+    with db.connect() as con:
+        assert ONUS.conferir_onus_impeditivo(con, mid, "Incorporações de Condomínio") is None
+
+
 # ============================================================ ADJUDICAÇÃO COMPULSÓRIA (703 a 715)
 
 
@@ -186,8 +209,6 @@ def _com_indisponibilidade(con, numero) -> int:
     return mid
 
 
-@pytest.mark.xfail(strict=True, reason="LACUNA art. 710: a adjudicação compulsória extrajudicial só leva "
-                                       "aviso diante da indisponibilidade averbada, e se lavra")
 def test_art_710_adjudicacao_compulsoria_com_indisponibilidade_de_pe_nao_se_registra(db):
     """Art. 710: a indisponibilidade não impede o processamento da adjudicação compulsória, mas o
     pedido será indeferido se ela não for cancelada até a decisão — o registro não se lavra."""
@@ -196,6 +217,55 @@ def test_art_710_adjudicacao_compulsoria_com_indisponibilidade_de_pe_nao_se_regi
     with db.connect() as con:
         r = CNIB.conferir_indisponibilidade_averbada(con, mid, "Adjudicação Compulsória Extrajudicial")
     assert r is not None and r["barra"] is True
+    with db.connect() as con:
+        judicial = CNIB.conferir_indisponibilidade_averbada(con, mid, "Carta de Adjudicação")
+    assert judicial and judicial["barra"] is False, "a adjudicação judicial só leva aviso (decisão de 03/11)"
+
+
+ADJ = "Adjudicação Compulsória Extrajudicial"
+
+
+@pytest.mark.parametrize("numero, tipo, natureza, teor", [
+    ("7211", "AV", "Averbação de Cláusulas de Inalienabilidade",
+     "AV-2 INALIENABILIDADE. Cláusula vitalícia de inalienabilidade."),
+    ("7212", "R", "Bem de Família", "R-2 BEM DE FAMÍLIA. Instituído pelos proprietários."),
+    ("7213", "R", "Hipoteca", "R-2 HIPOTECA. Em favor do Banco Exemplo S.A., no âmbito do Sistema "
+                              "Financeiro da Habitação (SFH)."),
+    ("7214", "AV", "Penhora", "AV-2 PENHORA. Execução fiscal movida pela Fazenda Nacional."),
+])
+def test_art_713_onus_que_impedem_a_adjudicacao_compulsoria(db, numero, tipo, natureza, teor):
+    """Art. 713: impedem a ata notarial de adjudicação compulsória (e, sem ela, o registro) a
+    cláusula de inalienabilidade, o bem de família voluntário, a hipoteca do SFH e a penhora da
+    Fazenda Nacional."""
+    with db.transaction() as con:
+        mid = _matricula(con, numero=numero)
+        _ato(con, mid, tipo="R", numero=1, natureza="Compra e Venda")
+        _ato(con, mid, tipo=tipo, numero=2, natureza=natureza, teor=teor)
+    with db.connect() as con:
+        r = ONUS.conferir_onus_impeditivo(con, mid, ADJ)
+        pela_ata = ONUS.conferir_onus_impeditivo(
+            con, mid, "Adjudicação", "R-3 ADJUDICAÇÃO. Por força da ata notarial de adjudicação "
+                                     "compulsória lavrada em 01/12/2026 no Tabelionato Exemplo.")
+        judicial = ONUS.conferir_onus_impeditivo(con, mid, "Carta de Adjudicação")
+    assert r is not None and r["barra"] is True and "713" in r["mensagem"]
+    assert pela_ata is not None and pela_ata["barra"] is True
+    assert judicial is None, "o art. 713 é da adjudicação compulsória extrajudicial"
+
+
+def test_art_712_onus_que_nao_impedem_a_adjudicacao_compulsoria(db):
+    """Art. 712: hipoteca fora do SFH, penhora que não é da Fazenda Nacional, usufruto e servidão
+    não impedem a adjudicação compulsória — o sistema só pede para conferir."""
+    with db.transaction() as con:
+        mid = _matricula(con, numero="7215")
+        _ato(con, mid, tipo="R", numero=1, natureza="Compra e Venda")
+        _ato(con, mid, tipo="R", numero=2, natureza="Hipoteca",
+             teor="R-2 HIPOTECA. Em favor do Banco Exemplo S.A., cédula de crédito bancário.")
+        _ato(con, mid, tipo="AV", numero=3, natureza="Penhora",
+             teor="AV-3 PENHORA. Execução movida por Maria Exemplo da Silva.")
+        _ato(con, mid, tipo="R", numero=4, natureza="Usufruto")
+    with db.connect() as con:
+        r = ONUS.conferir_onus_impeditivo(con, mid, ADJ)
+    assert r is not None and r["barra"] is False
 
 
 # ============================================================ ALIENAÇÃO FIDUCIÁRIA (716 a 728-A)
@@ -415,8 +485,6 @@ def test_art_748_sem_a_justificacao_do_obice_nao_se_reconhece(db):
         US.decidir(con, pid, sentido="PROCEDENTE", fundamento=FUNDAMENTO, teor=TEOR, agora=AGORA)
 
 
-@pytest.mark.xfail(strict=True, reason="LACUNA art. 749: o item «não é garantia do SFH» se DISPENSA com "
-                                       "motivo, e a usucapião se reconhece")
 def test_art_749_garantia_do_sfh_e_vedacao_absoluta_e_nao_se_dispensa(db):
     """Art. 749: é vedado o reconhecimento de usucapião de imóvel objeto de garantia no SFH. É a
     única vedação absoluta da Seção: não cabe dispensa."""
@@ -450,8 +518,6 @@ def test_art_755_par1_publicacao_e_inicio_do_prazo_sao_dois_saltos_de_dia_util()
     assert US_TJMA.inicio_do_prazo("2026-08-28", util) == "2026-09-01"
 
 
-@pytest.mark.xfail(strict=True, reason="LACUNA art. 755, § 1º: o edital publicado guarda só os 15 dias, "
-                                       "sem início nem fim do prazo — o processo não acompanha o prazo")
 def test_art_755_par1_o_edital_publicado_abre_o_prazo_dos_terceiros(db):
     """Art. 755, § 1º: o edital lançado no processo tem o prazo contado do primeiro dia útil depois
     da data da publicação — e o processo precisa desse fim para não decidir antes dele."""
@@ -482,14 +548,46 @@ def test_art_756_impugnacao_poe_a_remessa_ao_juizo_nos_proximos_passos(db):
     assert any("Remeter os autos" in p["passo"] and p["urgencia"] == 3 for p in passos)
 
 
-@pytest.mark.xfail(strict=True, reason="LACUNA arts. 739 e 756: a usucapião se julga PROCEDENTE com "
-                                       "impugnação de pé, sem desfecho (a retificação já trava isso)")
 def test_art_756_com_impugnacao_sem_desfecho_nao_se_julga_procedente(db):
     """Arts. 739 e 756: com impugnação, ou há conciliação, ou ela é afastada por injustificada, ou
     os autos vão ao juízo — não se defere o pedido com ela pendente."""
     pid = _impugnado(db, "US-7/2026")
     with db.transaction() as con, pytest.raises(US.UsucapiaoError):
         US.decidir(con, pid, sentido="PROCEDENTE", fundamento=FUNDAMENTO, teor=TEOR, agora=AGORA)
+
+
+def test_art_739_756_o_desfecho_da_impugnacao_libera_a_decisao(db):
+    """Arts. 739 e 756: afastada a impugnação injustificada, com fundamento, a decisão sai; o
+    desfecho sem fundamento não se grava."""
+    pid = _impugnado(db, "US-9/2026")
+    with db.connect() as con:
+        mov = US.impugnacoes_sem_desfecho(con, pid)[0]
+    with db.transaction() as con, pytest.raises(US.UsucapiaoError, match="fundamento"):
+        US.dar_desfecho_a_impugnacao(con, pid, mov["id"], desfecho="INJUSTIFICADA",
+                                     fundamento="curto", agora=AGORA)
+    with db.transaction() as con:
+        US.dar_desfecho_a_impugnacao(
+            con, pid, mov["id"], desfecho="INJUSTIFICADA", agora=AGORA,
+            fundamento="A divisa alegada não confronta com o lote, conforme a planta e o memorial.")
+        US.decidir(con, pid, sentido="PROCEDENTE", fundamento=FUNDAMENTO, teor=TEOR, agora=AGORA)
+        assert US.proximos_passos(con, pid, HOJE_ISO)[0]["passo"].startswith("Registrar")
+
+
+def test_art_755_par1_a_decisao_nao_sai_antes_do_fim_do_prazo_do_edital(db):
+    """Art. 755, § 1º (LRP, art. 216-A, § 4º): os terceiros têm até o fim do prazo do edital; a
+    decisão de deferimento só sai depois dele."""
+    with db.transaction() as con:
+        pid = _usucapiao(con, numero="US-10/2026")
+        _cumprir_tudo_us(con, pid)
+        r = US.publicar_edital(con, pid, agora=AGORA, serventia=SV, disponibilizado_em="2026-11-23")
+    # disponibilizado na segunda 23/11: publicação 24/11, prazo de 25/11 a 09/12
+    assert (r["prazo_inicio"], r["prazo_fim"]) == ("2026-11-25", "2026-12-09")
+    with db.transaction() as con, pytest.raises(US.UsucapiaoError, match="edital"):
+        US.decidir(con, pid, sentido="PROCEDENTE", fundamento=FUNDAMENTO, teor=TEOR,
+                   agora="2026-12-09T17:00:00")
+    with db.transaction() as con:
+        US.decidir(con, pid, sentido="PROCEDENTE", fundamento=FUNDAMENTO, teor=TEOR,
+                   agora="2026-12-10T09:00:00")
 
 
 def test_art_757_o_registro_so_vem_da_decisao_procedente(db):

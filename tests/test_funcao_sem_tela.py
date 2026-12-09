@@ -179,11 +179,12 @@ JA_SABIDAS: frozenset[str] = frozenset({
     "conferir_idade_da_genitora", "conferir_remessa", "conferir_texto",
     # `copy_existing`, `decisoes_da_matricula`, `dv_mod97`, `gerar_cnm` e
     # `registrar_cancelamento` SAIRAM EM 12/10/2026 — já têm caminho até tela.
-    "data_da_publicacao",
+    # `data_da_publicacao` e `inicio_do_prazo` (us_tjma) SAÍRAM EM 06/12/2026
+    # (C004): `usucapiao.publicar_edital` grava o prazo do edital com elas.
     "declaracoes_do_ato", "descrever_layout", "devedores_do",
     "endpoints_de",
     "face_da", "folha_da",
-    "inicio_do_prazo", "inutilizar_sobra",
+    "inutilizar_sobra",
     "larguras_em_mm", "ler_tabela_de_custas", "liberar",
     "lugar_estrangeiro", "maior_citado", "paginas_de",
     "para_conferir", "partes_do", "pendencias_do_assento",

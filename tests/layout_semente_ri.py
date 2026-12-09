@@ -599,7 +599,9 @@ def _cumprir_o_checklist(casa, processo: int) -> None:
     with casa.con() as con:
         itens = [x["item"] for x in US.conferir(con, processo)["pendentes"]]
     for item in itens:
-        _mandar(casa, f"/usucapiao/{processo}/conferencia", item=item, estado="DISPENSADO",
+        # A vedação do SFH (art. 749) não se dispensa: cumpre-se.
+        estado = "CUMPRIDO" if item in US.ITENS_QUE_NAO_SE_DISPENSAM else "DISPENSADO"
+        _mandar(casa, f"/usucapiao/{processo}/conferencia", item=item, estado=estado,
                 motivo="Dispensado no ensaio do layout, com motivo escrito.")
 
 

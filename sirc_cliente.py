@@ -90,6 +90,7 @@ import http.client  # noqa: F401 — os testes antigos trocam a conexão por aqu
 import re
 import ssl
 import time
+import unicodedata
 import urllib.parse
 from typing import Any
 from xml.sax import saxutils
@@ -306,6 +307,35 @@ def separar_por_relatorio(matriculas: dict[str, str], relatorio: list[dict],
             saida["recusados"].append(
                 (ref, "; ".join(dict.fromkeys(x["mensagem"] for x in itens))))
     return saida
+
+
+# **«JÁ EXISTE REGISTRO CIVIL COM A MESMA MATRÍCULA» (T057, 12/2026)** — a recusa
+# que o SIRC dá à inclusão de um registro que ele já tem (chegou pela CRC, que
+# repassa, ou pelo SIRC-Web). O manual não lhe dá código de erro: só o texto, e
+# por isso a leitura é por palavras, sem acento nem caixa, e mora AQUI, numa
+# função só — o envio automático e o da tela perguntam a ela.
+_JA_EXISTE = re.compile(
+    r"\bJA EXISTE (?:UM )?REGISTRO CIVIL COM (?:A )?MESMA MATRICULA\b")
+
+
+def ja_estava_no_sirc(mensagem: Any) -> bool:
+    """A recusa diz que o registro já estava no SIRC? Só lê o texto."""
+    t = unicodedata.normalize("NFD", str(mensagem or "").upper())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return bool(_JA_EXISTE.search(" ".join(re.sub(r"[^A-Z0-9]+", " ", t).split())))
+
+
+# **O «VALIDAR» É A OPERAÇÃO DE TESTE DO SIRC, E NÃO CONFERE A SENHA REAL** —
+# manual, Anexo VIII (p. 105): as `validar*` são as funções «de testes», e usam
+# os dados de autenticação de teste publicados ali; as `enviar*` são as de
+# produção. Por isso a recusa do validar não prova que a senha da serventia
+# esteja errada, e a tela não pode dizer que prova (T057, 12/2026).
+AVISO_DO_VALIDAR = (
+    "O «Validar» usa as operações de TESTE do SIRC (manual, Anexo VIII, p. 105), "
+    "feitas para a credencial de teste publicada no manual: ele confere o lote e "
+    "NÃO testa a senha real da serventia. Uma recusa dele não quer dizer que a "
+    "senha cadastrada esteja errada — não a troque por isso; a senha real se "
+    "confere entrando no SIRC-Web com ela.")
 
 
 def _contexto_tls() -> ssl.SSLContext:

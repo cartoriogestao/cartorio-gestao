@@ -202,7 +202,7 @@
     <form method="post" action="{{ url_for('rcpn_sirc_arquivo_validar', lote=x.numero) }}"
           style="display:inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="button secondary" title="Confere o lote na Central, sem enviar de verdade">Validar o lote {{ x.numero }} na API</button>
+      <button class="button secondary" title="Operação de TESTE do SIRC: confere o lote, sem enviar, e não testa a senha real">Validar o lote {{ x.numero }} na API</button>
     </form>
     <form method="post" action="{{ url_for('rcpn_sirc_arquivo_enviar', lote=x.numero) }}"
           style="display:inline">
@@ -211,6 +211,14 @@
     </form>
   {% endfor %}
   </p>
+  {# O «VALIDAR» NÃO TESTA A SENHA (T057, 12/2026): as `validar*` são as funções
+     de TESTE do SIRC (manual, Anexo VIII, p. 105), feitas para a credencial de
+     teste do manual. A recusa dele já foi lida como «senha errada». #}
+  <p class="small muted"><strong>«Validar» é a operação de TESTE do SIRC</strong>
+     (manual, Anexo VIII, p. 105): confere o lote e <strong>NÃO testa a senha
+     real</strong> da serventia. Uma recusa do «Validar» não quer dizer que a
+     senha cadastrada esteja errada — a senha real se confere entrando no
+     SIRC-Web com ela.</p>
 
   {% for x in montado.lotes %}
     {% for aviso in x.avisos %}
@@ -401,7 +409,10 @@
     <strong>É a mesma senha que você já usa para entrar no site do SIRC</strong>
     (<code>sirc.dataprev.gov.br</code>) pelo navegador — não é a senha
     deste sistema, e não é a de nenhuma outra Central (CRA, CENPROT…), que
-    guardam cada uma a sua. Só o <strong>outro</strong> web service do SIRC
+    guardam cada uma a sua. O botão «Validar» usa as operações de
+    <strong>teste</strong> do SIRC (manual, p. 105) e <strong>não testa a senha
+    real</strong>: a recusa dele não prova que a senha esteja errada.
+    Só o <strong>outro</strong> web service do SIRC
     (<code>MovimentoCertificadoDigital</code>) exige certificado A3 da
     ICP-Brasil com WS-Security; este sistema não fala com ele.
   </p>

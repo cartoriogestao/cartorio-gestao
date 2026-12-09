@@ -9755,12 +9755,42 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 flash(f"O SIRC aceitou {ref}, mas o envio não ficou anotado "
                       f"aqui ({erro}). Anote em «Envios às Centrais», senão "
                       "ele volta a aparecer como devido.", "warning")
+        # **«JÁ EXISTE REGISTRO CIVIL COM A MESMA MATRÍCULA» NÃO É RECUSA DO
+        # DADO (T057, 12/2026)**: o registro já estava no SIRC — a CRC repassa o
+        # que recebe. Fica em `ge_envios` como `JA_NO_SIRC`, sai da lista e da
+        # cobrança, e a tela avisa. Quem reconhece a frase é a mesma função do
+        # envio automático (`sirc_cliente.ja_estava_no_sirc`).
+        ja_la = [(ref, motivo) for ref, motivo in r["recusados"]
+                 if central == "SIRC" and SC.ja_estava_no_sirc(motivo)]
+        recusados = [x for x in r["recusados"] if x not in ja_la]
+        for ref, motivo in ja_la:
+            try:
+                with db.transaction() as con:
+                    GENV.registrar(
+                        con, "SIRC",
+                        protocolo=("SIRC API: já estava no SIRC (mesma "
+                                   f"matrícula {matriculas[ref]})"),
+                        registrado_por=usuario_nome() or "sistema",
+                        referencias=[ref], canal="API",
+                        mensagem=f"{o_que}: {motivo}"[:1000],
+                        origem="SISTEMA", situacao=GENV.JA_NO_SIRC)
+            except (GENV.EnvioError, sqlite3.Error) as erro:
+                flash(f"O SIRC disse que {ref} já estava lá, mas isso não ficou "
+                      f"anotado aqui ({erro}). Anote em «Envios às Centrais», "
+                      "senão ele volta a aparecer como devido.", "warning")
         if r["aceitos"]:
             flash(f"O SIRC aceitou {len(r['aceitos'])} ({o_que}).", "success")
-        if r["recusados"]:
+        if ja_la:
+            flash(f"{len(ja_la)} já estava(m) no SIRC ({o_que}): «Já existe "
+                  "registro civil com a mesma matrícula». Ficou registrado como "
+                  "«já no SIRC» em Envios às Centrais, e sai da lista e da "
+                  "cobrança. Confira no SIRC-Web se o que está lá confere com o "
+                  "livro: " + ", ".join(matriculas[ref] for ref, _ in ja_la[:10]),
+                  "warning")
+        if recusados:
             motivos = " | ".join(f"{matriculas[ref]}: {motivo or 'sem motivo'}"
-                                 for ref, motivo in r["recusados"][:10])
-            flash(f"O SIRC recusou {len(r['recusados'])} ({o_que}); seguem na "
+                                 for ref, motivo in recusados[:10])
+            flash(f"O SIRC recusou {len(recusados)} ({o_que}); seguem na "
                   f"lista. {motivos}", "danger")
         if r["sem_resposta"]:
             flash(f"Não deu para saber se o SIRC aceitou "
@@ -9887,6 +9917,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         try:
             resultado = SC.validar(alvo["especie"], alvo["xml"],
                                    cns=_cns_rcpn())
+        except SC.SircRecusou as erro:
+            # A RECUSA DO VALIDAR NÃO É PROVA DE SENHA ERRADA (T057): ele é a
+            # operação de TESTE do SIRC. Diz-se isso junto com o motivo dela.
+            flash(f"{erro} — {SC.AVISO_DO_VALIDAR}", "warning")
+            return redirect(url_for("rcpn_sirc"))
         except RECUSAS_DO_SIRC as erro:
             flash(str(erro), "danger")
             return redirect(url_for("rcpn_sirc"))
@@ -9969,6 +10004,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         try:
             resultado = SC.validar_cancelamento(
                 montado["lotes"][lote - 1]["xml"], cns=_cns_rcpn())
+        except SC.SircRecusou as erro:
+            flash(f"{erro} — {SC.AVISO_DO_VALIDAR}", "warning")
+            return redirect(url_for("rcpn_sirc"))
         except RECUSAS_DO_SIRC as erro:
             flash(str(erro), "danger")
             return redirect(url_for("rcpn_sirc"))

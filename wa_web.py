@@ -672,6 +672,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 WA.gravar_saida(con, conversa_id, legenda, meta_id, autor=_quem(),
                                 agora=db.now(), tipo=tipo,
                                 arquivo={**salvo, "mime": mime})
+                FILA.escrevente_entrou(con, conversa_id, por=_quem(), quando=db.now())
         except (MIDIA.MidiaErro, WA.EnvioErro) as erro:
             # O que não saiu não fica guardado como se tivesse saído.
             if salvo and salvo.get("novo"):
@@ -1060,10 +1061,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
     @roles_required(*PRATICA)
     def whatsapp_assumir(conversa_id: int):
         uid = app.extensions["usuario_id"]()
-        volta = _na_conversa(
-            conversa_id, lambda con: FILA.assumir(con, conversa_id, uid,
-                                                  por=_quem(), quando=db.now()),
-            "wa_assumir", None)
+
+        def acao(con):
+            FILA.assumir(con, conversa_id, uid, por=_quem(), quando=db.now())
+            FILA.escrevente_entrou(con, conversa_id, por=_quem(), quando=db.now())
+        volta = _na_conversa(conversa_id, acao, "wa_assumir", None)
         return volta or redirect(url_for("whatsapp_conversa",
                                          conversa_id=conversa_id))
 
@@ -1156,6 +1158,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             with db.transaction() as con:
                 mid = WA.gravar_saida(con, conversa_id, texto, meta_id, autor=_quem(),
                                       agora=db.now(), envio_token=token)
+                FILA.escrevente_entrou(con, conversa_id, por=_quem(), quando=db.now())
         except WA.EnvioErro as e:
             texto = e.texto
             return jsonify({"ok": False, "token": token, "erro": texto,
@@ -1213,6 +1216,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             with db.transaction() as con:
                 WA.gravar_saida(con, conversa_id, texto, meta_id, autor=_quem(),
                                 agora=db.now())
+                FILA.escrevente_entrou(con, conversa_id, por=_quem(), quando=db.now())
         except WA.EnvioErro as e:
             flash(str(e), "danger")
             if "131047" in str(e):
@@ -1255,6 +1259,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             with db.transaction() as con:
                 WA.gravar_saida(con, conversa_id, pedido["texto"], meta_id,
                                 autor=_quem(), agora=db.now(), tipo="modelo")
+                FILA.escrevente_entrou(con, conversa_id, por=_quem(), quando=db.now())
         except WA.EnvioErro as e:
             flash(str(e), "danger")
             # Sem o `, 400`, pelo mesmo motivo do envio: o navegador não segue.

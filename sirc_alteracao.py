@@ -67,6 +67,12 @@ NAO_LEVA = ("averbacoes", "anotacoes", "retificacoes", "impressosSeguranca",
             "justificativasAusencia", "beneficiosPrevidenciarios")
 # Do transporte, e não do registro.
 _DO_TRANSPORTE = ("cpfEnvioParaCER", "dataEnvioParaCER")
+# **NUNCA SAI DESTA CASA (T057, 12/2026).** O XSD declara o indicador de
+# matrícula repetida na base do registro, e ele serve para o SIRC aceitar uma
+# SEGUNDA matrícula igual — o que esta casa não faz: matrícula repetida é
+# conserto do livro, não envio. Fora dos caminhos, ele não se informa e não se
+# serializa; se o retrato o trouxer, a alteração recusa.
+NUNCA_LEVA = ("indicadorMatriculaRepetida",)
 # Endereço nacional ou estrangeiro, nunca os dois (5.1); e a naturalidade «nem
 # informada nem ignorada» fora do Brasil (10.1): estes marcadores não saem sós.
 _MARCADOR_QUE_NAO_SAI = re.compile(
@@ -159,7 +165,7 @@ def caminhos(especie: str) -> list[str]:
     def desce(campos, prefixo):
         for c in campos:
             if (_e_marcador(c.nome) or _nao_leva(c.nome)
-                    or c.nome in _DO_TRANSPORTE):
+                    or c.nome in _DO_TRANSPORTE or c.nome in NUNCA_LEVA):
                 continue
             if not c.filhos:
                 documento = re.search(r"documentos\w*\[([A-Z_]+)\]/$", prefixo)
@@ -194,9 +200,13 @@ def caminhos_da_tela(especie: str) -> list[str]:
 
 
 def _limpo(v: Any) -> str:
-    """O texto, sem o «ignorado» escrito: ele é resposta, e não valor."""
+    """O texto, sem o «ignorado» escrito: ele é resposta, e não valor.
+
+    A régua é a da remessa (`sirc_remessa.nome_ausente`, T057): ela contém a
+    antiga (`rc_assento.e_declarado_ausente`) e pega também «NÃO DECLARADO»,
+    «DESCONHECIDO», «NÃO CONSTA», «PAI DESCONHECIDO»..."""
     t = " ".join(SIRC._texto(v).split())
-    return "" if RCA.e_declarado_ausente(t) else t
+    return "" if SIRC.nome_ausente(t) else t
 
 
 class _Ficha:
@@ -494,7 +504,11 @@ def _completar(especie: str, valores: dict[str, str]) -> dict[str, str]:
         nomes = {c.nome for c in campos}
         for c in campos:
             if c.nome + "Especial" in nomes and prefixo + c.nome in v:
-                v.setdefault(f"{prefixo}{c.nome}Especial", "false")
+                # A régua da remessa (`sirc_remessa.nome_especial`, T057), e não
+                # um «false» fixo: o SIRC recusa o nome especial sem a marca.
+                v.setdefault(f"{prefixo}{c.nome}Especial",
+                             "true" if SIRC.nome_especial(v[prefixo + c.nome])
+                             else "false")
             if c.filhos and c.repete:
                 for k in _chaves(c):
                     if c.nome.startswith("filiacoes"):
@@ -541,6 +555,8 @@ def _xml(especie: str, v: dict[str, str]) -> str:
 
     def escreve(pai, campos, prefixo, chave=""):
         for c in campos:
+            if c.nome in NUNCA_LEVA:
+                continue
             if c.filhos and c.repete:
                 for k in chaves(prefixo, c.nome):
                     escreve(etree.SubElement(pai, c.nome), c.filhos,

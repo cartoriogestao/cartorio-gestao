@@ -58,17 +58,34 @@ DISPENSADO = "DISPENSADO"
 CANAL_DA_DISPENSA = "DISPENSA"
 MINIMO_DO_MOTIVO = 10
 
+#: «JÁ ESTAVA NO SIRC» (T057, 12/2026). O SIRC recusa a inclusão com «Já existe
+#: registro civil com a mesma matrícula» quando o registro chegou lá por outro
+#: canal (a CRC repassa o que recebe; ou alguém o subiu no SIRC-Web). Não é envio
+#: desta casa, e por isso tem situação própria — a tela e a correição as
+#: distinguem —, mas a comunicação está feita: as regras leem tudo o que não é
+#: REJEITADO, e a cobrança fecha. Só a central SIRC tem esta situação.
+ENVIADO = "ENVIADO"
+JA_NO_SIRC = "JA_NO_SIRC"
+SITUACOES_DO_REGISTRO = (ENVIADO, JA_NO_SIRC)
+
 
 def registrar(con: sqlite3.Connection, central: str, *, protocolo: str,
               registrado_por: str, competencia: str = "",
               referencias: tuple[str, ...] | list[str] = (),
               canal: str = "PORTAL", enviado_em: str = "",
               recibo_caminho: str = "", mensagem: str = "",
-              origem: str = "BALCAO") -> list[int]:
-    """Grava o envio. Uma linha por referência, para o achado sumir item a item."""
+              origem: str = "BALCAO", situacao: str = ENVIADO) -> list[int]:
+    """Grava o envio. Uma linha por referência, para o achado sumir item a item.
+
+    `situacao` é `ENVIADO`, ou `JA_NO_SIRC` quando o SIRC disse que o registro já
+    estava lá (ver `JA_NO_SIRC`)."""
     central = (central or "").strip().upper()
     if central not in CENTRAIS:
         raise EnvioError(f"Central desconhecida: {central!r}.")
+    if situacao not in SITUACOES_DO_REGISTRO:
+        raise EnvioError(f"Situação desconhecida: {situacao!r}.")
+    if situacao == JA_NO_SIRC and central != "SIRC":
+        raise EnvioError("«Já estava no SIRC» só vale para a central SIRC.")
     if not (protocolo or "").strip():
         raise EnvioError("Sem protocolo não há registro de envio.")
     if canal not in CANAIS:
@@ -95,12 +112,13 @@ def registrar(con: sqlite3.Connection, central: str, *, protocolo: str,
     for comp, ref in valores:
         ids.append(bd.escrever(
             """INSERT INTO ge_envios (central, competencia, referencia, canal,
-                   protocolo, recibo_caminho, quantos, mensagem, enviado_em,
-                   registrado_em, registrado_por, origem)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-            (central, comp or None, ref or None, canal, protocolo.strip(),
-             recibo_caminho or None, len(valores), mensagem or None,
-             enviado_em or agora, agora, registrado_por.strip(), origem))[0]["id"])
+                   situacao, protocolo, recibo_caminho, quantos, mensagem,
+                   enviado_em, registrado_em, registrado_por, origem)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (central, comp or None, ref or None, canal, situacao,
+             protocolo.strip(), recibo_caminho or None, len(valores),
+             mensagem or None, enviado_em or agora, agora,
+             registrado_por.strip(), origem))[0]["id"])
     con.commit()
     return ids
 

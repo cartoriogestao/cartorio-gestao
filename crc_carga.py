@@ -1917,6 +1917,12 @@ def montar(con: sqlite3.Connection, assentos: list[int], *, cns: str) -> dict:
     **MAIS DE 2500 VIRA OUTRO ARQUIVO.** `lotes` traz um XML por arquivo, com
     no máximo `MAXIMO_POR_ARQUIVO` registros. `xml` continua sendo o primeiro
     — quem lia um arquivo só, com até 2500, lê o mesmo de antes.
+
+    **`ja_no_sirc` (T057, 12/2026)**: os que VÃO na carga e já têm envio ao SIRC
+    registrado (`sirc_remessa.ja_enviados`). Eles **não saem** da carga — a
+    obrigação com a CRC é própria —, mas a CRC repassa ao SIRC o que recebe, e o
+    SIRC recusa a matrícula repetida: a tela avisa para tirá-los, depois da
+    carga, da fila «a enviar» ao SIRC ou da «Duplicidade» da CRC.
     """
     bd = banco(con)
     retidos: list[dict] = []
@@ -1982,7 +1988,25 @@ def montar(con: sqlite3.Connection, assentos: list[int], *, cns: str) -> dict:
 
     xml = lotes[0]["xml"] if lotes else _xml_da_carga(cns, {})
     return {"xml": xml, "lotes": lotes, "quantos": len(prontos),
-            "retidos": retidos, "a_arrumar": a_arrumar}
+            "retidos": retidos, "a_arrumar": a_arrumar,
+            "ja_no_sirc": _ja_no_sirc(con, prontos)}
+
+
+def _ja_no_sirc(con, prontos: list[dict]) -> list[dict]:
+    """Os da carga com envio ao SIRC registrado — pela inclusão
+    (`rc_assentos:<id>[:data]`), a mesma régua da remessa. Só lê; sem a
+    tabela de envios, nenhum."""
+    if not prontos or not banco(con).tem_tabela("ge_envios"):
+        return []
+    import sirc_remessa                    # aqui dentro: sirc_alteracao importa este
+    ids = set()
+    for ref in sirc_remessa.ja_enviados(con):
+        partes = str(ref).split(":")
+        if len(partes) >= 2 and partes[0] == "rc_assentos" and partes[1].isdigit():
+            ids.add(int(partes[1]))
+    return [{"assento_id": item["id"], "nome": item["assento"].get("nome"),
+             "especie": item["especie"]}
+            for item in prontos if int(item["id"]) in ids]
 
 
 def _com_o_acervo(assento: dict, pessoas: dict) -> tuple[dict, dict]:

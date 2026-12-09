@@ -1,0 +1,944 @@
+"""A ALTERAÇÃO DO ACERVO PELA API — um assento por vez, pela mão do ADMIN.
+
+PARA QUÊ
+    A averbação, a anotação ou a retificação lavrada AQUI sobre um assento do
+    acervo não ia ao SIRC por caminho nenhum: a remessa do dia tira o acervo pela
+    origem (`sirc_remessa.ORIGENS_QUE_NAO_SE_REMETEM`), e a carga do acervo subiu
+    a inclusão sem os atos. O gestor cobra (`gestor_conferencia.
+    regra_sirc_alteracao_do_acervo`, #738). Esta tela manda a ALTERAÇÃO de UM
+    assento pelo `sirc_cliente.enviar`, montada pelo MESMO montador da remessa
+    (`sirc_remessa.montar`, com os blocos na ordem do XSD do #777).
+
+O PERIGO É O DE `sirc_alteracao`
+    «Os campos que não forem enviados terão seus valores considerados NULL»
+    (manual, seções 6.1 a 6.3): um campo a menos APAGA no SIRC. O web service não
+    tem consulta; o que esta casa sabe do que está lá é o ARQUIVO que subiu. Por
+    isso a tela só serve ao assento cuja única entrada no SIRC é UMA inclusão
+    desta casa por arquivo da carga — e o ADMIN envia aquele `.mrc`: o MD5 dele
+    tem de começar pelo hash anotado no protocolo do envio, a tela o abre (o
+    inverso de `sirc_remessa.arquivo_mrc`), acha o registro pela matrícula e o
+    compara campo a campo com a alteração. Só são permitidos os blocos dos atos
+    e o `nomeEspecial` que a inclusão não levava (#770). O resto recusa.
+
+O COMPLEMENTO NÃO SE CONSERTA AQUI
+    `dadosComplementares` de 10 a 1.000 caracteres, e a averbação com motivo
+    OUTROS nunca sem ele. O que não passa fica RETIDO, com o motivo: não se corta,
+    não se completa e não se tira nada do teor (a escolha é do titular). A régua
+    é desta tela; a remessa do dia segue como está.
+
+O DESFECHO, E POR QUE O INCERTO NASCE ANTES DA CHAMADA
+    A linha em `ge_envios` (central SIRC, referência `rc_atos:<id>:<data do ato
+    mais novo>`, a chave do #738) é gravada ANTES de falar com o SIRC, como
+    INCERTO, e só depois se lê a resposta:
+      · ACEITO — o relatório lido diz sucesso para a matrícula, na operação de
+        alteração, e nada diz erro: a linha vira ENVIADO, e a pendência fecha;
+      · RECUSADO — o relatório lido diz erro para o registro: segue REJEITADO,
+        com o motivo. Novo envio pela tela só com OUTRO XML (o SIRC já disse não
+        a este; mandar de novo o mesmo é pedir a mesma recusa);
+      · INCERTO — falha SOAP, rede, ou resposta que não se sabe ler (a resposta
+        da alteração nunca foi medida: em dúvida, é INCERTO). Segue REJEITADO,
+        que o gestor não conta (`gestor_conferencia._envios`), e BLOQUEIA a tela
+        para esse assento até um ADMIN conferir no SIRC-Web e dizer o que achou
+        (`resolver_incerto`). Se o servidor cair no meio da chamada, a linha já
+        está lá, como INCERTO: o bloqueio não depende de a resposta chegar.
+    O estado mora no começo do `protocolo` (`RECUSADO:`, `INCERTO:`, ...): a
+    tabela não tem coluna para ele, e `situacao` tem de ser REJEITADO para o
+    gestor não dar baixa. Sem migração.
+
+DE PÉ SOBRE A PRODUÇÃO SEM O #738 (hotfix)
+    A tela vai à produção antes do #738 e do RC017: lá não existem
+    `gestor_conferencia.regra_sirc_alteracao_do_acervo`, `gestor_conferencia.
+    _ultimo_envio_da_alteracao` nem `gestor_envios.DISPENSADO`. Por isso o
+    critério do «ato pendente» e a lista moram AQUI (`_pendentes`, `pendentes`),
+    escritos com a MESMA régua do #738, e a situação da dispensa é o literal. Do
+    `gestor_conferencia` e do `gestor_envios` só se usa o que é igual na produção
+    e na main (`ORIGENS_DO_ACERVO`, `IMPLANTACAO`, `antes_do_corte`, `_dia`,
+    `_referencias_enviadas`, `_REF_ASSENTO`, `ENVIADO`, `JA_NO_SIRC`). Que a régua
+    daqui e a do gestor não se separem, o teste
+    `test_a_regua_e_a_do_gestor` confere na main.
+
+O QUE NÃO FAZ
+    Não entra na rotina automática (`sirc_envio_auto`), não faz lote, não manda
+    dois de uma vez (intervalo de 60 s medido pela última linha DESTA tela), não
+    grava o `.mrc` nem o XML decifrado, e nada disso vai para log.
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import math
+import re
+import time
+from collections import Counter
+from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives import padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+import centrais_cred as CRED
+import gestor_conferencia as GC
+import gestor_envios as GENV
+import rc_matricula as RCM
+import sirc_cliente as SC
+import sirc_remessa as SIRC
+from bd_nativo import banco
+
+#: `ge_envios.origem` das linhas desta tela — é por ela que se mede o intervalo
+#: e se acha a tentativa sem desfecho.
+ORIGEM_DA_TELA = "SIRC_ALTERACAO_API"
+CENTRAL = "SIRC"
+REJEITADO = "REJEITADO"
+
+# O começo do `protocolo` de cada linha desta tela. ACEITO é a situação
+# ENVIADO; os outros quatro ficam em REJEITADO (o gestor não os conta).
+ACEITO = "ACEITO"
+RECUSADO = "RECUSADO"
+INCERTO = "INCERTO"
+NAO_CONSTA = "NÃO CONSTA"           # INCERTO resolvido: o SIRC-Web não tem
+NAO_ENVIADO = "NÃO ENVIADO"         # parou antes da rede (sem credencial)
+
+MINIMO_DO_COMPLEMENTO = 10
+MAXIMO_DO_COMPLEMENTO = 1000
+INTERVALO_SEGUNDOS = SIRC.INTERVALO_MINIMO_SEGUNDOS
+MINIMO_DA_NOTA = 10
+# O `.mrc` de um lote cabe no limite do arquivo (1 MiB de XML); comprimido e
+# cifrado, nunca passa disto. O XML aberto também não.
+MAXIMO_DO_MRC = SIRC.MAXIMO_DE_BYTES + 4096
+MAXIMO_DO_XML = SIRC.MAXIMO_DE_BYTES
+
+TIPOS_DOS_ATOS = ("AVERBACAO", "ANOTACAO", "RETIFICACAO")
+_BLOCOS_DOS_ATOS = ("averbacoes", "anotacoes", "retificacoes")
+# A marca que o #770 pôs no nome (`sirc_remessa._tag_nome_especial`), e que a
+# inclusão subida antes dele não leva.
+_ESPECIAIS = ("nomeEspecial", "nomeDeclaranteEspecial")
+
+PASTA_DOS_XSD = Path(__file__).resolve().parent / "schemas" / "sirc"
+_XSD_DA_ESPECIE = {
+    "NASCIMENTO": "MovimentoNascimentoTO.xsd",
+    "CASAMENTO": "MovimentoCasamentoTO.xsd",
+    "CASAMENTO_RELIGIOSO": "MovimentoCasamentoTO.xsd",
+    "OBITO": "MovimentoObitoTO.xsd",
+    "NATIMORTO": "MovimentoObitoTO.xsd",
+}
+
+# AS DUAS FORMAS DE PROTOCOLO DA CARGA POR ARQUIVO, medidas na produção em
+# 09/12/2026. Por inteiro, de propósito: «SIRC: já constava (recusado no
+# carga-acervo-060, arquivo …)» também cita a carga e o hash, e é o contrário de
+# inclusão desta casa.
+_PROTOCOLOS_DA_CARGA = (
+    re.compile(r"^SIRC-Web \d{2}/\d{2}/\d{4}, (carga-acervo-\d{3}) "
+               r"\(arquivo ([0-9a-f]{8,32})(?:…|\.\.\.)?\)$"),
+    re.compile(r"^SIRC (carga-nome-atual-\d{3}), arquivo ([0-9a-f]{8,32})"
+               r"(?:…|\.\.\.)?, \d{2}/\d{2}/\d{4}[^:]*: \d+ inseridos, \d+ erros$"),
+)
+_MD5_NA_MENSAGEM = re.compile(r"\bxml md5 ([0-9a-f]{32})\b")
+# A anotação de óbito lavrada pela fila das anotações leva no fim a referência
+# interna («(assento N); pendência rc_anotacoes N»). Só se AVISA: tirar do
+# teor é decisão do titular, e não desta tela.
+_REFERENCIA_INTERNA = re.compile(r"\(assento \d+\)|\bpend[eê]ncia rc_\w+|\brc_[a-z]+_?[a-z]*:\d+")
+
+# Os nove campos da matrícula no `registroCivil` do XSD, e a chave de
+# `rc_matricula.partes` de cada um.
+_DA_MATRICULA = (("acervo", "acervo"), ("anoRegistro", "ano"),
+                 ("codServentia", "cns"), ("folha", "folha"),
+                 ("numeroLivro", "livro"), ("termo", "termo"),
+                 ("tipoLivro", "livro_tipo"), ("tipoServico", "servico"),
+                 ("dvMatricula", "dv"))
+
+
+class AlteracaoAcervoError(ValueError):
+    """Recusa antes do envio, com a frase para a tela. Nada foi enviado."""
+
+
+def _texto(v: Any) -> str:
+    return SIRC._texto(v)
+
+
+# ------------------------------------------------ o que já foi ao SIRC
+
+
+def estado(envio: dict) -> str:
+    """O que uma linha DESTA tela diz. O que não se lê é INCERTO."""
+    if _texto(envio.get("situacao")).upper() != REJEITADO:
+        return ACEITO
+    protocolo = _texto(envio.get("protocolo"))
+    for marca in (RECUSADO, NAO_CONSTA, NAO_ENVIADO, INCERTO):
+        if protocolo.startswith(marca + ":"):
+            return marca
+    return INCERTO
+
+
+def inclusao_da_carga(protocolo: Any) -> dict | None:
+    """`{carga, hash}` do protocolo da inclusão por arquivo, ou None."""
+    texto = _texto(protocolo)
+    for padrao in _PROTOCOLOS_DA_CARGA:
+        achado = padrao.match(texto)
+        if achado:
+            return {"carga": achado.group(1), "hash": achado.group(2).lower()}
+    return None
+
+
+def envios_do_assento(con, assento_id: int) -> list[dict]:
+    """Todas as linhas de `ge_envios` do assento no SIRC (inclusão, alteração e
+    cancelamento), de qualquer origem e situação. Só lê."""
+    bd = banco(con)
+    if not bd.tem_tabela("ge_envios"):
+        return []
+    aid = int(assento_id)
+    return bd.ler(
+        """SELECT * FROM ge_envios
+            WHERE central IN ('SIRC', 'SIRC_CANCELAMENTO')
+              AND (referencia = %s OR referencia LIKE %s OR referencia LIKE %s)
+         ORDER BY id""",
+        (f"rc_assentos:{aid}", f"rc_assentos:{aid}:%", f"rc_atos:{aid}:%"))
+
+
+def _o_que_e(envio: dict) -> str:
+    """A outra entrada, dita para a tela."""
+    ref = _texto(envio.get("referencia"))
+    situacao = _texto(envio.get("situacao")).upper()
+    if envio.get("origem") == ORIGEM_DA_TELA:
+        porque = "a alteração já foi aceita por esta tela"
+    elif situacao == GENV.JA_NO_SIRC:
+        porque = "o SIRC disse que o registro já estava lá (outro canal)"
+    elif situacao == DISPENSADO:
+        porque = "há dispensa registrada"
+    elif _texto(envio.get("central")) == "SIRC_CANCELAMENTO":
+        porque = "há cancelamento de termo registrado"
+    elif ref.startswith("rc_atos:"):
+        porque = "já há alteração registrada"
+    else:
+        porque = "há outra entrada no SIRC"
+    return (f"{porque}: {ref} ({situacao.lower()}), «{_texto(envio.get('protocolo'))[:120]}»")
+
+
+# ------------------------------------------------ o assento e os atos
+
+
+def _assento(con, assento_id: int) -> dict | None:
+    linha = banco(con).um("SELECT * FROM rc_assentos WHERE id = %s",
+                          (int(assento_id),))
+    return dict(linha) if linha else None
+
+
+def atos_do_assento(con, assento_id: int) -> list[dict]:
+    """Todos os atos que vão no bloco — os MESMOS que `pendentes_de_remessa`
+    junta na alteração: cada alteração leva o registro inteiro de novo, e o ato
+    que ficasse de fora seria apagado lá."""
+    return banco(con).ler(
+        """SELECT id, tipo, data_ato, fundamento, origem FROM rc_atos
+            WHERE assento_id = %s AND tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
+         ORDER BY data_ato NULLS FIRST, id""", (int(assento_id),))
+
+
+#: A situação da dispensa com motivo do RC017 (`gestor_envios.DISPENSADO` na
+#: main). LITERAL de propósito: a produção ainda não tem a constante (hotfix).
+DISPENSADO = "DISPENSADO"
+
+_TIPOS_DOS_ATOS = ("AVERBACAO", "ANOTACAO", "RETIFICACAO")
+
+
+def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int):
+    """A data do ato mais novo já enviado como alteração daquele assento.
+
+    CÓPIA de `gestor_conferencia._ultimo_envio_da_alteracao` (#738), que a
+    produção ainda não tem. Mudou lá, muda aqui: `test_a_regua_e_a_do_gestor`."""
+    datas = [GC._dia(r.split(":", 2)[2]) for r in enviados
+             if r.startswith(f"rc_atos:{int(assento_id)}:")]
+    datas = [d for d in datas if d]
+    return max(datas) if datas else None
+
+
+def _ja_enviado(con, assento_id: int):
+    """A data do ato mais novo já registrado como alteração (tudo o que não é
+    REJEITADO conta, como no gestor: o ENVIADO, o JA_NO_SIRC e a DISPENSA)."""
+    if not banco(con).tem_tabela("ge_envios"):
+        return None
+    return _ultimo_envio_da_alteracao(GC._referencias_enviadas(con, CENTRAL),
+                                      assento_id)
+
+
+def _pendentes(con, assento_id: int, atos: list[dict]) -> list[dict]:
+    """Os atos que o #738 cobra deste assento: lavrados AQUI (a origem do ato não
+    é do acervo), do corte em diante, e depois da última alteração registrada.
+    A régua é a de `regra_sirc_alteracao_do_acervo`, e não outra — mas escrita
+    aqui, porque a produção não tem o #738 (ver o cabeçalho)."""
+    ja = _ja_enviado(con, assento_id)
+    saida = []
+    for ato in atos:
+        if _texto(ato.get("origem")) in GC.ORIGENS_DO_ACERVO:
+            continue
+        dia = GC._dia(ato.get("data_ato"))
+        if dia is None or GC.antes_do_corte(dia) or (ja is not None and dia <= ja):
+            continue
+        saida.append(ato)
+    return saida
+
+
+def elegibilidade(con, assento_id: int) -> dict:
+    """Se este assento pode ter a alteração mandada por esta tela. Só lê.
+
+    Devolve `assento`, `recusas`, `inclusao` (a linha e `{carga, hash}`),
+    `atos`, `pendentes`, `tentativas` (as linhas desta tela), `incerto` (a
+    tentativa sem desfecho) e `avisos`.
+    """
+    saida: dict = {"assento": None, "recusas": [], "inclusao": None, "atos": [],
+                   "pendentes": [], "tentativas": [], "incerto": None,
+                   "avisos": []}
+    a = _assento(con, assento_id)
+    if a is None:
+        saida["recusas"].append("o assento não existe")
+        return saida
+    saida["assento"] = a
+    recusas = saida["recusas"]
+    aid = int(a["id"])
+    origem = _texto(a.get("origem")).upper()
+    if origem not in GC.ORIGENS_DO_ACERVO:
+        recusas.append(f"a origem do assento é «{origem or 'vazia'}», e não do "
+                       "acervo: a alteração dele vai pela remessa do dia")
+    if _texto(a.get("situacao") or "ATIVO").upper() != "ATIVO":
+        recusas.append("o assento não está ativo")
+    saida["atos"] = atos_do_assento(con, aid)
+    saida["pendentes"] = _pendentes(con, aid, saida["atos"])
+    if not saida["pendentes"]:
+        recusas.append("não há averbação, anotação ou retificação lavrada aqui "
+                       "pendente de envio (a régua da cobrança do gestor, #738)")
+
+    envios = envios_do_assento(con, aid)
+    saida["tentativas"] = [e for e in envios if e.get("origem") == ORIGEM_DA_TELA]
+    abertos = [e for e in saida["tentativas"] if estado(e) == INCERTO]
+    if abertos:
+        saida["incerto"] = abertos[-1]
+        recusas.append(
+            "há tentativa anterior desta tela SEM DESFECHO (INCERTO, registrada "
+            f"em {_texto(abertos[-1].get('registrado_em'))[:16]}): confira no "
+            "SIRC-Web e diga o que achou antes de qualquer reenvio")
+    vivos = [e for e in envios if _texto(e.get("situacao")).upper() != REJEITADO]
+    inclusoes = [e for e in vivos
+                 if e.get("central") == CENTRAL
+                 and _texto(e.get("situacao")).upper() == GENV.ENVIADO
+                 and e.get("origem") != ORIGEM_DA_TELA
+                 and _texto(e.get("referencia")).startswith("rc_assentos:")
+                 and inclusao_da_carga(e.get("protocolo"))]
+    if len(inclusoes) == 1:
+        saida["inclusao"] = {**inclusoes[0],
+                             **inclusao_da_carga(inclusoes[0]["protocolo"])}
+    elif not inclusoes:
+        recusas.append("não há inclusão deste assento por arquivo da carga "
+                       "(carga-acervo ou carga-nome-atual, com o hash do arquivo) "
+                       "registrada em Envios às Centrais")
+    else:
+        recusas.append(f"há {len(inclusoes)} inclusões registradas: não se sabe "
+                       "qual delas é o que o SIRC tem")
+    for e in vivos:
+        if e not in inclusoes:
+            recusas.append(_o_que_e(e))
+
+    # A CARGA DA CRC NÃO É ENTRADA NO SIRC: a inclusão do SIRC subiu depois e
+    # foi aceita, o que prova que a CRC não a tinha repassado. Fica o aviso.
+    if banco(con).tem_tabela("rc_crc_lote_assentos"):
+        lotes = banco(con).ler(
+            "SELECT lote_id FROM rc_crc_lote_assentos WHERE assento_id = %s "
+            "ORDER BY lote_id", (aid,))
+        if lotes:
+            saida["avisos"].append(
+                "o assento também foi na carga da CRC (lote "
+                + ", ".join(str(x["lote_id"]) for x in lotes)
+                + "); isso não é entrada no SIRC, e não impede")
+    return saida
+
+
+# ------------------------------------------------ a montagem e a régua
+
+
+def registro_da_alteracao(assento: dict, atos: list[dict]) -> dict:
+    """O registro na forma em que `pendentes_de_remessa` o entrega a `montar`."""
+    return {**assento, "tipo": _texto(assento.get("especie")).upper(),
+            "assento_id": int(assento["id"]), "onde": "rc_atos",
+            "atos": [{"tipo": x["tipo"], "data_ato": x["data_ato"],
+                      "fundamento": x["fundamento"]} for x in atos]}
+
+
+@lru_cache(maxsize=4)
+def _esquema(arquivo: str):
+    from lxml import etree
+    caminho = PASTA_DOS_XSD / arquivo
+    if not caminho.is_file():
+        raise AlteracaoAcervoError(
+            f"Falta o arquivo {caminho.name} em schemas/sirc na instalação.")
+    return etree.XMLSchema(etree.parse(str(caminho)))
+
+
+def fora_do_xsd(especie: str, xml: str) -> list[str]:
+    from lxml import etree
+    arquivo = _XSD_DA_ESPECIE.get(especie)
+    if not arquivo:
+        return [f"não há XSD para «{especie}»"]
+    esquema = _esquema(arquivo)
+    if esquema.validate(etree.fromstring(xml.encode("utf-8"))):
+        return []
+    return [f"o XML não passa no XSD: {e.message}" for e in esquema.error_log]
+
+
+def _parser():
+    from lxml import etree
+    return etree.XMLParser(resolve_entities=False, no_network=True,
+                           load_dtd=False, huge_tree=False)
+
+
+def _nome(no) -> str:
+    from lxml import etree
+    return etree.QName(no).localname
+
+
+def _filhos(no) -> list:
+    return [f for f in no if isinstance(f.tag, str)]
+
+
+def _registros(xml: str) -> list:
+    """Os `registro*` do movimento. Texto de fora: DTD recusada."""
+    from lxml import etree
+    raiz = etree.fromstring(xml.encode("utf-8"), _parser())
+    if raiz.getroottree().docinfo.doctype:
+        raise AlteracaoAcervoError("o arquivo traz DTD; não se abre")
+    return [f for f in _filhos(raiz) if _nome(f).startswith("registro")]
+
+
+def blocos_dos_atos(registro) -> list[dict]:
+    """Os blocos de averbação/anotação/retificação do registro, na ordem."""
+    from lxml import etree
+    saida = []
+    for no in _filhos(registro):
+        nome = _nome(no)
+        if not nome.startswith(_BLOCOS_DOS_ATOS):
+            continue
+        campos = {_nome(c): (c.text or "") for c in _filhos(no)}
+        tipo = ("AVERBACAO" if nome.startswith("averbacoes") else
+                "ANOTACAO" if nome.startswith("anotacoes") else "RETIFICACAO")
+        data = next((v for k, v in campos.items() if k.startswith("data")), "")
+        motivo = next((v for k, v in campos.items() if k.startswith("motivo")), "")
+        saida.append({"bloco": nome, "tipo": tipo, "data": data, "motivo": motivo,
+                      "complemento": campos.get("dadosComplementares"),
+                      "xml": etree.tostring(no, encoding="unicode")})
+    return saida
+
+
+def _na_ordem_do_bloco(atos: list[dict]) -> list[dict]:
+    """Os atos na ordem em que `sirc_remessa._bloco_dos_atos` os escreve:
+    averbações, anotações, retificações; dentro de cada tipo, a data."""
+    por_data = sorted(atos, key=lambda a: _texto(a.get("data_ato")))
+    return [a for tipo in TIPOS_DOS_ATOS for a in por_data
+            if _texto(a.get("tipo")).upper() == tipo]
+
+
+def regua_do_complemento(atos: list[dict], blocos: list[dict]) -> list[str]:
+    """O que retém pelo complemento. Só lê; não corta e não completa nada."""
+    if len(atos) != len(blocos):
+        return [f"o XML leva {len(blocos)} bloco(s) de ato e o assento tem "
+                f"{len(atos)}"]
+    retidos = []
+    for n, (ato, bloco) in enumerate(zip(_na_ordem_do_bloco(atos), blocos), 1):
+        rotulo = (f"{bloco['tipo'].lower()} de "
+                  f"{_texto(ato.get('data_ato'))[:10] or 'sem data'} (bloco {n})")
+        texto_do_ato = _texto(ato.get("fundamento"))
+        complemento = bloco["complemento"]
+        if bloco["tipo"] in ("ANOTACAO", "RETIFICACAO") and not texto_do_ato:
+            retidos.append(f"{rotulo}: o ato não tem texto, e a remessa poria "
+                           f"«{complemento}» no lugar; não se inventa o complemento")
+            continue
+        if (bloco["tipo"] == "AVERBACAO" and bloco["motivo"] == "OUTROS"
+                and not _texto(complemento)):
+            retidos.append(f"{rotulo}: motivo OUTROS sem complemento; o SIRC exige "
+                           "o texto, e o ato não o tem")
+            continue
+        if complemento is not None:
+            tamanho = len(complemento)
+            if tamanho < MINIMO_DO_COMPLEMENTO:
+                retidos.append(f"{rotulo}: o complemento tem {tamanho} caractere(s), "
+                               f"e o mínimo é {MINIMO_DO_COMPLEMENTO}")
+            elif tamanho > MAXIMO_DO_COMPLEMENTO:
+                retidos.append(f"{rotulo}: o complemento tem {tamanho} caracteres, "
+                               f"e o máximo é {MAXIMO_DO_COMPLEMENTO}; não se corta")
+    return retidos
+
+
+def montar(con, assento: dict, atos: list[dict], *, cns: str) -> dict:
+    """A alteração pelo montador da remessa, validada. Só lê.
+
+    Devolve `xml` (o movimento inteiro, vazio se retido), `registro` (o
+    elemento), `referencia`, `blocos`, `retidos` e `avisos`.
+    """
+    especie = _texto(assento.get("especie")).upper()
+    registro = registro_da_alteracao(assento, atos)
+    saida: dict = {"xml": "", "registro": None, "blocos": [], "retidos": [],
+                   "avisos": [], "especie": especie,
+                   "referencia": SIRC.referencia_do_envio(registro)}
+    if not GENV._REF_ASSENTO.match(saida["referencia"]):
+        saida["retidos"].append(f"a referência «{saida['referencia']}» não é a da "
+                                "cobrança (falta a data do ato)")
+    m = SIRC.montar(con, [registro], cns=cns)
+    for r in m["retidos"]:
+        saida["retidos"].extend(r["faltas"])
+    for r in m["a_conferir"]:
+        saida["avisos"].extend(r["conferir"])
+    if m["retidos"] or not m["lotes"] or not m["lotes"][0]["quantos"]:
+        if not saida["retidos"]:
+            saida["retidos"].append("o montador da remessa não montou o registro")
+        return saida
+    lote = m["lotes"][0]
+    xml = lote["xml"]
+    saida["retidos"].extend(lote["avisos"])            # marcador e valor juntos
+    if not lote["cabe"]:
+        saida["retidos"].append("o XML passou do tamanho que o SIRC aceita")
+    saida["retidos"].extend(fora_do_xsd(especie, xml))
+    registros = _registros(xml)
+    if len(registros) != 1 or not _nome(registros[0]).endswith("Alteracao"):
+        saida["retidos"].append("o montador não devolveu UMA alteração")
+        return saida
+    saida["registro"] = registros[0]
+    saida["blocos"] = blocos_dos_atos(registros[0])
+    saida["retidos"].extend(regua_do_complemento(atos, saida["blocos"]))
+    saida["avisos"].extend(
+        f"o complemento do bloco {n} ({b['bloco']}) cita referência interna do "
+        f"sistema («{_REFERENCIA_INTERNA.search(b['complemento']).group(0)}»), e ela "
+        "vai ao SIRC como está" for n, b in enumerate(saida["blocos"], 1)
+        if b["complemento"] and _REFERENCIA_INTERNA.search(b["complemento"]))
+    saida["xml"] = xml
+    return saida
+
+
+# ------------------------------------------------ o .mrc da inclusão
+
+
+def abrir_mrc(conteudo: bytes, *, cns: Any, hash_anotado: str) -> str:
+    """O XML de dentro do `.mrc` — o inverso de `sirc_remessa.arquivo_mrc`
+    (AES-128-ECB, PKCS#7, chave = MD5 do CNS sem zeros à esquerda; depois o
+    GZIP). Antes de abrir, o MD5 do arquivo tem de começar pelo hash anotado no
+    envio: é ele que prova que este é o arquivo que subiu. Não grava nada."""
+    if not conteudo:
+        raise AlteracaoAcervoError("Envie o arquivo .mrc da inclusão.")
+    if len(conteudo) > MAXIMO_DO_MRC:
+        raise AlteracaoAcervoError("O arquivo é maior do que um .mrc da carga pode ser.")
+    md5 = hashlib.md5(conteudo).hexdigest()
+    esperado = _texto(hash_anotado).lower()
+    if len(esperado) < 8 or not md5.startswith(esperado):
+        raise AlteracaoAcervoError(
+            f"Este não é o arquivo da inclusão: o MD5 dele começa com {md5[:8]}, e "
+            f"o envio anotado diz {esperado[:8] or '(nada)'}.")
+    try:
+        decifrador = Cipher(algorithms.AES(SIRC._chave_do_arquivo(cns)),
+                            modes.ECB()).decryptor()
+        preenchido = decifrador.update(conteudo) + decifrador.finalize()
+        tirador = padding.PKCS7(128).unpadder()
+        comprimido = tirador.update(preenchido) + tirador.finalize()
+        with gzip.GzipFile(fileobj=io.BytesIO(comprimido)) as gz:
+            cru = gz.read(MAXIMO_DO_XML + 1)
+        if len(cru) > MAXIMO_DO_XML:
+            raise ValueError("grande demais")
+        return cru.decode(SIRC.CODIFICACAO)
+    except (ValueError, OSError, EOFError, UnicodeDecodeError) as erro:
+        raise AlteracaoAcervoError(
+            "O arquivo bate com o hash, mas não abriu com o CNS da casa "
+            f"({type(erro).__name__}).") from None
+
+
+def _chave_da_matricula(valores: dict[str, str]) -> tuple:
+    def forma(campo, v):
+        v = _texto(v)
+        return v if campo == "dvMatricula" else (v.lstrip("0") or "0")
+    return tuple(forma(campo, valores.get(campo)) for campo, _ in _DA_MATRICULA)
+
+
+def registro_da_matricula(xml_do_movimento: str, matricula: Any):
+    """O registro daquela matrícula no movimento. Só um, ou erro."""
+    p = RCM.partes(_texto(matricula))
+    alvo = _chave_da_matricula({campo: p[chave] for campo, chave in _DA_MATRICULA})
+    try:
+        registros = _registros(xml_do_movimento)
+    except AlteracaoAcervoError:
+        raise
+    except Exception:                       # noqa: BLE001 — XML de fora
+        raise AlteracaoAcervoError("O XML de dentro do .mrc não se lê.") from None
+    achados = [r for r in registros if _chave_da_matricula(
+        {_nome(c): (c.text or "") for c in _filhos(r)}) == alvo]
+    if not achados:
+        raise AlteracaoAcervoError(
+            f"O arquivo abriu ({len(registros)} registro(s)), e a matrícula deste "
+            "assento não está nele.")
+    if len(achados) > 1:
+        raise AlteracaoAcervoError("A matrícula aparece mais de uma vez no arquivo.")
+    return achados[0]
+
+
+# ------------------------------------------------ a comparação
+
+
+def achatar(registro) -> dict[str, str]:
+    """O registro por caminho (`conjuge1/filiacoesConjuge[2]/nome`), lido do XML.
+    Bloco que se repete leva o `tipo` dele (`documentosFalecido[CPF]`) ou a
+    ordem (`filiacoesNascimento[1]`). Serve aos dois lados igual."""
+    saida: dict[str, str] = {}
+
+    def desce(no, prefixo):
+        filhos = _filhos(no)
+        nomes = [_nome(f) for f in filhos]
+        vistos: Counter = Counter()
+        for f, nome in zip(filhos, nomes):
+            if not _filhos(f):
+                chave = prefixo + nome
+                if nomes.count(nome) > 1:
+                    vistos[nome] += 1
+                    chave += f"[{vistos[nome]}]"
+                saida[chave] = (f.text or "").strip()
+                continue
+            tipo = _texto(f.findtext("tipo"))
+            vistos[(nome, tipo)] += 1
+            n = vistos[(nome, tipo)]
+            indice = (f"{tipo}#{n}" if n > 1 else tipo) if tipo else str(n)
+            desce(f, f"{prefixo}{nome}[{indice}]/")
+    desce(registro, "")
+    return saida
+
+
+def _do_bloco_de_ato(caminho: str) -> str:
+    """O bloco de ato a que o caminho pertence (`averbacoesNascimento[1]`), ou ""."""
+    primeiro = caminho.split("/")[0]
+    return primeiro if primeiro.split("[")[0].startswith(_BLOCOS_DOS_ATOS) else ""
+
+
+def comparar(inclusao: dict[str, str], alteracao: dict[str, str]) -> dict:
+    """Campo a campo. RECUSA campo a menos, campo a mais e valor diferente;
+    só o bloco dos atos e o `nomeEspecial` ausente na inclusão passam.
+
+    Devolve `iguais` (a conta), `permitidas` e `recusas` (listas de
+    `{campo, inclusao, alteracao, porque}`)."""
+    saida: dict = {"iguais": 0, "permitidas": [], "recusas": []}
+    blocos_vistos: set[str] = set()
+    for c in list(alteracao) + [c for c in inclusao if c not in alteracao]:
+        na_inc, na_alt = c in inclusao, c in alteracao
+        item = {"campo": c, "inclusao": inclusao.get(c), "alteracao": alteracao.get(c)}
+        if na_inc and na_alt:
+            if inclusao[c] == alteracao[c]:
+                saida["iguais"] += 1
+            else:
+                saida["recusas"].append({**item, "porque": "valor diferente"})
+        elif na_alt:
+            bloco = _do_bloco_de_ato(c)
+            if bloco:
+                if bloco not in blocos_vistos:
+                    blocos_vistos.add(bloco)
+                    saida["permitidas"].append(
+                        {"campo": bloco, "inclusao": None, "alteracao": "(bloco)",
+                         "porque": "bloco do ato, que a inclusão não levava"})
+            elif c.split("/")[-1] in _ESPECIAIS:
+                saida["permitidas"].append(
+                    {**item, "porque": "marca do nome especial (#770), que a "
+                                       "inclusão não levava"})
+            else:
+                saida["recusas"].append(
+                    {**item, "porque": "campo a mais: a inclusão não tinha"})
+        else:
+            saida["recusas"].append(
+                {**item, "porque": "campo a menos: o SIRC o apagaria"})
+    return saida
+
+
+# ------------------------------------------------ tudo junto, para a tela
+
+
+def _md5(texto: str) -> str:
+    return hashlib.md5(texto.encode("utf-8")).hexdigest()
+
+
+def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dict:
+    """Elegibilidade, montagem, régua e — com o `.mrc` — a comparação. Só lê.
+
+    `pode_enviar` só é verdade com tudo isso limpo e a comparação feita."""
+    p = elegibilidade(con, assento_id)
+    p.update({"xml": "", "xml_md5": "", "referencia": "", "blocos": [],
+              "retidos": [], "comparacao": None, "erro_do_mrc": "",
+              "mrc_md5": "", "pode_enviar": False, "especie": ""})
+    a = p["assento"]
+    if a is None:
+        return p
+    p["especie"] = _texto(a.get("especie")).upper()
+    if not p["atos"]:
+        return p
+    m = montar(con, a, p["atos"], cns=cns)
+    p["avisos"].extend(m["avisos"])
+    p.update({"referencia": m["referencia"], "blocos": m["blocos"],
+              "retidos": m["retidos"]})
+    if m["xml"]:
+        p["xml"], p["xml_md5"] = m["xml"], _md5(m["xml"])
+        for t in p["tentativas"]:
+            if (estado(t) == RECUSADO and p["xml_md5"] in
+                    _MD5_NA_MENSAGEM.findall(_texto(t.get("mensagem")))):
+                p["recusas"].append(
+                    "o SIRC já recusou este mesmo XML (em "
+                    f"{_texto(t.get('registrado_em'))[:16]}: "
+                    f"«{_texto(t.get('protocolo'))[:160]}»); corrija o que ele "
+                    "apontou antes de mandar de novo")
+    if mrc is not None and not p["inclusao"]:
+        p["erro_do_mrc"] = "Sem a inclusão por arquivo registrada, não há com que comparar."
+    elif mrc is not None and m["registro"] is None:
+        p["erro_do_mrc"] = "A alteração ficou retida; não há o que comparar."
+    elif mrc is not None:
+        p["mrc_md5"] = hashlib.md5(mrc).hexdigest()
+        try:
+            xml_da_inclusao = abrir_mrc(mrc, cns=cns, hash_anotado=p["inclusao"]["hash"])
+            inclusao = registro_da_matricula(xml_da_inclusao, a.get("matricula"))
+            if not _nome(inclusao).endswith("Inclusao"):
+                raise AlteracaoAcervoError(
+                    f"O registro desta matrícula no arquivo é «{_nome(inclusao)}», "
+                    "e não uma inclusão.")
+            p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]))
+        except AlteracaoAcervoError as erro:
+            p["erro_do_mrc"] = str(erro)
+        except RCM.MatriculaError as erro:
+            p["erro_do_mrc"] = f"A matrícula do assento não se lê: {erro}"
+    p["pode_enviar"] = bool(
+        not p["recusas"] and not p["retidos"] and p["xml"]
+        and p["comparacao"] is not None and not p["comparacao"]["recusas"])
+    return p
+
+
+def confirmacao_confere(p: dict, marcado: Any, digitado: Any) -> bool:
+    """A caixa marcada, e a matrícula (só os dígitos) ou o id do assento digitado."""
+    a = p.get("assento") or {}
+    digitos = re.sub(r"\D", "", _texto(digitado))
+    return bool(marcado) and bool(digitos) and digitos in (
+        re.sub(r"\D", "", _texto(a.get("matricula"))), str(a.get("id")))
+
+
+# ------------------------------------------------ o envio
+
+
+def segundos_que_faltam(con, agora: datetime) -> int:
+    """Quanto falta para o minuto entre envios, pela última linha desta tela."""
+    bd = banco(con)
+    if not bd.tem_tabela("ge_envios"):
+        return 0
+    ultimo = bd.valor("SELECT MAX(registrado_em) FROM ge_envios WHERE origem = %s",
+                      (ORIGEM_DA_TELA,))
+    if not ultimo:
+        return 0
+    try:
+        quando = datetime.fromisoformat(_texto(ultimo)[:19])
+    except ValueError:
+        return 0
+    passado = (agora - quando).total_seconds()
+    return 0 if passado >= INTERVALO_SEGUNDOS else math.ceil(INTERVALO_SEGUNDOS - passado)
+
+
+def ler_desfecho(resultado: Any, *, matricula: Any, referencia: str) -> tuple[str, str]:
+    """(ACEITO | RECUSADO | INCERTO, o resumo lido). Só lê.
+
+    ACEITO só com sucesso na operação de alteração DESTA matrícula e nenhum item
+    dela dizendo outra coisa; RECUSADO só com erro lido para ela; o resto —
+    resposta que não é relatório, matrícula ausente, operação com outro nome,
+    itens que se contradizem — é INCERTO."""
+    itens = SC.ler_relatorio(resultado)
+    digitos = SC._so_digitos(matricula)
+    meus = [x for x in itens if digitos and x["matricula"] == digitos]
+    if not meus:
+        return INCERTO, ("a resposta não é um relatório que fale desta matrícula"
+                         if itens else "a resposta não é um relatório que se leia")
+    marca = {True: "sucesso", False: "erro"}
+    resumo = "; ".join(dict.fromkeys(
+        f"{x['operacao'] or 'sem operação'} {marca.get(x['sucesso'], 'sem marca')}"
+        + (f" «{x['mensagem'][:200]}»" if x["mensagem"] else "") for x in meus))
+    r = SC.separar_por_relatorio({referencia: _texto(matricula)}, itens, central=CENTRAL)
+    if r["aceitos"] and all(x["sucesso"] is True for x in meus):
+        return ACEITO, resumo
+    if r["recusados"]:
+        return RECUSADO, resumo
+    return INCERTO, resumo
+
+
+def _gravar_inicio(con, p: dict, *, registrado_por: str, agora: datetime) -> int:
+    agora_txt = agora.isoformat(timespec="seconds")
+    return int(banco(con).escrever(
+        """INSERT INTO ge_envios (central, competencia, referencia, canal, situacao,
+               protocolo, recibo_caminho, quantos, mensagem, enviado_em,
+               registrado_em, registrado_por, origem)
+           VALUES (%s, NULL, %s, 'API', %s, %s, NULL, 1, %s, %s, %s, %s, %s)
+           RETURNING id""",
+        (CENTRAL, p["referencia"], REJEITADO,
+         f"{INCERTO}: alteração mandada pela API, sem desfecho lido; confira no "
+         "SIRC-Web antes de qualquer reenvio",
+         f"Alteração do acervo, assento {p['assento']['id']}; xml md5 "
+         f"{p['xml_md5']}; mrc md5 {p['mrc_md5']}",
+         agora_txt, agora_txt, registrado_por, ORIGEM_DA_TELA))[0]["id"])
+
+
+def _gravar_desfecho(con, envio_id: int, desfecho: str, resumo: str,
+                     matricula: str) -> None:
+    situacao = GENV.ENVIADO if desfecho == ACEITO else REJEITADO
+    protocolo = {
+        ACEITO: f"SIRC API, alteração aceita: matrícula {matricula}",
+        RECUSADO: f"{RECUSADO}: o SIRC recusou a alteração da matrícula {matricula}",
+        NAO_ENVIADO: f"{NAO_ENVIADO}: parou antes de falar com o SIRC",
+        INCERTO: (f"{INCERTO}: alteração mandada pela API, sem desfecho lido; "
+                  "confira no SIRC-Web antes de qualquer reenvio"),
+    }[desfecho]
+    bd = banco(con)
+    anterior = _texto(bd.valor("SELECT mensagem FROM ge_envios WHERE id = %s",
+                               (int(envio_id),)))
+    bd.escrever(
+        "UPDATE ge_envios SET situacao = %s, protocolo = %s, mensagem = %s "
+        "WHERE id = %s AND origem = %s",
+        (situacao, protocolo, f"{anterior}. Lido: {resumo}"[:1000], int(envio_id),
+         ORIGEM_DA_TELA))
+
+
+def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
+           digitado: Any, registrado_por: str,
+           agora: datetime | None = None) -> dict:
+    """Confere tudo de novo, grava o INCERTO, chama o SIRC e grava o desfecho.
+
+    Recusa antes do envio com `AlteracaoAcervoError` (nada enviado, nada
+    gravado). Devolve `{desfecho, resumo, envio_id, referencia}`."""
+    if not _texto(registrado_por):
+        raise AlteracaoAcervoError("Diga quem envia.")
+    with db.connect() as con:
+        p = preparar(con, assento_id, cns=cns, mrc=mrc)
+    if not p["pode_enviar"]:
+        motivos = (p["recusas"] + p["retidos"] + ([p["erro_do_mrc"]] if
+                   p["erro_do_mrc"] else []) + [
+                   f"«{x['campo']}»: {x['porque']}"
+                   for x in (p["comparacao"] or {}).get("recusas", [])])
+        raise AlteracaoAcervoError(
+            "Não enviado: " + ("; ".join(motivos[:5]) or "falta a conferência do .mrc"))
+    if not confirmacao_confere(p, marcado, digitado):
+        raise AlteracaoAcervoError(
+            "Não enviado: marque a caixa e digite a matrícula (ou o id) do assento.")
+    # O minuto também vale para o processo: `sirc_cliente._bater` recusa antes
+    # da rede, e essa recusa, depois do INCERTO gravado, bloquearia à toa.
+    ultimo = getattr(SC, "_ULTIMO_ENVIO", None)
+    if ultimo is not None and time.monotonic() - ultimo < INTERVALO_SEGUNDOS:
+        raise AlteracaoAcervoError(
+            f"Não enviado: o SIRC exige {INTERVALO_SEGUNDOS} s entre dois envios, e "
+            "houve um agora há pouco. Espere e tente de novo.")
+    agora = agora or datetime.now()
+    a = p["assento"]
+    with db.transaction() as con:
+        # Dois ADMIN no mesmo minuto: um só passa, e o outro vê a linha dele.
+        banco(con).travar("sirc_alteracao_acervo.envio")
+        de_novo = elegibilidade(con, assento_id)
+        if de_novo["recusas"]:
+            raise AlteracaoAcervoError("Não enviado: " + "; ".join(de_novo["recusas"][:3]))
+        faltam = segundos_que_faltam(con, agora)
+        if faltam:
+            raise AlteracaoAcervoError(
+                f"Não enviado: o SIRC exige {INTERVALO_SEGUNDOS} s entre dois envios "
+                f"desta tela. Faltam {faltam} s.")
+        envio_id = _gravar_inicio(con, p, registrado_por=registrado_por, agora=agora)
+    matricula = _texto(a.get("matricula"))
+    try:
+        resultado = SC.enviar(p["especie"], p["xml"], cns=cns)
+    except CRED.CredencialError as erro:
+        # A credencial se lê antes de abrir conexão (`sirc_cliente._bater`).
+        desfecho, resumo = NAO_ENVIADO, f"sem credencial do SIRC: {erro}"[:300]
+    except Exception as erro:                 # noqa: BLE001 — na dúvida, INCERTO
+        desfecho, resumo = INCERTO, f"{type(erro).__name__}: {erro}"[:300]
+    else:
+        desfecho, resumo = ler_desfecho(resultado, matricula=matricula,
+                                        referencia=p["referencia"])
+    with db.transaction() as con:
+        _gravar_desfecho(con, envio_id, desfecho, resumo, matricula)
+    return {"desfecho": desfecho, "resumo": resumo, "envio_id": envio_id,
+            "referencia": p["referencia"], "xml_md5": p["xml_md5"]}
+
+
+def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,
+                     registrado_por: str, digitado: Any,
+                     agora: datetime | None = None) -> str:
+    """O ADMIN conferiu no SIRC-Web a tentativa sem desfecho. GRAVA.
+
+    Consta: a linha vira ENVIADO e a pendência fecha. Não consta: fica
+    REJEITADO como NÃO CONSTA, e a tela volta a deixar mandar."""
+    nota = " ".join(_texto(nota).split())
+    if len(nota) < MINIMO_DA_NOTA:
+        raise AlteracaoAcervoError("Escreva o que o SIRC-Web mostrou (ao menos uma frase).")
+    if not _texto(registrado_por):
+        raise AlteracaoAcervoError("Diga quem confere.")
+    bd = banco(con)
+    e = bd.um("SELECT * FROM ge_envios WHERE id = %s AND origem = %s",
+              (int(envio_id), ORIGEM_DA_TELA))
+    if e is None or estado(e) != INCERTO:
+        raise AlteracaoAcervoError("Essa tentativa não está sem desfecho.")
+    aid = int(_texto(e["referencia"]).split(":")[1])
+    a = _assento(con, aid) or {}
+    if not confirmacao_confere({"assento": a}, True, digitado):
+        raise AlteracaoAcervoError("Digite a matrícula (ou o id) do assento.")
+    dia = (agora or datetime.now()).strftime("%d/%m/%Y")
+    if consta:
+        situacao = GENV.ENVIADO
+        protocolo = (f"SIRC-Web conferido {dia} por {registrado_por}: a alteração "
+                     "consta")
+    else:
+        situacao = REJEITADO
+        protocolo = f"{NAO_CONSTA}: SIRC-Web conferido {dia} por {registrado_por}"
+    bd.escrever(
+        "UPDATE ge_envios SET situacao = %s, protocolo = %s, mensagem = %s "
+        "WHERE id = %s AND origem = %s",
+        (situacao, protocolo,
+         f"{_texto(e.get('mensagem'))}. Conferência: {nota}"[:1000],
+         int(envio_id), ORIGEM_DA_TELA))
+    return ACEITO if consta else NAO_CONSTA
+
+
+def pendentes(con) -> list[dict]:
+    """Os assentos do acervo com ato lavrado aqui ainda por mandar, para a lista
+    da tela. Só lê.
+
+    A MESMA seleção de `gestor_conferencia.regra_sirc_alteracao_do_acervo`
+    (#738), reescrita aqui porque a produção não tem o #738 (ver o cabeçalho):
+    assento do acervo e ATIVO, ato de averbação, anotação ou retificação de origem
+    que não é do acervo, do corte em diante, e mais novo que a última alteração
+    registrada. Sem o prazo do achado — esse é do gestor; aqui vai a data do ato
+    pendente mais antigo. `test_a_regua_e_a_do_gestor` confere, na main, que as
+    duas listas são a mesma."""
+    origens = tuple(GC.ORIGENS_DO_ACERVO)
+    marcas = ",".join(["%s"] * len(origens))
+    tipos = ",".join(["%s"] * len(_TIPOS_DOS_ATOS))
+    linhas = banco(con).ler(
+        f"""SELECT a.assento_id, a.data_ato, a.tipo, s.especie, s.numero, s.nome
+              FROM rc_atos a JOIN rc_assentos s ON s.id = a.assento_id
+             WHERE a.tipo IN ({tipos})
+               AND COALESCE(s.situacao,'ATIVO') = 'ATIVO'
+               AND COALESCE(s.origem,'') IN ({marcas})
+               AND COALESCE(a.origem,'') NOT IN ({marcas})
+               AND a.data_ato >= %s
+          ORDER BY a.assento_id, a.data_ato, a.id""",
+        (*_TIPOS_DOS_ATOS, *origens, *origens, GC.IMPLANTACAO))
+    grupos: dict[int, dict] = {}
+    for r in linhas:
+        g = grupos.setdefault(int(r["assento_id"]), {**r, "datas": [], "tipos": []})
+        d = GC._dia(r["data_ato"])
+        if d:
+            g["datas"].append(d)
+            g["tipos"].append(_texto(r["tipo"]).lower())
+    enviados = (GC._referencias_enviadas(con, CENTRAL)
+                if banco(con).tem_tabela("ge_envios") else set())
+    saida = []
+    for aid, g in grupos.items():
+        if not g["datas"]:
+            continue
+        ja = _ultimo_envio_da_alteracao(enviados, aid)
+        datas = [d for d in g["datas"] if ja is None or d > ja]
+        if not datas:
+            continue
+        saida.append({
+            "assento_id": aid, "datas": datas, "ultima": max(g["datas"]),
+            "desde": min(datas),
+            "titulo": (f"{_texto(g['especie']).lower()} nº {_texto(g['numero'])} "
+                       f"({_texto(g['nome'])})"),
+            "detalhe": (f"{len(datas)} ato(s) lavrado(s) aqui desde "
+                        f"{min(datas):%d/%m/%Y} "
+                        f"({', '.join(sorted(set(g['tipos'])))})")})
+    return saida

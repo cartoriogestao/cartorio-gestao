@@ -480,18 +480,59 @@ def diferenca_de_esquema(principal_col: dict, local_col: dict) -> tuple[list[str
     return faltam, colunas
 
 
+def _regras(c, schema: str) -> dict[tuple[str, str], str]:
+    """{(tabela, nome): definição} das regras CHECK das tabelas do schema."""
+    c.execute("""SELECT k.relname, r.conname, pg_get_constraintdef(r.oid)
+                   FROM pg_constraint r JOIN pg_class k ON k.oid = r.conrelid
+                   JOIN pg_namespace n ON n.oid = k.relnamespace
+                  WHERE n.nspname = %s AND k.relkind = 'r' AND r.contype = 'c'""", (schema,))
+    return {(tabela, nome): definicao for tabela, nome, definicao in c.fetchall()}
+
+
+def _sem_not_valid(definicao: str) -> str:
+    return re.sub(r"\s+NOT VALID\s*$", "", definicao.strip())
+
+
+def diferenca_de_regras(principal: dict[tuple[str, str], str], local: dict[tuple[str, str], str],
+                        tabelas: set[str]) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]]]:
+    """(regras a TIRAR da reserva, regras a PÔR nela), só nas tabelas que os dois lados têm.
+
+    POR QUE: a réplica lógica não leva regra CHECK, e a versão nova que muda uma regra o faz ao
+    subir o sistema (`init_*_schema`) — o que só acontece no principal, porque a reserva só lê.
+    A regra velha que ficou na reserva RECUSA a linha que o principal já aceitou, e a réplica
+    para. Foi assim em 07/12/2026: a 3.7.24 trocou a de `cm_aviso_eventos` para aceitar
+    `CIENTE`, e a reserva ficou cinco horas parada na primeira linha com ele.
+
+    Sai da reserva a regra que o principal não tem, ou tem com outra definição; entra a que
+    falta. `NOT VALID` não conta na comparação: a reserva põe toda regra assim (não relê a
+    tabela inteira, e a linha antiga já passou pelo principal)."""
+    tirar = sorted((t, nome) for (t, nome), d in local.items() if t in tabelas
+                   and _sem_not_valid(principal.get((t, nome), "")) != _sem_not_valid(d))
+    por = sorted((t, nome, d) for (t, nome), d in principal.items() if t in tabelas
+                 and _sem_not_valid(local.get((t, nome), "")) != _sem_not_valid(d))
+    return tirar, por
+
+
 def esquema(principal: str, local: str, schema: str, aplicar: bool) -> int:
-    """Versão nova no principal = tabela ou coluna nova, que a réplica lógica não traz. Sem elas,
-    a reserva PARA na primeira linha que as usa. Aqui elas entram — antes das linhas."""
+    """Versão nova no principal = tabela ou coluna nova, ou regra CHECK mudada, que a réplica
+    lógica não traz. Sem elas, a reserva PARA na primeira linha que as usa. Aqui elas entram —
+    antes das linhas."""
     with _abrir(principal) as p, p.cursor() as cp, _abrir(local) as l, l.cursor() as cl:
-        faltam, colunas = diferenca_de_esquema(_colunas(cp, schema), _colunas(cl, schema))
-        if not faltam and not colunas:
+        col_principal, col_local = _colunas(cp, schema), _colunas(cl, schema)
+        faltam, colunas = diferenca_de_esquema(col_principal, col_local)
+        tirar, por = diferenca_de_regras(_regras(cp, schema), _regras(cl, schema),
+                                         set(col_principal) & set(col_local))
+        if not faltam and not colunas and not tirar and not por:
             print("esquema igual ao do principal")
             return 0
         for t in faltam:
             print(f"  tabela nova: {t}")
         for t, col, tipo in colunas:
             print(f"  coluna nova: {t}.{col} ({tipo})")
+        for t, nome in tirar:
+            print(f"  regra velha: {t}.{nome}")
+        for t, nome, _ in por:
+            print(f"  regra nova: {t}.{nome}")
         if not aplicar:
             print("(nada aplicado: use --aplicar)")
             return 1
@@ -499,6 +540,18 @@ def esquema(principal: str, local: str, schema: str, aplicar: bool) -> int:
             # Sem DEFAULT nem NOT NULL: a linha chega pela réplica já com o valor.
             cl.execute(S.SQL("ALTER TABLE {}.{} ADD COLUMN IF NOT EXISTS {} " + tipo).format(
                 S.Identifier(schema), S.Identifier(t), S.Identifier(col)))
+        if tirar or por:
+            # Numa transação só: a reserva nunca fica com a regra velha tirada e a nova faltando
+            # por um erro no meio. O worker da réplica segura a tabela por instantes; 15 s bastam.
+            with l.transaction():
+                cl.execute("SET LOCAL lock_timeout = '15s'")
+                for t, nome in tirar:
+                    cl.execute(S.SQL("ALTER TABLE {}.{} DROP CONSTRAINT IF EXISTS {}").format(
+                        S.Identifier(schema), S.Identifier(t), S.Identifier(nome)))
+                for t, nome, definicao in por:
+                    cl.execute(S.SQL("ALTER TABLE {}.{} ADD CONSTRAINT {} ").format(
+                        S.Identifier(schema), S.Identifier(t), S.Identifier(nome))
+                        + S.SQL(_sem_not_valid(definicao) + " NOT VALID"))
     if faltam:
         dump = subprocess.run(
             [_binario("pg_dump"), "--schema-only", "--no-owner", "--no-privileges", "-d", principal]

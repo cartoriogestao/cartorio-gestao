@@ -219,6 +219,23 @@ def _prazo_do_teste_da_cra(ctx: Contexto) -> int:
 #: falando até o fim do relógio sem terminar a lista, ela está lenta.
 FOLGA_DA_CRA_LENTA_S = 15
 
+#: CALADA DEPOIS DE ACEITAR É LENTA (T053, 08/12/2026). Com o T052 já na
+#: produção, a rodada antecipada das 13:25 deu ERRO com «The read operation
+#: timed out»: a CRA abriu a ligação, passou o TLS, recebeu o pedido e ficou
+#: 45 s sem mandar a lista — enquanto as chamadas pequenas das 13:00
+#: (RemessaPendente, Desistencia, Cancelamento, Autorizacao) tinham voltado
+#: 200 em 0,3 s. A CRA não tem chamada pequena que não mexa em nada (as outras
+#: marcam o arquivo como baixado), e por isso quem diz se ela está no ar é a
+#: fase em que a ligação parou: antes de o pedido chegar (DNS, recusa, prazo
+#: da conexão, aperto de mão do TLS, escrita) é ERRO; esperando a resposta,
+#: ela está lenta. O texto é o do `ssl` do Python, o mesmo em toda versão.
+LEITURA_DA_CRA_PAROU = "the read operation timed out"
+
+
+def _cra_calou_depois_de_aceitar(diag: dict) -> bool:
+    return (not diag.get("ok") and not diag.get("estourou")
+            and LEITURA_DA_CRA_PAROU in str(diag.get("motivo") or "").lower())
+
 
 def _teto_do_teste_da_cra(ctx: Contexto, silencio: int) -> int:
     """O relógio da chamada inteira: o prazo do silêncio mais a folga, sem
@@ -372,6 +389,14 @@ def verificar_cra(ctx: Contexto) -> dict:
                      f"sem ficar {silencio} s calada.")
             achados.append({"ligacao": "lenta", "motivo": diag.get("motivo"),
                             "silencio_s": silencio, "teto_s": teto})
+        elif _cra_calou_depois_de_aceitar(diag):
+            # O pedido chegou e a CRA não começou (ou parou) de mandar: está no
+            # ar, devagar. O «confira a internet» do transporte não cabe aqui.
+            lenta = (f" A CRA respondeu devagar: aceitou o pedido da lista de "
+                     f"apresentantes e ficou {silencio} s sem mandar nada.")
+            achados.append({"ligacao": "lenta", "motivo": diag.get("motivo"),
+                            "silencio_s": silencio, "teto_s": teto,
+                            "parou_na_leitura": True})
         elif not diag.get("ok"):
             achados.append({"baixadas_hoje": baixadas, "ultima": ultima,
                             **({"fora_do_banco": len(fora)} if fora else {})})

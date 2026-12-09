@@ -7,10 +7,13 @@
  *     lê o banco: a mensagem chega a ele pela caixa-postal (o vigia, o botão ou
  *     a automação), e não por esta tela;
  *   - a busca da lista, no navegador;
- *   - Ctrl+Enter envia (Enter só pula linha: num cartório, mensagem enviada
- *     sem querer não se desfaz), e o balão sobe na hora, numa fila por conversa;
+ *   - Enter envia e Shift+Enter pula linha, como no WhatsApp (relato 172 do
+ *     oficial, 02/12/2026; antes era Ctrl+Enter, que segue valendo), e o balão
+ *     sobe na hora, numa fila por conversa;
  *   - a sugestão em cinza, que só o TAB torna texto;
- *   - o painel de detalhes.
+ *   - o painel de detalhes e o que abre por cima (`details.wa-pop`);
+ *   - a tela inteira (06/12/2026): a conversa vai até o pé da janela, e a caixa
+ *     de escrever cresce com o texto, como num aplicativo de mensagem.
  *
  * O TEXTO DO CLIENTE NUNCA VIRA HTML AQUI. Um cliente pode mandar `<script>`
  * pelo WhatsApp. Os balões e a lista chegam já desenhados pelo parcial do
@@ -686,11 +689,17 @@
       evento.preventDefault();
       enfileirar();
     });
+    /* ENTER ENVIA (relato 172, 02/12/2026): «preciso que o botão enter do teclado,
+     * quando digitada a mensagem, envie a mensagem». Shift+Enter (ou Alt+Enter)
+     * pula linha. Enquanto o teclado compõe um acento (`isComposing`), o Enter é
+     * do teclado, e não da tela. Caixa vazia não envia (`enfileirar` recusa). */
     texto.addEventListener("keydown", function (evento) {
-      if (evento.key === "Enter" && (evento.ctrlKey || evento.metaKey)) {
-        evento.preventDefault();
-        enfileirar();
+      if (evento.key !== "Enter" || evento.shiftKey || evento.altKey ||
+          evento.isComposing || evento.keyCode === 229) {
+        return;
       }
+      evento.preventDefault();
+      enfileirar();
     });
     /* O AVISO DO NAVEGADOR SÓ ONDE ELE AINDA PROTEGE: a fila está guardada na aba, e
      * link ou formulário do sistema não perdem nada. Fechar a aba ou recarregar, sim:
@@ -734,8 +743,26 @@
     return texto.getAttribute("data-wa-sugestao") || "";
   }
 
+  /* A CAIXA CRESCE COM O TEXTO (06/12/2026): nasce com uma linha e vai até o
+   * `max-height` do CSS; daí em diante rola por dentro. Toda troca do texto passa
+   * por `mostrarSugestao`, e por isso a medida fica aqui. A sugestão em cinza não
+   * conta na altura do navegador; com a caixa vazia, mede-se com ela, para que
+   * apareça inteira. */
+  function crescerACaixa() {
+    var medirASugestao = texto.value === "" && sugestaoDaCaixa() !== "";
+    if (medirASugestao) {
+      texto.value = sugestaoDaCaixa();
+    }
+    texto.style.height = "auto";
+    texto.style.height = (texto.scrollHeight + texto.offsetHeight - texto.clientHeight) + "px";
+    if (medirASugestao) {
+      texto.value = "";
+    }
+  }
+
   function mostrarSugestao() {
     texto.placeholder = sugestaoDaCaixa() || texto.getAttribute("data-wa-placeholder") || "";
+    crescerACaixa();
     if (avisoDaSugestao) {
       avisoDaSugestao.hidden = !sugestaoDaCaixa() || texto.value !== "";
     }
@@ -801,6 +828,79 @@
         mostrarDetalhes(false);
       }
     });
+  }
+
+  // ------------------------------------------- o que abre por cima
+  // (06/12/2026) «quem é», o pedido, o clipe e o «⋯» da lista são `details.wa-pop`:
+  // abrir um fecha os outros; o Esc e o clique fora fecham.
+  var pops = Array.prototype.slice.call(document.querySelectorAll("details.wa-pop"));
+
+  pops.forEach(function (pop) {
+    pop.addEventListener("toggle", function () {
+      if (pop.open) {
+        pops.forEach(function (outro) {
+          if (outro !== pop) {
+            outro.open = false;
+          }
+        });
+        if (botaoDetalhes && painel) {
+          mostrarDetalhes(false);
+        }
+      }
+    });
+  });
+  document.addEventListener("keydown", function (evento) {
+    if (evento.key !== "Escape") {
+      return;
+    }
+    pops.forEach(function (pop) {
+      if (pop.open) {
+        pop.open = false;
+        pop.querySelector("summary").focus();
+      }
+    });
+  });
+  document.addEventListener("click", function (evento) {
+    pops.forEach(function (pop) {
+      if (pop.open && !pop.contains(evento.target)) {
+        pop.open = false;
+      }
+    });
+  });
+
+  // --------------------------------------------------- a tela inteira
+  /* A CONVERSA VAI ATÉ O PÉ DA JANELA (06/12/2026, o oficial: «não aproveita toda a
+   * página»): a altura depende da faixa vermelha, do topo e das abas do módulo, que
+   * mudam; por isso se mede, na carga e a cada mudança de tamanho, e vai para o
+   * `--wa-alto` do CSS. Sem JS vale a conta aproximada do CSS. */
+  var areaDaTela = document.querySelector(".wa-chat");
+  var MARGEM_DO_PE = 10;
+
+  function ajustarAltura() {
+    var rolagem = areaDaTela.closest(".cg-rolagem");
+    var emCasca = rolagem && window.getComputedStyle(rolagem).overflowY !== "visible";
+    var topo = areaDaTela.getBoundingClientRect().top;
+    var alto;
+    if (emCasca) {
+      var caixaDaRolagem = rolagem.getBoundingClientRect();
+      alto = rolagem.clientHeight - (topo - caixaDaRolagem.top + rolagem.scrollTop) - MARGEM_DO_PE;
+    } else {
+      alto = window.innerHeight - (topo + window.scrollY) - MARGEM_DO_PE;
+    }
+    areaDaTela.style.setProperty("--wa-alto", Math.round(alto) + "px");
+  }
+
+  if (areaDaTela) {
+    ajustarAltura();
+    window.addEventListener("resize", ajustarAltura);
+    if (window.ResizeObserver) {
+      var observador = new window.ResizeObserver(ajustarAltura);
+      observador.observe(document.documentElement);
+      var acima = areaDaTela.closest(".cg-rolagem");
+      if (acima) {
+        observador.observe(acima);
+      }
+    }
   }
 
   // O «OK» só liga quando algum campo difere do que estava (`data-inicial`);

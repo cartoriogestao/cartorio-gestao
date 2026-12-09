@@ -142,6 +142,7 @@ ROTULOS = {
     "OBITO_MENSAL": "Comunicação mensal de óbitos",
     "IBGE": "IBGE — mapa trimestral",
     "CENSEC": "CENSEC — quinzenas não enviadas",
+    "RCDUV": "RCDUV (CENSEC) — DAV não comunicada",
     "CENSEC_AUTOMATICO": "CENSEC — envio automático com pendência",
     "DOI": "DOI — competências sem recibo",
     "AUDITUS": "Auditus (COGEX) — lançamento que a rotina não fez",
@@ -279,7 +280,7 @@ REGRAS_QUE_SE_REPARTEM += ("FISCAL_SELO_FORA_DO_PORTAL", "FISCAL_CANCELADO_NO_PO
 #: tarefa que estiver aberta fecha sozinha na rodada seguinte, com a nota do porquê.
 REGRAS_DAS_CENTRAIS = frozenset({
     "SIRC", "SIRC_CANCELAMENTO", "CENSEC", "CENSEC_AUTOMATICO", "CRC", "FUNAI",
-    "IBGE", "DOI", "OBITO_MENSAL",
+    "IBGE", "DOI", "OBITO_MENSAL", "RCDUV",
 }) | frozenset(GCR.ROTULOS) | frozenset(GCRC.ROTULOS)
 REGRAS_SEM_TAREFA |= REGRAS_DAS_CENTRAIS
 

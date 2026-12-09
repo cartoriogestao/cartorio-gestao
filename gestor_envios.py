@@ -42,6 +42,8 @@ CENTRAIS = {
     "CENSEC": ("competencia", re.compile(r"^\d{4}-(0[1-9]|1[0-2])-Q[12]$"),
                "2026-09-Q2"),
     "DOI": ("competencia", _MES, "2026-08"),
+    # a DAV comunicada ao RCDUV da CENSEC (art. 880 do Código de Normas), por ato
+    "RCDUV": ("referencia", re.compile(r"^nt_atos:\d+$"), "nt_atos:812"),
 }
 CANAIS = ("API", "PORTAL", "EMAIL", "OFICIO", "MANUAL")
 
@@ -104,7 +106,7 @@ CENTRAL_DA_CHAVE = {
     "SIRC": "SIRC", "SIRC_CANC": "SIRC_CANCELAMENTO", "FUNAI": "FUNAI",
     "OBITO_TRE": "OBITO_TRE", "OBITO_ME": "OBITO_ME", "OBITO_RFB": "OBITO_RFB",
     "OBITO_IIMA": "OBITO_IIMA", "JUNTA_MILITAR": "JUNTA_MILITAR",
-    "IBGE": "IBGE", "CENSEC": "CENSEC", "DOI": "DOI",
+    "IBGE": "IBGE", "CENSEC": "CENSEC", "DOI": "DOI", "RCDUV": "RCDUV",
 }
 
 NOME_DA_CENTRAL = {
@@ -114,6 +116,7 @@ NOME_DA_CENTRAL = {
     "OBITO_IIMA": "Óbitos — Instituto de Identificação do MA",
     "JUNTA_MILITAR": "Óbitos — Junta de Serviço Militar", "IBGE": "IBGE (mapa trimestral)",
     "CENSEC": "CENSEC (quinzena)", "DOI": "DOI (Receita Federal)",
+    "RCDUV": "CENSEC — RCDUV (Diretiva Antecipada de Vontade)",
 }
 
 

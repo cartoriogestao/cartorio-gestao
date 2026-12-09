@@ -54,6 +54,9 @@ TELA = {
     "ONR_PAINEL_OBRIGACAO": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
     "ONR_PAINEL_PENDENCIA": ("Registro de Imóveis → ONR: painel de conformidade", "/ri/onr/conformidade"),
     "AUDITUS": ("Administrativo → Auditus (COGEX)", "/administrativo/auditus"),
+    # a carga do RCDUV não existe no sistema: comunica-se no portal da CENSEC e
+    # registra-se o envio (art. 880 do Código de Normas)
+    "RCDUV": ("Administrativo → Envios às Centrais", "/administrativo/gestor/envios"),
 }
 
 FECHA_SOZINHA = ("Cada item sai desta lista sozinho na conferência seguinte (07:30, "
@@ -108,6 +111,12 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "(Provimento CNJ 18/2012).",
         ["Abra Notas → Remessa às centrais, gere a remessa da quinzena e envie.",
          "Marque a remessa como enviada / registre em Envios às Centrais."]),
+    "RCDUV": (
+        "A escritura de Diretiva Antecipada de Vontade se comunica à CENSEC, no "
+        "módulo RCDUV, de forma obrigatória, gratuita e sigilosa (art. 880 do "
+        "Código de Normas). É outra comunicação além da quinzena da CEP.",
+        ["Entre no portal da CENSEC e comunique a DAV no módulo RCDUV.",
+         "Registre o envio, com o protocolo, em Administrativo → Envios às Centrais."]),
     "AUDITUS": (
         "A rotina do agente lança no Auditus da COGEX o Monitoramento (DOI), os "
         "Fundos do FIC, as certidões do trimestre e o COAF do ano. Esta tarefa só "

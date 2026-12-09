@@ -1480,9 +1480,10 @@ def test_a_origem_que_nao_se_remete_esta_declarada():
     Passou de uma origem só para três em 13/09/2026 — o lote de 6.757
     assentos do acervo em .docx chegou com `origem='IMPORTACAO'`, que este
     filtro ainda não conhecia, e apareceu inteiro na lista de pendentes do
-    SIRC com o mais antigo de 1900."""
+    SIRC com o mais antigo de 1900. E a quatro em 09/12/2026: `ACERVO`, o
+    lançamento direto do livro de papel (ver `test_sirc_origem_acervo`)."""
     assert set(SIRC.ORIGENS_QUE_NAO_SE_REMETEM) == {
-        "EOFICIO", "ARQUIVO", "IMPORTACAO"}
+        "EOFICIO", "ARQUIVO", "IMPORTACAO", "ACERVO"}
 
 
 def test_o_que_veio_do_docx_tambem_nao_se_remete(casa):

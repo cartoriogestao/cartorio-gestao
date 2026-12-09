@@ -176,3 +176,71 @@ def test_resposta_do_ollama(monkeypatch):
                             (b'{"models":"x"}', False), (b'[]', False), (b'nao e json', False)]:
         monkeypatch.setattr(C.urllib.request, "urlopen", lambda *a, **k: Resp(corpo))
         assert C.ia_em_uso() is esperado
+
+
+# --- a pasta do pedido some (07/12/2026) ------------------------------------
+def _sem_registro(_msg):
+    pass
+
+
+def test_so_o_pedido_que_confere_inteiro_e_guardado():
+    assert C.pedido_valido_para_guardar(None) is None
+    assert C.pedido_valido_para_guardar("rm -rf /") is None
+    assert C.pedido_valido_para_guardar(json.dumps({"modo": "; reboot"})) is None
+    texto = C.pedido_valido_para_guardar(json.dumps({"modo": "ia", "prioridade_ia": True}))
+    assert C.ler_pedido(texto).modo == "ia" and C.ler_pedido(texto).prioridade_ia is True
+
+
+def _apontar_para(tmp_path, monkeypatch):
+    pasta = tmp_path / "Shared" / "CartorioGestao" / "chave-da-suite"
+    caminho = str(pasta / "pedido.json")
+    monkeypatch.setattr(C, "PASTA_ESTADO", str(tmp_path / "root"))
+    monkeypatch.setattr(C, "ULTIMO_PEDIDO", str(tmp_path / "root" / "ultimo-pedido.json"))
+    monkeypatch.setattr(C.ler_arquivo_do_pedido, "__defaults__", (caminho,))
+    monkeypatch.setattr(C.refazer_pasta_do_pedido, "__defaults__", (caminho,))
+    (tmp_path / "Shared").mkdir()
+    return pasta
+
+
+def test_pedido_que_sumiu_vale_a_ultima_escolha_e_e_refeito(tmp_path, monkeypatch):
+    import getpass
+    import shutil
+    pasta = _apontar_para(tmp_path, monkeypatch)
+    eu = getpass.getuser()
+    # 1. o titular escolheu «IA sempre»: a chave guarda a escolha
+    pasta.mkdir(mode=0o755, parents=True)
+    os.chmod(pasta, 0o755)
+    (pasta / "pedido.json").write_text('{"modo": "ia"}')
+    assert C.ler_pedido_com_reserva(eu, _sem_registro).modo == "ia"
+    # 2. a pasta some: vale a última escolha (não o automático), e a pasta volta
+    shutil.rmtree(pasta.parent)
+    p = C.ler_pedido_com_reserva(eu, _sem_registro)
+    assert p.modo == "ia" and p.aviso
+    assert json.loads((pasta / "pedido.json").read_text())["modo"] == "ia"
+    assert (pasta.stat().st_mode & 0o777) == 0o755
+    # 3. no passo seguinte o pedido refeito vale normalmente, sem aviso
+    p = C.ler_pedido_com_reserva(eu, _sem_registro)
+    assert p.modo == "ia" and not p.aviso
+
+
+def test_sem_ultima_escolha_vale_o_automatico(tmp_path, monkeypatch):
+    _apontar_para(tmp_path, monkeypatch)
+    assert C.ler_pedido_com_reserva(None, _sem_registro).modo == "auto"
+
+
+def test_refazer_nao_segue_link_no_lugar_da_pasta(tmp_path):
+    import getpass
+    pasta = tmp_path / "mae" / "chave"
+    pasta.parent.mkdir()
+    alvo = tmp_path / "alvo"
+    alvo.mkdir()
+    pasta.symlink_to(alvo)
+    C.refazer_pasta_do_pedido(getpass.getuser(), '{"modo": "ia"}', _sem_registro,
+                              caminho=str(pasta / "pedido.json"))
+    assert pasta.is_symlink() and not (alvo / "pedido.json").exists()
+
+
+def test_dono_desconhecido_nao_refaz_nada(tmp_path):
+    C.refazer_pasta_do_pedido("ninguem-com-esse-nome", '{"modo": "ia"}', _sem_registro,
+                              caminho=str(tmp_path / "m" / "c" / "pedido.json"))
+    assert not (tmp_path / "m").exists()

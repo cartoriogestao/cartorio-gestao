@@ -649,6 +649,12 @@ ACHADAS_EM_27_10_2026: dict[str, str] = {
     # A confirmação da maquininha (18/11/2026): a tela é a ficha da cobrança,
     # que atualiza sozinha; quem pergunta à Parcela é o catálogo
     # («cobranca_automacao.vigiar_maquina»), texto que este varredor não lê.
+    # A quitação pelo valor completo do protocolo (09/12/2026): a rodada da
+    # cobrança (`acompanhar`, acima) a chama; o que ela faz aparece na ficha
+    # do protocolo (itens quitados, «item sem valor») e no rastro da cobrança.
+    "quitar_pelo_saldo": "cobranca — chamada por `cobranca_automacao.acompanhar`, "
+                         "cuja porta é o catálogo da central de automação; o "
+                         "resultado aparece na ficha do protocolo e da cobrança",
     "vigiar_maquina": "cobranca_automacao — a porta é o catálogo da central de "
                       "automação (`automacao_processos.MODULOS_COM_PROCESSOS`) "
                       "e a ficha da cobrança, que mostra o pagamento sozinha",

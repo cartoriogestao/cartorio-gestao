@@ -136,6 +136,10 @@ def acompanhar(contexto) -> dict:
     if contexto.processo.get("pode_agir"):
         with contexto.db.transaction() as con:
             CB.recolher_no_caixa_geral(con, por="automação", agora=contexto.agora)
+            # O valor completo do protocolo nos depósitos quita os itens
+            # (titular, 09/12/2026): o complemento do balcão, o item sem valor
+            # resolvido depois e a cobrança que entrou antes da versão.
+            CB.quitar_pelo_saldo(con, por="automação", agora=contexto.agora)
     with contexto.db.connect() as con:
         cfg = CB.configuracao(con)
         n = CB.contagem(con)

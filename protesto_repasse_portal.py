@@ -43,7 +43,13 @@ O PROCESSO — PROTESTO_REPASSE_BOLETO_CRA (central de automação)
          lista, acha os pagamentos daquele retorno e confere a soma. Bateu: a
          guia nasce REGISTRADA, com o nosso número de identificador e o PDF
          anexado, e o boleto vai às despesas AGUARDANDO A AUTORIZAÇÃO do
-         oficial. Não bateu: ERRO com o motivo, e nada se registra;
+         oficial — uma vez só: se já há despesa viva do boleto (a do robô, ou
+         a lançada à mão, achada pelo código de barras, pela linha digitável
+         ou pelo nosso número), não lança outra. Não bateu: ERRO com o motivo,
+         e nada se registra. A guia REGISTRADA cujo boleto não tem despesa
+         (a rodada que morreu no meio, a despesa recusada) ganha a despesa na
+         rodada seguinte; sem «pode agir», vira aviso — e não conta como
+         «esperando o pagamento»;
       3. para cada boleto que o portal mostra «PAGO» e é guia no sistema:
          marca a guia paga (prova: a situação no portal; o dia é o da despesa
          paga, quando há) e a concilia pelo valor do portal.
@@ -79,6 +85,7 @@ import cra_portal as CRA
 import protesto_repasse as REP
 from bd_nativo import banco
 from caixa_schema import reais
+from ri_schema import dias_uteis_entre
 
 CODIGO = "PROTESTO_REPASSE_BOLETO_CRA"
 OPERACAO = "PORTAL_BOLETOS_REPASSE"
@@ -88,9 +95,15 @@ ORIGEM_DA_DESPESA = "AUTOMACAO:CRA_REPASSE"
 CATEGORIA_DA_DESPESA = "REPASSE_APRESENTANTE"
 ENTIDADE_DO_ANEXO = "pt_repasse_guias"
 #: Do envio do retorno à data de retorno que o boleto mostra: o lido em
-#: 29/10/2026 foi de sexta a segunda. Quatro dias cobrem fim de semana e
-#: feriado; além disso, não se casa.
-JANELA_DO_RETORNO_DIAS = 4
+#: 29/10/2026 foi de sexta a segunda (um dia útil). A janela conta DIAS
+#: ÚTEIS pela tabela da casa (nacionais, carnaval, Corpus Christi e os locais
+#: de `ri_feriados_locais`), com teto de dias corridos: cobre o carnaval e o
+#: feriado com ponte, que os 4 dias corridos de antes recusavam (verificação
+#: da 07, 07/12/2026; decisão do titular, 08/12/2026: «Sim, com a janela»).
+#: A janela só escolhe quais retornos podem compor o boleto: a soma continua
+#: tendo de ser exata, e a dúvida continua sendo recusa.
+JANELA_DO_RETORNO_DIAS_UTEIS = 2
+JANELA_DO_RETORNO_TETO_DIAS = 7
 #: Quanto do passado a leitura olha, pela data de geração do boleto: cobre o
 #: boleto que se paga e se concilia dias depois de gerado.
 JANELA_DA_LEITURA_DIAS = 90
@@ -198,10 +211,30 @@ def candidatos_da_cra(con, *, hoje: str) -> list[dict]:
     return sorted(linhas.values(), key=lambda x: x["ato_id"])
 
 
+def na_janela_do_retorno(dia: date, limite: date,
+                         feriados: set[date] | None = None) -> bool:
+    """O retorno aceito em `dia` pode ser o do boleto com retorno em `limite`:
+    no máximo `JANELA_DO_RETORNO_DIAS_UTEIS` dias úteis depois (pela tabela da
+    casa) e `JANELA_DO_RETORNO_TETO_DIAS` corridos. Nunca depois do boleto."""
+    if dia > limite or (limite - dia).days > JANELA_DO_RETORNO_TETO_DIAS:
+        return False
+    return dias_uteis_entre(dia, limite, feriados or set()) <= JANELA_DO_RETORNO_DIAS_UTEIS
+
+
+def _inicio_da_janela(limite: date, feriados: set[date] | None = None) -> date:
+    """O dia mais antigo que a janela aceita para o boleto de `limite`."""
+    dia = limite
+    while na_janela_do_retorno(dia - timedelta(days=1), limite, feriados):
+        dia -= timedelta(days=1)
+    return dia
+
+
 def titulos_do_boleto(candidatos: list[dict], *, retorno_em: str,
-                      repasse_centavos: int) -> list[dict]:
-    """Os pagamentos que o boleto paga: os de um retorno aceito até quatro dias
-    antes da data de retorno do boleto, cuja soma é EXATAMENTE o repasse.
+                      repasse_centavos: int,
+                      feriados: set[date] | None = None) -> list[dict]:
+    """Os pagamentos que o boleto paga: os de um retorno aceito na janela
+    (`na_janela_do_retorno`: até dois dias úteis antes da data de retorno do
+    boleto, no máximo sete corridos), cuja soma é EXATAMENTE o repasse.
 
     Um retorno que soma o valor: é ele. Mais de um: o robô não escolhe. Nenhum
     sozinho, mas todos os da janela juntos: são eles. Nenhuma das três:
@@ -216,7 +249,7 @@ def titulos_do_boleto(candidatos: list[dict], *, retorno_em: str,
         if not c.get("retorno_em"):
             continue
         dia = date.fromisoformat(c["retorno_em"])
-        if timedelta(0) <= limite - dia <= timedelta(days=JANELA_DO_RETORNO_DIAS):
+        if na_janela_do_retorno(dia, limite, feriados):
             grupos.setdefault(c["retorno_em"], []).append(c)
 
     def soma(lista: list[dict]) -> int:
@@ -232,7 +265,7 @@ def titulos_do_boleto(candidatos: list[dict], *, retorno_em: str,
     todos = [c for g in grupos.values() for c in g]
     if len(grupos) > 1 and soma(todos) == int(repasse_centavos):
         return todos
-    inicio = limite - timedelta(days=JANELA_DO_RETORNO_DIAS)
+    inicio = _inicio_da_janela(limite, feriados)
     raise BoletoNaoConfere(
         f"O boleto diz R$ {reais(int(repasse_centavos))} do retorno de "
         f"{limite.strftime('%d/%m/%Y')}, e os pagamentos da CRA com retorno aceito "
@@ -256,7 +289,8 @@ def conferir_pendente(con, pendente: dict, *, hoje: str,
                   if int(c["ato_id"]) not in reservados]
     return titulos_do_boleto(candidatos,
                              retorno_em=pendente.get("movimento_em") or "",
-                             repasse_centavos=int(pendente.get("repasse_centavos") or 0))
+                             repasse_centavos=int(pendente.get("repasse_centavos") or 0),
+                             feriados=REP.feriados_da_casa(con))
 
 
 def _chave_da_geracao(conta: str, movimento: str | None) -> str:
@@ -354,6 +388,48 @@ def _despesa_do_boleto(con, nosso_numero: str) -> dict | None:
                   f"CRA:{_sem_o_p(nosso_numero)}", f"CRA:{_sem_o_p(nosso_numero)}P"))
 
 
+def despesa_viva_do_boleto(con, nosso_numero: str, *, barras: str | None = None,
+                           linha: str | None = None) -> dict | None:
+    """A despesa não cancelada deste boleto, de quem quer que a tenha lançado.
+    Só LÊ.
+
+    A do robô (pela chave) ou a lançada à mão: pelo código de barras, pela
+    linha digitável ou pelo nosso número no número do documento — a régua dos
+    robôs do Portal do Selo e do FIC. Sem ela, o boleto gerado e lançado à mão
+    (como o aviso manda) ganhava uma segunda despesa na rodada seguinte
+    (verificação da 07, 07/12/2026, achado A1).
+    """
+    bd = banco(con)
+    if not bd.tem_tabela("dp_despesas"):
+        return None
+    nossos = sorted({nosso_numero, _sem_o_p(nosso_numero), _sem_o_p(nosso_numero) + "P"})
+    condicoes = ["(origem = %s AND chave_origem = ANY(%s))", "documento_numero = ANY(%s)"]
+    parametros: list[Any] = [ORIGEM_DA_DESPESA, [f"CRA:{n}" for n in nossos], nossos]
+    if barras:
+        condicoes.append("codigo_barras = %s")
+        parametros.append(barras)
+    if linha:
+        condicoes.append("codigo = %s")
+        parametros.append(linha)
+    return bd.um(f"SELECT id, situacao, valor, origem, paga_em FROM dp_despesas "
+                 f"WHERE situacao <> 'CANCELADA' AND ({' OR '.join(condicoes)}) "
+                 f"ORDER BY id LIMIT 1", parametros)
+
+
+def _despesa_com_o_dia(con, nosso_numero: str) -> dict | None:
+    """A despesa que diz o dia do pagamento: a do robô (em qualquer situação,
+    como sempre) ou, sem ela, a lançada à mão que já tem `paga_em`. Só LÊ.
+
+    Sem esta, a guia registrada à mão cuja despesa à mão já está paga pedia
+    «informe o dia» — e o dia estava lá (revisão das correções da 07, 08/12/2026).
+    """
+    despesa = _despesa_do_boleto(con, nosso_numero)
+    if despesa:
+        return despesa
+    viva = despesa_viva_do_boleto(con, nosso_numero)
+    return viva if viva and viva.get("paga_em") else None
+
+
 def conciliar_pelo_portal(con, guia: dict, boleto: dict, *, hoje: str, agora: str,
                           usuario: str) -> dict:
     """O boleto que o portal mostra pago: a guia paga e conciliada. ESCREVE.
@@ -365,7 +441,7 @@ def conciliar_pelo_portal(con, guia: dict, boleto: dict, *, hoje: str, agora: st
     nosso = boleto["nosso_numero"]
     situacao = boleto.get("situacao") or "PAGO"
     if guia["situacao"] == "REGISTRADA":
-        despesa = _despesa_do_boleto(con, nosso)
+        despesa = _despesa_com_o_dia(con, nosso)
         paga_em, de_onde = hoje, "dia em que o robô viu"
         if despesa and despesa.get("paga_em"):
             dia = str(despesa["paga_em"])[:10]
@@ -419,12 +495,67 @@ def _auditar(contexto, acao: str, tabela: str, ident: int, detalhes: dict) -> No
         agente=AGENTE, a_mando_de=mandante)
 
 
-def _gravar_estado(db, estado: dict) -> None:
-    """A marca da geração em curso, gravada ANTES do clique."""
+def _onde_o_processo(processo: dict) -> tuple[str, Any]:
+    """A linha do processo que roda: pelo `id` do contexto; sem ele, pelo código."""
+    pid = processo.get("id")
+    return ("id=%s", int(pid)) if pid else ("codigo=%s", CODIGO)
+
+
+def _estado_no_banco(con, processo: dict, *, prender: bool = False) -> dict | None:
+    """O `estado` do processo como está no banco (None sem a linha)."""
+    bd = banco(con)
+    if not bd.tem_tabela("au_processos"):
+        return None
+    onde, chave = _onde_o_processo(processo)
+    linha = bd.um(f"SELECT estado FROM au_processos WHERE {onde}"
+                  + (" FOR UPDATE" if prender else ""), (chave,))
+    if not linha:
+        return None
+    bruto = linha.get("estado")
+    if isinstance(bruto, dict):
+        return dict(bruto)
+    try:
+        lido = json.loads(bruto or "{}")
+    except (TypeError, ValueError):
+        lido = {}
+    return lido if isinstance(lido, dict) else {}
+
+
+def _juntar_marcas(do_banco: dict | None, incertas: dict, resolvidas: set[str]) -> dict:
+    """As marcas do banco que esta rodada não resolveu, mais as desta rodada."""
+    marcas = {k: v for k, v in dict((do_banco or {}).get(CHAVE_DO_ESTADO) or {}).items()
+              if k not in resolvidas}
+    marcas.update(incertas)
+    return marcas
+
+
+def _gravar_estado(db, processo: dict, incertas: dict, resolvidas: set[str], *,
+                   nova: str | None = None) -> dict | None:
+    """As marcas da geração, JUNTADAS às do banco, com a linha do processo presa
+    (`FOR UPDATE`): a marca de outra rodada não some debaixo desta.
+
+    Com `nova` — a marca gravada ANTES do «OK» —, se o banco já tem marca de
+    OUTRA rodada para a mesma data, nada se grava e a resposta é None: o robô
+    não clica. Só acontece se o despachante falhar (rodada órfã); a trava é
+    do robô, e não só dele (verificação da 07, 07/12/2026, achado M3).
+    Devolve as marcas como ficaram.
+    """
     with db.transaction() as con:
-        if banco(con).tem_tabela("au_processos"):
-            banco(con).escrever("UPDATE au_processos SET estado=%s WHERE codigo=%s",
-                                (json.dumps(estado, ensure_ascii=False), CODIGO))
+        atual = _estado_no_banco(con, processo, prender=True)
+        if atual is None:
+            return dict(incertas)
+        marcas = _juntar_marcas(atual, {k: v for k, v in incertas.items() if k != nova},
+                                resolvidas)
+        if nova is not None:
+            dia = incertas[nova].get("movimento")
+            if nova in marcas or any(m.get("movimento") == dia for m in marcas.values()):
+                return None
+            marcas[nova] = incertas[nova]
+        atual[CHAVE_DO_ESTADO] = marcas
+        onde, chave = _onde_o_processo(processo)
+        banco(con).escrever(f"UPDATE au_processos SET estado=%s WHERE {onde}",
+                            (json.dumps(atual, ensure_ascii=False), chave))
+        return marcas
 
 
 def _pasta_dos_arquivos(contexto) -> Path:
@@ -471,10 +602,8 @@ def _conferir_pdf(boleto: dict, lido: dict) -> None:
         raise BoletoNaoConfere(f"O PDF traz o nosso número {do_pdf} e a lista {nosso}.")
 
 
-def _registrar_um(contexto, nav, boleto: dict, *, hoje: str, agora: str) -> dict:
-    """Baixa, lê, confere e registra um boleto. Devolve o que fez."""
-    import despesas as DP
-    nosso = boleto["nosso_numero"]
+def _baixar_e_conferir(nav, boleto: dict) -> tuple[Any, dict]:
+    """Baixa o PDF do boleto e o confere contra a lista. Só LÊ."""
     link = CRA.link_do_pdf(boleto)
     if not link:
         raise BoletoNaoConfere("Não achei o link do PDF na linha do boleto.")
@@ -483,6 +612,74 @@ def _registrar_um(contexto, nav, boleto: dict, *, hoje: str, agora: str) -> dict
         raise BoletoNaoConfere("O link do boleto não devolveu um PDF.")
     lido = CRA.ler_boleto_pdf(pdf.corpo)
     _conferir_pdf(boleto, lido)
+    return pdf, lido
+
+
+def _lancar_despesa(contexto, *, nosso: str, lido: dict, pdf_corpo: bytes,
+                    guia: str, total_centavos: int, valor_centavos: int,
+                    vencimento: str | None) -> dict:
+    """O boleto nas despesas, para o oficial autorizar — uma vez só. ESCREVE.
+
+    Já há despesa viva deste boleto (do robô ou lançada à mão): não lança
+    outra (`despesa_existente`); com valor diferente, avisa. A do robô que o
+    oficial CANCELOU não volta: o cadastro é idempotente pela chave e
+    devolveria o id cancelado como se lançasse. A soma da guia tem de bater
+    com o boleto. A busca, a conferência e o cadastro vão na mesma transação.
+    Devolve `despesa_id`, `despesa_existente` e/ou `despesa_erro` (a frase
+    para o relato). Não levanta: o «OK» da geração pode já ter ido, e o
+    relato tem de sair.
+    """
+    import despesas as DP
+    try:
+        with contexto.db.transaction() as con:
+            existente = despesa_viva_do_boleto(con, nosso, barras=lido.get("barras"),
+                                               linha=lido.get("linha_digitavel"))
+            if existente:
+                saida: dict[str, Any] = {"despesa_existente": int(existente["id"])}
+                if int(existente.get("valor") or 0) != int(valor_centavos):
+                    saida["despesa_erro"] = (
+                        f"já há a despesa {existente['id']} para este boleto, de "
+                        f"R$ {reais(int(existente.get('valor') or 0))}, e o boleto é de "
+                        f"R$ {reais(int(valor_centavos))} — confira antes de autorizar")
+                return saida
+            do_robo = _despesa_do_boleto(con, nosso)
+            if do_robo and do_robo.get("situacao") == "CANCELADA":
+                return {"despesa_erro": (
+                    f"a despesa {do_robo['id']} que o robô lançou para este boleto foi "
+                    f"cancelada; o robô não a lança de novo — se o boleto é para pagar, "
+                    f"lance à mão")}
+            if int(total_centavos) != int(valor_centavos):
+                return {"despesa_erro": (
+                    f"a guia {guia} soma R$ {reais(int(total_centavos))} e o boleto é de "
+                    f"R$ {reais(int(valor_centavos))}; a despesa não foi lançada — "
+                    f"confira e lance à mão")}
+            despesa_id = DP.cadastrar(
+                con, agora=contexto.agora, por=QUEM, origem=ORIGEM_DA_DESPESA,
+                chave_origem=f"CRA:{nosso}",
+                beneficiario_nome=lido.get("beneficiario") or "IEPTB-MA (CRA-MA)",
+                beneficiario_documento="", valor_centavos=int(valor_centavos),
+                vencimento=vencimento, forma=DP.BOLETO, codigo=lido["linha_digitavel"],
+                descricao=(f"Repasse ao apresentante dos títulos pagos — boleto da "
+                           f"CRA-MA, guia {guia}, nosso número {nosso}"),
+                categoria=CATEGORIA_DA_DESPESA,
+                documento_especie="Boleto de repasse (CRA-MA)", documento_numero=nosso,
+                valor_esperado_centavos=int(total_centavos),
+                anexo=(f"boleto_repasse_cra_{nosso}.pdf", pdf_corpo),
+                pasta_anexos=_pasta_dos_arquivos(contexto) / "despesas")
+    except (DP.DespesaError, ValueError) as erro:
+        return {"despesa_erro": f"a despesa não foi lançada: {erro} — lance à mão"}
+    except Exception as erro:  # noqa: BLE001 — depois do «OK», o relato tem de sair
+        return {"despesa_erro": (f"a despesa não foi lançada (falha inesperada: "
+                                 f"{type(erro).__name__}: {str(erro)[:200]}) — lance à mão")}
+    _auditar(contexto, "DESPESA_CADASTRADA_PELO_ROBO", "dp_despesas", despesa_id,
+             {"nosso_numero": nosso, "guia": guia})
+    return {"despesa_id": int(despesa_id)}
+
+
+def _registrar_um(contexto, nav, boleto: dict, *, hoje: str, agora: str) -> dict:
+    """Baixa, lê, confere e registra um boleto. Devolve o que fez."""
+    nosso = boleto["nosso_numero"]
+    pdf, lido = _baixar_e_conferir(nav, boleto)
     _log(contexto.db, "PDF_LIDO", f"nosso número {nosso}: linha digitável conferida",
          detalhe={"valor": reais(int(lido["valor_centavos"]))})
     retorno_em = boleto.get("retorno_em") or boleto.get("geracao_em")
@@ -490,7 +687,8 @@ def _registrar_um(contexto, nav, boleto: dict, *, hoje: str, agora: str) -> dict
     with contexto.db.transaction() as con:
         atos = titulos_do_boleto(candidatos_da_cra(con, hoje=hoje),
                                  retorno_em=retorno_em,
-                                 repasse_centavos=int(boleto["repasse_centavos"]))
+                                 repasse_centavos=int(boleto["repasse_centavos"]),
+                                 feriados=REP.feriados_da_casa(con))
         g = registrar_boleto(con, atos=atos, nosso_numero=nosso, vencimento=vencimento,
                              valor_centavos=int(boleto["valor_centavos"]), hoje=hoje,
                              agora=agora, usuario=QUEM)
@@ -505,27 +703,25 @@ def _registrar_um(contexto, nav, boleto: dict, *, hoje: str, agora: str) -> dict
     feito = {"acao": "registrou a guia do boleto", "guia": f"{g['numero']}/{g['ano']}",
              "nosso_numero": nosso, "titulos": g["titulos"],
              "total": reais(g["total_centavos"]), "vencimento": vencimento}
-    try:
-        with contexto.db.transaction() as con:
-            despesa_id = DP.cadastrar(
-                con, agora=contexto.agora, por=QUEM, origem=ORIGEM_DA_DESPESA,
-                chave_origem=f"CRA:{nosso}",
-                beneficiario_nome=lido.get("beneficiario") or "IEPTB-MA (CRA-MA)",
-                beneficiario_documento="", valor_centavos=int(boleto["valor_centavos"]),
-                vencimento=vencimento, forma=DP.BOLETO, codigo=lido["linha_digitavel"],
-                descricao=(f"Repasse ao apresentante dos títulos pagos — boleto da "
-                           f"CRA-MA, guia {g['numero']}/{g['ano']}, nosso número {nosso}"),
-                categoria=CATEGORIA_DA_DESPESA,
-                documento_especie="Boleto de repasse (CRA-MA)", documento_numero=nosso,
-                valor_esperado_centavos=int(g["total_centavos"]),
-                anexo=(f"boleto_repasse_cra_{nosso}.pdf", pdf.corpo),
-                pasta_anexos=_pasta_dos_arquivos(contexto) / "despesas")
-        _auditar(contexto, "DESPESA_CADASTRADA_PELO_ROBO", "dp_despesas", despesa_id,
-                 {"nosso_numero": nosso, "guia": feito["guia"]})
-        feito["despesa_id"] = int(despesa_id)
-    except (DP.DespesaError, ValueError) as erro:
-        feito["despesa_erro"] = f"a despesa não foi lançada: {erro} — lance à mão"
+    feito.update(_lancar_despesa(contexto, nosso=nosso, lido=lido, pdf_corpo=pdf.corpo,
+                                 guia=feito["guia"], total_centavos=g["total_centavos"],
+                                 valor_centavos=int(boleto["valor_centavos"]),
+                                 vencimento=vencimento))
     return feito
+
+
+def _despesa_da_guia(contexto, nav, boleto: dict, guia: dict) -> dict:
+    """A guia já REGISTRADA cujo boleto não tem despesa viva: baixa o PDF de
+    novo, confere e lança — sem duplicar (`_lancar_despesa`). É o caso da
+    rodada que morreu entre gravar a guia e gravar a despesa, ou da despesa
+    recusada (verificação da 07, 07/12/2026, achado A2)."""
+    nosso = boleto["nosso_numero"]
+    pdf, lido = _baixar_e_conferir(nav, boleto)
+    return _lancar_despesa(contexto, nosso=nosso, lido=lido, pdf_corpo=pdf.corpo,
+                           guia=f"{guia['numero']}/{guia['ano']}",
+                           total_centavos=int(guia.get("total_centavos") or 0),
+                           valor_centavos=int(boleto["valor_centavos"]),
+                           vencimento=_vencimento(lido, boleto))
 
 
 def _resultado(situacao: str, relato: str, achados=(), acoes=(), **extra) -> dict:
@@ -596,18 +792,25 @@ def emitir_boletos_da_cra(contexto) -> dict:
     avisos: list[str] = []
     estado = dict(processo.get("estado") or {})
     incertas: dict[str, dict] = dict(estado.get(CHAVE_DO_ESTADO) or {})
+    resolvidas: set[str] = set()
+
+    # A TELA GERA PELA DATA, e não pela conta: o boleto novo, o boleto do
+    # retorno e a marca se acham pela data, em qualquer conta. O nome da conta
+    # pode vir escrito de um jeito na lista dos pendentes e de outro na tabela
+    # (verificação da 07, 07/12/2026, achado B1). Só a marca antiga (antes de
+    # 04/12/2026, por conta) ainda se resolve pela conta.
+    def boletos() -> list[dict]:
+        return [b for b in quadro[CRA.BOLETOS] if b["nosso_numero"]]
 
     def boletos_da_conta(conta: str) -> list[dict]:
         alvo = CRA.normalizar(conta)
-        return [b for b in quadro[CRA.BOLETOS]
-                if b["nosso_numero"] and CRA.normalizar(b.get("conta")) == alvo]
+        return [b for b in boletos() if CRA.normalizar(b.get("conta")) == alvo]
 
-    def da_conta(conta: str) -> set[str]:
-        return {_sem_o_p(b["nosso_numero"]) for b in boletos_da_conta(conta)}
+    def todos_os_nossos() -> set[str]:
+        return {_sem_o_p(b["nosso_numero"]) for b in boletos()}
 
-    def do_retorno(conta: str, movimento: str | None) -> list[dict]:
-        return [b for b in boletos_da_conta(conta)
-                if movimento and b.get("retorno_em") == movimento]
+    def do_retorno(movimento: str | None) -> list[dict]:
+        return [b for b in boletos() if movimento and b.get("retorno_em") == movimento]
 
     def datas_pendentes() -> set[str]:
         return {p.get("movimento_em") for p in quadro[CRA.PENDENTES] if p.get("movimento_em")}
@@ -619,16 +822,17 @@ def emitir_boletos_da_cra(contexto) -> dict:
     for chave, marca in list(incertas.items()):
         conta = marca.get("conta") or chave
         antes = {_sem_o_p(n) for n in marca.get("nossos_antes") or []}
-        novos = [b for b in boletos_da_conta(conta)
-                 if _sem_o_p(b["nosso_numero"]) not in antes]
         dia = marca.get("movimento")
         if "|" in chave:
+            novos = [b for b in boletos() if _sem_o_p(b["nosso_numero"]) not in antes]
             resolvida = any(b.get("retorno_em") == dia for b in novos) or (
                 bool(novos) and dia not in datas_pendentes())
         else:
-            resolvida = bool(novos)
+            resolvida = bool([b for b in boletos_da_conta(conta)
+                              if _sem_o_p(b["nosso_numero"]) not in antes])
         if resolvida:
             incertas.pop(chave)
+            resolvidas.add(chave)
             _log(contexto.db, "GERACAO_CONFIRMADA", f"{chave}: o boleto apareceu")
 
     # 2. GERAR — a tela gera pela DATA do retorno, e só ela. Por isso a trava é
@@ -706,7 +910,7 @@ def emitir_boletos_da_cra(contexto) -> dict:
         elif motivo:
             recusa = ("VALOR_NAO_CONFERE",
                       f"o valor não confere com o que a casa recebeu. {motivo}")
-        elif do_retorno(conta, movimento):
+        elif do_retorno(movimento):
             recusa = ("JA_HA_BOLETO_DO_RETORNO",
                       "já há boleto deste retorno na lista, e o portal ainda o dá como "
                       "pendente: o robô não gera outro. Confira no portal.")
@@ -722,24 +926,60 @@ def emitir_boletos_da_cra(contexto) -> dict:
                             "repasse": reais(repasse), "motivo": recusa[1][:300]})
             _log(contexto.db, "GERACAO_RECUSADA", f"{rotulo}: {recusa[1]}", nivel="AVISO")
             continue
-        try:
-            tela = CRA.abrir_tela_de_geracao(nav, pagina)
-        except CRA.PortalError as erro:
-            erros.append(f"Não gerei o boleto ({rotulo}): {erro} Nada foi enviado ao "
-                         f"portal.")
-            achados.append({"tipo": "EMITA_A_MAO", "conta": conta, "movimento": movimento,
-                            "repasse": reais(repasse), "motivo": str(erro)[:300]})
-            _log(contexto.db, "TELA_DE_GERACAO_RECUSADA", str(erro), nivel="ERRO")
-            break
-        antes = da_conta(conta)
+        antes = todos_os_nossos()
         ids = [int(a["ato_id"]) for a in atos]
         incertas[chave] = {"desde": agora, "conta": conta, "movimento": movimento,
                            "repasse_centavos": repasse, "nossos_antes": sorted(antes),
                            "titulos": ids}
-        estado[CHAVE_DO_ESTADO] = incertas
-        _gravar_estado(contexto.db, estado)
-        reservados |= set(ids)
-        datas_travadas.add(movimento)
+        gravadas = _gravar_estado(contexto.db, processo, incertas, resolvidas, nova=chave)
+        if gravadas is None:
+            incertas.pop(chave)
+            avisos.append(f"Não gerei o boleto ({rotulo}): outra rodada já marcou a "
+                          f"geração deste retorno. O robô não clica de novo; confira no "
+                          f"portal.")
+            achados.append({"tipo": "GERACAO_INCERTA", "conta": conta,
+                            "movimento": movimento, "desde": "outra rodada"})
+            _log(contexto.db, "GERACAO_DE_OUTRA_RODADA", rotulo, nivel="AVISO")
+            break
+        incertas = estado[CHAVE_DO_ESTADO] = gravadas
+        # COM A MARCA GRAVADA, O PORTAL SE RELÊ ANTES DO «OK»: outra rodada pode
+        # ter clicado e confirmado (e tirado a marca dela) entre a leitura desta
+        # e a marca. Se a data saiu dos pendentes, se já há boleto do retorno ou
+        # se a lista mudou, esta rodada não clica (revisão das correções da 07,
+        # 08/12/2026). A tela se abre da lista relida.
+        mudou = None
+        try:
+            pagina, quadro = _ler_o_portal(nav, inicio, ate=agora_dt.date())
+            if movimento not in datas_pendentes() or do_retorno(movimento) or \
+                    todos_os_nossos() != antes:
+                mudou = ("o portal mudou entre a leitura e o clique (o retorno saiu dos "
+                         "pendentes ou a lista de boletos mudou): outra rodada ou alguém "
+                         "no portal pode ter gerado. O robô não clica; confira no portal.")
+            else:
+                tela = CRA.abrir_tela_de_geracao(nav, pagina)
+        except CRA.PortalError as erro:
+            mudou = f"{erro} Nada foi enviado ao portal."
+        if mudou:
+            # Não houve clique: a marca sai.
+            incertas.pop(chave, None)
+            resolvidas.add(chave)
+            incertas = estado[CHAVE_DO_ESTADO] = (
+                _gravar_estado(contexto.db, processo, incertas, resolvidas) or {})
+            erros.append(f"Não gerei o boleto ({rotulo}): {mudou}")
+            achados.append({"tipo": "EMITA_A_MAO", "conta": conta, "movimento": movimento,
+                            "repasse": reais(repasse), "motivo": mudou[:300]})
+            _log(contexto.db, "TELA_DE_GERACAO_RECUSADA", mudou, nivel="ERRO")
+            break
+        reservados |= set(ids) | {int(a) for m in incertas.values()
+                                  for a in (m.get("titulos") or [])}
+        datas_travadas |= {m.get("movimento") for m in incertas.values()
+                           if m.get("movimento")}
+        # O clique vai à lista do que o robô fez ANTES de sair: se a resposta
+        # não vier, a página da rodada não diz «Nada: esta rodada só leu»
+        # (verificação da 07, 07/12/2026, achado M2).
+        clique = {"acao": "clicou «OK» em «Gerar boleto» (não confirmado)",
+                  "conta": conta, "movimento": movimento, "repasse": reais(repasse)}
+        acoes.append(clique)
         try:
             resposta = CRA.enviar_geracao(nav, tela, retorno=date.fromisoformat(movimento))
             _log(contexto.db, "GERAR_BOLETO", f"{rotulo}: «OK» enviado")
@@ -751,14 +991,15 @@ def emitir_boletos_da_cra(contexto) -> dict:
             _log(contexto.db, "GERAR_BOLETO_FALHOU", str(erro), nivel="ERRO")
             break
         gerou_nesta_rodada = True
-        novos = [b for b in boletos_da_conta(conta)
-                 if _sem_o_p(b["nosso_numero"]) not in antes]
+        novos = [b for b in boletos() if _sem_o_p(b["nosso_numero"]) not in antes]
         certo = [b for b in novos if b.get("retorno_em") == movimento
                  and b.get("valor_centavos") == repasse]
         if len(novos) == 1 and certo:
             incertas.pop(chave)
-            acoes.append({"acao": "gerou o boleto no portal", "conta": conta,
-                          "movimento": movimento, "nosso_numero": novos[0]["nosso_numero"]})
+            resolvidas.add(chave)
+            acoes[acoes.index(clique)] = {
+                "acao": "gerou o boleto no portal", "conta": conta,
+                "movimento": movimento, "nosso_numero": novos[0]["nosso_numero"]}
             _log(contexto.db, "GERACAO_CONFIRMADA", f"{rotulo}: boleto novo na lista")
         elif novos:
             # O boleto saiu, mas não é o pedido. A marca só sai se o retorno deixou
@@ -766,6 +1007,7 @@ def emitir_boletos_da_cra(contexto) -> dict:
             # gente. E a rodada para aqui.
             if movimento not in datas_pendentes():
                 incertas.pop(chave)
+                resolvidas.add(chave)
             erros.append(
                 f"Gerei o boleto ({rotulo}) e a lista trouxe {len(novos)} boleto(s) novo(s) "
                 f"que não batem com o pedido: "
@@ -773,8 +1015,8 @@ def emitir_boletos_da_cra(contexto) -> dict:
                 f"de pagar; o robô não gera mais nada nesta rodada.")
             _log(contexto.db, "GERACAO_DIVERGENTE",
                  f"{rotulo}: {', '.join(b['nosso_numero'] for b in novos)}", nivel="ERRO")
-            estado[CHAVE_DO_ESTADO] = incertas
-            _gravar_estado(contexto.db, estado)
+            incertas = estado[CHAVE_DO_ESTADO] = (
+                _gravar_estado(contexto.db, processo, incertas, resolvidas) or {})
             break
         else:
             nota = (" O portal devolveu a tela «Gerar boleto»: recusou a data ou pede mais "
@@ -784,8 +1026,8 @@ def emitir_boletos_da_cra(contexto) -> dict:
                           f"outro nesta rodada. Confira no portal.{nota}")
             _log(contexto.db, "GERACAO_NAO_CONFIRMADA", rotulo + nota, nivel="AVISO")
             break
-        estado[CHAVE_DO_ESTADO] = incertas
-        _gravar_estado(contexto.db, estado)
+        incertas = estado[CHAVE_DO_ESTADO] = (
+            _gravar_estado(contexto.db, processo, incertas, resolvidas) or {})
 
     # 3. REGISTRAR o boleto em aberto que ainda não é guia.
     with contexto.db.connect() as con:
@@ -795,7 +1037,49 @@ def emitir_boletos_da_cra(contexto) -> dict:
         nosso = boleto["nosso_numero"]
         if not nosso or not CRA.em_aberto(boleto):
             continue
-        if guia_do_boleto(registradas, nosso):
+        guia = guia_do_boleto(registradas, nosso)
+        if guia:
+            rotulo_guia = f"{guia['numero']}/{guia['ano']}"
+            if guia["situacao"] == "REGISTRADA":
+                with contexto.db.connect() as con:
+                    tem_despesa = despesa_viva_do_boleto(con, nosso)
+                por_que = ""
+                if not tem_despesa and pode_agir:
+                    try:
+                        lancou = _despesa_da_guia(contexto, nav, boleto, guia)
+                    except (BoletoNaoConfere, CRA.PortalError) as erro:
+                        lancou = {"despesa_erro": f"{erro} — lance à mão"}
+                    except Exception as erro:  # noqa: BLE001 — o relato tem de sair
+                        lancou = {"despesa_erro": (
+                            f"falha inesperada ({type(erro).__name__}: "
+                            f"{str(erro)[:200]}) — lance à mão")}
+                    if lancou.get("despesa_erro"):
+                        por_que = f" Ao lançar: {lancou['despesa_erro']}."
+                    if lancou.get("despesa_id"):
+                        acoes.append({"acao": "lançou a despesa da guia", "guia": rotulo_guia,
+                                      "nosso_numero": nosso,
+                                      "despesa_id": lancou["despesa_id"]})
+                        _log(contexto.db, "DESPESA_DA_GUIA",
+                             f"guia {rotulo_guia}: despesa {lancou['despesa_id']} lançada")
+                    tem_despesa = (lancou.get("despesa_id") or lancou.get("despesa_existente")) \
+                        and not lancou.get("despesa_erro")
+                    if lancou.get("despesa_existente") and lancou.get("despesa_erro"):
+                        avisos.append(f"Boleto {nosso}: {lancou['despesa_erro']}.")
+                        achados.append({"tipo": "DESPESA_DIFERENTE", "nosso_numero": nosso,
+                                        "guia": rotulo_guia})
+                        continue
+                if not tem_despesa:
+                    # A guia está registrada e o boleto não tem despesa: ninguém
+                    # o paga se ninguém disser. Não conta como «esperando o
+                    # pagamento» — a frase de lá diria que a despesa existe.
+                    avisos.append(
+                        f"A guia {rotulo_guia} (boleto {nosso}) está registrada e não "
+                        f"achei a despesa do boleto (nem a do robô, nem uma lançada à mão "
+                        f"com o nosso número no documento): lance-a à mão em Despesas, ou "
+                        f"confira se foi lançada sem o nosso número.{por_que}")
+                    achados.append({"tipo": "GUIA_SEM_DESPESA", "nosso_numero": nosso,
+                                    "guia": rotulo_guia})
+                    continue
             esperando_pagamento += 1
             continue
         if not pode_agir:
@@ -812,10 +1096,23 @@ def emitir_boletos_da_cra(contexto) -> dict:
             _log(contexto.db, "BOLETO_NAO_CONFERE", f"nosso número {nosso}: {erro}",
                  nivel="ERRO")
             continue
+        except Exception as erro:  # noqa: BLE001 — o «OK» pode ter ido; o relato sai
+            erros.append(f"Boleto {nosso}: falha inesperada ao registrar "
+                         f"({type(erro).__name__}: {str(erro)[:200]}). Confira em "
+                         f"Repasses se a guia ficou registrada.")
+            achados.append({"tipo": "BOLETO_NAO_REGISTRADO", "nosso_numero": nosso,
+                            "motivo": f"{type(erro).__name__}: {str(erro)[:250]}"})
+            _log(contexto.db, "BOLETO_FALHA_INESPERADA", f"nosso número {nosso}: {erro!r}",
+                 nivel="ERRO")
+            continue
         acoes.append(feito)
-        esperando_pagamento += 1
         if feito.get("despesa_erro"):
             avisos.append(f"Boleto {nosso}: {feito['despesa_erro']}.")
+            achados.append({"tipo": ("DESPESA_DIFERENTE" if feito.get("despesa_existente")
+                                     else "GUIA_SEM_DESPESA"),
+                            "nosso_numero": nosso, "guia": feito["guia"]})
+        else:
+            esperando_pagamento += 1
 
     # 4. CONCILIAR o boleto que o portal mostra pago.
     for boleto in quadro[CRA.BOLETOS]:
@@ -836,9 +1133,10 @@ def emitir_boletos_da_cra(contexto) -> dict:
             continue
         try:
             with contexto.db.transaction() as con:
-                if guia["situacao"] == "REGISTRADA" and not _despesa_do_boleto(con, nosso):
-                    # Registrada à mão, sem a despesa do robô: o portal diz que pagou
-                    # e não diz o dia, e é pelo dia que se mede o prazo do repasse.
+                if guia["situacao"] == "REGISTRADA" and not _despesa_com_o_dia(con, nosso):
+                    # Registrada à mão, sem a despesa do robô nem despesa paga à
+                    # mão: o portal diz que pagou e não diz o dia, e é pelo dia que
+                    # se mede o prazo do repasse.
                     avisos.append(
                         f"O boleto {nosso} está pago no portal e a guia "
                         f"{guia['numero']}/{guia['ano']} foi registrada à mão: informe o "
@@ -861,7 +1159,7 @@ def emitir_boletos_da_cra(contexto) -> dict:
 
     if esperando_pagamento:
         avisos.append(f"{esperando_pagamento} boleto(s) de repasse esperando o pagamento: "
-                      f"a despesa de cada um espera a sua autorização em Despesas.")
+                      f"a despesa de cada um está em Despesas, para a sua autorização.")
     partes = []
     if acoes:
         partes.append("Feito: " + "; ".join(
@@ -874,6 +1172,12 @@ def emitir_boletos_da_cra(contexto) -> dict:
     if not partes:
         partes.append("Nenhum boleto de repasse pendente no portal da CRA.")
     situacao = "ERRO" if erros else ("AVISO" if (avisos or achados) else "OK")
+    # O estado que o corredor grava no fim é o do banco JUNTADO ao desta
+    # rodada: a marca que outra rodada gravou no meio não some (M3).
+    with contexto.db.connect() as con:
+        no_banco = _estado_no_banco(con, processo)
+    if no_banco is not None:
+        incertas = _juntar_marcas(no_banco, incertas, resolvidas)
     if incertas or CHAVE_DO_ESTADO in estado:
         estado[CHAVE_DO_ESTADO] = incertas
     return _resultado(situacao, " ".join(partes), achados, acoes,

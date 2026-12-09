@@ -3,8 +3,15 @@
 A MAQUININHA TEM OUTRA RODADA (`COBRANCA_MAQUINA`). O cliente paga na frente
 do balcão, e esperar a rodada de meia hora deixa o pagamento no ar. Essa
 rodada pergunta a Parcela a cada poucos segundos enquanto a cobrança é
-recente, e uma vez por minuto no resto do dia. Boleto, pedido e PDF
-continuam na rodada de meia hora.
+recente, e uma vez por minuto no resto do dia. Pedido e PDF continuam na
+rodada de meia hora.
+
+O LINK DA PARCELA TAMBÉM ENTRA NELA (A016, 09/12/2026). O Pix ou o boleto
+pelo link só era perguntado na rodada de meia hora: o pagamento levava de
+0 a 29 minutos para cair (uns 12 em média, medido de 23/11 a 09/12). Agora
+o link do dia é perguntado a cada 15 segundos enquanto é recente (ordem do
+oficial: «a consulta a cada 15s») e uma vez por minuto no resto do dia. O
+link de outro dia segue na rodada de meia hora.
 
 O CONTRATO (o do `automacao_processos`)
     def verificar(contexto) -> {"situacao": "OK"|"AVISO"|"ERRO", "relato": str,
@@ -47,6 +54,9 @@ VIGILIA_PASSO_S = 4
 #: Neste prazo o cliente ainda está no balcão. A pergunta é a cada poucos
 #: segundos. Depois disso, no mesmo dia, uma vez por minuto basta.
 VIGILIA_RECENTE_MIN = 60
+#: O link (Pix ou boleto pelo celular): o cliente paga longe do balcão, e a
+#: pergunta a cada 15 s basta (ordem do oficial, 09/12/2026).
+VIGILIA_LINK_PASSO_S = 15
 
 CATALOGO = (
     {"codigo": "COBRANCA_ACOMPANHAR", "nome": "Cobrança — acompanhar os boletos no banco",
@@ -56,8 +66,9 @@ CATALOGO = (
      "setor": "GESTAO", "funcao": "cobranca_automacao.vigiar_maquina", "robo_oficial": "FINANCEIRO",
      "timeout_s": 90,
      "descricao": "Enquanto há cobrança recente na maquininha, pergunta à Parcela "
-                  "a cada poucos segundos e grava o pagamento. A rodada de meia hora "
-                  "segue com boleto, pedido e PDF.",
+                  "a cada poucos segundos e grava o pagamento; o link do dia (Pix ou "
+                  "boleto), a cada 15 segundos. A rodada de meia hora segue com o "
+                  "link de outro dia, pedido e PDF.",
      "agenda": {"dias": [0, 1, 2, 3, 4], "intervalo_min": 1, "janela": ["08:00", "18:00"]}},
 )
 
@@ -125,6 +136,10 @@ def acompanhar(contexto) -> dict:
     if contexto.processo.get("pode_agir"):
         with contexto.db.transaction() as con:
             CB.recolher_no_caixa_geral(con, por="automação", agora=contexto.agora)
+            # O valor completo do protocolo nos depósitos quita os itens
+            # (titular, 09/12/2026): o complemento do balcão, o item sem valor
+            # resolvido depois e a cobrança que entrou antes da versão.
+            CB.quitar_pelo_saldo(con, por="automação", agora=contexto.agora)
     with contexto.db.connect() as con:
         cfg = CB.configuracao(con)
         n = CB.contagem(con)
@@ -194,8 +209,25 @@ def _na_maquina(con, *, ambiente: str, desde: str) -> list[dict]:
         (CB.PARCELA, ambiente, list(CB.EM_ABERTO), list(CB.FORMAS_NA_MAQUINA), desde))
 
 
+def _links_do_dia(con, *, ambiente: str, desde: str) -> list[dict]:
+    """Os links da Parcela (Pix ou boleto) ainda abertos, deste ambiente, desde `desde`.
+
+    Já enviados: têm o id do link. Pergunta-se pelo próprio link, e nunca pela
+    venda do dia e do valor, como na maquininha."""
+    return banco(con).ler(
+        """SELECT * FROM cb_cobrancas
+            WHERE banco = %s AND ambiente = %s
+              AND situacao = ANY(%s)
+              AND coalesce(banco_id, '') <> '' AND banco_id NOT LIKE 'pos:%%'
+              AND coalesce(link_pagamento, '') <> ''
+              AND criada_em >= %s
+            ORDER BY id""",
+        (CB.PARCELA, ambiente, list(CB.EM_ABERTO), desde))
+
+
 def vigiar_maquina(contexto, *, pausa=time.sleep, limite_s: int = VIGILIA_S,
                    passo_s: int = VIGILIA_PASSO_S, recente_min: int = VIGILIA_RECENTE_MIN,
+                   link_passo_s: int = VIGILIA_LINK_PASSO_S,
                    relogio=time.monotonic) -> dict:
     """Confirma na hora o que foi pago na maquininha. ESCREVE quando pode agir.
 
@@ -204,6 +236,8 @@ def vigiar_maquina(contexto, *, pausa=time.sleep, limite_s: int = VIGILIA_S,
     até o prazo desta rodada. Cobrança mais velha, do mesmo dia, é
     perguntada uma vez: o pago aparece no minuto seguinte, e uma cobrança
     antiga que ninguém pagou não fica chamando o banco a cada quatro segundos.
+    O link do dia entra do mesmo jeito, mas o recente é perguntado a cada
+    `link_passo_s` (15 s), e não a cada quatro.
     """
     base = contexto.agora.replace(tzinfo=None, microsecond=0)
     inicio_do_dia = _iso_local(base.replace(hour=0, minute=0, second=0))
@@ -214,10 +248,11 @@ def vigiar_maquina(contexto, *, pausa=time.sleep, limite_s: int = VIGILIA_S,
     if not contexto.processo.get("pode_agir"):
         with contexto.db.connect() as con:
             n = len(_na_maquina(con, ambiente=ambiente, desde=inicio_do_dia))
+            n += len(_links_do_dia(con, ambiente=ambiente, desde=inicio_do_dia))
         return {"situacao": "AVISO" if n else "OK",
-                "relato": (f"{n} cobrança(s) na maquininha (pode_agir desligado: "
+                "relato": (f"{n} cobrança(s) na maquininha ou por link (pode_agir desligado: "
                            "o processo só lê)." if n else
-                           "Nenhuma cobrança do dia na maquininha."),
+                           "Nenhuma cobrança do dia na maquininha nem por link."),
                 "achados": [], "acoes": []}
     fim = relogio() + limite_s
     mudaram: list[tuple[int, str]] = []
@@ -225,13 +260,23 @@ def vigiar_maquina(contexto, *, pausa=time.sleep, limite_s: int = VIGILIA_S,
     cliente = None
     primeira = True
     consultas = 0
+    perguntado: dict[int, float] = {}   # o link: quando foi perguntado pela última vez
+    resolvidas: set[int] = set()        # paga ou cancelada: não se espera mais por ela
     while True:
         with contexto.db.connect() as con:
             abertas = _na_maquina(con, ambiente=ambiente, desde=inicio_do_dia)
+            links = _links_do_dia(con, ambiente=ambiente, desde=inicio_do_dia)
         recentes = [c for c in abertas if str(c.get("criada_em") or "") >= corte]
-        alvo = abertas if primeira else recentes
+        links_recentes = [c for c in links if str(c.get("criada_em") or "") >= corte]
+        if primeira:
+            alvo = abertas + links
+        else:
+            agora_s = relogio()
+            alvo = recentes + [c for c in links_recentes
+                               if agora_s - perguntado.get(int(c["id"]), agora_s - link_passo_s)
+                               >= link_passo_s]
         primeira = False
-        if not alvo:
+        if not alvo and not (recentes or links_recentes):
             break
         if cfg.get("cobranca_banco") != CB.PARCELA:
             return {"situacao": "AVISO",
@@ -244,6 +289,7 @@ def vigiar_maquina(contexto, *, pausa=time.sleep, limite_s: int = VIGILIA_S,
                 return {"situacao": "AVISO", "relato": str(erro), "achados": [], "acoes": []}
         for c in alvo:
             consultas += 1
+            perguntado[int(c["id"])] = relogio()
             try:
                 nova = CBB.atualizar(contexto.db, int(c["id"]), cliente=cliente,
                                      por="automação", agora=contexto.agora)
@@ -256,17 +302,22 @@ def vigiar_maquina(contexto, *, pausa=time.sleep, limite_s: int = VIGILIA_S,
             except (CBB.BancoError, CB.CobrancaError) as erro:
                 falharam.append((int(c["id"]), str(erro)))
                 continue
+            if nova not in CB.EM_ABERTO:
+                resolvidas.add(int(c["id"]))
             if nova != c["situacao"]:
                 mudaram.append((int(c["id"]), nova))
                 _auditar(contexto, "COBRANCA_ATUALIZADA_PELO_BANCO", int(c["id"]),
                          {"situacao": nova}, agente=AGENTE_DA_MAQUINA)
-        if not recentes or relogio() >= fim:
+        # Nada pendente, nada de pergunta frequente: a vigília acaba aqui.
+        recentes = [c for c in recentes if int(c["id"]) not in resolvidas]
+        links_recentes = [c for c in links_recentes if int(c["id"]) not in resolvidas]
+        if not (recentes or links_recentes) or relogio() >= fim:
             break
-        pausa(passo_s)
+        pausa(passo_s if recentes else link_passo_s)
     if not consultas and not mudaram:
-        relato = "Nenhuma cobrança do dia na maquininha."
+        relato = "Nenhuma cobrança do dia na maquininha nem por link."
     else:
-        relato = (f"Maquininha: {consultas} consulta(s), {len(mudaram)} confirmada(s), "
+        relato = (f"Maquininha e links: {consultas} consulta(s), {len(mudaram)} confirmada(s), "
                   f"{len(falharam)} falha(s).")
     return {"situacao": "AVISO" if falharam else "OK", "relato": relato,
             "achados": [{"tipo": "FALHOU", "cobranca_id": i, "motivo": m} for i, m in falharam],

@@ -52,6 +52,13 @@ from nucleo_schema import init_nucleo_schema     # noqa: E402
 from pt_schema import init_pt_schema             # noqa: E402
 
 AGORA = "2026-08-24T09:00:00"
+
+# A DECLARAÇÃO DE ANUÊNCIA (CN-MA art. 942, § 2º, 06/12/2026): a hipótese da
+# anuência só se lavra com quem anuiu, em que qualidade e como se autentica.
+ANUENCIA = {"anuente_nome": "CREDORA EXEMPLO LTDA",
+            "anuente_documento": "11222333000181",
+            "anuente_qualidade": "CREDOR",
+            "anuencia_autenticacao": "FIRMA_RECONHECIDA"}
 EXTENSO = "vinte e quatro dias do mês de agosto do ano de dois mil e vinte e seis"
 SV = {
     "unit_name": "SERVENTIA EXTRAJUDICIAL DO OFÍCIO ÚNICO DE CIDADE EXEMPLO",
@@ -525,6 +532,40 @@ def test_nao_paga_titulo_em_situacao_final(situacao_final):
         PT.lancar_pagamento(con, titulo_id, sv=SV, agora=AGORA, data_extenso=EXTENSO)
 
 
+def test_acima_do_saldo_so_o_que_se_lancou_de_emolumentos():
+    """CN-MA art. 925, §§ 9º e 10: o valor recebido é o principal mais os
+    emolumentos e despesas — juros, não. O saldo é R$ 1.482,78."""
+    con = banco()
+    titulo_id = _titulo_apontado(con)
+    with pytest.raises(PT.ProtestoError, match="acima do principal"):
+        PT.lancar_pagamento(con, titulo_id, sv=SV, agora=AGORA,
+                            data_extenso=EXTENSO, valor_pago="1.600,00",
+                            emolumentos="100,00", forma_pagamento="TRANSFERENCIA")
+    PT.lancar_pagamento(con, titulo_id, sv=SV, agora=AGORA, data_extenso=EXTENSO,
+                        valor_pago="1.582,78", emolumentos="100,00",
+                        forma_pagamento="TRANSFERENCIA")
+    assert PT.titulo(con, titulo_id)["situacao"] == "PAGO"
+
+
+def test_o_teto_da_especie_segue_o_salario_minimo_gravado():
+    """CN-MA art. 925, § 1º: em espécie, só até dois salários-mínimos. Sem nada
+    gravado vale o de 2026 (R$ 1.621,00: o título de R$ 1.482,78 cabe); com o
+    mínimo gravado em `settings`, vale o gravado."""
+    con = banco()
+    assert PT.salario_minimo_centavos(con) == 162100
+    con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO settings(key, value) VALUES (?, ?)",
+                (PT.SALARIO_MINIMO_CHAVE, "700,00"))
+    assert PT.salario_minimo_centavos(con) == 70000
+    titulo_id = _titulo_apontado(con)
+    with pytest.raises(PT.ProtestoError, match="dois salários-mínimos"):
+        PT.lancar_pagamento(con, titulo_id, sv=SV, agora=AGORA,
+                            data_extenso=EXTENSO, forma_pagamento="ESPECIE")
+    PT.lancar_pagamento(con, titulo_id, sv=SV, agora=AGORA, data_extenso=EXTENSO,
+                        forma_pagamento="CARTAO")
+    assert PT.titulo(con, titulo_id)["situacao"] == "PAGO"
+
+
 def test_pagamento_sem_valor_informado_grava_detalhe_vazio():
     con = banco()
     titulo_id = _titulo_apontado(con)
@@ -574,7 +615,7 @@ def test_cancela_com_cada_hipotese_do_catalogo(hipotese):
     resultado = PT.lancar_cancelamento(
         con, titulo_id, hipotese=hipotese,
         fundamento="Conferido o título apresentado pela parte interessada.",
-        agora=AGORA)
+        agora=AGORA, **(ANUENCIA if hipotese == "ANUENCIA_CREDOR" else {}))
     assert resultado["hipotese"] == hipotese
     assert resultado["fundamento_legal"] == PT.CATALOGO_CANCELAMENTO[hipotese]["fundamento_legal"]
     assert PT.titulo(con, titulo_id)["situacao"] == "CANCELADO"
@@ -670,9 +711,32 @@ def test_o_pago_depois_do_protesto_pela_regra_antiga_se_cancela(hipotese):
         PT.HIPOTESES_DO_PAGO_DEPOIS_DO_PROTESTO)
     PT.lancar_cancelamento(con, titulo_id, hipotese=hipotese,
                            fundamento="Carta de anuência do credor, com firma.",
-                           agora=AGORA)
+                           agora=AGORA,
+                           **(ANUENCIA if hipotese == "ANUENCIA_CREDOR" else {}))
     assert PT.titulo(con, titulo_id)["situacao"] == "CANCELADO"
     assert not PT.protesto_em_pe(con, titulo_id)
+
+
+def test_a_anuencia_grava_o_anuente_e_recusa_documento_que_nao_confere():
+    """CN-MA art. 942, § 2º: a identificação completa do anuente vai ao ato; o
+    CPF/CNPJ que não passa no dígito não identifica ninguém. A anuência
+    eletrônica da CENPROT vale no lugar da firma (CNN art. 358)."""
+    con = banco()
+    titulo_id = _titulo_protestado(con)
+    with pytest.raises(PT.ProtestoError, match="dígito|digito"):
+        PT.lancar_cancelamento(con, titulo_id, hipotese="ANUENCIA_CREDOR",
+                               fundamento="Carta de anuência do credor, com firma.",
+                               agora=AGORA,
+                               **{**ANUENCIA, "anuente_documento": "11222333000182"})
+    feito = PT.lancar_cancelamento(
+        con, titulo_id, hipotese="ANUENCIA_CREDOR",
+        fundamento="Anuência eletrônica recebida pela CENPROT.", agora=AGORA,
+        **{**ANUENCIA, "anuencia_autenticacao": "ELETRONICA"})
+    assert feito["anuencia"] == {"anuente_nome": "CREDORA EXEMPLO LTDA",
+                                 "anuente_documento": "11222333000181",
+                                 "anuente_qualidade": "CREDOR",
+                                 "autenticacao": "ELETRONICA"}
+    assert PT.titulo(con, titulo_id)["situacao"] == "CANCELADO"
 
 
 def test_o_pago_depois_do_protesto_nao_se_cancela_pelo_pagamento_lancado_aqui():

@@ -225,6 +225,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
             pedido["ficha"] = (url_for("protesto_titulo",
                                        titulo_id=p["titulo_id"],
                                        hipotese="ANUENCIA_CREDOR",
+                                       # A anuência veio eletrônica, pela
+                                       # Central (CN-MA art. 942, § 2º; CNN
+                                       # art. 358): quem lança completa o
+                                       # anuente.
+                                       anuencia_autenticacao="ELETRONICA",
                                        fundamento=fundamento)
                                if p.get("titulo_id") else None)
         return render_template(

@@ -182,6 +182,32 @@ FORMAS_DE_PAGAMENTO = {
     "PG_CRC": "PG feito pela CRC",
 }
 
+# O TETO DO PAGAMENTO EM ESPÉCIE — CN-MA art. 925, § 1º: em dinheiro, só o
+# título que não passa de DOIS SALÁRIOS-MÍNIMOS; acima disso, meio eletrônico
+# (§ 2º). O sistema não guardava o salário-mínimo em lugar nenhum (06/12/2026):
+# o valor de 2026 é o do Decreto nº 12.797, de 23/12/2025 (R$ 1.621,00, desde
+# 1º/01/2026). Quando o mínimo mudar, grava-se o novo em `settings`, chave
+# `SALARIO_MINIMO_CHAVE`, em reais («1.700,00») — e ele vale sem nova versão.
+SALARIO_MINIMO_PADRAO_CENTAVOS = 162100
+SALARIO_MINIMO_CHAVE = "salario_minimo"
+
+# A DECLARAÇÃO DE ANUÊNCIA — CN-MA art. 942, § 2º, e Lei 9.492/1997, art. 26,
+# § 1º: firmada pelo credor originário ou pelo endossatário (endosso
+# translativo), com a identificação completa do anuente e a firma reconhecida.
+# O APRESENTANTE entra aqui pela decisão do oficial de 14/10/2026 (ver
+# `CATALOGO_CANCELAMENTO`). A anuência ELETRÔNICA recebida pela CENPROT vale
+# no lugar da firma (CNN art. 358; CN-MA arts. 889 e 891, III): é a assinatura
+# eletrônica, e não a firma, que a autentica.
+QUALIDADES_DO_ANUENTE = {
+    "CREDOR": "credor originário",
+    "ENDOSSATARIO": "endossatário (endosso translativo)",
+    "APRESENTANTE": "apresentante (decisão do oficial de 14/10/2026)",
+}
+AUTENTICACOES_DA_ANUENCIA = {
+    "FIRMA_RECONHECIDA": "declaração com firma reconhecida",
+    "ELETRONICA": "anuência eletrônica (CENPROT, assinada eletronicamente)",
+}
+
 # O vocabulario inteiro dos atos da vida de um titulo — de tbAvisoProtesto e
 # de atribuicoes.ATOS (atribuicao 2). So APONTAMENTO tem funcao nesta versao.
 TIPOS_ATO = ("APONTAMENTO", "INTIMACAO", "PROTESTO", "PAGAMENTO",
@@ -2166,6 +2192,70 @@ def recusar_pagamento_na_situacao(tit: dict) -> None:
             f"{tit['situacao']} — não há como registrar pagamento.")
 
 
+def salario_minimo_centavos(con) -> int:
+    """O salário-mínimo vigente, em centavos: o de `settings` quando gravado,
+    senão o de 2026 (`SALARIO_MINIMO_PADRAO_CENTAVOS`). Só LÊ."""
+    bd = banco(con)
+    if bd.tem_tabela("settings"):
+        linha = bd.um("SELECT value FROM settings WHERE key=%s",
+                      (SALARIO_MINIMO_CHAVE,))
+        gravado = centavos(str((linha or {}).get("value") or "").strip())
+        if gravado > 0:
+            return gravado
+    return SALARIO_MINIMO_PADRAO_CENTAVOS
+
+
+def _reais_br(valor_centavos: int) -> str:
+    inteiro, resto = divmod(abs(int(valor_centavos)), 100)
+    return f"{inteiro:,}".replace(",", ".") + f",{resto:02d}"
+
+
+def _recusar_especie_acima_do_teto(con, tit: dict, forma: str) -> None:
+    """CN-MA art. 925, § 1º: em dinheiro, só o título que não ultrapassa o
+    equivalente a dois salários-mínimos. O valor que conta é o do título (o
+    do documento apresentado), e não o que se está pagando."""
+    if forma != "ESPECIE":
+        return
+    valor = int(tit.get("valor_centavos") or 0) or int(tit.get("saldo_centavos") or 0)
+    teto = 2 * salario_minimo_centavos(con)
+    if valor > teto:
+        raise ProtestoError(
+            f"Pagamento em espécie recusado: o título {tit['numero_titulo']} é "
+            f"de R$ {_reais_br(valor)}, acima de dois salários-mínimos (R$ "
+            f"{_reais_br(teto)}). Em dinheiro, só até esse valor (Código de "
+            f"Normas do TJMA, art. 925, § 1º); acima dele, o pagamento é por "
+            f"meio eletrônico — boleto, transferência, PIX ou cartão (§ 2º).")
+
+
+def _recusar_acima_do_principal(tit: dict, valor_pago: Any,
+                                emolumentos: Any) -> None:
+    """CN-MA art. 925, §§ 9º e 10: o tabelião não recebe juros; o valor
+    recebido se limita ao principal do título (o saldo apresentado), mais os
+    emolumentos e despesas. O que passa do saldo só se aceita até o que se
+    lançou em `emolumentos`. Pagamento a menor não se recusa aqui."""
+    if valor_pago in (None, ""):
+        return
+    principal = int(tit.get("saldo_centavos") or 0) or int(tit.get("valor_centavos") or 0)
+    if principal <= 0:
+        return
+    pago = centavos(valor_pago)
+    emol = centavos(emolumentos) if str(emolumentos or "").strip() else 0
+    if pago > principal + max(emol, 0):
+        raise ProtestoError(
+            f"Valor pago acima do principal: R$ {_reais_br(pago)} para o "
+            f"título {tit['numero_titulo']}, de saldo R$ "
+            f"{_reais_br(principal)}"
+            + (f" (mais R$ {_reais_br(emol)} de emolumentos lançados)"
+               if emol else "")
+            + ". O tabelião não recebe juros e o valor recebido se limita ao "
+              "principal do título, mais os emolumentos e despesas (Código de "
+              "Normas do TJMA, art. 925, §§ 9º e 10). Lance os emolumentos e "
+              "despesas recebidos no campo «Emolumentos» (no PIX, o valor pago "
+              "é o crédito inteiro: o que passa do saldo tem de estar lá); o "
+              "que passar do principal mais emolumentos e despesas se devolve "
+              "a quem pagou.")
+
+
 def lancar_pagamento(con, titulo_id: int, *, sv: dict,
                      agora: str, data_extenso: str,
                      valor_pago: Any = None, usuario: str | None = None,
@@ -2202,9 +2292,16 @@ def lancar_pagamento(con, titulo_id: int, *, sv: dict,
     folha, sem verso, medido no acervo — de todo jeito: a série exige
     registrar o pagamento, tenha ou não havido protesto antes.
 
-    `valor_pago`, quando informado, fica no detalhe do ato. Não confere
-    contra o saldo do título — decidir o que fazer com pagamento parcial é
-    do oficial, não deste módulo.
+    `valor_pago`, quando informado, fica no detalhe do ato. O pagamento
+    PARCIAL não se recusa aqui — decidir o que fazer com ele é do oficial, não
+    deste módulo. O pagamento ACIMA do principal, sim (06/12/2026): CN-MA art.
+    925, §§ 9º e 10 — o tabelião não recebe juros, e o valor recebido se
+    limita ao principal mais os emolumentos e despesas. Passa do saldo só o
+    que se lançou em `emolumentos` (`_recusar_acima_do_principal`).
+
+    EM ESPÉCIE, SÓ ATÉ DOIS SALÁRIOS-MÍNIMOS (06/12/2026): CN-MA art. 925,
+    § 1º — título de valor maior se paga por meio eletrônico (§ 2º). Ver
+    `_recusar_especie_acima_do_teto`.
     """
     tit = titulo_para_gravar(con, titulo_id)
     if not tit:
@@ -2259,6 +2356,10 @@ def lancar_pagamento(con, titulo_id: int, *, sv: dict,
                              exceto_pix_id=pix["id"] if pix else None)
     for acc in acessorios:
         PIX.recusar_se_esperando(con, acc, "o pagamento")
+    # CN-MA art. 925, § 1º (espécie até dois salários-mínimos) e §§ 9º e 10
+    # (nada de juros: o principal, mais emolumentos e despesas) — 06/12/2026.
+    _recusar_especie_acima_do_teto(con, tit, forma)
+    _recusar_acima_do_principal(tit, valor_pago, emolumentos)
 
     detalhe: dict[str, Any] = {}
     if valor_pago is not None:
@@ -2341,12 +2442,66 @@ def hipoteses_que_cabem(con, tit: dict) -> dict[str, dict[str, str]]:
     return {}
 
 
+def _conferir_anuencia(nome: Any, documento: Any, qualidade: Any,
+                       autenticacao: Any) -> dict:
+    """CN-MA art. 942, § 2º: a declaração de anuência, firmada pelo credor
+    originário ou pelo endossatário, com a identificação completa do anuente e
+    a firma reconhecida (ou a assinatura eletrônica da anuência recebida pela
+    CENPROT). Devolve o que vai ao detalhe do ato; recusa o que falta. Só
+    confere."""
+    nome = " ".join(str(nome or "").split())
+    doc = so_digitos(documento)
+    qual = str(qualidade or "").strip().upper()
+    aut = str(autenticacao or "").strip().upper()
+    faltas = []
+    if len(nome) < 3:
+        faltas.append("o nome completo de quem anuiu")
+    if not doc:
+        faltas.append("o CPF ou CNPJ de quem anuiu")
+    if qual not in QUALIDADES_DO_ANUENTE:
+        faltas.append("em que qualidade anuiu ("
+                      + ", ".join(QUALIDADES_DO_ANUENTE.values()) + ")")
+    if aut not in AUTENTICACOES_DA_ANUENCIA:
+        faltas.append("como a declaração se autentica ("
+                      + " ou ".join(AUTENTICACOES_DA_ANUENCIA.values()) + ")")
+    if faltas:
+        raise ProtestoError(
+            "Cancelamento pela anuência sem a declaração de anuência completa: "
+            "falta " + "; ".join(faltas) + ". A declaração é firmada pelo "
+            "credor originário ou pelo endossatário, com a identificação "
+            "completa do anuente e a firma reconhecida (Código de Normas do "
+            "TJMA, art. 942, § 2º; Lei 9.492/1997, art. 26, § 1º) — ou "
+            "recebida assinada eletronicamente pela CENPROT. Sem ela, o "
+            "cancelamento se faz com o título ou a certidão do protesto, ou "
+            "por ordem judicial.")
+    if documento_valido(doc) is False or len(doc) not in (11, 14):
+        raise ProtestoError(
+            "Anuência com documento do anuente que não confere: "
+            + (mensagem_documento_invalido(doc) if len(doc) in (11, 14)
+               else f"{doc!r} não tem 11 (CPF) nem 14 (CNPJ) dígitos.")
+            + " A identificação completa do anuente é exigida (Código de "
+              "Normas do TJMA, art. 942, § 2º).")
+    return {"anuente_nome": nome, "anuente_documento": doc,
+            "anuente_qualidade": qual, "autenticacao": aut}
+
+
 def lancar_cancelamento(con, titulo_id: int, *,
                         hipotese: str, fundamento: str, agora: str,
                         usuario: str | None = None,
                         origem: str = "MANUAL",
-                        modelo_do_termo: str | None = None) -> dict:
+                        modelo_do_termo: str | None = None,
+                        anuente_nome: str | None = None,
+                        anuente_documento: str | None = None,
+                        anuente_qualidade: str | None = None,
+                        anuencia_autenticacao: str | None = None) -> dict:
     """Cancela o registro do protesto, com hipótese do catálogo. ESCREVE.
+
+    PELA ANUÊNCIA, SÓ COM A DECLARAÇÃO (06/12/2026): CN-MA art. 942, § 2º —
+    a hipótese ANUENCIA_CREDOR exige quem anuiu (`anuente_nome`, o CPF/CNPJ
+    em `anuente_documento`, a qualidade em `QUALIDADES_DO_ANUENTE`) e como a
+    declaração se autentica (`AUTENTICACOES_DA_ANUENCIA`: firma reconhecida,
+    ou a anuência eletrônica da CENPROT). Vão ao detalhe do ato. Ver
+    `_conferir_anuencia`.
 
     Só cabe título PROTESTADO — cancelar o que nunca foi protestado não faz
     sentido; para isso há a desistência (antes do protesto) ou não há nada
@@ -2398,10 +2553,15 @@ def lancar_cancelamento(con, titulo_id: int, *,
             f"protesto lavrado não se paga mais na serventia, e o caminho é a "
             f"carta de anuência do credor (Lei 9.492/1997, art. 26, § 1º; "
             f"Código de Normas do TJMA, art. 942, § 2º).")
+    anuencia = (_conferir_anuencia(anuente_nome, anuente_documento,
+                                   anuente_qualidade, anuencia_autenticacao)
+                if hipotese == "ANUENCIA_CREDOR" else None)
 
     catalogo = CATALOGO_CANCELAMENTO[hipotese]
     detalhe = {"hipotese": hipotese, "rotulo": catalogo["rotulo"],
               "fundamento_legal": catalogo["fundamento_legal"]}
+    if anuencia:
+        detalhe["anuencia"] = anuencia
     # O TERMO SE MONTA ANTES DE GRAVAR: o modelo quebrado recusa aqui, sem
     # ato nenhum lançado. O protesto que ele identifica é o que está em pé.
     bd = banco(con)

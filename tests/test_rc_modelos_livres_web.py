@@ -91,10 +91,14 @@ def _assento(s, *, especie="NASCIMENTO") -> int:
     feito = RC.lavrar_assento(
         con, especie=especie, nome="FULANO DE TAL", sv=SV, agora=AGORA,
         data_extenso="sete de setembro de dois mil e vinte e seis",
-        data_fato="2020-01-15", usuario="MARIO", pessoas=PESSOAS,
+        # No prazo: fora dele, o nascimento segue o rito do tardio e o óbito
+        # pede determinação judicial (CN-MA arts. 249 e 258; C004).
+        data_fato="2026-08-25", usuario="MARIO", pessoas=PESSOAS,
         termo_dados={"local_fato_nome": "Hospital Municipal"},
         # relato #130: o que a CRC e o SIRC exigem entra na lavratura
-        ibge=({"local_nascimento": 1} if especie == "NASCIMENTO" else None),
+        # e a DNV, obrigatória no nascimento (CN-MA art. 236; C004)
+        ibge=({"local_nascimento": 1, "dnv": "30-00000000-1"}
+              if especie == "NASCIMENTO" else None),
         marcas_do_obito=({"obito_possui_bens": "NAO"}
                          if especie == "OBITO" else None))
     con.commit()

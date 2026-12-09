@@ -62,7 +62,8 @@ com os mesmos bytes do que o código montava (ouro por grupo de módulos em
 | ✓ | RC_EDITAL_PROCLAMAS, RC_EDITAL_PROCLAMAS_FOLHA | o teor oferecido do edital de proclamas e a folha impressa |
 | ✓ | RC_CERTIDAO_HABILITACAO | a certidão de habilitação para casamento |
 | ✓ | RC_REQUERIMENTO_INTEIRO_TEOR | o requerimento escrito do inteiro teor, para o requerente assinar (RC011) |
-| ✓ | RC_OFICIO_AVERIGUACAO_PATERNIDADE | o ofício ao juiz da averiguação oficiosa de paternidade, com o termo e a certidão integral (RC014) |
+| ✓ | RC_OFICIO_AVERIGUACAO_PATERNIDADE | o ofício ao juiz da averiguação oficiosa de paternidade, numerado na série da casa, que cita a certidão de inteiro teor selada (RC014) |
+| ✓ | RC_OFICIO_ALTERACAO_PRENOME | o ofício que comunica a alteração de prenome a cada órgão — identificação, Receita, Justiça Eleitoral, Polícia Federal e serventias dos atos anteriores (RC015) |
 
 As frases que uma REGRA escolhe — as do termo, as linhas do prazo da
 habilitação, as da averbação — são peças desses papéis e dos quatro

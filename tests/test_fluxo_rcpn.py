@@ -37,6 +37,7 @@ import json
 import re
 import sys
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,37 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bd_nativo import banco                                      # noqa: E402
+import livro_nucleo as LN                                        # noqa: E402
+
+# O FATO ANDA COM O RELÓGIO (C004, 06/12/2026). A tela lavra com a hora de
+# verdade, e o nascimento ou o óbito de data fixa sai do prazo legal com o
+# passar dos meses (arts. 229 e 258 do Código de Normas): o teste recusaria
+# sozinho. A data do fato fica perto de hoje, e o que o termo diz dela — o dia
+# por extenso e a idade na data do fato — se calcula aqui.
+HOJE = date.today()
+NASCEU = HOJE - timedelta(days=20)
+CERTIDAO_DOS_PAIS = HOJE - timedelta(days=5)   # expedida depois do nascimento
+FALECEU = HOJE - timedelta(days=5)
+MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
+         "agosto", "setembro", "outubro", "novembro", "dezembro")
+
+
+def _no_termo(dia: date) -> str:
+    """«um (01) de outubro de dois mil e vinte e seis», como o termo escreve."""
+    return (f"{LN.por_extenso(dia.day)} ({dia.day:02d}) de "
+            f"{MESES[dia.month - 1]} de {LN.por_extenso(dia.year)}")
+
+
+def _na_certidao(dia: date) -> str:
+    """«PRIMEIRO DE OUTUBRO DE DOIS MIL E VINTE E SEIS», como a certidão escreve."""
+    nome_do_dia = "primeiro" if dia.day == 1 else LN.por_extenso(dia.day)
+    return (f"{nome_do_dia} de {MESES[dia.month - 1]} de "
+            f"{LN.por_extenso(dia.year)}").upper()
+
+
+def _idade(nascido: str, em: date) -> int:
+    n = date.fromisoformat(nascido)
+    return em.year - n.year - ((em.month, em.day) < (n.month, n.day))
 
 SENHA = "Senha#12345"
 OFICIAL = "MARIO EXEMPLO DOS SANTOS"
@@ -269,7 +301,7 @@ def _qualificacao(prefixo: str, nome: str, sexo: str = "F", **extra) -> dict:
 def _form_nascimento() -> dict:
     """O nascimento com tudo o que o art. 54 da LRP pede, e nada real."""
     f = {"pessoa_nome": "PEDRO EXEMPLO DOS SANTOS", "pessoa_sexo": "M",
-         "data_fato": "2026-10-01", "hora_fato": "08:30",
+         "data_fato": NASCEU.isoformat(), "hora_fato": "08:30",
          "local_fato_nome": "Hospital Municipal de Cidade Exemplo",
          "local_fato_endereco": "Avenida Exemplo, 100, Centro",
          "naturalidade_declarada": "Cidade Exemplo/MA",
@@ -285,7 +317,7 @@ def _form_nascimento() -> dict:
          "presuncao_certidao_livro": "B-3", "presuncao_certidao_folha": "12",
          "presuncao_certidao_termo": "345",
          "presuncao_casamento_data": "2020-06-12",
-         "presuncao_certidao_expedicao": "2026-10-15",
+         "presuncao_certidao_expedicao": CERTIDAO_DOS_PAIS.isoformat(),
          "presuncao_certidao_arquivo": (io.BytesIO(b"%PDF-1.4 certidao de exemplo"),
                                         "certidao-casamento-exemplo.pdf")}
     f |= _qualificacao("filiacao1", "BEATRIZ EXEMPLO DE SOUZA")
@@ -303,7 +335,7 @@ def _form_nascimento() -> dict:
 def _form_obito(**trocar) -> dict:
     """O óbito com tudo o que o art. 80 da LRP e o art. 255 do CN-MA pedem."""
     f = {"pessoa_data_nascimento": "1950-01-02",
-         "data_fato": "2026-10-18", "hora_fato": "14:00",
+         "data_fato": FALECEU.isoformat(), "hora_fato": "14:00",
          "local_fato_nome": "Hospital Municipal de Cidade Exemplo",
          "local_fato_endereco": "Avenida Exemplo, 100, Centro",
          "naturalidade_declarada": "Cidade Exemplo/MA",
@@ -493,7 +525,7 @@ def test_nascimento_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
             "neste Município de Cidade Exemplo",          # lugar do ato
             "compareceu BEATRIZ EXEMPLO DE SOUZA",        # declarante
             "apresentou a DNV n.º 12345678901",           # item 10
-            "um (01) de outubro de dois mil e vinte e seis",  # item 1º: dia
+            _no_termo(NASCEU),                            # item 1º: dia
             "às 08:30",                                   # item 1º: hora
             "em Hospital Municipal de Cidade Exemplo",    # item 1º: lugar
             "do sexo Masculino",                          # item 2º
@@ -502,7 +534,7 @@ def test_nascimento_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
             "sendo filho de BEATRIZ EXEMPLO DE SOUZA",    # item 7º
             "e de MARIO EXEMPLO DOS SANTOS",
             "lavradora", "natural de Cidade Exemplo/MA",  # item 7º: profissão
-            "30 anos de idade",                           # item 7º: idade
+            f"{_idade('1996-03-10', NASCEU)} anos de idade",  # item 7º: idade
             "JOSE EXEMPLO DE SOUZA e ANA EXEMPLO DE SOUZA",   # item 8º
             "JOAO EXEMPLO DOS SANTOS e MARIA EXEMPLO DOS SANTOS",
             "A naturalidade declarada é de Cidade Exemplo/MA",  # item 11
@@ -520,7 +552,8 @@ def test_nascimento_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
     prova = _um(balcao, "SELECT * FROM rc_fundamento_paternidade WHERE assento_id = %s",
                 (assento["id"],))
     assert (prova["fundamento"], prova["casamento_cartorio"], prova["certidao_expedicao"]) == (
-        "PRESUNCAO", "Cartório do 2º Ofício de Vila Exemplo", "2026-10-15")
+        "PRESUNCAO", "Cartório do 2º Ofício de Vila Exemplo",
+        CERTIDAO_DOS_PAIS.isoformat())
     anexo = _um(balcao, "SELECT * FROM attachments WHERE id = %s", (prova["anexo_id"],))
     assert (anexo["entity_type"], int(anexo["entity_id"])) == ("rc_assento", assento["id"])
 
@@ -543,7 +576,7 @@ def test_nascimento_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
     _sem_defeito_de_texto(teor.replace("\n", " "), "a certidão de nascimento")
     _contem(teor, "a certidão de nascimento", "CERTIDÃO DE NASCIMENTO",
             "PEDRO EXEMPLO DOS SANTOS", assento["matricula"],
-            "PRIMEIRO DE OUTUBRO DE DOIS MIL E VINTE E SEIS", "08:30",
+            _na_certidao(NASCEU), "08:30",
             "MASCULINO", "Hospital Municipal de Cidade Exemplo",
             "MARIO EXEMPLO DOS SANTOS e BEATRIZ EXEMPLO DE SOUZA",
             "JOAO EXEMPLO DOS SANTOS e MARIA EXEMPLO DOS SANTOS",
@@ -566,7 +599,7 @@ def test_nascimento_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
                                          selo=ato["selo"])
     _contem(papel, "o papel da certidão de nascimento",
             "CERTIDÃO DE NASCIMENTO", "PEDRO EXEMPLO DOS SANTOS",
-            "PRIMEIRO DE OUTUBRO DE DOIS MIL E VINTE E SEIS", "08:30",
+            _na_certidao(NASCEU), "08:30",
             "MASCULINO", "BEATRIZ EXEMPLO DE SOUZA", "MARIO EXEMPLO DOS SANTOS",
             "12345678901")
 
@@ -630,7 +663,7 @@ def test_obito_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
     _sem_defeito_de_texto(termo, "o termo de óbito")
     _contem(termo, "o termo de óbito",
             "compareceu MARIO EXEMPLO DOS SANTOS",            # declarante
-            "dezoito (18) de outubro de dois mil e vinte e seis",  # I
+            _no_termo(FALECEU),                               # I
             "às 14:00", "em Hospital Municipal de Cidade Exemplo",  # I, II
             "faleceu CARLA EXEMPLO",                          # III
             "aposentada", "natural de Cidade Exemplo/MA",
@@ -666,7 +699,7 @@ def test_obito_do_balcao_a_certidao_com_termo_e_certidao_que_batem(balcao):
     _sem_defeito_de_texto(teor.replace("\n", " "), "a certidão de óbito")
     _contem(teor, "a certidão de óbito", "CERTIDÃO DE ÓBITO", "CARLA EXEMPLO",
             assento["matricula"],
-            "DEZOITO DE OUTUBRO DE DOIS MIL E VINTE E SEIS", "14:00",
+            _na_certidao(FALECEU), "14:00",
             "FEMININO", "DOIS DE JANEIRO DE MIL NOVECENTOS E CINQUENTA",
             "viúva", "aposentada", "Cidade Exemplo/MA",
             "Hospital Municipal de Cidade Exemplo", "98765432",
@@ -709,7 +742,7 @@ def test_o_termo_de_obito_de_uma_falecida_concorda_no_feminino(balcao):
     termo = _termo(balcao, assento["id"])
     _contem(termo, "o termo de óbito de uma falecida",
             "Filha de", "Sepultada em", "Era eleitora",
-            "do sexo feminino", "com 76 anos de idade", "de cor parda",
+            "do sexo feminino", f"com {_idade('1950-01-02', FALECEU)} anos de idade", "de cor parda",
             "A morte foi natural")
     for masculino in ("Filho de", "Sepultado em", "Era eleitor."):
         assert masculino not in termo, masculino
@@ -1262,7 +1295,9 @@ def test_o_lancamento_a_margem_sai_selado_e_entra_na_certidao(
     p = _abrir_protocolo(balcao, interessado="BEATRIZ EXEMPLO DE SOUZA",
                          codigos=(codigo, "14.5.1"))
     teor = (f"{tipo.capitalize()} de teste: consta que o registrado PEDRO "
-            f"EXEMPLO DOS SANTOS teve o assento alterado por mandado.")
+            # Por mandado, com o trânsito em julgado (CN-MA art. 342; C004).
+            f"EXEMPLO DOS SANTOS teve o assento alterado por mandado, "
+            f"transitado em julgado.")
     livro_antes = _livro(balcao, _ato)
     numero_antes = _um(balcao, "SELECT proximo FROM nu_numeracao WHERE serie = "
                                "'RC_A'")

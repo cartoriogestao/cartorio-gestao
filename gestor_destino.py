@@ -123,8 +123,16 @@ DESTINO: dict[str, tuple[str, str]] = {
     "FUNAI": (TI_ADMIN, _CARGA),
     "IBGE": (TI_ADMIN, _CARGA),
     "OBITO_MENSAL": (TI_ADMIN, _CARGA),
+    # RC017 (06/12/2026): comunicações do RCPN que não tinham cobrança. Aviso no
+    # despacho e na checklist, sem tarefa (ordem de 04/12/2026).
+    "SIRC_ALTERACAO_ACERVO": (TI_ADMIN, _CARGA),
+    "RCPN_AVERIGUACAO_REMESSA": (TI_ADMIN, "comunicação a órgão (remessa ao juiz): aviso "
+                                           "no despacho e na checklist, sem tarefa"),
+    "RCPN_ALTERACAO_PRENOME": (TI_ADMIN, "comunicação a órgão (RG, CPF, TSE, PF): aviso "
+                                         "no despacho e na checklist, sem tarefa"),
     "CENSEC": (TI_ADMIN, _CARGA),
     "CENSEC_AUTOMATICO": (TI_ADMIN, _CARGA),
+    "RCDUV": (TI_ADMIN, _CARGA),
     "DOI": (TI_ADMIN, _CARGA),
     # A028 (04/12/2026): o lançamento é da rotina do agente; o achado só existe
     # quando ela falha, e quem resolve é o oficial (o login do Auditus é dele).

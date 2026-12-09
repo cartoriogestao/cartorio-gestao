@@ -69,6 +69,7 @@ from pt_schema import init_pt_schema
 from ra_schema import init_ra_schema
 from rc_certidao import init_rc_certidao_schema
 from rc_requerimento_inteiro_teor import init_schema as init_rc_requerimento_it_schema
+from oficios_expedidos import init_schema as init_oficios_expedidos_schema
 from rc_materializacao import init_rc_materializacao_schema
 from ri_conferencia import init_ri_conferencia_schema
 from rc_pedidos_schema import init_rc_pedidos_schema
@@ -760,6 +761,9 @@ class Database:
         # O requerimento escrito do inteiro teor (RC011) aponta para
         # rc_assentos e rc_certidoes: vem depois das duas.
         init_rc_requerimento_it_schema(con)
+        # A SÉRIE DOS OFÍCIOS EXPEDIDOS é da casa inteira (06/12/2026, RC014):
+        # uma numeração por ano para todas as atribuições.
+        init_oficios_expedidos_schema(con)
         init_rc_materializacao_schema(con)
         # A conferência de documento eletrônico do RI (16.42, 28/10/2026),
         # selada a partir do protocolo do balcão — `ri_conferencia`.

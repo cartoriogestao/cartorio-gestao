@@ -135,11 +135,49 @@ Decisões do módulo de RCPN aplicáveis a qualquer serventia: assento, termo e 
 **Fundamento.** Lei 6.015/1973, art. 46; Código de Normas, arts. 236, 249 e 250 (norma estadual — TJMA; confira o seu estado); Provimento CNJ 149/2023.
 **No código.** `rc_registro_tardio.dispensa_testemunhas`.
 
-### Averiguação oficiosa de paternidade: via assinada, ofício ao juiz e remessa sem selo
-**Regra.** O nascimento do balcão com o pai ignorado nasce com o termo de alegação de paternidade, o negativo ou a anotação de que a mãe não compareceu. O termo de alegação e o negativo só se dão por feitos com a **via assinada** pela declarante e pelo oficial, digitalizada e anexada na ficha, com quem a conferiu e em que dia; até o anexo, o termo fica no painel do que ficou pelo caminho. O painel só cobra a **remessa ao juiz** (30 dias) da alegação já assinada, e a remessa não se registra sem a via assinada. O sistema gera o **ofício ao juiz** (papel `RC_OFICIO_AVERIGUACAO_PATERNIDADE`, PDF ou ODT, editável em Modelos) com o nome, a profissão, a identidade e a residência do suposto pai, a cópia do termo e a **certidão integral do registro como documento de remessa, sem selo** — não é certidão emitida ao público. A certidão passa pela trava do inteiro teor como **remessa ao juízo**: fica uma linha no painel do requerimento, com auditoria, e, como o destinatário é o próprio juiz, ela vale também na matéria reservada a ele. Depois da remessa pelo PJe, a ficha guarda o número do processo e a data, e a linha da remessa recebe o número.
-**Por quê.** Decisão do titular (05/12/2026, RC014): o sistema registrava o termo impresso, mas não o assinado, e não gerava o papel que a lei manda ao juiz. Remeter termo sem assinatura é remeter papel que não vale.
-**Fundamento.** Lei 8.560/1992, arts. 2º e 6º, § 2º; Código de Normas do TJMA, art. 247, §§ 2º, 3º e 7º (norma estadual — confira o seu estado); CNN (Provimento CNJ 149/2023), art. 117.
-**No código.** `rc_paternidade.py`, `rc_averiguacao_oficiosa.py`, `rc_requerimento_inteiro_teor.registrar_remessa_judicial`, `inacabados.py` (`RCPN_TERMO_PATERNIDADE_SEM_ASSINATURA`, `RCPN_ALEGACAO_PATERNIDADE`).
+### Averiguação oficiosa de paternidade: via assinada, certidão selada e ofício numerado ao juiz
+**Regra.** O nascimento do balcão com o pai ignorado nasce com uma de três coisas: o termo de alegação de paternidade, o negativo ou a anotação de que a mãe não compareceu.
+- **Via assinada.** O termo de alegação e o negativo só se dão por feitos com a via assinada pela declarante e pelo oficial, digitalizada e anexada na ficha, com quem a conferiu e em que dia. Até o anexo, o termo fica no painel do que ficou pelo caminho.
+- **Prazo.** O painel só cobra a remessa ao juiz (30 dias) da alegação já assinada.
+- **Os passos da alegação, na ordem:**
+  1. **Abrir a remessa ao juízo.** Cria uma linha REMESSA_JUDICIAL na trava do inteiro teor, com auditoria. O juízo padrão é o Juízo Corregedor Permanente da comarca da serventia.
+  2. **Emitir a certidão de inteiro teor selada** pela emissão de sempre da ficha (folha de segurança, selo e gratuidade), escolhendo a remessa como o requerimento que ela atende.
+     - A introdução diz «de ofício, para a remessa ao juízo determinada pela Lei n.º 8.560/1992, art. 2º» no lugar de «a pedido de parte interessada».
+     - Como o destinatário é o próprio juiz, a remessa vale também na matéria reservada a ele.
+  3. **Gerar o ofício ao juiz** (papel `RC_OFICIO_AVERIGUACAO_PATERNIDADE`, PDF ou ODT, editável em Modelos). Ele sai só depois da certidão selada e cita o número e o selo dela, além do nome, da profissão, da identidade e da residência do suposto pai e do termo assinado.
+  4. **Registrar a remessa pelo PJe.** Ela não se registra sem a via assinada. A ficha guarda o número do processo e a data, e a linha da remessa recebe o número.
+
+**Por quê.** Decisões do titular:
+- 05/12/2026 (RC014): o sistema registrava o termo impresso, mas não o assinado, e não gerava o papel que a lei manda ao juiz. Remeter termo sem assinatura é remeter papel que não vale.
+- 06/12/2026: a certidão vai **selada** junto com o ofício, e o destinatário é o Juízo Corregedor Permanente da comarca. O texto do ofício foi revisto e aprovado nesta data.
+
+**Fundamento.**
+- Lei 8.560/1992, arts. 2º e 6º, § 2º.
+- Código de Normas do TJMA, art. 247, §§ 2º, 3º e 7º (norma estadual — confira o seu estado).
+- CNN (Provimento CNJ 149/2023), art. 117.
+
+**No código.** `rc_paternidade.py`, `rc_averiguacao_oficiosa.py`, `rc_requerimento_inteiro_teor.registrar_remessa_judicial`, `rc_certidao.emitir(de_oficio=…)`, `inacabados.py` (`RCPN_TERMO_PATERNIDADE_SEM_ASSINATURA`, `RCPN_ALEGACAO_PATERNIDADE`).
+
+### Numeração única dos ofícios expedidos
+**Regra.** Todo ofício que o sistema expede tem um número da **série única da serventia**:
+- A série é anual, comum a todas as atribuições.
+- O número se escreve «NNN/AAAA», com três algarismos («Ofício n.º 007/2026»).
+- O número pertence ao documento de origem: reimprimir devolve o mesmo.
+- Número dado não volta à série. O ofício que não seguiu se cancela com o motivo, e o número continua ocupado.
+
+**Por quê.** Decisão do titular (06/12/2026, RC014): «numeração precisamos ter um padrão para o sistema todo». Uma série só dá ao controle da correspondência expedida um número sem buraco e sem repetição.
+
+**Adoção.**
+- O primeiro a usar a série é o ofício da averiguação oficiosa de paternidade.
+- Os demais ofícios do sistema passam a pedir o número aqui, um a um: FUNAI, entes da usucapião, cancelamento de selos e comunicação de anotação.
+
+**No código.** `oficios_expedidos.py` (`numerar`, `formatar`). A lista da série e o cancelamento vêm com a tela dos ofícios expedidos, quando os demais ofícios passarem a usá-la.
+
+### Alteração de prenome a pedido: natureza própria, dados do 515-F e comunicações pendentes até o registro
+**Regra.** A averbação de alteração de prenome a pedido tem natureza própria: «art. 56» ou «prenome e gênero». O teor que fala em alteração de prenome não se lança com outra natureza (nem como anotação ou retificação), salvo a declaração de quem lança de que não é a pedido (ordem judicial, art. 110). A averbação exige o nome novo, o RG, o CPF, o título de eleitor e o passaporte, ou a declaração de que a pessoa não tem título ou passaporte, e o teor tem de trazê-los. O art. 56 só se faz uma vez. Na de gênero, o sexo do registrado muda com a averbação. Lançada (e selada), nascem as comunicações devidas: órgão de identificação, Receita Federal, Justiça Eleitoral e Polícia Federal nas duas; publicação na CRC só no art. 56 (a de gênero é sigilosa); serventias dos atos anteriores nas duas. Cada uma fica pendente na ficha, na lista própria e no painel das comunicações até alguém registrar o envio (meio, data e protocolo ou comprovante) ou a dispensa (motivo escrito); a do passaporte se dispensa sozinha quando a pessoa declarou não ter. O ofício sai por órgão. A averbação já lavrada se marca pela ficha, sem mudar teor, natureza ou nome. O prazo de 5 dias é da casa, por analogia ao art. 106 da LRP; a cobrança das comunicações fica com o titular.
+**Por quê.** Relatório RC015 (05/12/2026): das 9 alterações a pedido da casa, nenhuma das 45 comunicações devidas tinha rastro, e a natureza gravada era cpf_347, outra ou retificação. O titular pediu (06/12/2026) que o procedimento impeça a omissão.
+**Fundamento.** Lei 6.015/1973, arts. 56 (caput e §§ 1º a 4º), 106 e 107; CNN (Provimento CNJ 149/2023, com o 153/2023), arts. 184, 236, 515-D, 515-F, 515-G, 515-Q e 516 a 523.
+**No código.** `rc_alteracao_prenome.py`, `rc_obrigacoes.py` (linha `ALTERACAO_PRENOME`), `atribuicoes_web.rcpn_lancar`, papel `RC_OFICIO_ALTERACAO_PRENOME`.
 
 ### Assentos anteriores ao Provimento 63/2017: CPF se averba, demais documentos se anotam
 **Regra.** O sistema lista assentos anteriores a 14/11/2017 sem CPF. CPF entra por averbação; DNI ou RG (um basta), título de eleitor e outros dados por anotação; gratuito, lança com valor zero. Não busca CPF em base externa (teste impede chamadas de rede no módulo).

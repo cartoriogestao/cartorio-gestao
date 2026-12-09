@@ -1,26 +1,26 @@
-"""As nove comunicações que o Registro Civil deve, num painel só.
+"""As comunicações que o Registro Civil deve, num painel só.
 
     «o cartório está precisando do sistema pronto e amadurecido para o quanto
      antes» — o oficial, 29/08/2026
 
-SÃO SEIS LINHAS E NOVE DESTINOS, E O NOVE SE CONTA
+SÃO SETE LINHAS E TREZE DESTINOS, E O TREZE SE CONTA
     A linha do art. 226 sozinha vale por quatro — juiz eleitoral, Ministério da
     Economia, Receita Federal e Instituto de Identificação do MA —, porque as
-    quatro saem no mesmo movimento e com o mesmo prazo. **O número nove não está
+    quatro saem no mesmo movimento e com o mesmo prazo. **O número não está
     escrito em lugar nenhum deste módulo: ele é a soma dos destinos de cada
     linha**, e há teste que a confere. Número escrito à mão envelhece na tarde em
     que se escreve — foi o que o menu já custou a este projeto.
 
-POR QUE UM PAINEL, E NÃO SEIS TELAS
-    Elas já têm as suas telas — e é justamente esse o problema. **São nove
+POR QUE UM PAINEL, E NÃO SETE TELAS
+    Elas já têm as suas telas — e é justamente esse o problema. **São treze
     destinos com cinco prazos diferentes**, de um dia útil a trimestral, e quem
-    chega de manhã não vai abrir seis telas para saber se alguma venceu.
+    chega de manhã não vai abrir sete telas para saber se alguma venceu.
     Abriria uma, a que lembrasse; e a que se esquece é a que não tem trabalho
     para lembrá-la — a declaração de mês sem movimento, a relação da Junta
     Militar num mês em que não morreu ninguém.
 
     Este módulo **não faz nenhuma comunicação**. Ele pergunta a cada módulo
-    quantas estão esperando e mostra as nove lado a lado, com o artigo, o prazo
+    quantas estão esperando e mostra todas lado a lado, com o artigo, o prazo
     e a sanção. Onde há trabalho, ele leva à tela que o faz.
 
 O QUE ELE NÃO FAZ, E POR QUÊ
@@ -42,7 +42,7 @@ class ObrigacoesError(ValueError):
     """Erro de regra, com mensagem pronta para o balcao."""
 
 
-# ------------------------------------------------------------- as nove
+# ------------------------------------------------------- as obrigações
 #
 # CADA UMA COM O ARTIGO E O PRAZO MEDIDOS, e a sancao onde ela existe. A ordem e
 # a do APERTO: o de um dia util vem primeiro, o trimestral por ultimo — porque e
@@ -85,13 +85,30 @@ OBRIGACOES: tuple[dict, ...] = (
      "tela": "rcpn_crc",
      "tambem": ("rcpn_anotacoes", "As anotações devidas"),
      "modulo": "crc_carga"},
+    # A ALTERACAO DE PRENOME A PEDIDO — RC015, 06/12/2026. Das nove feitas na
+    # casa, nenhuma das 45 comunicacoes devidas tinha rastro: o sistema nao
+    # sabia que a averbacao era desse tipo e nao deixava nada pendente. QUATRO
+    # DESTINOS (RG, CPF, titulo e passaporte); a publicacao e a anotacao saem
+    # pela CRC, que ja esta contada acima, e por isso nao somam aqui.
+    {"chave": "ALTERACAO_PRENOME",
+     "destino": "órgão de identificação, Receita Federal, Justiça Eleitoral "
+                "e Polícia Federal",
+     "o_que": "a alteração de prenome a pedido (art. 56) e a de prenome e "
+              "gênero, cada órgão com o seu registro de envio",
+     "artigo": "LRP art. 56, § 3º; CNN arts. 184, 515-G, 515-Q e 522",
+     "prazo": "5 dias (prazo da casa)",
+     "aperto": 4,
+     "sancao": "",
+     "destinos": 4,
+     "tela": "rcpn_alteracoes_prenome",
+     "modulo": "rc_alteracao_prenome"},
     {"chave": "OBITO_MENSAL",
      "destino": "juiz eleitoral, Ministério da Economia, Receita Federal e "
                 "Instituto de Identificação do MA",
      "o_que": "os óbitos do mês, cada destino com o seu filtro",
      "artigo": "art. 226",
      "prazo": "5º dia útil do mês seguinte",
-     "aperto": 4,
+     "aperto": 5,
      "sancao": "art. 293 do Código Eleitoral para o eleitoral; "
                "responsabilização do titular (§ 2º)",
      # QUATRO DESTINOS NUMA LINHA SO, porque saem no mesmo movimento e com o
@@ -104,7 +121,7 @@ OBRIGACOES: tuple[dict, ...] = (
      "o_que": "os óbitos de homens de 17 a 45 anos",
      "artigo": "Lei nº 4.375/1964",
      "prazo": "mensal",
-     "aperto": 5,
+     "aperto": 6,
      "sancao": "",
      "destinos": 1,
      "tela": "rcpn_comunicacoes",
@@ -114,7 +131,7 @@ OBRIGACOES: tuple[dict, ...] = (
      "o_que": "o mapa trimestral de nascimentos, casamentos e óbitos",
      "artigo": "art. 224",
      "prazo": "dia 8 de janeiro, abril, julho e outubro",
-     "aperto": 6,
+     "aperto": 7,
      "sancao": "multa de 1 a 5 salários mínimos, «sem prejuízo da ação penal»",
      "destinos": 1,
      # ESTA LINHA NAO SE MEDE POR CONTAGEM, E ISSO E UM BURACO DECLARADO.
@@ -229,8 +246,70 @@ def _partes(modulo: str, con: sqlite3.Connection) -> dict:
                 "erro": f"{modulo}.quantas_por_grupo não respondeu: {erro}"}
 
 
+# ------------------------------------------------ a baixa sem protocolo
+#
+# O PROTOCOLO NÃO PASSOU A SER EXIGIDO ONDE ERA OPCIONAL — «pode seguir como
+# está», o titular, 06/12/2026 (RC017) —, mas a baixa sem ele não some na
+# multidão: o painel conta, linha por linha, quantas comunicações foram dadas
+# por feitas sem protocolo nem resposta da Central, para a correição ver. Onde o
+# protocolo já é obrigatório (SIRC, óbitos, anotações) a conta sai zero, e é
+# medida do mesmo jeito: zero medido não é zero suposto.
+
+#: chave da linha -> (tabela, condição da baixa sem protocolo)
+BAIXA_SEM_PROTOCOLO: dict[str, tuple[str, str]] = {
+    "SIRC": ("ge_envios",
+             "central IN ('SIRC','SIRC_CANCELAMENTO') "
+             "AND COALESCE(situacao,'') NOT IN ('DISPENSADO','REJEITADO') "
+             "AND COALESCE(TRIM(protocolo),'') = ''"),
+    "FUNAI": ("rc_funai",
+              "situacao = 'ENVIADA' AND COALESCE(TRIM(protocolo),'') = ''"),
+    # O LOTE DA CRC NÃO TEM PROTOCOLO: tem a resposta da Central (webservice) ou
+    # a nota de quem confirmou o upload. Sem nenhuma das duas, não há prova.
+    "CRC": ("rc_crc_lotes",
+            "COALESCE(TRIM(resposta),'') = '' AND COALESCE(TRIM(nota),'') = ''"),
+    "OBITO_MENSAL": ("rc_comunicacoes",
+                     "situacao = 'ENVIADA' AND destino <> 'JUNTA_MILITAR' "
+                     "AND COALESCE(TRIM(protocolo),'') = ''"),
+    "JUNTA_MILITAR": ("rc_comunicacoes",
+                      "situacao = 'ENVIADA' AND destino = 'JUNTA_MILITAR' "
+                      "AND COALESCE(TRIM(protocolo),'') = ''"),
+    "IBGE": ("ib_entregas",
+             "enviada_em IS NOT NULL AND COALESCE(TRIM(protocolo),'') = ''"),
+}
+
+
+def _alteracoes_do_acervo(con: sqlite3.Connection, hoje: str) -> dict:
+    """Quantas alterações sobre assento do acervo esperam o SIRC fora do arquivo
+    do dia (RC017). Elas não entram na contagem do módulo do SIRC — a remessa
+    ainda não as leva — e o painel as mostra à parte, com o que o gestor cobra.
+    Não engole erro: o motivo vai à linha."""
+    from datetime import date
+    import gestor_conferencia as GC
+    try:
+        dia = date.fromisoformat(_texto(hoje)[:10])
+        return {"alteracoes_do_acervo": len(GC.regra_sirc_alteracao_do_acervo(con, dia))}
+    except Exception as erro:                # noqa: BLE001 — o motivo vai à tela
+        return {"alteracoes_do_acervo": None,
+                "erro_alteracoes_do_acervo": f"não deu para medir: {erro}"}
+
+
+def baixas_sem_protocolo(con: sqlite3.Connection, chave: str) -> int:
+    """Quantas comunicações daquela linha foram dadas por feitas sem protocolo.
+
+    Só lê. Tabela que não existe não tem baixa nenhuma: zero. A linha sem
+    medida própria (nova, de outro módulo) também sai zero."""
+    from bd_nativo import banco
+    if chave not in BAIXA_SEM_PROTOCOLO:
+        return 0
+    tabela, condicao = BAIXA_SEM_PROTOCOLO[chave]
+    bd = banco(con)
+    if not bd.tem_tabela(tabela):
+        return 0
+    return int(bd.valor(f"SELECT COUNT(*) FROM {tabela} WHERE {condicao}") or 0)
+
+
 def painel(con: sqlite3.Connection, *, hoje: str = "") -> list[dict]:
-    """As seis linhas, do prazo mais curto ao mais longo, com o que espera.
+    """As linhas, do prazo mais curto ao mais longo, com o que espera.
 
     SÓ LÊ, e **não faz comunicação nenhuma**: pergunta a cada módulo quantas
     estão esperando. Onde há trabalho, a linha leva à tela que o faz.
@@ -247,6 +326,13 @@ def painel(con: sqlite3.Connection, *, hoje: str = "") -> list[dict]:
             # atraso, e quando vence o proximo.
             linha.update(ibge_vence_em(hoje))
         linha["fora_do_codigo"] = o["chave"] in FORA_DO_CODIGO_DE_NORMAS
+        if o["chave"] == "SIRC" and hoje:
+            linha.update(_alteracoes_do_acervo(con, hoje))
+        try:
+            linha["sem_protocolo"] = baixas_sem_protocolo(con, o["chave"])
+        except Exception as erro:            # noqa: BLE001 — o motivo vai à tela
+            linha["sem_protocolo"] = None
+            linha["erro_sem_protocolo"] = f"não deu para contar a baixa sem protocolo: {erro}"
         saida.append(linha)
     return saida
 

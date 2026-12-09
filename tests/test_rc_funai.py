@@ -250,7 +250,7 @@ def test_o_teor_congela_com_hash(casa):
     with con:
         aid = _nascimento(con, nome="CAMILO KRIKATI")
         FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario",
-                              teor="Ofício à FUNAI...")
+                              teor="Ofício à FUNAI...", canal="CARTA")
     linha = FUNAI.historico(con)[0]
     assert linha["teor"] == "Ofício à FUNAI..."
     assert len(linha["hash_teor"]) == 64
@@ -262,7 +262,8 @@ def test_nao_se_registra_envio_sem_oficio(casa):
         aid = _nascimento(con, nome="CAMILO KRIKATI")
     with pytest.raises(FUNAI.FunaiError):
         with con:
-            FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario", teor="")
+            FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario", teor="",
+                                  canal="CARTA")
 
 
 def test_nao_se_comunica_duas_vezes(casa):
@@ -271,11 +272,12 @@ def test_nao_se_comunica_duas_vezes(casa):
     con = _con(casa)
     with con:
         aid = _nascimento(con, nome="CAMILO KRIKATI")
-        FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario", teor="Ofício")
+        FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario", teor="Ofício",
+                              canal="CARTA")
     with pytest.raises(FUNAI.FunaiError) as erro:
         with con:
             FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario",
-                                  teor="Outro")
+                                  teor="Outro", canal="CARTA")
     assert "já foi comunicado" in str(erro.value)
 
 
@@ -428,7 +430,8 @@ def test_achado_fecha_com_o_envio_registrado(casa):
     with con:
         aid = _nascimento(con, data_ato="2026-10-01", origem="MANUAL")
         chave = _achado_funai(con, aid)
-        FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario", teor="Ofício")
+        FUNAI.registrar_envio(con, aid, agora=AGORA, por="mario", teor="Ofício",
+                              canal="CARTA")
     with con:
         r = GR.gravar_achados(con, GC.regra_funai(con, HOJE), HOJE)
     assert r["resolvidos"] == 1

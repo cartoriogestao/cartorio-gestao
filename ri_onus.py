@@ -101,7 +101,7 @@ def _sem_acento(texto: str) -> str:
 
 def _titulo_do_registro(teor: str) -> str:
     """«R-3/1.234 - HIPOTECA DE 1º GRAU. O imovel...» -> «HIPOTECA DE 1º GRAU»."""
-    texto = re.sub(r"<[^>]+>", " ", teor or "")[:600]
+    texto = re.sub(r"<[^<>]+>", " ", teor or "")[:600]
     texto = _ROTULO.sub("", texto, count=1)
     return re.split(r"[.:;\n]", texto, maxsplit=1)[0][:160]
 
@@ -179,3 +179,185 @@ def onus_vigentes(atos, rotulo=None) -> list[dict]:
             linha["rotulo"] = rotulo(a)
         saida.append(linha)
     return saida
+
+
+# ============================================================ os ônus que IMPEDEM o ato
+#
+# C004, 06/12/2026 — a régua acima diz o que é ônus (para a certidão); estas dizem quais ônus
+# IMPEDEM dois atos que o Código de Normas do TJMA nomeia. Só leem. A lavratura do RI
+# (`ri_web.ri_lavrar_ato`) chama `conferir_onus_impeditivo` antes de gastar número.
+#
+# O que se reconhece é o que o sistema guarda: a NATUREZA do ato (código de `ri_naturezas` ou o
+# texto) e, para dizer se a hipoteca é do SFH e se a penhora é da Fazenda Nacional, o texto da
+# natureza e do teor. Ônus escrito só dentro do teor de outro ato (a cláusula de
+# inalienabilidade dentro do R da doação) não tem natureza própria: vira AVISO, não trava.
+
+
+def _texto_do_ato(ato) -> str:
+    return _sem_acento(re.sub(r"<[^<>]+>", " ", f"{_campo(ato, 'natureza_titulo') or ''} "
+                                                f"{_campo(ato, 'teor') or ''}"))
+
+
+def _natureza(ato) -> str:
+    return _sem_acento(_campo(ato, "natureza_titulo") or "")
+
+
+_QUE_CANCELA = ("CANCEL", "EXTINC", "BAIXA", "QUITAC", "DESIST")
+
+
+def _de_pe(ato) -> bool:
+    """Ônus vigente e não é o ato que cancela, baixa ou extingue outro."""
+    if classificar(ato) is None:
+        return False
+    return not any(p in _natureza(ato) for p in _QUE_CANCELA)
+
+
+def _penhora(ato) -> bool:
+    return codigo_da_natureza(_campo(ato, "natureza_titulo")) == 4 or "PENHORA" in _natureza(ato)
+
+
+def _hipoteca(ato) -> bool:
+    return (codigo_da_natureza(_campo(ato, "natureza_titulo")) in (1, 20, 103)
+            or "HIPOTEC" in _natureza(ato))
+
+
+_SFH = re.compile(r"\bSFH\b|SISTEMA FINANCEIRO D[AE] HABITACAO")
+_FAZENDA_NACIONAL = re.compile(r"FAZENDA NACIONAL|\bPGFN\b|PROCURADORIA[- ]GERAL DA FAZENDA|UNIAO FEDERAL")
+
+
+def e_adjudicacao_compulsoria_extrajudicial(natureza_titulo, teor: str = "") -> bool:
+    """O ato é o registro da adjudicação compulsória EXTRAJUDICIAL (LRP, art. 216-B)? Só calcula.
+
+    Pela natureza («Adjudicação Compulsória Extrajudicial») ou, quando a natureza é a genérica
+    «Adjudicação», pelo teor que diz «ata notarial de adjudicação compulsória». A JUDICIAL (carta
+    de adjudicação, sentença) não é: segue a régua do ato judicial (decisão do oficial, 03/11/2026).
+    """
+    nat = _sem_acento(natureza_titulo or "")
+    if "CANCEL" in nat or "ADJUDIC" not in nat:
+        return False
+    if "COMPULS" in nat and "EXTRAJUD" in nat:
+        return True
+    texto = _sem_acento(re.sub(r"<[^<>]+>", " ", teor or ""))
+    return "ATA NOTARIAL DE ADJUDICACAO COMPULSORIA" in texto
+
+
+def e_incorporacao_imobiliaria(natureza_titulo) -> bool:
+    """O ato é o registro da incorporação imobiliária (Lei 4.591/1964)? Só calcula.
+
+    «Incorporação de Bens» (código 26, a integralização de capital) não é.
+    """
+    codigo = codigo_da_natureza(natureza_titulo)
+    if codigo is not None:
+        return codigo == 23
+    nat = _sem_acento(natureza_titulo or "")
+    if any(p in nat for p in ("CANCEL", "DESIST", "AFETACAO")):
+        return False
+    return "INCORPORA" in nat and ("CONDOMIN" in nat or "IMOBILIAR" in nat)
+
+
+def impedimentos_da_adjudicacao_compulsoria(atos) -> dict:
+    """Art. 713 do Código TJMA: o que impede a adjudicação compulsória, e o que só se confere.
+
+    «Impedem a lavratura da ata notarial de adjudicação compulsória: I - cláusula de
+    inalienabilidade; II - registro de bem de família voluntário; III - hipoteca do SFH (LRP,
+    art. 292); IV - penhora da Fazenda Nacional (Lei 8.212/1991, art. 53, § 1º).» Sem a ata não
+    há título, e o registro não se lavra. O art. 712 diz o que NÃO impede: hipoteca fora do SFH,
+    ações, penhora, arresto e sequestro. Só calcula.
+
+    Devolve `{"impedem": [(ato, motivo)], "conferir": [(ato, motivo)]}`.
+    """
+    impedem, conferir = [], []
+    for a in atos:
+        if _campo(a, "cancelado") or any(p in _natureza(a) for p in _QUE_CANCELA):
+            continue
+        if classificar(a) is None:
+            # Ato que não é ônus pela natureza (a doação): a cláusula dentro do teor só se confere.
+            if "INALIENAB" in _texto_do_ato(a):
+                conferir.append((a, "o teor fala em inalienabilidade (art. 713, I): confira se a "
+                                    "cláusula está de pé"))
+            continue
+        nat, texto = _natureza(a), _texto_do_ato(a)
+        if "INALIENAB" in nat:
+            impedem.append((a, "cláusula de inalienabilidade (art. 713, I)"))
+        elif "BEM DE FAMILIA" in nat:
+            impedem.append((a, "bem de família voluntário registrado (art. 713, II)"))
+        elif _hipoteca(a):
+            if _SFH.search(texto):
+                impedem.append((a, "hipoteca do Sistema Financeiro da Habitação (art. 713, III)"))
+            else:
+                conferir.append((a, "hipoteca: só impede se for do SFH (arts. 712, I, e 713, III)"))
+        elif _penhora(a):
+            if _FAZENDA_NACIONAL.search(texto):
+                impedem.append((a, "penhora da Fazenda Nacional (art. 713, IV)"))
+            else:
+                conferir.append((a, "penhora: só impede se for da Fazenda Nacional (arts. 712, III, "
+                                    "e 713, IV)"))
+    return {"impedem": impedem, "conferir": conferir}
+
+
+def impedimentos_da_incorporacao(atos) -> list:
+    """Art. 643 do Código TJMA: os ônus que impedem o registro da incorporação. Só calcula.
+
+    «Será recusado o registro da incorporação, quando houver ônus impeditivo da construção ou
+    da alienação, inclusive, no caso de penhora.» Trava-se o que o artigo nomeia e o que impede
+    a alienação por definição: a penhora, a cláusula de inalienabilidade e a indisponibilidade.
+    Arresto, sequestro e o ônus que impede a construção (servidão non aedificandi, por exemplo)
+    ficam com o oficial: o artigo não os nomeia e a natureza não basta para dizer.
+    """
+    saida = []
+    for a in atos:
+        if not _de_pe(a):
+            continue
+        nat = _natureza(a)
+        if _penhora(a):
+            saida.append((a, "penhora"))
+        elif "INALIENAB" in nat:
+            saida.append((a, "cláusula de inalienabilidade"))
+        elif "INDISPONIB" in nat:
+            saida.append((a, "indisponibilidade"))
+    return saida
+
+
+def conferir_onus_impeditivo(con, matricula_id: int, natureza_titulo, teor: str = "") -> dict | None:
+    """O que a lavratura faz diante dos ônus da matrícula que impedem o ato. Só LÊ.
+
+    `{"barra": True|False, "mensagem"}`, ou None quando o ato não é um dos que a norma trava
+    (adjudicação compulsória extrajudicial, art. 713; incorporação, art. 643) ou nada consta.
+    """
+    from bd_nativo import banco
+    from ri_odt import rotulo_ato
+    adjudicacao = e_adjudicacao_compulsoria_extrajudicial(natureza_titulo, teor)
+    incorporacao = not adjudicacao and e_incorporacao_imobiliaria(natureza_titulo)
+    if not (adjudicacao or incorporacao):
+        return None
+    bd = banco(con)
+    m = bd.um("SELECT numero FROM ri_matriculas WHERE id = %s", (int(matricula_id),))
+    atos = [dict(a) for a in bd.ler(
+        "SELECT * FROM ri_atos WHERE matricula_id = %s ORDER BY numero, id", (int(matricula_id),))]
+
+    def _lista(pares):
+        return "; ".join(f"{rotulo_ato(a['tipo'], a['numero'], (m or {}).get('numero'))} — {motivo}"
+                         for a, motivo in pares)
+
+    if incorporacao:
+        impedem = impedimentos_da_incorporacao(atos)
+        if not impedem:
+            return None
+        return {"barra": True, "mensagem": (
+            f"O registro da incorporação se recusa: a matrícula tem ônus impeditivo da alienação "
+            f"({_lista(impedem)}). Código TJMA, art. 643: «será recusado o registro da "
+            f"incorporação, quando houver ônus impeditivo da construção ou da alienação, inclusive, "
+            f"no caso de penhora». Só se registra depois do cancelamento averbado.")}
+    achado = impedimentos_da_adjudicacao_compulsoria(atos)
+    if achado["impedem"]:
+        return {"barra": True, "mensagem": (
+            f"A adjudicação compulsória extrajudicial não se registra: a matrícula tem "
+            f"{_lista(achado['impedem'])}. O Código TJMA, art. 713, diz que esses ônus impedem a "
+            f"lavratura da ata notarial de adjudicação compulsória — sem ela não há título. O "
+            f"pedido se indefere, ou espera o cancelamento averbado.")}
+    if achado["conferir"]:
+        return {"barra": False, "mensagem": (
+            f"Adjudicação compulsória extrajudicial: confira {_lista(achado['conferir'])}. Inalienabilidade, "
+            f"bem de família voluntário, hipoteca do SFH e penhora da Fazenda Nacional impedem "
+            f"(Código TJMA, art. 713); os demais ônus, não (art. 712).")}
+    return None

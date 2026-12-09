@@ -1663,12 +1663,23 @@ def consultar_cnib(con, documentos: list[str], nomes: list[str] | None = None) -
     docs = [so_digitos(d) for d in documentos if so_digitos(d)]
     if docs:
         marcas = ",".join(["%s"] * len(docs))
-        achados += [r | {"criterio": "documento"} for r in bd.ler(
+        # A RAIZ DO CNPJ (TJMA 510, parágrafo único): a indisponibilidade atinge
+        # matriz e filiais, «com pesquisa baseada nos primeiros oito dígitos do
+        # CNPJ». A ordem contra a matriz aparece na consulta pela filial (e
+        # vice-versa). A faixa de 14 dígitos usa o índice de `documento`.
+        raizes = sorted({d[:8] for d in docs if len(d) == 14})
+        pela_raiz = "".join(
+            " OR (LENGTH(p.documento) = 14 AND p.documento BETWEEN %s AND %s)"
+            for _ in raizes)
+        faixas = [x for r in raizes for x in (r + "000000", r + "999999")]
+        achados += [r | {"criterio": "documento"}
+                    | ({} if r["documento"] in docs else {"raiz_cnpj": True})
+                    for r in bd.ler(
             f"""SELECT p.nome, p.documento, o.protocolo_cnib, o.data_pedido,
                        o.processo, o.instituicao, o.forum_vara
                 FROM ri_cnib_pessoas p JOIN ri_cnib_ordens o ON o.id = p.ordem_id
-                WHERE o.ativa = 1 AND p.documento IN ({marcas})
-                ORDER BY p.id""", docs)]
+                WHERE o.ativa = 1 AND (p.documento IN ({marcas}){pela_raiz})
+                ORDER BY p.id""", docs + faixas)]
 
     limpos = [normalizar_busca(n) for n in (nomes or [])
               if n and len(str(n).strip()) > 6]
@@ -1678,8 +1689,11 @@ def consultar_cnib(con, documentos: list[str], nomes: list[str] | None = None) -
         # `NOT IN (docs)` — o que se PROCUROU, e nao a tabela toda. Com lista
         # vazia o `NOT IN ()` seria erro de sintaxe, entao a condicao so entra
         # quando ha documento procurado.
+        # Também o achado pela raiz do CNPJ, que não está em `docs`.
+        vistos = list(dict.fromkeys(docs + [a["documento"] for a in achados
+                                            if a.get("raiz_cnpj")]))
         sem_repetir = (f"AND (p.documento IS NULL OR p.documento NOT IN "
-                       f"({','.join(['%s'] * len(docs))}))" if docs else "")
+                       f"({','.join(['%s'] * len(vistos))}))" if vistos else "")
         achados += [r | {"criterio": "nome"} for r in bd.ler(
             f"""SELECT p.nome, p.documento, o.protocolo_cnib, o.data_pedido,
                        o.processo, o.instituicao, o.forum_vara
@@ -1687,7 +1701,7 @@ def consultar_cnib(con, documentos: list[str], nomes: list[str] | None = None) -
                 WHERE o.ativa = 1 AND p.nome_norm IN ({marcas})
                   {sem_repetir}
                 ORDER BY p.id""",
-            limpos + docs)]
+            limpos + vistos)]
     return achados
 
 

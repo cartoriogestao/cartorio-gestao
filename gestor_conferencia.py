@@ -282,16 +282,26 @@ def regra_sirc_cancelamentos(con, hoje: date) -> list[dict]:
                 "no SIRC; se sim, faltam o número e a averbação do cancelamento.",
                 None, "art. 225 do Código de Normas do TJMA"))
             continue
+        # O PRAZO É O DO ART. 225 — 1 dia útil — contado da averbação do
+        # cancelamento (RC017: até aqui a linha não tinha prazo). Sem averbação
+        # não há data, e o detalhe já diz que ela falta.
+        averbado = banco(con).um(
+            """SELECT max(data_ato) AS d FROM rc_atos
+                WHERE assento_id = %s AND tipo = 'AVERBACAO'""", (p["id"],))
+        dia_canc = _dia(averbado["d"]) if averbado else None
+        prazo_canc = soma_dias_uteis(dia_canc, 1) if dia_canc else None
         saida.append(_achado(
             f"SIRC_CANC:{ref}", "SIRC_CANCELAMENTO",
-            "ATENCAO" if vivo else "PRAZO", "RCPN",
+            "ATENCAO" if vivo else
+            ((_situacao_do_prazo(prazo_canc, hoje) or "PRAZO") if prazo_canc
+             else "PRAZO"), "RCPN",
             f"SIRC: cancelamento do termo nº {p.get('numero')} "
             f"({p.get('nome')}) não comunicado",
             (f"RETIDO: a mesma matrícula está no assento ativo {vivo} — mandar "
              "este cancelamento cancelaria, no SIRC, o registro que vale. "
              "Conferir no SIRC-Web o que de fato foi enviado." if vivo else
              f"Motivo: {p.get('motivo') or '(sem averbação de cancelamento)'}."),
-            None, "art. 225 do Código de Normas do TJMA"))
+            None if vivo else prazo_canc, "art. 225 do Código de Normas do TJMA"))
     return saida
 
 
@@ -348,9 +358,13 @@ def regra_crc(con, hoje: date) -> list[dict]:
     # lançamento direto do livro grava a data da digitação. Ver
     # `assentos_fora_da_cobranca`, a mesma régua do SIRC.
     fora = assentos_fora_da_cobranca(con)
+    # A DISPENSA COM MOTIVO (RC017): o que se registrou em «Envios às Centrais»
+    # como CRC — envio com protocolo ou dispensa — sai da cobrança. A carga em
+    # si continua registrada na tela da CRC (`rc_crc_lotes`).
+    baixados = _referencias_enviadas(con, "CRC")
     saida = []
     for p in crc_carga.pendentes_de_carga(con):
-        if int(p["id"]) in fora:
+        if int(p["id"]) in fora or f"rc_assentos:{p['id']}" in baixados:
             continue
         lavrado = _dia(p.get("data_ato"))
         if lavrado is None or antes_do_corte(lavrado):
@@ -421,7 +435,11 @@ def regra_ibge(con, hoje: date) -> list[dict]:
                   _competencias_enviadas(con, "IBGE") if "-T" in c}
     inicio = _dia(IMPLANTACAO)
     saida = []
-    for ano in (hoje.year - 1, hoje.year):
+    # DESDE O ANO DO CORTE, E NÃO SÓ O ANO PASSADO (RC017, 06/12/2026): com
+    # `(hoje.year - 1, hoje.year)` o trimestre não entregue de 2026 sairia da
+    # conta em janeiro de 2028 — e o achado aberto fecharia sozinho, como se o
+    # mapa tivesse ido.
+    for ano in range(inicio.year, hoje.year + 1):
         for tri in (1, 2, 3, 4):
             fim_tri = date(ano, tri * 3, calendar.monthrange(ano, tri * 3)[1])
             if fim_tri < inicio or (ano, tri) in entregues:
@@ -437,6 +455,255 @@ def regra_ibge(con, hoje: date) -> list[dict]:
                 "Multa de 1 a 5 salários mínimos, sem prejuízo da ação penal.",
                 prazo, "art. 224 do Código de Normas; art. 49 da Lei 6.015/1973"))
     return saida
+
+
+# ------------------------------- RC017: toda comunicação devida tem cobrança
+#
+# «pode seguir como está, mas tem que garantir que as pendências sejam
+# cobradas» — o titular, 06/12/2026 (RC017). O comprovante anexado não passou a
+# ser exigido; o que passou a ser exigido é que nenhuma comunicação devida do
+# RCPN fique sem achado com prazo, e que nenhum achado desses feche sem baixa
+# (envio registrado com meio e data) ou dispensa com motivo escrito. Ver
+# `REGRAS_QUE_SO_FECHAM_COM_BAIXA` e `segue_devida`, mais abaixo.
+
+
+def regra_sirc_alteracao_do_acervo(con, hoje: date) -> list[dict]:
+    """A averbação, anotação ou retificação LAVRADA NESTA CASA sobre assento do
+    acervo, que o SIRC ainda não recebeu. Só lê.
+
+    **NENHUMA OUTRA CAMADA A COBRAVA** (RC003 R4; RC015 § 6). A remessa do dia
+    (`sirc_remessa.pendentes_de_remessa`) filtra pela origem do ASSENTO, e a
+    carga do acervo manda a inclusão sem o bloco dos atos: o ato de hoje sobre
+    um nascimento antigo — o caso normal da alteração de prenome e do CPF
+    averbado — não ia ao SIRC por caminho nenhum, e ninguém era avisado. Medido
+    em 06/12/2026: 325 atos depois do corte, em 278 assentos.
+
+    O CONSERTO DO ENVIO É OUTRA TAREFA (S2 da RC015). Esta regra existe antes
+    dele para que a pendência apareça. A chave é a mesma da alteração da regra
+    do SIRC (`SIRC:rc_atos:<assento>:<data do ato mais novo>`), e por isso o
+    registro do envio em «Envios às Centrais» — ou a dispensa com motivo — a
+    fecha, e o conserto, quando vier, não muda a chave.
+    """
+    marcas = ",".join(["%s"] * len(ORIGENS_DO_ACERVO))
+    linhas = banco(con).ler(
+        f"""SELECT a.assento_id, a.data_ato, a.tipo, s.especie, s.numero, s.nome
+              FROM rc_atos a JOIN rc_assentos s ON s.id = a.assento_id
+             WHERE a.tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
+               AND COALESCE(s.situacao,'ATIVO') = 'ATIVO'
+               AND COALESCE(s.origem,'') IN ({marcas})
+               AND COALESCE(a.origem,'') NOT IN ({marcas})
+               AND a.data_ato >= %s
+          ORDER BY a.assento_id, a.data_ato, a.id""",
+        (*ORIGENS_DO_ACERVO, *ORIGENS_DO_ACERVO, IMPLANTACAO))
+    grupos: dict[int, dict] = {}
+    for r in linhas:
+        g = grupos.setdefault(int(r["assento_id"]), {**r, "datas": [], "tipos": []})
+        d = _dia(r["data_ato"])
+        if d:
+            g["datas"].append(d)
+            g["tipos"].append(str(r["tipo"] or "").lower())
+    enviados = _referencias_enviadas(con, "SIRC")
+    saida = []
+    for aid, g in grupos.items():
+        if not g["datas"]:
+            continue
+        ultima = max(g["datas"])
+        ja = _ultimo_envio_da_alteracao(enviados, aid)
+        pendentes = [d for d in g["datas"] if ja is None or d > ja]
+        if not pendentes:
+            continue
+        prazo = soma_dias_uteis(min(pendentes), 1)
+        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
+        saida.append(_achado(
+            f"SIRC:rc_atos:{aid}:{ultima}", "SIRC_ALTERACAO_ACERVO", gravidade, "RCPN",
+            f"SIRC: alteração de {str(g['especie'] or '').lower()} nº {g['numero']} "
+            f"({g['nome']}), do acervo, não enviada",
+            f"{len(pendentes)} ato(s) lavrado(s) aqui desde {min(pendentes):%d/%m/%Y} "
+            f"({', '.join(sorted(set(g['tipos'])))}). O arquivo do dia ainda não leva "
+            "alteração sobre assento do acervo: suba pelo SIRC-Web como «Alteração» "
+            "do registro e registre em Envios às Centrais, ou dispense lá com o "
+            "motivo.", prazo,
+            "art. 225 do Código de Normas do TJMA; art. 68 da Lei 8.212/1991"))
+    return saida
+
+
+def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int) -> date | None:
+    """A data do ato mais novo já enviado como alteração daquele assento."""
+    datas = [_dia(r.split(":", 2)[2]) for r in enviados
+             if r.startswith(f"rc_atos:{assento_id}:")]
+    datas = [d for d in datas if d]
+    return max(datas) if datas else None
+
+
+def regra_averiguacao_remessa(con, hoje: date) -> list[dict]:
+    """O termo de alegação de paternidade que ainda não foi remetido ao juiz.
+
+    Lei 8.560/1992, art. 2º. A casa tem 30 dias (`rc_paternidade.
+    PRAZO_DA_REMESSA`), contados do registro, e o comentário de lá dizia que «o
+    painel avisa antes» — mas nenhum painel avisava (RC017). Sem a via assinada
+    o termo ainda não pode ir, e o achado diz isso: o prazo corre igual.
+    """
+    if not banco(con).tem_tabela("rc_termos_paternidade"):
+        return []
+    import rc_paternidade as RP
+    saida = []
+    for t in banco(con).ler(
+            """SELECT t.assento_id, t.assinado_anexo_id, s.numero, s.nome, s.data_ato
+                 FROM rc_termos_paternidade t JOIN rc_assentos s ON s.id = t.assento_id
+                WHERE t.tipo = %s AND COALESCE(t.remetido_em,'') = ''
+                  AND COALESCE(s.situacao,'ATIVO') = 'ATIVO'
+             ORDER BY s.data_ato, t.assento_id""", (RP.ALEGACAO,)):
+        lavrado = _dia(t["data_ato"])
+        if lavrado is None or antes_do_corte(lavrado):
+            continue
+        prazo = lavrado + timedelta(days=RP.PRAZO_DA_REMESSA)
+        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
+        falta = ("Falta anexar a via ASSINADA do termo; depois, remeter pelo PJe e "
+                 "registrar a remessa na ficha." if not t["assinado_anexo_id"] else
+                 "Remeter pelo PJe e registrar a remessa (processo e data) na ficha.")
+        saida.append(_achado(
+            f"RCPN_AVERIG:rc_assentos:{t['assento_id']}", "RCPN_AVERIGUACAO_REMESSA",
+            gravidade, "RCPN",
+            f"Averiguação de paternidade: nascimento nº {t['numero']} ({t['nome']}) "
+            "sem remessa ao juiz",
+            f"Lavrado em {lavrado:%d/%m/%Y}. {falta}", prazo,
+            "Lei 8.560/1992, art. 2º"))
+    return saida
+
+
+def regra_alteracao_prenome(con, hoje: date) -> list[dict]:
+    """Cada comunicação da alteração de prenome (RC015) ainda sem registro.
+
+    A pendência nasce em `rc_alteracao_prenome` (PR 728), com o prazo de 5 dias
+    da casa e a linha no painel das comunicações — mas sem achado ela não
+    chegava ao despacho nem à checklist (RC017). Sem a tabela, não há o que
+    cobrar: a instalação ainda não tem o procedimento.
+    """
+    if not banco(con).tem_tabela("rc_alteracoes_prenome"):
+        return []
+    import rc_alteracao_prenome as RAP
+    saida = []
+    for p in RAP.pendentes(con, hoje=hoje.isoformat()):
+        prazo = _dia(p.get("vence_em"))
+        gravidade = (_situacao_do_prazo(prazo, hoje) if prazo else None) or "PRAZO"
+        saida.append(_achado(
+            f"RCPN_PRENOME:rc_alteracoes_prenome:{p['alteracao_id']}:{p['destino']}",
+            "RCPN_ALTERACAO_PRENOME", gravidade, "RCPN",
+            f"Alteração de prenome (assento {p['assento_id']}): comunicação a "
+            f"{p.get('orgao') or p['destino']} não registrada",
+            f"{p.get('rotulo') or ''}. Registre o envio (meio, data e protocolo ou "
+            "comprovante) ou a dispensa com o motivo, na ficha do assento.", prazo,
+            p.get("fundamento") or "LRP, art. 56, § 3º"))
+    return saida
+
+
+# ---------------------------------------------- só fecha com baixa (RC017)
+#
+# A ROTINA FECHA O ACHADO QUE SOME DA CONFERÊNCIA (`gestor_rotina.
+# gravar_achados`), e sumir não é ter sido comunicado: a regra do IBGE só olhava
+# dois anos, o teto da FUNAI escondia o ato novo (RC003 R1), o assento que muda
+# de origem sai da lista. Para as comunicações do RCPN, o achado que sumiu só
+# fecha se houver CAUSA: envio registrado, dispensa com motivo, o assento
+# cancelado (outra regra cobra o cancelamento) ou outra chave do mesmo assento
+# viva nesta rodada. Sem causa, segue aberto — e a TI vê por quê.
+
+REGRAS_QUE_SO_FECHAM_COM_BAIXA = frozenset({
+    "SIRC", "SIRC_ALTERACAO_ACERVO", "SIRC_CANCELAMENTO", "CRC", "OBITO_MENSAL",
+    "IBGE", "RCPN_ANOTACAO", "RCPN_AVERIGUACAO_REMESSA", "RCPN_ALTERACAO_PRENOME",
+})
+
+NOTA_SEM_BAIXA = ("Saiu da conferência sem baixa registrada: registre o envio "
+                  "(meio, data e protocolo) ou dispense com o motivo.")
+
+
+def _assento(con, aid) -> dict | None:
+    return banco(con).um("SELECT id, situacao, origem, numero FROM rc_assentos "
+                         "WHERE id = %s", (int(aid),))
+
+
+def _cancelado_ou_sumiu(con, aid) -> bool:
+    a = _assento(con, aid)
+    return a is None or str(a["situacao"] or "ATIVO").upper() == "CANCELADO"
+
+
+def segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
+    """O achado que sumiu da conferência continua devido? Só lê.
+
+    `True` mantém o achado aberto. Na dúvida (chave que não se lê, erro ao
+    medir), também: não se prova que foi comunicado.
+    """
+    if regra not in REGRAS_QUE_SO_FECHAM_COM_BAIXA:
+        return False
+    try:
+        return _segue_devida(con, regra, str(chave or ""), vistos)
+    except Exception:                        # noqa: BLE001 — na dúvida, segue aberto
+        return True
+
+
+def _segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
+    partes = chave.split(":")
+    if regra in ("SIRC", "SIRC_ALTERACAO_ACERVO") and len(partes) >= 3:
+        onde, aid = partes[1], int(partes[2])
+        refs = _referencias_enviadas(con, "SIRC")
+        alvo = ":".join(partes[1:])
+        if alvo in refs or f"rc_assentos:{aid}" in refs:
+            return False
+        if onde == "rc_assentos" and any(r.startswith(f"rc_assentos:{aid}:") for r in refs):
+            return False            # o registro subiu (a data do ato foi corrigida depois)
+        if onde == "rc_atos" and len(partes) >= 4:
+            ja, d = _ultimo_envio_da_alteracao(refs, aid), _dia(partes[3])
+            if ja and d and ja >= d:
+                return False
+        if _cancelado_ou_sumiu(con, aid):
+            return False
+        if regra == "SIRC" and aid in assentos_fora_da_cobranca(con):
+            return False            # reclassificado: acervo ou sem termo (RCPN_INACABADO)
+        # A MESMA OBRIGAÇÃO COM OUTRA CHAVE: averbação nova muda a data da chave.
+        return not any(v.startswith((f"SIRC:rc_atos:{aid}:", f"SIRC:rc_assentos:{aid}:"))
+                       for v in vistos)
+    if regra == "SIRC_CANCELAMENTO" and len(partes) >= 3:
+        return ":".join(partes[1:]) not in _referencias_enviadas(con, "SIRC_CANCELAMENTO")
+    if regra == "CRC" and len(partes) >= 3:
+        aid = int(partes[2])
+        if f"rc_assentos:{aid}" in _referencias_enviadas(con, "CRC"):
+            return False
+        if banco(con).um("SELECT 1 AS um FROM rc_crc_lote_assentos WHERE assento_id = %s "
+                         "LIMIT 1", (aid,)):
+            return False
+        return not (_cancelado_ou_sumiu(con, aid) or aid in assentos_fora_da_cobranca(con))
+    if regra == "OBITO_MENSAL" and len(partes) == 2:
+        import gestor_cargas_rcpn
+        central, comp = partes
+        return not (comp in _competencias_enviadas(con, central)
+                    or comp in gestor_cargas_rcpn.competencias_comunicadas(con, central))
+    if regra == "IBGE" and len(partes) == 2 and "-T" in partes[1]:
+        ano, tri = int(partes[1][:4]), int(partes[1][-1])
+        if partes[1] in _competencias_enviadas(con, "IBGE"):
+            return False
+        return not banco(con).um(
+            "SELECT 1 AS um FROM ib_entregas WHERE ano = %s AND trimestre = %s "
+            "AND enviada_em IS NOT NULL", (ano, tri))
+    if regra == "RCPN_ANOTACAO" and len(partes) >= 4:
+        n = banco(con).um("SELECT situacao FROM rc_anotacoes WHERE id = %s",
+                          (int(partes[3]),))
+        if n is None or str(n["situacao"]) != "PENDENTE":
+            return False
+        return not _cancelado_ou_sumiu(con, partes[2])
+    if regra == "RCPN_AVERIGUACAO_REMESSA" and len(partes) >= 3:
+        t = banco(con).um("SELECT tipo, remetido_em FROM rc_termos_paternidade "
+                          "WHERE assento_id = %s", (int(partes[2]),))
+        if t is None or t["tipo"] != "ALEGACAO" or str(t["remetido_em"] or ""):
+            return False
+        return not _cancelado_ou_sumiu(con, partes[2])
+    if regra == "RCPN_ALTERACAO_PRENOME" and len(partes) >= 4:
+        alt = banco(con).um("SELECT assento_id FROM rc_alteracoes_prenome WHERE id = %s",
+                            (int(partes[2]),))
+        if alt is None or _cancelado_ou_sumiu(con, alt["assento_id"]):
+            return False
+        return not banco(con).um(
+            "SELECT 1 AS um FROM rc_alteracao_prenome_envios WHERE alteracao_id = %s "
+            "AND destino = %s", (int(partes[2]), partes[3]))
+    return True
 
 
 # ------------------------------------------------------------------- Notas
@@ -483,6 +750,51 @@ def regra_censec(con, hoje: date) -> list[dict]:
                     f"{a['tipo'].lower()} L{a['livro']} fl. {a['folha']}"
                     for a in atos[:8]),
                 prazo, "Provimento CNJ 18/2012"))
+    return saida
+
+
+#: A escritura de Diretiva Antecipada de Vontade: natureza 55 da CENSEC, ou o
+#: modelo dela quando a natureza ainda não foi escolhida.
+NATUREZA_CENSEC_DAV = 55
+MODELO_DAV = "NT-ESC-DIRETIVAS-VONTADE"
+
+
+def regra_rcduv(con, hoje: date) -> list[dict]:
+    """Art. 880 do Código de Normas do TJMA: cada DAV lavrada se comunica,
+    obrigatória, gratuita e sigilosamente, ao RCDUV da CENSEC (C004).
+
+    A DAV vai também à CEP, na quinzena, como escritura de natureza 55; o
+    RCDUV é outra comunicação. O sistema não monta a carga do RCDUV (por isso
+    ele não está em `notas_schema.CENTRAIS_COM_REMESSA`): a comunicação se faz
+    no portal da CENSEC e se registra em Envios às Centrais, com o protocolo,
+    pela referência `nt_atos:<id>` — é esse registro que tira o achado. O
+    art. 880 não dá prazo; a régua é a da quinzena da CENSEC em que a DAV cai.
+    """
+    import notas_censec
+    enviados = _referencias_enviadas(con, "RCDUV")
+    marcas = ",".join(["%s"] * len(ORIGENS_DO_ACERVO))
+    davs = banco(con).ler(
+        f"""SELECT id, livro, folha, data FROM nt_atos
+             WHERE situacao = 'LAVRADO' AND data >= %s
+               AND (natureza_censec = %s OR modelo_codigo = %s)
+               AND COALESCE(origem, '') NOT IN ({marcas})
+             ORDER BY id""",
+        (IMPLANTACAO, NATUREZA_CENSEC_DAV, MODELO_DAV, *ORIGENS_DO_ACERVO))
+    saida = []
+    for a in davs:
+        ref = f"nt_atos:{a['id']}"
+        dia = _dia(a["data"])
+        if ref in enviados or dia is None:
+            continue
+        prazo = _dia(notas_censec.prazo_de_fechamento(
+            *notas_censec.quinzena_de(dia.isoformat())))
+        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
+        saida.append(_achado(
+            f"RCDUV:{ref}", "RCDUV", gravidade, "NOTAS",
+            f"RCDUV: DAV do livro {a['livro']}, fl. {a['folha']}, não comunicada",
+            f"Lavrada em {dia:%d/%m/%Y}. Comunique no portal da CENSEC (módulo "
+            "RCDUV) e registre o envio com o protocolo.",
+            prazo, "art. 880 do Código de Normas do TJMA"))
     return saida
 
 
@@ -2151,7 +2463,12 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("CRC", regra_crc),
     ("OBITO_MENSAL", regra_obitos_do_mes),
     ("IBGE", regra_ibge),
+    # RC017 (06/12/2026): as comunicações do RCPN que não tinham cobrança
+    ("SIRC_ALTERACAO_ACERVO", regra_sirc_alteracao_do_acervo),
+    ("RCPN_AVERIGUACAO_REMESSA", regra_averiguacao_remessa),
+    ("RCPN_ALTERACAO_PRENOME", regra_alteracao_prenome),
     ("CENSEC", regra_censec),
+    ("RCDUV", regra_rcduv),
     ("CENSEC_AUTOMATICO", regra_censec_automatico),
     ("DOI", regra_doi),
     ("AUDITUS", regra_auditus),

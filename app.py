@@ -3322,6 +3322,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         "rc_termo": ("rcpn_assento",),
         # A via assinada do termo de paternidade (RC014): abre pela ficha.
         "rc_termo_paternidade": ("rcpn_assento",),
+        # O comprovante da comunicação da alteração de prenome (RC015): pela ficha.
+        "rc_alteracao_prenome": ("rcpn_assento",),
         "rc_assento": ("rcpn_assento",),
         # A CERTIDÃO DE CASAMENTO DA PRESUNÇÃO (RC013) recebida na tela de lavrar, antes de o assento
         # existir; lavrado, o mesmo arquivo vira `rc_assento`.

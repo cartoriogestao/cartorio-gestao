@@ -98,6 +98,18 @@ ITENS_DA_CERTIDAO = frozenset({ITEM_PRIMEIRA_FOLHA, "13.12.2",
 # tabelião embaixo — a mesma recusa do traslado (`notas_web`).
 SITUACAO_FORA_DO_LIVRO = "EM_LAVRATURA"
 
+# O ATO DECLARADO SEM EFEITO (INCOMPLETO) NÃO DÁ CERTIDÃO NEM TRASLADO sem
+# ordem judicial — Código de Normas do TJMA, art. 796, § 2º, e art. 799, IV
+# (C004). O sistema não separa o «incompleto por falta de assinatura» de outro
+# sem efeito: os dois têm a mesma situação, e a recusa vale para a situação.
+# A rota do traslado (`notas_web`) usa a mesma regra e a mesma frase.
+SITUACAO_SEM_EFEITO = "SEM_EFEITO"
+RECUSA_SEM_EFEITO = (
+    "Este ato foi declarado sem efeito (incompleto). O Código de Normas, "
+    "art. 796, § 2º, e art. 799, IV, proíbe extrair certidão ou traslado de "
+    "ato incompleto sem ordem judicial. Havendo ordem judicial, leve-a ao "
+    "oficial.")
+
 # As chaves do catálogo de modelos (Administrativo → Modelos).
 CHAVE_DO_MODELO = {
     "INTEIRO_TEOR": "NOTAS_CERTIDAO_INTEIRO_TEOR",
@@ -288,6 +300,8 @@ def ato(con: Any, ato_id: int, *, exige_teor: bool = True) -> dict:
         raise CertidaoNotasError(
             "Este ato ainda não foi lançado no livro, e certidão é cópia do "
             "livro. Lance-o primeiro.")
+    if str(a.get("situacao") or "") == SITUACAO_SEM_EFEITO:
+        raise CertidaoNotasError(RECUSA_SEM_EFEITO)
     if exige_teor and not str(a.get("teor") or "").strip():
         raise CertidaoNotasError(
             "Este ato está sem o teor no sistema. A certidão de inteiro teor "

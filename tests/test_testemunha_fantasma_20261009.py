@@ -26,6 +26,7 @@ import glob
 import re
 import sqlite3
 import sys
+from datetime import date, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -40,6 +41,13 @@ import rascunho_de_tela as RASC                                  # noqa: E402
 
 SENHA = "Senha#12345"
 AGORA = "2026-10-09T10:00:00"
+
+
+# O FATO A POUCOS DIAS DE HOJE (C004, 06/12/2026). A tela lavra com o relógio
+# de verdade, e o nascimento ou o óbito de data fixa sai do prazo legal com o
+# passar dos meses (arts. 229 e 258 do Código de Normas) — o teste apodreceria.
+def _dias_atras(dias: int) -> str:
+    return (date.today() - timedelta(days=dias)).isoformat()
 FOLHAS = ("9200001", "9200002", "9200003", "9200004")
 SLUG = {"NASCIMENTO": "nascimento", "OBITO": "obito", "CASAMENTO": "casamento"}
 
@@ -173,14 +181,14 @@ def _con(casa):
 # O rascunho 22 de producao, com nomes trocados: 66 chaves, NENHUMA de
 # testemunha a nao ser o tipo de documento que a tela gravou.
 def _rascunho_nascimento() -> dict:
-    d = {"especie": "NASCIMENTO", "data_fato": "2026-10-06",
+    d = {"especie": "NASCIMENTO", "data_fato": _dias_atras(20),
          "cor_raca": "PARDA", "hora_fato": "01:03",
          "local_fato_nome": "Maternidade de Teste",
          "local_fato_endereco": "Rua Teste, Centro, Imperatriz/MA",
          "naturalidade_declarada": "Imperatriz/MA", "ibge_local": "1",
          "ibge_gemeo": "1", "dnv": "30-00000000-1",
          "pessoa_nome": "JOSE FANTASMA DE TESTE", "pessoa_sexo": "M",
-         "pessoa_data_nascimento": "2026-10-06",
+         "pessoa_data_nascimento": _dias_atras(20),
          "pessoa_nacionalidade": "brasileiro",
          "pessoa_naturalidade_cidade": "Imperatriz",
          "pessoa_naturalidade_uf": "MA",
@@ -203,7 +211,7 @@ def _rascunho_nascimento() -> dict:
 
 
 def _rascunho_obito() -> dict:
-    return {"especie": "OBITO", "data_fato": "2026-10-05",
+    return {"especie": "OBITO", "data_fato": _dias_atras(5),
             "hora_fato": "10:00", "local_fato_nome": "Hospital de Teste",
             "local_fato_endereco": "Rua Teste, Cidade Exemplo/MA",
             "numero_do": "98765432", "causa_morte": "causa de teste",

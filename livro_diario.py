@@ -32,7 +32,37 @@ A RECEITA SAI DO SELO, E NÃO DO CAIXA
     O FERJ (art. 190, I, k) é a exceção: ele não está no selo, porque não é
     cobrado por cima — são 12% que saem de DENTRO do emolumento e a serventia
     recolhe por guia. A coluna dele se calcula do emolumento de cada ato, com o
-    percentual configurado (`custas.percentual_ferj`), e não mexe na receita.
+    percentual configurado (`custas.percentual_ferj`).
+
+A RECEITA LÍQUIDA É EMOLUMENTOS MENOS FERJ, COMO NO PORTAL (06/12/2026)
+    Ordem do titular, ao conferir o livro do mês com o Portal do Selo:
+    «o portal do selo diz emolumentos - FERJ = receita liquida» e «quero que o
+    livro caixa diga exatamente o valor tributavel». O FERJ sai de dentro do
+    emolumento e vai para o Tribunal por guia: não fica com o titular. Por
+    isso o demonstrativo é
+
+        receita bruta (emolumentos) − FERJ = receita líquida
+        receita líquida − despesas = resultado do mês
+
+    e o resultado é o valor tributável pelo livro-caixa. O FERJ descontado é o
+    dos selos do mês, como no portal — também o do selo «a receber pela CRA»,
+    cuja coluna de fundos só entra no mês da baixa (T041); o FERJ da baixa de
+    selo de outro mês não se desconta de novo. O transporte diário
+    (art. 190, III, h) é esse resultado acumulado até o dia. Até 06/12/2026 a
+    «receita líquida» era a bruta menos as despesas, e o FERJ só aparecia na
+    coluna — as versões geradas antes guardam a conta de antes.
+
+O SELO EMITIDO FORA DO SISTEMA VEM DO PORTAL (06/12/2026)
+    Selo emitido direto no Portal do Selo, fora do sistema, não está no razão
+    (`sd_selos`), e o livro saía abaixo do portal. Ordem do titular: «recebiveis é o que consta
+    no portal. Tentar que o nosso sistema chegue o mais proximo da verdade e
+    dele». O analítico do portal importado na conferência mensal
+    (`conferencia_selos`) entra no livro para o selo que o razão NÃO conhece:
+    linha própria, marcada «emitido fora do sistema», com o emolumento e o
+    FERJ que o portal declara. O selo que o razão conhece continua saindo do
+    razão — a divergência entre os dois é da conferência, e não daqui. O
+    demonstrativo traz a conferência com o portal (selos cobrados do
+    analítico, e a diferença).
 
 A DESPESA SE LANÇA AQUI
     No dia do efetivo pagamento, com descrição detalhada, espécie e número do
@@ -321,6 +351,90 @@ def _descricoes(bd) -> dict[str, str]:
     return saida
 
 
+# A especialidade do selo que só o portal conhece sai do código do ato da
+# tabela do TJMA (13 Notas, 14 RCPN, 15 RTD/PJ, 16 RI, 17 Protesto): o rótulo
+# é o mesmo de `ESPECIALIDADE_DO_SELO`.
+ESPECIALIDADE_DO_CODIGO: dict[str, str] = {
+    "13": "Notas", "14": "RCPN", "15": "RTD/PJ", "16": "RI", "17": "Protesto"}
+FORA_DO_SISTEMA_REF = "emitido fora do sistema (Portal do Selo)"
+
+
+def analitico_do_portal(con, comp: str) -> dict | None:
+    """O analítico do Portal do Selo importado na conferência mensal, ou None.
+    Só LÊ."""
+    import conferencia_selos as CS
+    import faturamento_portal as FP
+    bd = banco(con)
+    if not bd.tem_tabela("settings"):
+        return None
+    cns = FP.cns_da_casa(bd)
+    if not re.fullmatch(r"[0-9]{6}", cns or ""):
+        return None
+    return CS.referencia(bd, competencia(comp), cns=cns)
+
+
+def _int_ou_nada(valor: Any) -> int | None:
+    return None if valor is None else int(valor)
+
+
+def selos_so_no_portal(con, comp: str, ref: dict | None = None) -> list[dict]:
+    """Os selos do analítico do portal que o razão não conhece, como linha do
+    livro. O cancelado no portal não entra. Só LÊ."""
+    bd = banco(con)
+    if ref is None:
+        ref = analitico_do_portal(bd, comp)
+    if not ref or not ref.get("registros"):
+        return []
+    numeros = [str(s["numero"]) for s in ref["registros"]]
+    conhecidos = ({str(r["numero"]) for r in bd.ler(
+        "SELECT numero FROM sd_selos WHERE numero = ANY(%s)", (numeros,))}
+        if bd.tem_tabela("sd_selos") else set())
+    nomes = _descricoes(bd)
+    saida = []
+    for s in ref["registros"]:
+        if str(s["numero"]) in conhecidos or s.get("cancelado"):
+            continue
+        tipo = (ISENTO if s.get("isento") or s.get("gratuito")
+                else DIFERIDO if s.get("diferido") else NORMAL)
+        ato = str(s.get("ato") or "")
+        emol = int(s["emolumentos"])
+        do_portal = s.get("fundos") or {}
+        saida.append({
+            "dia": str(s["dia"])[:10],
+            "especialidade": ESPECIALIDADE_DO_CODIGO.get(ato.split(".")[0], "?"),
+            "ato": ato,
+            "descricao": nomes.get(ato, ""),
+            "tipo": tipo,
+            "selo": str(s["numero"]),
+            "referencia": FORA_DO_SISTEMA_REF,
+            "emolumentos": emol,
+            "fundos": {FERJ: int(s["ferj"]),
+                       **{f: _int_ou_nada(do_portal.get(f)) for f, _ in FUNDOS_DO_SELO}},
+            "sem_valor": False,
+            "receita": emol if tipo == NORMAL else 0,
+            "fora_do_sistema": True,
+        })
+    return saida
+
+
+def _conferencia_com_o_portal(ref: dict | None, receita_bruta: int,
+                              ferj: int) -> dict | None:
+    """Os selos cobrados do analítico (nem cancelado, nem isento, nem
+    gratuito, nem diferido) contra o livro. Só calcula."""
+    if not ref or not ref.get("registros"):
+        return None
+    cobrados = [s for s in ref["registros"] if not any(
+        s.get(k) for k in ("cancelado", "isento", "gratuito", "diferido"))]
+    emol = sum(int(s["emolumentos"]) for s in cobrados)
+    ferj_portal = sum(int(s["ferj"]) for s in cobrados)
+    return {"importado_em": str(ref.get("registrado_em") or ""),
+            "sha256": str(ref.get("sha256") or "")[:16],
+            "selos": len(ref["registros"]), "cobrados": len(cobrados),
+            "emolumentos": emol, "ferj": ferj_portal, "liquido": emol - ferj_portal,
+            "diferenca_emolumentos": receita_bruta - emol,
+            "diferenca_ferj": ferj - ferj_portal}
+
+
 def receitas_do_mes(con, comp: str, pct_ferj: int | None = None) -> list[dict]:
     """Um selo usado no mês por linha, com o que ele declara e o FERJ que sai
     do emolumento dele (`pct_ferj` em centésimos de ponto; sem ele, o da
@@ -425,7 +539,7 @@ def _linha_do_selo(s, nomes: dict, pct_ferj: int) -> dict:
 # --------------------------------------------------------------- apuração
 
 
-def apurar(con, comp: str) -> dict:
+def apurar(con, comp: str, *, com_portal: bool = True) -> dict:
     """O livro do mês: dia a dia, com totais diários e acumulados, e o
     demonstrativo mensal (art. 190, III e IV). Só LÊ.
 
@@ -433,7 +547,10 @@ def apurar(con, comp: str) -> dict:
     """
     comp = competencia(comp)
     pct_ferj = _percentual_do_ferj(con)
+    portal = analitico_do_portal(con, comp) if com_portal else None
     receitas = receitas_do_mes(con, comp, pct_ferj)
+    if portal:
+        receitas += selos_so_no_portal(con, comp, portal)
     # Os fundos do «a receber pela CRA» entram no dia da baixa (T041).
     recebidos = fundos_recebidos_no_mes(con, comp, pct_ferj)
     despesas = [{"dia": d["data"], "id": int(d["id"]), "descricao": d["descricao"],
@@ -443,7 +560,7 @@ def apurar(con, comp: str) -> dict:
                 for d in despesas_do_mes(con, comp)]
     dias = sorted({r["dia"] for r in receitas} | {d["dia"] for d in despesas}
                   | {r["dia"] for r in recebidos})
-    acumulada_receita = acumulada_despesa = 0
+    acumulada_receita = acumulada_despesa = acumulado_ferj = 0
     acumulados_fundos = {f: 0 for f, _ in FUNDOS}
     livro = []
     for dia in dias:
@@ -456,6 +573,9 @@ def apurar(con, comp: str) -> dict:
                              if r["tipo"] == NORMAL and "fundos_na_baixa" not in r)
                       for f, _ in FUNDOS}
         despesa_dia = sum(d["valor"] for d in des)
+        # O FERJ que sai da receita líquida: o dos selos usados no dia, como
+        # no portal, e não o da coluna (que leva o «a receber» para a baixa).
+        acumulado_ferj += sum((r["fundos"][FERJ] or 0) for r in rec if r["tipo"] == NORMAL)
         acumulada_receita += receita_dia
         acumulada_despesa += despesa_dia
         for f in acumulados_fundos:
@@ -469,8 +589,9 @@ def apurar(con, comp: str) -> dict:
             "despesa_acumulada": acumulada_despesa,
             "fundos_acumulados": dict(acumulados_fundos),
             # «Transporte dos valores diários para o dia seguinte» (art. 190,
-            # III, h): o saldo do mês até aqui.
-            "transporte": acumulada_receita - acumulada_despesa,
+            # III, h): o resultado do mês até aqui — emolumentos menos FERJ
+            # menos despesas (06/12/2026).
+            "transporte": acumulada_receita - acumulado_ferj - acumulada_despesa,
         })
     por_especialidade: dict[str, int] = {}
     for r in receitas:
@@ -490,7 +611,13 @@ def apurar(con, comp: str) -> dict:
         "ferj_percentual": pct_ferj,
         "receita_bruta": acumulada_receita,
         "despesas": acumulada_despesa,
-        "receita_liquida": acumulada_receita - acumulada_despesa,
+        # Emolumentos − FERJ, como no Portal do Selo; e o resultado, que é o
+        # tributável pelo livro-caixa (ordem do titular, 06/12/2026).
+        "ferj": acumulado_ferj,
+        "receita_liquida": acumulada_receita - acumulado_ferj,
+        "resultado": acumulada_receita - acumulado_ferj - acumulada_despesa,
+        "fora_do_sistema": sum(1 for r in receitas if r.get("fora_do_sistema")),
+        "portal": _conferencia_com_o_portal(portal, acumulada_receita, acumulado_ferj),
     }
 
 
@@ -514,6 +641,21 @@ def _sem_ferj(conteudo: dict) -> dict:
         dia["fundos_acumulados"].pop(FERJ, None)
         for r in dia["receitas"]:
             r["fundos"].pop(FERJ, None)
+    return velho
+
+
+def _conta_antiga(conteudo: dict) -> dict:
+    """A apuração na forma de antes de 06/12/2026: receita líquida = bruta −
+    despesas, transporte sem descontar o FERJ, e sem as chaves novas. Só
+    calcula, sobre uma cópia — e sobre a apuração SEM o portal, que antes
+    não entrava. Mesma pergunta do `_sem_ferj`: o livro gerado com a conta
+    antiga confere com o movimento de hoje?"""
+    velho = json.loads(json.dumps(conteudo))
+    for chave in ("ferj", "resultado", "fora_do_sistema", "portal"):
+        velho.pop(chave, None)
+    velho["receita_liquida"] = velho["receita_bruta"] - velho["despesas"]
+    for dia in velho["dias"]:
+        dia["transporte"] = dia["receita_acumulada"] - dia["despesa_acumulada"]
     return velho
 
 
@@ -584,15 +726,19 @@ def situacao_do_mes(con, comp: str, *, hoje: str,
     versoes = geracoes(con, comp)
     primeira = versoes[-1] if versoes else None
     ultima = versoes[0] if versoes else None
-    mudou = antes_do_ferj = False
+    mudou = antes_do_ferj = conta_antiga = False
     if ultima:
         atual = apurar(con, comp)
         if _hash(atual) != ultima["hash"]:
+            # Gerado com a conta de antes de 06/12/2026 (receita líquida sem
+            # descontar o FERJ, sem o selo do portal) e com o mesmo movimento.
+            antiga = _conta_antiga(apurar(con, comp, com_portal=False))
             # Gerado antes da coluna do FERJ e com o mesmo movimento: não é
             # movimento que mudou, é o livro que saiu com a coluna errada (o
             # FERC sob o rótulo do FERJ). Retificar é decisão do oficial.
-            antes_do_ferj = _hash(_sem_ferj(atual)) == ultima["hash"]
-            mudou = not antes_do_ferj
+            antes_do_ferj = _hash(_sem_ferj(antiga)) == ultima["hash"]
+            conta_antiga = antes_do_ferj or _hash(antiga) == ultima["hash"]
+            mudou = not conta_antiga
     return {
         "competencia": comp,
         "prazo": prazo.isoformat(),
@@ -603,6 +749,7 @@ def situacao_do_mes(con, comp: str, *, hoje: str,
         "atrasado": not versoes and comp < str(hoje)[:7] and str(hoje)[:10] > prazo.isoformat(),
         "movimento_mudou": mudou,
         "gerado_antes_do_ferj": antes_do_ferj,
+        "gerado_com_a_conta_antiga": conta_antiga,
     }
 
 

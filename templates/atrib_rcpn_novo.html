@@ -359,6 +359,13 @@
         <label style="grid-column:1/-1">Vestuário
           <input name="obito_desconhecido_vestuario" value="{{ form.get('obito_desconhecido_vestuario','') }}"></label>
       </fieldset>
+      {# O ÓBITO FORA DO PRAZO (CN-MA art. 258; C004, 06/12/2026): só se lavra
+         por determinação judicial, e a lavratura recusa sem a referência dela. #}
+      <label style="grid-column:1/-1">Determinação judicial
+        <small>(só para óbito fora do prazo — art. 258: juízo, processo e data)</small>
+        <input name="obito_determinacao_judicial"
+               value="{{ form.get('obito_determinacao_judicial','') }}"
+               placeholder="ex.: Juízo de Cidade Exemplo, processo 0000000-00.2026.8.10.0000, decisão de 01/12/2026"></label>
       {% endif %}
 
       {% if casamento %}

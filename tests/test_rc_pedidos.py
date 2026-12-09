@@ -125,13 +125,16 @@ def _assento(con, especie="NASCIMENTO", nome=None, matricula=MATRICULA,
     # lavratura recusa sem eles: «onde nasceu» e «deixou bens». As colunas que
     # o teste pede em `campos` continuam por cima, como antes.
     if especie == "NASCIMENTO":
-        extras["ibge"] = {"local_nascimento": 1}
+        # E a DNV, obrigatória no nascimento (CN-MA art. 236; C004).
+        extras["ibge"] = {"local_nascimento": 1, "dnv": "30-00000000-1"}
     if especie == "OBITO":
         extras["marcas_do_obito"] = {"obito_possui_bens": "NAO"}
     feito = RC.lavrar_assento(
         con, especie=especie, nome=(nome or titular), sv=SV, agora=AGORA,
         data_extenso="tres de setembro de dois mil e vinte e seis",
-        data_fato="2020-01-15", usuario="MARIO", pessoas=lista,
+        # No prazo: fora dele, o nascimento segue o rito do tardio e o óbito
+        # pede determinação judicial (CN-MA arts. 249 e 258; C004).
+        data_fato="2026-08-20", usuario="MARIO", pessoas=lista,
         termo_dados=TERMO_DA_ESPECIE[especie],
         regime_bens=("Comunhao parcial de bens"
                      if especie == "CASAMENTO" else None),

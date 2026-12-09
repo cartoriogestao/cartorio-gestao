@@ -94,7 +94,7 @@ def _notificar(casa, pid, cid, quando="2026-11-03"):
     return casa["cliente"].post(
         f"/registro-imoveis/retificacoes/{pid}/notificar",
         data={"csrf_token": _token(html), "confrontante_id": str(cid),
-              "forma": "PESSOAL", "quando": quando, "prazo_ate": "2026-11-24"},
+              "forma": "PESSOAL", "quando": quando, "prazo_ate": "2026-11-25"},
         follow_redirects=True)
 
 

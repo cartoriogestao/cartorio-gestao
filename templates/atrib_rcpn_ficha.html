@@ -92,6 +92,25 @@
     <a href="{{ url_for('rcpn_assento', assento_id=dados.mantido_assento_id) }}">assento {{ dados.mantido_assento_id }}</a>.{% endif %}
     {% if dados.get('cancelado_motivo') %}<br><small>{{ dados.cancelado_motivo }}</small>{% endif %}</p>
   {% endif %}
+  {% if assento.situacao == 'BLOQUEADO' %}
+  {# CN-MA art. 361 (C004): bloqueado, não recebe ato nem dá certidão. #}
+  <p class="notice">Registro <strong>bloqueado</strong> por ordem judicial — não recebe
+    ato nem dá certidão, salvo autorização judicial (art. 361).
+    {% if assento.bloqueio_ordem %}<br><small>{{ assento.bloqueio_ordem }}</small>{% endif %}</p>
+  {% endif %}
+  {% if assento.situacao in ('ATIVO', 'BLOQUEADO') and user.role == 'ADMIN' %}
+  <details style="padding:0 14px 14px">
+    <summary><small>{{ 'Desbloquear' if assento.situacao == 'BLOQUEADO' else 'Bloquear' }}
+      por ordem judicial (arts. 360 e 361)</small></summary>
+    <form method="post" class="grid2" action="{{ url_for('rcpn_bloqueio', assento_id=assento.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="acao" value="{{ 'desbloquear' if assento.situacao == 'BLOQUEADO' else 'bloquear' }}">
+      <label style="grid-column:1/-1">Referência da ordem judicial <small>(juízo, processo e data)</small>
+        <input name="ordem_judicial" required></label>
+      <button class="button">{{ 'Desbloquear' if assento.situacao == 'BLOQUEADO' else 'Bloquear' }}</button>
+    </form>
+  </details>
+  {% endif %}
   <table class="table">
     <tr><th>Espécie</th><td>{{ assento.especie }}</td>
         <th>Livro</th><td>{{ assento.livro_volume or assento.serie }}
@@ -154,8 +173,9 @@
     remessa ao juiz: não houve suposto pai indicado.</small></p>
   {% else %}
   <p style="padding:14px 14px 0">{{ tp.teor }}</p>
-  {# RC014 (05/12/2026): os passos da averiguação, na ordem — imprimir, colher
-     a assinatura e anexar a via assinada; na alegação, o ofício e a remessa. #}
+  {# RC014 (05 e 06/12/2026): os passos da averiguação, na ordem — imprimir, colher
+     a assinatura e anexar a via assinada; na alegação, abrir a remessa, emitir a
+     certidão de inteiro teor selada, gerar o ofício numerado e registrar a remessa. #}
   <ol class="small" style="padding:0 14px 0 34px" id="paternidade-passos">
     <li>Termo impresso para a mãe e o oficial assinarem
       — <a href="{{ url_for('rcpn_paternidade_termo', assento_id=assento.id) }}">imprimir (.odt)</a></li>
@@ -165,8 +185,18 @@
         <a href="{{ url_for('attachment_view', attachment_id=tp.assinado_anexo_id) }}" target="_blank">ver a via</a>
       {% else %}<strong>falta</strong> — o termo fica pendente no painel até o anexo{% endif %}</li>
     {% if tp.tipo == 'ALEGACAO' %}
-    <li>Ofício ao juiz, com o termo e a certidão integral:
-      {% if tp.oficio_gerado_em %}gerado por {{ tp.oficio_gerado_por }} em {{ tp.oficio_gerado_em[:10] }}{% if tp.oficio_numero %} (n.º {{ tp.oficio_numero }}){% endif %}{% else %}ainda não gerado{% endif %}</li>
+    {% set cs = tp.certidao_selada %}
+    <li>Remessa ao juízo aberta:
+      {% if tp.remessa_requerimento_id %}<strong>sim</strong>{% if tp.oficio_juizo %} — {{ tp.oficio_juizo }}{% endif %}
+      {% else %}ainda não{% endif %}</li>
+    <li>Certidão de inteiro teor selada, para ir com o ofício:
+      {% if cs %}<strong>n.º {{ cs.numero }}/{{ cs.ano }}</strong>, selo {{ cs.selo }}
+      {% elif tp.remessa_requerimento_id %}<strong>falta</strong> — emita na aba Certidões
+        (<a href="#requerimento-it-na-emissao">inteiro teor</a>), escolhendo a remessa ao juízo
+        como o requerimento que ela atende
+      {% else %}depois de aberta a remessa{% endif %}</li>
+    <li>Ofício ao juiz:
+      {% if tp.oficio_gerado_em %}<strong>n.º {{ tp.oficio_numero }}</strong>, gerado por {{ tp.oficio_gerado_por }} em {{ tp.oficio_gerado_em[:10] }}{% else %}ainda não gerado{% endif %}</li>
     <li>Remessa pelo PJe:
       {% if tp.remetido_em %}<strong>remetido</strong> em {{ tp.remetido_em }}, processo {{ tp.remessa_processo }}{% if tp.remetido_por %}, por {{ tp.remetido_por }}{% endif %}
       {% else %}ainda não remetido (prazo de 30 dias){% endif %}</li>
@@ -193,23 +223,34 @@
   {% endif %}
   {% if tp.tipo == 'ALEGACAO' %}
     {% if tp.assinado and user.role in ['ADMIN','MANAGER','USER'] and assento.situacao != 'CANCELADO' %}
+      {% if not tp.remessa_requerimento_id %}
+      <form method="post" class="grid2" style="padding:0 14px 14px"
+            id="form-paternidade-abrir-remessa"
+            action="{{ url_for('rcpn_paternidade_abrir_remessa', assento_id=assento.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p style="grid-column:1/-1;margin:0"><strong>Abrir a remessa ao juízo</strong>
+          <small>— registra na trava do inteiro teor, com auditoria, a remessa de ofício que a
+          Lei n.º 8.560/1992, art. 2º, manda fazer. Ela é o «requerimento» da certidão de
+          inteiro teor <strong>selada</strong> que vai com o ofício, emitida na aba Certidões.</small></p>
+        <label>Juízo <input name="oficio_juizo" value="{{ tp.oficio_juizo or '' }}"
+               placeholder="em branco, o Juízo Corregedor Permanente da comarca"></label>
+        <div class="actions"><button class="button">Abrir a remessa</button></div>
+      </form>
+      {% elif tp.certidao_selada %}
       <form method="post" class="grid2" target="_blank" style="padding:0 14px 14px"
             id="form-paternidade-oficio"
             action="{{ url_for('rcpn_paternidade_oficio', assento_id=assento.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <p style="grid-column:1/-1;margin:0"><strong>Ofício ao juiz</strong>
-          <small>— leva o termo de alegação e a certidão de inteiro teor do registro como
-          documento de remessa, <strong>sem selo</strong> (não é certidão emitida). A certidão passa
-          pela trava do inteiro teor como remessa ao juízo, com auditoria. O texto é o papel
+          <small>— cita a certidão selada n.º {{ tp.certidao_selada.numero }}/{{ tp.certidao_selada.ano }}
+          e o termo assinado. O número {% if tp.oficio_numero %}é o {{ tp.oficio_numero }}{% else %}sai da
+          série única dos ofícios da casa{% endif %}; reimprimir não gasta número. O texto é o papel
           «Ofício ao juiz — averiguação oficiosa de paternidade», editável em Modelos.</small></p>
-        <label>Número do ofício <input name="oficio_numero" value="{{ tp.oficio_numero or '' }}"
-               placeholder="em branco, sai uma linha para preencher"></label>
-        <label>Juízo <input name="oficio_juizo" value="{{ tp.oficio_juizo or '' }}"
-               placeholder="em branco, a comarca da serventia"></label>
         <label>Formato <select name="formato"><option value="pdf">PDF</option>
           <option value="odt">ODT (para editar)</option></select></label>
         <div class="actions"><button class="button">Gerar o ofício</button></div>
       </form>
+      {% endif %}
     {% endif %}
     {% if not tp.remetido_em and tp.assinado and user.role in ['ADMIN','MANAGER','USER'] %}
       <form method="post" class="grid2" style="padding:0 14px 14px"
@@ -217,7 +258,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <p style="grid-column:1/-1"><small><strong>Ainda não remetido ao juiz.</strong>
           O prazo é de 30 dias. Remeta pelo PJe, com o ofício, o termo assinado e a certidão
-          integral do registro, e registre aqui.</small></p>
+          de inteiro teor selada, e registre aqui.</small></p>
         <label>Número do processo no PJe <input name="remessa_processo"></label>
         <label>Data da remessa <input type="date" name="remessa_data"></label>
         <div class="actions"><button class="button">Registrar a remessa</button></div>
@@ -290,6 +331,89 @@
 
 
 {% if abas %}<span class="cg-ancora" id="averbacoes"></span>{% endif %}
+{# A ALTERAÇÃO DE PRENOME E AS COMUNICAÇÕES DEVIDAS — RC015, 06/12/2026. Cada órgão fica pendente até
+   alguém registrar o envio (meio, data e protocolo ou comprovante) ou a dispensa (motivo). #}
+{% if alteracoes_prenome or (candidatas_prenome and candidatas_prenome | selectattr('parece') | list) %}
+{% set alt_pendentes = alteracoes_prenome | sum(attribute='pendentes') %}
+<section class="panel{% if alt_pendentes %} critical{% endif %}" id="alteracao-prenome" data-fase="averbacoes">
+  <div class="panel-head"><span>Alteração de prenome — comunicações</span>
+    <small>LRP art. 56, § 3º; CNN arts. 184, 515-G, 515-Q e 522</small></div>
+  {% for alt in alteracoes_prenome %}
+  <p style="padding:14px 14px 0;margin:0"><strong>{{ alt.rotulo }}</strong> — averbação (ato {{ alt.ato_id }})
+    de {{ alt.data_ato[:10] }}{% if alt.nome_anterior %}; nome anterior: {{ alt.nome_anterior }}{% endif %}{% if alt.nome_novo %};
+    nome novo: {{ alt.nome_novo }}{% endif %}.
+    {% if alt.pendentes %}<span class="danger">{{ alt.pendentes }} comunicação(ões) pendente(s)</span>
+    — prazo da casa até {{ alt.vence_em }}.{% else %}Todas as comunicações registradas.{% endif %}</p>
+  <table class="table small" style="margin:8px 14px 14px;width:auto">
+    <tr><th>Órgão</th><th>Fundamento</th><th>Situação</th><th></th></tr>
+    {% for d in alt.destinos %}
+    <tr>
+      <td>{{ d.orgao }}<br><small>meio sugerido: {{ d.meio }}</small></td>
+      <td><small>{{ d.fundamento }}</small></td>
+      <td>{% if d.envio %}
+            {% if d.envio.situacao == 'FEITA' %}<strong>feita</strong> em {{ d.envio.feita_em }} por {{ d.envio.meio }}{% if d.envio.protocolo %}, protocolo {{ d.envio.protocolo }}{% endif %}{% if d.envio.anexo_id %} — <a href="{{ url_for('attachment_view', attachment_id=d.envio.anexo_id) }}" target="_blank">comprovante</a>{% endif %}
+            {% else %}<strong>dispensada</strong>: {{ d.envio.motivo }}{% endif %}
+            <br><small>registrado por {{ d.envio.registrado_por or '—' }} em {{ (d.envio.registrado_em or '')[:10] }}</small>
+          {% else %}<span class="danger">pendente{% if d.atrasada %} — atrasada{% endif %}</span>{% endif %}</td>
+      <td>{% if not d.envio and user.role in ['ADMIN','MANAGER','USER'] %}
+        {% if d.oficio %}
+        <form method="post" target="_blank" style="margin:0 0 6px"
+              action="{{ url_for('rcpn_alteracao_prenome_oficio', alteracao_id=alt.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="destino" value="{{ d.chave }}">
+          <input name="oficio_numero" placeholder="n.º do ofício" size="8">
+          <input name="oficio_destinatario" placeholder="destinatário (em branco: o órgão)" size="24">
+          <select name="formato"><option value="pdf">PDF</option><option value="odt">ODT</option></select>
+          <button class="button">Gerar o ofício</button>
+        </form>
+        {% endif %}
+        <details><summary>Registrar o envio ou a dispensa</summary>
+        <form method="post" enctype="multipart/form-data" class="grid2" style="padding:6px 0"
+              action="{{ url_for('rcpn_alteracao_prenome_envio', alteracao_id=alt.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="destino" value="{{ d.chave }}">
+          <label>Situação <select name="situacao">
+            <option value="FEITA">Feita</option><option value="DISPENSADA">Não é devida (dispensar)</option></select></label>
+          <label>Meio <select name="meio"><option value="">—</option>
+            {% for m in meios_prenome %}<option>{{ m }}</option>{% endfor %}</select></label>
+          <label>Data do envio <input type="date" name="feita_em"></label>
+          <label>Protocolo <input name="protocolo"></label>
+          <label>Comprovante <input type="file" name="comprovante"
+                 accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg"></label>
+          <label>Motivo <small>(só na dispensa)</small> <input name="motivo"></label>
+          <div class="actions"><button class="button">Registrar</button></div>
+        </form></details>
+      {% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endfor %}
+  {% set antigas = candidatas_prenome | selectattr('parece') | list %}
+  {% if antigas and user.role in ['ADMIN','MANAGER'] %}
+  <div style="padding:0 14px 14px">
+    <p class="small"><strong>Averbação já lavrada que parece alteração de prenome</strong> e não está marcada:
+      {% for c in antigas %}ato {{ c.id }} ({{ (c.data_ato or '')[:10] }}){% if not loop.last %}, {% endif %}{% endfor %}.
+      Se é alteração a pedido do registrado, marque-a: as comunicações devidas passam a ficar pendentes, e
+      cada uma se registra como feita ou dispensada. Nada muda no teor nem no nome do assento.</p>
+    {% for c in antigas %}
+    <form method="post" class="grid2" action="{{ url_for('rcpn_alteracao_prenome_marcar', ato_id=c.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Ato {{ c.id }} — hipótese <select name="hipotese" required>
+        {% for k, h in hipoteses_prenome.items() %}<option value="{{ k }}">{{ h.rotulo }}</option>{% endfor %}</select></label>
+      <label>Nome novo <input name="novo_nome" required value="{{ assento.nome }}"></label>
+      <label>Nome anterior <input name="alt_nome_anterior"></label>
+      <label>CPF <input name="alt_cpf"></label>
+      <label>RG <input name="alt_rg"></label>
+      <label>Título <input name="alt_titulo"></label>
+      <label>Passaporte <input name="alt_passaporte"></label>
+      <label><input type="checkbox" name="alt_sem_passaporte" value="1"> declarou não ter passaporte</label>
+      <div class="actions"><button class="button">Marcar o ato {{ c.id }} como alteração de prenome</button></div>
+    </form>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
 {% if assento.situacao == 'ATIVO' and cpf_pendentes and user.role in ['ADMIN','MANAGER','USER'] %}
 <section class="panel" data-fase="averbacoes">
   <div class="panel-head"><span>Averbar CPF</span>

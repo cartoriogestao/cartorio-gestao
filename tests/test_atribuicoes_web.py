@@ -20,6 +20,7 @@ import glob
 import re
 import sqlite3
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,14 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 from prova_de_intimacao import juntar_prova  # noqa: E402
 from navegador_de_teste import postar_e_seguir  # noqa: E402
+
+
+# O FATO A POUCOS DIAS DE HOJE (C004, 06/12/2026). A tela lavra com o relógio
+# de verdade, e o nascimento ou o óbito de data fixa sai do prazo legal com o
+# passar dos meses (arts. 229 e 258 do Código de Normas) — o teste apodreceria.
+def _dias_atras(dias: int) -> str:
+    return (date.today() - timedelta(days=dias)).isoformat()
+
 
 SENHA = "Senha#12345"
 
@@ -435,8 +444,11 @@ def test_sem_item_o_pagamento_recusado_nao_consome_o_numero_do_livro(s):
     _post(s, f"/protesto/{titulo_id}/lancar", ato="APONTAMENTO")
     # PIX SÓ COM O CRÉDITO CONFERIDO (29/10/2026): a forma aqui é incidental, e
     # PIX não se lavra mais direto (`protesto_pix`) — o teste usa espécie.
+    # O saldo é R$ 1.310,45: o que passa dele vai em «Emolumentos» (CN-MA art.
+    # 925, §§ 9º e 10 — o valor recebido é o principal mais emolumentos).
     recusado = _post(s, f"/protesto/{titulo_id}/lancar", ato="PAGAMENTO",
-                     forma_pagamento="ESPECIE", valor_pago="1.482,78")
+                     forma_pagamento="ESPECIE", valor_pago="1.482,78",
+                     emolumentos="172,33")
     assert "Ato NÃO lançado, e nada foi gravado" in recusado
     assert 'value="1.482,78"' in recusado
     assert '<option value="ESPECIE" selected>' in recusado
@@ -447,7 +459,8 @@ def test_sem_item_o_pagamento_recusado_nao_consome_o_numero_do_livro(s):
                        (titulo_id,)).fetchone()[0] == "APONTADO"
     # Com o selo digitado à mão o selo não depende de item, e o ato entra.
     html = _post(s, f"/protesto/{titulo_id}/lancar", ato="PAGAMENTO",
-                 forma_pagamento="ESPECIE", valor_pago="1.482,78", selo=SELO_BOM)
+                 forma_pagamento="ESPECIE", valor_pago="1.482,78",
+                 emolumentos="172,33", selo=SELO_BOM)
     assert "Pagamento lançado" in html and "NÃO lançado" not in html
     con = _con(s)
     ato = con.execute("SELECT * FROM pt_atos WHERE tipo='PAGAMENTO'").fetchone()
@@ -704,7 +717,9 @@ def test_a_averbacao_tem_lista_e_tela_proprias(s):
     assert '<select' in html
     assert 'name="natureza_averbacao"' in html
     assert 'Inclusão de CPF (art. 347)' in html
-    assert 'Alteração / inclusão de prenome ou sobrenome' in html
+    # RC015: a alteração de prenome a pedido tem natureza própria.
+    assert 'Alteração de prenome a pedido (LRP, art. 56)' in html
+    assert 'Alteração / inclusão de sobrenome, ou de nome por ordem judicial' in html
 
 
 def test_a_ficha_leva_a_tres_lancamentos_sem_misturar_formularios(s):
@@ -1372,7 +1387,7 @@ def test_assento_novo_vai_para_o_livro_da_especie_e_nao_para_o_escolhido(s):
     # A ESPECIE MANDA NA SERIE. Deixar o balcao escolher o livro e deixar
     # lancar obito em livro de nascimento — e a tela nem pergunta.
     html = _post_novo(s, "/rcpn/novo", especie="OBITO",
-                      nome="MARIA DAS DORES", data_fato="2026-08-01",
+                      nome="MARIA DAS DORES", data_fato=_dias_atras(5),
                       pessoa_nome="MARIA DAS DORES",
                       local_fato_nome="Hospital Municipal",
                       numero_do="98765",
@@ -1445,9 +1460,10 @@ def test_abrir_registro_novo_com_selo_de_outra_serventia_nao_deixa_registro(s):
     # sobra registro lavrado com selo que o sistema nao aceitou.
     html = _post_novo(s, "/rcpn/novo", especie="NASCIMENTO", nome="ANA",
                       pessoa_nome="ANA", pessoa_sexo="F",
-                      data_fato="2026-08-20",
+                      data_fato=_dias_atras(20),
                       local_fato_nome="Hospital Municipal",
                       ibge_local="1",       # relato #130: o SIRC exige
+                      dnv="30-00000000-1",  # art. 236 (C004)
                       filiacao1_nome="MARIA", filiacao2_nome="IGNORADO",
                       declarante_nome="MARIA",
                       paternidade_tipo="NEGATIVO",   # termo (23/10/2026)

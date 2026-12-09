@@ -78,6 +78,14 @@ PROTESTO, CANCELAMENTO, RETIRADA, CERTIDAO, EDITAL = 9701, 9703, 9704, 9705, 970
 
 DEVEDOR = "PEDRO EXEMPLO DOS SANTOS"
 CPF_DEVEDOR = "000.000.001-91"
+
+# A DECLARAÇÃO DE ANUÊNCIA (CN-MA art. 942, § 2º, 06/12/2026): a hipótese da
+# anuência só se lavra com quem anuiu, em que qualidade e como se autentica.
+ANUENCIA = {"anuente_nome": "CREDORA EXEMPLO LTDA",
+            "anuente_documento": "11222333000181",
+            "anuente_qualidade": "CREDOR",
+            "anuencia_autenticacao": "FIRMA_RECONHECIDA"}
+
 CREDOR = "CARLA EXEMPLO"
 CPF_CREDOR = "000.000.002-72"
 INTERESSADO = "BEATRIZ EXEMPLO DE SOUZA"
@@ -1144,7 +1152,8 @@ def test_o_cancelamento_sela_a_baixa_e_a_certidao_dele_so_sai_a_pedido_escrito(s
     tid = _protestado(s, p, p["itens"][0], p["itens"][1])
     ato_protesto = _ato(s, tid, "PROTESTO")
     r = _lancar(s, tid, "CANCELAMENTO", p, p["itens"][2], hipotese="ANUENCIA_CREDOR",
-                fundamento="Carta de anuência do credor, com firma reconhecida.")
+                fundamento="Carta de anuência do credor, com firma reconhecida.",
+                **ANUENCIA)
     assert _lancado(r), _avisos(r)
     baixa = _ato(s, tid, "CANCELAMENTO")
     assert _situacao(s, tid) == "CANCELADO"
@@ -1187,7 +1196,8 @@ def test_o_cancelamento_lavra_o_termo_da_baixa(s):
     p = _protocolo(s, PROTESTO, PROTESTO, CANCELAMENTO)
     tid = _protestado(s, p, p["itens"][0], p["itens"][1])
     r = _lancar(s, tid, "CANCELAMENTO", p, p["itens"][2], hipotese="ANUENCIA_CREDOR",
-                fundamento="Carta de anuência do credor, com firma reconhecida.")
+                fundamento="Carta de anuência do credor, com firma reconhecida.",
+                **ANUENCIA)
     assert _lancado(r), _avisos(r)
     termo = _ato(s, tid, "CANCELAMENTO")["teor"] or ""
     assert "CANCELAMENTO" in termo.upper() and "NP-0001" in termo, termo
@@ -1260,7 +1270,8 @@ def test_o_protesto_pago_depois_de_lavrado_ainda_se_cancela(s):
         _avisos(r)
     assert _situacao(s, tid) == "PAGO"
     r = _lancar(s, tid, "CANCELAMENTO", p, p["itens"][3], hipotese="ANUENCIA_CREDOR",
-                fundamento="Carta de anuência do credor, com firma reconhecida.")
+                fundamento="Carta de anuência do credor, com firma reconhecida.",
+                **ANUENCIA)
     assert _lancado(r), _avisos(r)
     assert _situacao(s, tid) == "CANCELADO"
     baixa = _ato(s, tid, "CANCELAMENTO")
@@ -1502,7 +1513,8 @@ def test_a_baixa_que_nao_se_lavrou_nao_tira_o_protesto_da_certidao(s):
     tid = _protestado(s, p, p["itens"][0], p["itens"][1])
     s["aparelho"].recusar_com = (400, {"message": "recusado pelo teste"})
     r = _lancar(s, tid, "CANCELAMENTO", p, p["itens"][2], hipotese="ANUENCIA_CREDOR",
-                fundamento="Carta de anuência do credor, com firma reconhecida.")
+                fundamento="Carta de anuência do credor, com firma reconhecida.",
+                **ANUENCIA)
     assert any("Ato NÃO lançado" in a for a in _avisos(r)), _avisos(r)
     s["aparelho"].recusar_com = None
     assert _situacao(s, tid) == "PROTESTADO"

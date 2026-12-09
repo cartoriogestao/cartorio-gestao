@@ -72,7 +72,8 @@ def extras_legais(especie: str, nome="ALGUÉM") -> dict:
         else:
             # «Onde nasceu» — o SIRC recusa o nascimento sem ele, e desde o
             # relato #130 (14/10/2026) a lavratura também.
-            extra["ibge"] = {"local_nascimento": 1}
+            # E a DNV, obrigatória no nascimento (CN-MA art. 236; C004).
+            extra["ibge"] = {"local_nascimento": 1, "dnv": "30-00000000-1"}
             # PAI IGNORADO EXIGE O TERMO (23/10/2026) — o negativo basta aqui.
             extra["paternidade"] = {"tipo": "NEGATIVO"}
         return extra
@@ -120,6 +121,7 @@ def nascimento(con, nome="JOÃO DA SILVA", **kw):
         kw["dados"] = dados
         ibge = dict(kw.get("ibge") or {})
         ibge.setdefault("local_nascimento", 1)       # relato #130: o SIRC exige
+        ibge.setdefault("dnv", "30-00000000-1")      # CN-MA art. 236 (C004)
         kw["ibge"] = ibge
         if "pessoas" not in kw:
             kw["pessoas"] = [
@@ -278,11 +280,13 @@ def test_retificacao_com_fundamento_entra():
     con = banco()
     r = nascimento(con)
     RC.retificar(con, r["assento_id"], teor="Corrige o nome da genitora.",
-                 fundamento="Processo 123, sentença de 20/08/2026.",
+                 fundamento="Processo 123, sentença de 20/08/2026, "
+                            "transitada em julgado em 30/08/2026.",
                  agora=AGORA)
     ato = next(a for a in RC.atos_do(con, r["assento_id"])
                if a["tipo"] == "RETIFICACAO")
-    assert ato["fundamento"] == "Processo 123, sentença de 20/08/2026."
+    assert ato["fundamento"] == ("Processo 123, sentença de 20/08/2026, "
+                                 "transitada em julgado em 30/08/2026.")
 
 
 def test_averbacao_e_anotacao_nao_exigem_fundamento():

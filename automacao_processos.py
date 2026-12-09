@@ -1942,7 +1942,18 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          "protesto_avisos_automacao",
                          # os cancelamentos (CP) e as autorizações (AC) da CRA,
                          # sem esperar o clique (PR012, fase 2, PR6, 04/12/2026)
-                         "protesto_pedidos_rotina")
+                         "protesto_pedidos_rotina",
+                         # o XML diário da CENPROT (P e D) gerado sem o clique;
+                         # subir no portal segue com o escrevente (PR012, fase 2,
+                         # 09/12/2026)
+                         "protesto_xml_automacao",
+                         # o instrumento dos protestos selados emitido sem o
+                         # clique; assinar com o A3 segue com o titular (PR012,
+                         # fase 2, 09/12/2026)
+                         "protesto_instrumento_automacao",
+                         # o arquivo de emolumentos à CENPROT pela API, sem o
+                         # clique: o primeiro envio da fase 4 (PR012, 09/12/2026)
+                         "protesto_emolumentos_automacao")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

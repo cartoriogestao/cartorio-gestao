@@ -326,7 +326,7 @@ def test_o_primeiro_cadastra_o_titulo_e_o_seguinte_vai_como_status(con, pasta):
     assert "<ModoNotificacaoStatus>E</ModoNotificacaoStatus>" in titulo
     assert "<ApresentanteEmail>mario@exemplo.org</ApresentanteEmail>" in titulo
     assert "<DataProtocolo>2026-10-20 09:15:00</DataProtocolo>" in titulo
-    assert "<DataPrevisaoEntrega>2026-11-17 23:59:59</DataPrevisaoEntrega>" in titulo
+    assert "<DataPrevisaoEntrega>2026-11-17 19:00:00</DataPrevisaoEntrega>" in titulo
     assert "<IDTipoStatus>4</IDTipoStatus>" in titulo and "<TipoSolicitacao>1<" in titulo
     assert "ApresentanteDDDTelefone" not in titulo
     # a ordem que vai é a do contrato

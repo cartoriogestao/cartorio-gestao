@@ -259,3 +259,25 @@ def test_senha_numerica_nao_troca_a_de_titulo_que_ja_esta_no_onr(con, pasta):
 
 def test_sem_acento_ascii():
     assert A.sem_acento_ascii("AVERBAÇÕES nº 2 – «às» 1ª") == 'AVERBACOES no 2 - "as" 1a'
+
+
+# ------------------------------------------- a hora da previsão (09/12/2026)
+
+def _titulo_de_prova(**mais) -> dict:
+    p = {"numero": "11600", "apresentante": "Mário de Teste", "natureza_titulo": "COMPRA E VENDA",
+         "data_prenotacao": "2026-10-20", "hora": "09:15", "data_limite": "2026-11-17",
+         "email": "mario@exemplo.org", "telefone": "", "apresentante_documento": ""}
+    p.update(mais)
+    return p
+
+
+_EV = {"id_tipo_status": 4, "data_status": "2026-10-20 09:15:00", "descricao": "Título prenotado."}
+
+
+@pytest.mark.parametrize("limite", ["2026-11-17", "2026-11-17 23:59:59", "2026-11-17T00:00:00"])
+def test_previsao_de_entrega_vai_no_expediente_do_portal(limite):
+    """O portal só aceita horas de 07 a 19: a previsão vai às 19:00 do último dia."""
+    campos = A.campos_do_titulo(_titulo_de_prova(data_limite=limite), _EV)
+    assert campos["DataPrevisaoEntrega"] == "2026-11-17 19:00:00"
+    hora = int(campos["DataPrevisaoEntrega"][11:13])
+    assert 7 <= hora <= 19

@@ -13,7 +13,7 @@
 <div class="barra-fixa" role="alert" data-barra-fixa="{{ b.id }}">
   <div class="barra-fixa-texto">
     <strong>{{ b.titulo }}</strong> — {{ b.corpo }}
-    <span class="barra-fixa-mes">(mês {{ b.mes_rotulo }})</span>
+    <span class="barra-fixa-mes">({{ b.periodo_rotulo }})</span>
   </div>
   <div class="barra-fixa-acoes">
     {% if b.pode_marcar_pago %}

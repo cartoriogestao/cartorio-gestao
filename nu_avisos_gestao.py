@@ -360,12 +360,15 @@ def atualizar(
         avisei_dias = avisei_dias if avisei_dias is not None else atual.get("avisei_dias")
     barra = _normalizar_barra(modo or MODO_JANELA, barra_dia_mes, barra_papeis, avisei_dias)
     if atual.get("chave") == CHAVE_FERJ and (
-        barra["modo"] != MODO_BARRA or barra["barra_dia_mes"] is None
+        barra["modo"] != MODO_BARRA
+        or (barra["barra_dia_mes"] is None and not recorrente)
     ):
-        # O pedido do oficial é este: o FERJ/FERC é barra fixa MENSAL. Voltar
-        # para a janela é voltar ao aviso que ele disse que ninguém lê.
+        # O pedido do oficial é este: o FERJ/FERC é barra fixa, MENSAL (dia do
+        # mês) ou SEMANAL (recorrência, as segundas). Voltar para a janela é
+        # voltar ao aviso que ele disse que ninguém lê.
         raise AvisoGestaoError(
-            "O aviso do FERJ/FERC é sempre barra fixa mensal: informe o dia do mês."
+            "O aviso do FERJ/FERC é sempre barra fixa: informe o dia do mês "
+            "ou marque a recorrência semanal."
         )
     titulo = (titulo or "").strip()
     corpo = (corpo or "").strip()
@@ -610,9 +613,10 @@ def processar_recorrencias(con: sqlite3.Connection, *, agora: str | datetime) ->
     bd = banco(con)
     linhas = bd.ler(
         """SELECT * FROM nu_avisos
-           WHERE ativo=0 AND recorrente=1
+           WHERE ativo=0 AND recorrente=1 AND modo=%s
              AND recorrencia_hora IS NOT NULL
-           ORDER BY id"""
+           ORDER BY id""",
+        (MODO_JANELA,),
     )
     reativados = 0
     for row in linhas:
@@ -735,12 +739,62 @@ def criar_aviso_ferj(con) -> None:
     )
 
 
-def ciclo_da_barra(aviso: dict, hoje: str) -> str | None:
-    """O mês (AAAA-MM) em que a barra vale hoje, ou None se ainda não começou.
+def barra_semanal(aviso: dict) -> tuple[int, str] | None:
+    """(dias da semana em bitmask, hora HH:MM) se a barra se repete por semana.
+
+    A RECORRÊNCIA DA BARRA É O PEDIDO DO OFICIAL (07/12/2026): «garanta a volta
+    dos avisos para pagar a ferj nas segundas». O FERJ/FERC se paga toda segunda
+    (as guias do Portal do Selo vencem às segundas), e a barra só mensal ficava
+    escondida a semana inteira depois da baixa do mês. Barra com recorrência
+    marcada vale POR SEMANA: nasce no dia e hora marcados e some só com a baixa
+    DAQUELA semana. A recorrência manda sobre o dia do mês.
+    """
+    if not int(aviso.get("recorrente") or 0):
+        return None
+    mask = dias_do_row(aviso)
+    hora = (aviso.get("recorrencia_hora") or "").strip()
+    if not mask or len(hora) != 5 or hora[2] != ":":
+        return None
+    return int(mask), hora
+
+
+def rotulo_do_ciclo(ciclo: str) -> str:
+    """«12/2026» para o ciclo mensal, «07/12/2026» para o semanal."""
+    if len(ciclo) >= 10:
+        return f"{ciclo[8:10]}/{ciclo[5:7]}/{ciclo[:4]}"
+    return f"{ciclo[5:7]}/{ciclo[:4]}"
+
+
+def _agora_do_ciclo(hoje: str, agora: Any) -> datetime:
+    """O instante que vale para o ciclo: `agora` se veio; senão a hora de `hoje`,
+    se `hoje` a traz; senão o fim do dia (só a data não esconde a hora marcada)."""
+    if agora:
+        return _parse_agora(agora)
+    if len(hoje or "") >= 16:
+        return _parse_agora(hoje)
+    return datetime.combine(date.fromisoformat(hoje[:10]), datetime.max.time()).replace(microsecond=0)
+
+
+def ciclo_da_barra(aviso: dict, hoje: str, agora: Any = None) -> str | None:
+    """O ciclo em que a barra vale hoje, ou None se ainda não começou.
+
+    Mensal: o mês (AAAA-MM). Semanal (recorrência marcada): o DIA do último
+    horário marcado (AAAA-MM-DD) — a barra de segunda 08h tem o ciclo da
+    segunda, e só a baixa dessa segunda a esconde; a semana seguinte começa
+    outro ciclo, ainda sem baixa.
 
     Dia 31 num mês de 30 dias vira o último dia do mês: «a partir do dia 31»
     não pode significar «nunca em abril».
     """
+    semana = barra_semanal(aviso)
+    if semana is not None:
+        mask, hora = semana
+        agora_dt = _agora_do_ciclo(hoje, agora)
+        for atras in range(0, 8):
+            dia = agora_dt.date() - timedelta(days=atras)
+            if mask & (1 << dia.weekday()) and _slot_no_dia(dia, hora) <= agora_dt:
+                return dia.isoformat()
+        return None
     d = date.fromisoformat(hoje[:10])
     dia = aviso.get("barra_dia_mes")
     if dia is not None:
@@ -756,6 +810,7 @@ def barras_para_usuario(
     *,
     hoje: str | None = None,
     papel: str | None = None,
+    agora: Any = None,
 ) -> list[dict[str, Any]]:
     """As barras fixas que este usuário vê hoje, a do FERJ/FERC primeiro.
 
@@ -796,11 +851,11 @@ def barras_para_usuario(
     out: list[dict[str, Any]] = []
     for a in avisos:
         aid = int(a["id"])
-        ciclo = ciclo_da_barra(a, h)
+        ciclo = ciclo_da_barra(a, h, agora)
         if ciclo is None:
             continue
-        mensal = a.get("barra_dia_mes") is not None
-        if (aid, ciclo) in meses_pagos or (not mensal and aid in algum_pago):
+        unica = a.get("barra_dia_mes") is None and barra_semanal(a) is None
+        if (aid, ciclo) in meses_pagos or (unica and aid in algum_pago):
             continue
         aceita_avisei = a.get("chave") == CHAVE_FERJ
         if aceita_avisei and (aid, ciclo) in ocultos:
@@ -808,7 +863,9 @@ def barras_para_usuario(
         item = dict(a)
         item.update(
             mes_ref=ciclo,
-            mes_rotulo=f"{ciclo[5:7]}/{ciclo[:4]}",
+            mes_rotulo=rotulo_do_ciclo(ciclo),
+            periodo_rotulo=(f"semana de {rotulo_do_ciclo(ciclo)}" if len(ciclo) >= 10
+                            else f"mês {rotulo_do_ciclo(ciclo)}"),
             pode_marcar_pago=pode in papeis_do_aviso(a),
             aceita_avisei=aceita_avisei,
             hoje=h,
@@ -858,13 +915,13 @@ def _auditar(
                   details=json.dumps(detalhes, ensure_ascii=False), ip_address=ip)
 
 
-def _barra_valendo(bd, aviso_id: int, h: str) -> tuple[dict, str]:
+def _barra_valendo(bd, aviso_id: int, h: str, agora: Any = None) -> tuple[dict, str]:
     aviso = bd.um("SELECT * FROM nu_avisos WHERE id=%s", (aviso_id,))
     if not aviso:
         raise AvisoGestaoError("Aviso não encontrado.")
     if aviso.get("modo") != MODO_BARRA:
         raise AvisoGestaoError("Este aviso não é barra fixa.")
-    ciclo = ciclo_da_barra(aviso, h)
+    ciclo = ciclo_da_barra(aviso, h, agora)
     if not int(aviso["ativo"]) or ciclo is None:
         raise AvisoGestaoError("Esta barra não está valendo hoje.")
     return aviso, ciclo
@@ -891,7 +948,7 @@ def marcar_pago(
     """
     h = hoje or data_local(agora)
     bd = banco(con)
-    aviso, ciclo = _barra_valendo(bd, aviso_id, h)
+    aviso, ciclo = _barra_valendo(bd, aviso_id, h, agora)
     permitidos = papeis_do_aviso(aviso)
     if (papel or "").upper() not in permitidos:
         raise AvisoGestaoError(
@@ -899,7 +956,7 @@ def marcar_pago(
         )
     data_pg = _data_de_pagamento(data_pagamento, h)
     numero_guia = (guia or "").strip()[:60] or None
-    if aviso.get("barra_dia_mes") is None:
+    if aviso.get("barra_dia_mes") is None and barra_semanal(aviso) is None:
         ja = bd.um(
             "SELECT mes_ref FROM nu_aviso_baixa WHERE aviso_id=%s ORDER BY id LIMIT 1",
             (aviso_id,),
@@ -958,6 +1015,14 @@ def pasta_do_mes(aviso_id: Any, mes_ref: Any) -> str:
     """`aviso-NNNNN/AAAA-MM`, montado de INTEIROS conferidos — o texto gravado
     na baixa nunca vira pedaço de caminho."""
     texto = str(mes_ref or "")
+    if len(texto) == 10 and texto.isascii():
+        # Baixa SEMANAL (AAAA-MM-DD): a pasta leva o dia, de inteiros conferidos.
+        try:
+            dia = date.fromisoformat(texto)
+        except ValueError:
+            dia = None
+        if dia is not None:
+            return f"aviso-{int(aviso_id):05d}/{dia.year:04d}-{dia.month:02d}-{dia.day:02d}"
     ano, mes = texto[:4], texto[5:]
     if not (len(texto) == 7 and texto[4] == "-" and texto.isascii()
             and ano.isdigit() and mes.isdigit() and 1 <= int(mes) <= 12):
@@ -1038,7 +1103,7 @@ def registrar_avisei(
         )
     h = hoje or data_local(agora)
     bd = banco(con)
-    aviso, ciclo = _barra_valendo(bd, aviso_id, h)
+    aviso, ciclo = _barra_valendo(bd, aviso_id, h, agora)
     if aviso.get("chave") != CHAVE_FERJ:
         raise AvisoGestaoError("Só a barra do FERJ/FERC se oculta com «avisei».")
     dias = int(aviso.get("avisei_dias") or 1)
@@ -1076,7 +1141,8 @@ def historico_barras(
     desde = _mes_antes(h[:7], max(1, meses) - 1)
     bd = banco(con)
     avisos = bd.ler(
-        """SELECT id, titulo, criado_em, ativo, modo, barra_dia_mes
+        """SELECT id, titulo, criado_em, ativo, modo, barra_dia_mes,
+                  recorrente, recorrencia_dias, recorrencia_dia_semana, recorrencia_hora
            FROM nu_avisos ORDER BY (chave IS NULL), id"""
     )
     baixas = bd.ler(
@@ -1107,7 +1173,7 @@ def historico_barras(
         if (mes, aid) not in linhas:
             linhas[(mes, aid)] = {
                 "mes_ref": mes,
-                "mes_rotulo": f"{mes[5:7]}/{mes[:4]}",
+                "mes_rotulo": rotulo_do_ciclo(mes),
                 "aviso_id": aid,
                 "titulo": titulos.get(aid, f"Aviso {aid}"),
                 "baixa": None,
@@ -1116,7 +1182,17 @@ def historico_barras(
         return linhas[(mes, aid)]
 
     for a in avisos:
-        if a["modo"] != MODO_BARRA or a["barra_dia_mes"] is None or not int(a["ativo"]):
+        if a["modo"] != MODO_BARRA or not int(a["ativo"]):
+            continue
+        if barra_semanal(a) is not None:
+            # Cada semana sem baixa também entra: é a que ninguém pagou.
+            ciclo = ciclo_da_barra(a, h)
+            inicio_dia = max(desde + "-01", (a["criado_em"] or h)[:10])
+            while ciclo and ciclo >= inicio_dia:
+                linha(ciclo, int(a["id"]))
+                ciclo = ciclo_da_barra(a, (date.fromisoformat(ciclo) - timedelta(days=1)).isoformat())
+            continue
+        if a["barra_dia_mes"] is None:
             continue
         inicio = max(desde, (a["criado_em"] or h)[:7])
         mes = h[:7] if ciclo_da_barra(a, h) else _mes_antes(h[:7])

@@ -65,6 +65,17 @@ def _dia(v):
         raise DP.DespesaError('Data da selagem invalida no analitico.') from erro
 
 
+# Fundo do selo (chave do livro diário) -> coluna do analítico.
+FUNDOS_DO_ANALITICO = {'FERC': 'FERC', 'FADP': 'FADEP', 'FEMP': 'FEMP', 'FERRFIS': 'FERRFIS'}
+
+
+def _centavos_ou_nada(v):
+    try:
+        return FP._centavos(v)
+    except DP.DespesaError:
+        return None
+
+
 def ler(conteudo: bytes, *, cns: str) -> dict:
     if not re.fullmatch(r'\d{6}', cns):
         raise DP.DespesaError('CNS da serventia invalido.')
@@ -78,6 +89,10 @@ def ler(conteudo: bytes, *, cns: str) -> dict:
     if not cab or any(list(cab.values()).count(n) != 1 for n in nomes):
         raise DP.DespesaError('Faltam colunas obrigatorias ou ha colunas repetidas no analitico.')
     col = {v: k for k, v in cab.items()}
+    # Os outros fundos do selo, quando o analítico os traz uma vez cada: o
+    # livro diário mostra o selo emitido fora do sistema com eles (06/12/2026).
+    fundos = (tuple(FUNDOS_DO_ANALITICO)
+              if all(list(cab.values()).count(n) == 1 for n in FUNDOS_DO_ANALITICO.values()) else ())
     registros = []
     vistos = set()
     for r in linhas[linhas.index(cab) + 1:]:
@@ -107,6 +122,8 @@ def ler(conteudo: bytes, *, cns: str) -> dict:
             **{k: _sim(r.get(col[n])) for k, n in (
                 ('cancelado', 'CANCELADO'), ('isento', 'ISENTO'), ('gratuito', 'GRATUITO'), ('diferido', 'DIFERIDO'))},
         })
+        if fundos:
+            registros[-1]['fundos'] = {f: _centavos_ou_nada(r.get(col[FUNDOS_DO_ANALITICO[f]])) for f in fundos}
         if len(registros) > MAX_SELOS:
             raise DP.DespesaError('O analitico excede 20 mil selos.')
     if not registros:

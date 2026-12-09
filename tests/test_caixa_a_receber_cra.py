@@ -892,6 +892,29 @@ def test_a_conferencia_do_faturamento_conta_o_ferj_no_mes_do_uso(s):
     assert ferj(este) == (0, livro)                # o livro leva; o portal, não
 
 
+def test_a_receita_liquida_desconta_o_ferj_dos_selos_do_mes_e_nao_o_da_baixa(s):
+    """06/12/2026: receita líquida = emolumento − FERJ dos selos do mês, como
+    no Portal do Selo. O selo «a receber» tem o FERJ descontado no mês do uso,
+    embora a coluna dos fundos o leve para o mês da baixa (T041); a baixa não
+    desconta de novo."""
+    import livro_diario as LD
+    ato, passado, este = _dois_selos(s)
+
+    def livro(comp):
+        with s["db"].connect() as con:
+            return LD.apurar(con, comp)
+
+    antes = livro(passado)
+    ferj_um = antes["fundos"]["FERJ"]               # a coluna: só o do outro
+    assert ferj_um > 0 and antes["ferj"] == 2 * ferj_um
+    assert antes["receita_liquida"] == antes["receita_bruta"] - 2 * ferj_um
+    assert "Baixa registrada" in _texto(_baixa(s, ato).get_data(as_text=True))
+    assert livro(passado)["ferj"] == 2 * ferj_um
+    agora = livro(este)
+    assert agora["fundos"]["FERJ"] == ferj_um       # a coluna leva o da baixa
+    assert agora["ferj"] == 0 and agora["receita_liquida"] == agora["receita_bruta"]
+
+
 def test_o_selo_coberto_por_outra_forma_nao_vira_a_receber(s):
     """F07: só a cobertura «a receber pela CRA» desloca os fundos."""
     ato, passado, _este = _dois_selos(s)

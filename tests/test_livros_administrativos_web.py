@@ -211,8 +211,8 @@ def test_a_versao_gerada_antes_do_ferj_abre_e_diz_que_e_de_antes(cg_casa):
     gid = int(r.headers["Location"].rstrip("/").rsplit("/", 1)[1])
     with cg_casa["db"].transaction() as con:
         bd = banco(con)
-        velho = LD._sem_ferj(json.loads(bd.valor(
-            "SELECT conteudo FROM ld_geracoes WHERE id = %s", (gid,))))
+        velho = LD._sem_ferj(LD._conta_antiga(json.loads(bd.valor(
+            "SELECT conteudo FROM ld_geracoes WHERE id = %s", (gid,)))))
         bd.escrever("UPDATE ld_geracoes SET conteudo = %s, hash = %s WHERE id = %s",
                     (json.dumps(velho, ensure_ascii=False, sort_keys=True),
                      LD._hash(velho), gid))

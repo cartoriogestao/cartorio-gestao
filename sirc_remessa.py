@@ -91,6 +91,7 @@ import gzip
 import hashlib
 import re
 import sqlite3
+import unicodedata
 from datetime import date
 from typing import Any
 from xml.sax.saxutils import escape
@@ -1290,6 +1291,122 @@ def campo(nome: str, valor: Any = "") -> str:
     return _tag(nome)
 
 
+# ------------------------------- o nome que não é nome, e o nome especial
+#
+# **RECUSA REAL DO SIRC-Web (dezembro de 2026), num nascimento com termo de
+# paternidade negativo:** «Filiação 1: O nome deve ser marcado como
+# especial.||Filiação 1: Nome Especial foi encontrado: DECLARADO, NÃO.» O pai
+# estava gravado «NÃO DECLARADO», e a filiação saía com esse texto em
+# `<nome>` e sem `nomeEspecial` nenhum — nem nas filiações do casamento e do
+# óbito, e o falecido saía com `nomeEspecial` fixo em `false`.
+#
+# SÃO DUAS PERGUNTAS, E O MANUAL DO SIRC RESPONDE CADA UMA EM UM LUGAR:
+#
+#   1. **O texto é nome de alguém?** «NÃO DECLARADO», «IGNORADO»,
+#      «DESCONHECIDO», «NÃO CONSTA» não são: dizem que o nome NÃO FOI
+#      INFORMADO. Para campo não informado o manual manda o marcador de
+#      ignorado (5.1, «Campo Ignorado»; 10.4, com o próprio nome de exemplo:
+#      `<nomeIgnorado>true</nomeIgnorado>`), e admite a filiação ignorada por
+#      inteiro (5.1, «Dados da Filiação»: «Quando os dados de qualquer
+#      filiação não forem ignorados...» — e, não ignorada, nome E sexo são o
+#      mínimo). É a régua que a filiação do óbito já usava desde 30/11/2026
+#      (`rc_assento.e_declarado_ausente`, a mesma da CRC): a ausência
+#      declarada não vira nome. → `nome_ausente()`, A ÚNICA regra disso.
+#
+#   2. **O nome de gente tem palavra especial?** 4.1, «Regras especiais»: as
+#      palavras de `PALAVRAS_ESPECIAIS_SIRC` («considerar masculino, feminino
+#      e plural»), procuradas como palavra solta E colada dentro de outra
+#      («FALECIDAMARIA», «MARIAFALECIDA», «MARIAFALECIDAJOSE» — os métodos
+#      de pesquisa do manual), letra repetida três vezes, e o apóstrofo
+#      seguido de espaço ou terminando o nome. Achou: `nomeEspecial` true
+#      (7.6, exemplos 1 e 2); não achou: false. → `nome_especial()`.
+#
+# **SEM ACENTO DOS DOIS LADOS, DE PROPÓSITO.** O livro traz «NAO» e «NÃO»; o
+# SIRC acusou «NÃO» com til. Procurar sem acento acha tudo o que ele acha —
+# e marcar `true` um nome que ele não acusaria não tem regra de recusa no
+# manual, enquanto deixar `false` um que ele acusa é a recusa desta nota.
+
+# Manual do SIRC, 4.1, «a. Nomes Especiais», na ordem dele — com o feminino
+# onde existe. O plural em -S/-ES já é achado pela busca dentro da palavra
+# («FALECIDOS» contém «FALECIDO»); entram só os que mudam o radical.
+PALAVRAS_ESPECIAIS_SIRC: tuple[str, ...] = (
+    "AVO", "CADAVER", "CADAVERICO", "CADAVERICA", "CANCELADO", "CANCELADA",
+    "CANCELAMENTO", "CELEBRANTE", "COMPANHEIRO", "COMPANHEIRA",
+    "COMPLEMENTADO", "COMPLEMENTADA", "COMPLEMENTO", "CONJUGE", "CORPO",
+    "CUJUS", "CUMPRIMENTO", "CUMPRINDO", "CUNHADO", "CUNHADA", "DECLARADO",
+    "DECLARADA", "DECLARANTE", "DEFUNTO", "DEFUNTA", "DESCONHECIDO",
+    "DESCONHECIDA", "DOCUMENTO", "EFEITO", "ESPOSO", "ESPOSA", "EXISTE",
+    "FALECIDO", "FALECIDA", "FETO", "FULANO", "FULANA", "IDENTIDADE",
+    "IDENTIFICACAO", "IDENTIFICACOES", "IDENTIFICADO", "IDENTIFICADA",
+    "IGNORADO", "IGNORADA", "INDEFINIDO", "INDEFINIDA", "INDIGENTE",
+    "INEXISTENTE", "INFORMADO", "INFORMADA", "INVALIDADO", "INVALIDADA",
+    "INVALIDO", "INVALIDA", "JUDICIAL", "JUDICIAIS", "JUIZ", "JUIZA", "MAE",
+    "MARIDO", "MATERNO", "MATERNA", "MESMO", "MESMA", "MORTO", "MORTA",
+    "MULHER", "NAO", "NASCIDO", "NASCIDA", "NATIMORTO", "NATIMORTA", "NOIVO",
+    "NOIVA", "NOME", "NUBENTE", "NUMERAL", "NUMERAIS", "NUMERO", "NUNCA",
+    "OMITIDO", "OMITIDA", "ORDEM", "PAI", "PATERNO", "PATERNA", "RECEM",
+    "REGISTRADO", "REGISTRADA", "REGISTRO", "TESTANDO", "TESTE",
+    "TESTEMUNHA", "VIVO", "VIVA",
+)
+
+# O que diz que o nome NÃO foi informado — o texto INTEIRO, e nunca um
+# pedaço: «(NÃO CONSTA NO TERMO; RECONHECIDO ...: FULANO)» traz um nome
+# depois, e «IGNACIO DECLARADO» é gente. Pode vir com o papel na frente
+# («PAI DESCONHECIDO», «NOME DO PAI: NÃO DECLARADO»).
+_AUSENCIA = re.compile(
+    r"(?:(?:NOME D[OA] )?(?:PAI|MAE|GENITORA?|FILIACAO|FALECID[OA]) )?"
+    r"(?:NAO (?:DECLARAD|INFORMAD|IDENTIFICAD)[OA]S?"
+    r"|IGNORAD[OA]S?|DESCONHECID[OA]S?"
+    r"|NAO CONSTA(?: N[OA] (?:TERMO|ASSENTO|REGISTRO|LIVRO))?"
+    r"|NAO TEM(?: A)?(?: INFORMACAO)?|SEM INFORMACAO)")
+
+
+def _letras(valor: Any) -> str:
+    """Maiúsculas sem acento, e o que não é letra vira um espaço só."""
+    t = unicodedata.normalize("NFD", _texto(valor).upper())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return " ".join(re.sub(r"[^A-Z]+", " ", t).split())
+
+
+def nome_ausente(valor: Any) -> bool:
+    """O texto diz que o nome não foi informado — e então não é nome.
+
+    A ÚNICA regra disso nesta remessa: as filiações do nascimento, do
+    casamento e do óbito e o nome do falecido passam todas por aqui. Quem
+    passa sai com `nomeIgnorado` (manual, 5.1 e 10.4), e não com o texto.
+    Contém a régua da casa (`rc_assento.e_declarado_ausente`) e a estende
+    às variações que o SIRC também lê como palavra especial."""
+    t = _letras(valor)
+    if not t:
+        return False
+    return RCA.e_declarado_ausente(valor) or bool(_AUSENCIA.fullmatch(t))
+
+
+def nome_especial(valor: Any) -> bool:
+    """O nome cai numa «regra especial» do manual do SIRC (4.1) — e então
+    vai com `nomeEspecial` true. Nome sem nada disso: false."""
+    bruto = _texto(valor)
+    t = _letras(bruto)
+    if not t:
+        return False
+    for palavra in t.split():
+        if any(chave in palavra for chave in PALAVRAS_ESPECIAIS_SIRC):
+            return True
+    if re.search(r"([A-Z])\1\1", t):
+        return True
+    return bool(re.search(r"\w'(?:\s|\.|$)", bruto))
+
+
+def _tag_nome_especial(nome: Any) -> str:
+    """`<nomeEspecial>` de um nome que vai no arquivo — e nada sem nome.
+
+    **O ÚNICO LUGAR DESTE MÓDULO QUE ESCREVE A TAG** (há teste que confere):
+    nenhum ponto de emissão decide `true`/`false` por conta própria."""
+    if not _texto(nome):
+        return ""
+    return _tag("nomeEspecial", "true" if nome_especial(nome) else "false")
+
+
 def _conferir_um_pedaco(xml: str) -> list[str]:
     achados: list[str] = []
     for nome, marcador in MARCADOR_IGNORADO.items():
@@ -1659,6 +1776,11 @@ def _filiacoes_nascimento(con,
     partes = []
     for papel in ("PAI", "MAE"):
         pessoa = dict(pessoas.get(papel) or {})
+        # **«NÃO DECLARADO» NÃO É NOME** — o SIRC recusou o pai assim
+        # (ver `nome_ausente`). A filiação vai ignorada por inteiro: sem o
+        # nome, nada do resto dela (manual, 5.1, «Dados da Filiação»).
+        if nome_ausente(pessoa.get("nome")):
+            pessoa = {}
         nome = _texto(pessoa.get("nome"))
         sexo_bruto = _texto(pessoa.get("sexo")).upper()
         # **NA ORDEM DO `xs:sequence` DE `filiacaoNascimento`** — e cada um
@@ -1694,7 +1816,11 @@ def _filiacoes_nascimento(con,
              else _tag("idadeIgnorada", "true")),
             campo("nacionalidade", _nacionalidade_sirc(
                 pessoa.get("nacionalidade"))),
+            # `nome`, `nomeIgnorado`, `nomeEspecial` — nesta ordem no
+            # `xs:sequence` de `filiacaoNascimento` (no óbito e no casamento
+            # o especial vem antes do ignorado).
             campo("nome", nome),
+            _tag_nome_especial(nome),
             # **COM A NATURALIDADE BRASILEIRA VAI O PAÍS** — o validador
             # recusou (09/10/2026) a naturalidade sem ele: «se o país de
             # nascimento não é Brasil, o município de naturalidade não pode
@@ -1918,11 +2044,15 @@ def _filiacoes_casamento(con, assento_id: Any,
     partes = []
     for papel in (f"MAE_NUBENTE{indice}", f"PAI_NUBENTE{indice}"):
         pessoa = pessoas.get(papel, {})
+        # A mesma régua do nascimento e do óbito (`nome_ausente`).
+        if pessoa and nome_ausente(pessoa["nome"]):
+            pessoa = {}
         nome = pessoa["nome"] if pessoa else ""
         sexo_bruto = _texto(pessoa["sexo"]).upper() if pessoa else ""
         partes.append(
             "<filiacoesConjuge>"
             f"{campo('nome', nome)}"
+            f"{_tag_nome_especial(nome)}"
             f"{campo('sexo', SEXO.get(sexo_bruto, ''))}"
             "</filiacoesConjuge>")
     return "".join(partes)
@@ -2077,13 +2207,16 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
         # **«IGNORADO» NÃO É NOME — 30/11/2026.** A ausência declarada saía
         # `<nome>IGNORADO</nome>`; a CRC já não a manda (RC006). Sem o nome
         # não vai o sexo: filiação só com sexo é incoerente (manual, 5.1).
-        if pessoa and RCA.e_declarado_ausente(pessoa["nome"]):
+        # Desde 12/2026 a régua é `nome_ausente`, que contém esta e pega
+        # também «DESCONHECIDO», «NÃO CONSTA», «PAI DESCONHECIDO»...
+        if pessoa and nome_ausente(pessoa["nome"]):
             pessoa = {}
         nome = pessoa["nome"] if pessoa else ""
         sexo_bruto = _texto(pessoa["sexo"]).upper() if pessoa else ""
         partes.append(
             "<filiacoesObito>"
             f"{campo('nome', nome)}"
+            f"{_tag_nome_especial(nome)}"
             f"{campo('sexo', SEXO.get(sexo_bruto, ''))}"
             "</filiacoesObito>")
     return "".join(partes)
@@ -2131,7 +2264,10 @@ def _registro_obito(con, r: dict) -> str:
             declarante = dict(achados_d[0])
 
     p = RCM.partes(_texto(r.get("matricula")))
-    nome_falecido = _texto(falecido.get("nome"))
+    # «DESCONHECIDO» não é o nome do falecido: vai `nomeIgnorado` — é o
+    # exemplo do próprio manual (10.4). Ver `nome_ausente`.
+    nome_falecido = ("" if nome_ausente(falecido.get("nome"))
+                     else _texto(falecido.get("nome")))
     sexo_bruto = _texto(falecido.get("sexo")).upper()
     estado_civil = _estado_civil_sirc(falecido.get("estado_civil"))
     idade = falecido.get("idade_no_fato")
@@ -2243,7 +2379,7 @@ def _registro_obito(con, r: dict) -> str:
         # recusa o registro antes de chegar aqui se o nome faltar; o `if`
         # continua aqui porque esta função também é chamada direto em teste.
         (_tag("nome", nome_falecido) if nome_falecido else ""),
-        (_tag("nomeEspecial", "false") if nome_falecido else ""),
+        _tag_nome_especial(nome_falecido),
         campo("nomeDeclarante", declarante.get("nome")),
         ("" if nome_falecido else _tag("nomeIgnorado", "true")),
         campo("nomeLocalObito", nome_local[:255]),

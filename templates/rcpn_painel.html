@@ -57,6 +57,17 @@
         {% else %}
           <span class="muted">nada</span>
         {% endif %}
+        {% if x.alteracoes_do_acervo %}
+          <br><span class="small danger">+ {{ x.alteracoes_do_acervo }} alteração(ões) sobre
+          assento do acervo, fora do arquivo do dia — cobradas na Checklist</span>
+        {% elif x.erro_alteracoes_do_acervo %}
+          <br><span class="small danger">alterações do acervo: {{ x.erro_alteracoes_do_acervo }}</span>
+        {% endif %}
+        {% if x.sem_protocolo %}
+          <br><span class="small danger">{{ x.sem_protocolo }} baixa(s) sem protocolo</span>
+        {% elif x.erro_sem_protocolo %}
+          <br><span class="small danger">{{ x.erro_sem_protocolo }}</span>
+        {% endif %}
       </td>
       <td class="small">
         <a href="{{ url_for(x.tela) }}">abrir</a>
@@ -82,6 +93,13 @@
 </table>
 
 <div class="card">
+  <p class="small muted">
+    <strong>«Sem protocolo»</strong> é a comunicação dada por feita sem o número
+    que a Central ou o órgão devolveu (nem a resposta, na CRC). O protocolo não
+    é obrigatório onde não era; a baixa sem ele fica contada aqui para a
+    correição ver. Toda comunicação devida também aparece na Checklist do dia e
+    no despacho até a baixa ou a dispensa com o motivo.
+  </p>
   <p class="small muted">
     <strong>Zero medido e zero por engano são a mesma tela e coisas
     diferentes.</strong> Quando um módulo não souber responder, a linha diz

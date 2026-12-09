@@ -7,7 +7,8 @@
   some quando há <strong>registro do envio com o protocolo</strong>. Mande pelo
   portal ou pela tela da Central, depois marque aqui o que foi e escreva o
   protocolo que a Central devolveu. <strong>Esta tela não envia nada</strong>:
-  ela registra que foi enviado.</p>
+  ela registra que foi enviado. O que não é devido se <strong>dispensa com o
+  motivo escrito</strong>, que fica no histórico.</p>
   <p class="muted">O item registrado continua na lista, marcado, até a próxima
   conferência — é ela que confere o registro e fecha a cobrança.</p>
 </section>
@@ -58,8 +59,14 @@
         <input name="protocolo" required maxlength="120"></label>
       <label>Por onde foi
         <select name="canal">{% for c in canais %}<option value="{{ c }}"{% if c == 'PORTAL' %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+      <label>Data do envio <input type="date" name="enviado_em"></label>
       <label>Observação <input name="mensagem" maxlength="300"></label>
-      <button type="submit">Registrar os marcados</button>
+      <button type="submit" name="acao" value="registrar">Registrar os marcados</button>
+    </div>
+    <div class="form-row">
+      <label>Motivo da dispensa (o que não é devido)
+        <input name="motivo" maxlength="300" size="50"></label>
+      <button type="submit" name="acao" value="dispensar" formnovalidate>Dispensar os marcados</button>
     </div>
   </form>
 </section>
@@ -73,7 +80,8 @@
     <tr><th>Central</th><th>Competência / ato</th><th>Protocolo</th><th>Canal</th><th>Quem</th><th>Quando</th></tr>
     {% for f in feitos %}
     <tr><td>{{ nomes.get(f.central, f.central) }}</td>
-        <td>{{ f.competencia or f.referencia }}</td><td>{{ f.protocolo }}</td>
+        <td>{{ f.competencia or f.referencia }}</td>
+        <td>{% if f.situacao == 'DISPENSADO' %}dispensado — {{ f.mensagem }}{% else %}{{ f.protocolo }}{% endif %}</td>
         <td>{{ f.canal }}</td><td>{{ f.registrado_por }}</td>
         <td>{{ (f.registrado_em or '')[:16]|replace('T', ' ') }}</td></tr>
     {% endfor %}

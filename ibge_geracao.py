@@ -869,6 +869,10 @@ def registrar_entrega(con: sqlite3.Connection, *, ano: int, trimestre: int,
         raise ValueError("O trimestre vai de 1 a 4.")
     if not _valor_texto(teor):
         raise ValueError("Não dá para registrar a entrega sem o arquivo.")
+    # O MEIO É OBRIGATÓRIO; O PROTOCOLO, NÃO (RC017, 06/12/2026). A entrega
+    # sem protocolo fica contada no painel das comunicações.
+    if not _valor_texto(canal):
+        raise ValueError("Diga por onde o mapa foi entregue (IBGE Coleta, e-mail...).")
     bd = banco(con)
     ja = bd.um("SELECT id FROM ib_entregas WHERE ano=%s AND trimestre=%s",
                (int(ano), int(trimestre)))

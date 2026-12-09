@@ -101,6 +101,10 @@ RESPOSTA_INSTABILIDADE = (
 RESPOSTA_SEM_TEXTO = (
     "Desculpa, me perdi aqui. Já deixei o que você escreveu com o escrevente, que te "
     "responde por aqui.")
+# 07/12/2026: a resposta que diz «não responda». Robô de outro serviço que fala
+# sozinho, e despedida que já foi respondida, não ganham mais uma mensagem.
+SILENCIO = "[SILENCIO]"
+MOTIVO_DO_SILENCIO = "sem resposta (automática ou despedida repetida)"
 
 # US$ por milhão de tokens: (entrada, saída, fração da entrada na LEITURA do cache).
 # Tabela da Anthropic conferida em 03/11/2026. É PADRÃO: o preço gravado na tela
@@ -188,11 +192,26 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "- Andamento de protocolo: só para quem está identificado. Ou o telefone desta "
         "conversa é o cadastrado no protocolo (o ESTADO lista esses protocolos), ou a "
         "pessoa manda, na mesma mensagem, o número do protocolo e o código de "
-        "acompanhamento — a chave de segurança impressa no recibo. O sistema confere "
+        "acompanhamento — a chave de segurança de 8 letras e números. O sistema confere "
         "sozinho e põe o resultado no ESTADO. Sem nenhum dos dois, não diga nada do "
         "protocolo: dê a orientação geral e diga como se identificar. "
         "Nunca diga situação que não esteja no ESTADO. Havendo exigência, diga o que falta "
         "com as palavras do ESTADO. Protesto não tem acompanhamento por aqui: encaminhe.",
+        "- Sobre o código de acompanhamento, só isto, e sem afirmar mais: ele sai no recibo "
+        "e no comprovante de entrega impressos do fim de outubro de 2026 em diante; papel "
+        "impresso antes disso não tem o código. Protesto nunca tem código: o protesto é "
+        "sigiloso e não se acompanha por aqui. Quem não acha o código no papel não fez "
+        "nada errado: diga que o escrevente informa o código ou a situação, e abra o "
+        "pedido. Nunca diga que o código «vem sempre» no recibo, nem que a pessoa o "
+        "recebeu.",
+        "- Número de processo judicial (o ESTADO avisa quando chega um) não é protocolo do "
+        "cartório: não peça código para ele. Pergunte do que se trata — mandado, ofício, "
+        "certidão para o processo — e encaminhe.",
+        "- Mensagem automática de outro serviço (robô de recarga, de banco, de loja, menu "
+        "de opções, «digite 1»): responda uma vez, curto, que este é o canal do cartório. "
+        "Se você já disse isso nesta conversa, a resposta é só " + SILENCIO + ", e nada "
+        "mais. O mesmo quando a pessoa só se despede ou agradece de novo depois de você já "
+        "ter se despedido: " + SILENCIO + ". Fora desses dois casos, nunca use " + SILENCIO + ".",
         "- Encaminha ao escrevente com abrir_pedido quando a pessoa quer o serviço feito, "
         "pede para falar com alguém, traz um caso concreto, ou a resposta não está nas "
         "fontes. Antes de abrir, tenha o mínimo para ele não perguntar tudo de novo: qual "
@@ -495,8 +514,10 @@ def _linha_do_protocolo(rotulo: str, r: dict) -> str:
 def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
            identificacao: dict | None = None, ensaio: bool = False,
            do_telefone: list[dict] | None = None,
-           documentos: list[str] | None = None) -> str:
-    """O que muda a cada mensagem, para o modelo ler depois do prefixo. SÓ LÊ."""
+           documentos: list[str] | None = None, texto: str = "") -> str:
+    """O que muda a cada mensagem, para o modelo ler depois do prefixo. SÓ LÊ.
+
+    `texto` é a mensagem nova: dela saem só os avisos de número (`avisos_de_numero`)."""
     quando = FILA._dt(agora) or datetime.now()
     saudacao = ("Bom dia" if quando.hour < 12 else "Boa tarde" if quando.hour < 18
                 else "Boa noite")
@@ -509,7 +530,9 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
                       + f" Horário: {HORARIO.descrever(regra)}.")
     else:
         linhas.append("O horário de atendimento não está gravado no sistema: use o do "
-                      "texto-base e não afirme se o cartório está aberto agora.")
+                      "texto-base e não afirme se o cartório está aberto agora, nem se "
+                      "abre hoje ou amanhã. Se o texto-base não diz os dias da semana, "
+                      "diga as horas como «nos dias de expediente».")
     nome = nome_de_tratamento(conversa.get("nome"))
     linhas.append("Nome: há — escreva {nome} para tratar a pessoa pelo primeiro nome."
                   if nome else "Nome: não há — não use {nome}.")
@@ -586,9 +609,37 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
                       "cadastrado, nem por número com a chave do recibo).")
     if arquivos:
         linhas.append(f"Arquivos que a pessoa mandou nas mensagens de agora: {arquivos}.")
+    linhas.extend(avisos_de_numero(texto, identificado=bool(identificacao)))
     for linha in documentos or ():
         linhas.append(f"- {linha}")
     return "\n".join(linhas)
+
+
+# 07/12/2026: o número que chega sem o código. O processo judicial (padrão CNJ,
+# NNNNNNN-DD.AAAA.J.TR.OOOO) tratado como protocolo virou «mande o código»; e o
+# protocolo do Caixa (AAAA.MM.N) sem o código virou «o código vem no recibo» —
+# o que não vale para o protesto, nem para papel de antes do código.
+_PROCESSO_CNJ = re.compile(r"(?<![\d.])\d{7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}(?![\d.])")
+_PROTOCOLO_DO_CAIXA = re.compile(r"(?<![\d.])20\d{2}\.\d{1,2}\.\d{1,6}(?![\d.])")
+
+
+def avisos_de_numero(texto: str, *, identificado: bool = False) -> list[str]:
+    """As linhas do ESTADO sobre número de processo ou de protocolo sem código. Só
+    calcula: não diz se o protocolo existe, nem de que tipo é."""
+    t = str(texto or "")
+    linhas = []
+    if _PROCESSO_CNJ.search(t):
+        linhas.append("A mensagem de agora traz um NÚMERO DE PROCESSO JUDICIAL (padrão do "
+                      "CNJ), e não um protocolo do cartório: não peça código para ele. "
+                      "Pergunte do que se trata e encaminhe ao escrevente.")
+    sem_cnj = _PROCESSO_CNJ.sub(" ", t)
+    if not identificado and _PROTOCOLO_DO_CAIXA.search(sem_cnj):
+        linhas.append("A mensagem de agora traz o que parece um número de protocolo, sem o "
+                      "código de acompanhamento. Não diga nada deste protocolo. Se a pessoa "
+                      "não tem o código, ou é protesto, ou o papel foi impresso antes do "
+                      "fim de outubro de 2026, encaminhe ao escrevente — não afirme que o "
+                      "código está no papel dela.")
+    return linhas
 
 
 # ------------------------------------------------------------- a conferência
@@ -632,6 +683,9 @@ def conferir(resposta: str, fontes: str, *, sites: str | None = None) -> str:
         return "a resposta veio vazia"
     if len(r) > TAMANHO_DA_RESPOSTA:
         return "a resposta ficou longa demais para o WhatsApp: encurte"
+    if SILENCIO in r and r != SILENCIO:
+        return (f"a resposta misturou {SILENCIO} com texto: ou é só {SILENCIO}, ou é só "
+                "a resposta ao cliente")
     if _MARCA.search(r):
         return "a resposta repetiu uma marca de dado ocultado (como [CPF_01])"
     if r.lstrip().startswith("{") and r.rstrip().endswith("}"):
@@ -915,7 +969,7 @@ def atender(db: Any, conversa: dict, pegas: list[dict], cfg: dict, *, agora: str
                                               serventia=serventia)
     estado_agora = estado(db, conversa, agora=agora, rotina=rotina, arquivos=nova["arquivos"],
                           identificacao=identificacao, ensaio=ensaio,
-                          do_telefone=do_telefone, documentos=documentos)
+                          do_telefone=do_telefone, documentos=documentos, texto=texto)
     if eventos is None:
         eventos = historico(db, conversa, min(int(p["id"]) for p in pegas), extras=extras)
     turnos = _juntar([*eventos, {"tipo": "user", "texto": nova["sobe"] or SEM_TEXTO}])
@@ -930,6 +984,17 @@ def atender(db: Any, conversa: dict, pegas: list[dict], cfg: dict, *, agora: str
                                  "erro": getattr(falha, "motivo", "") or type(falha).__name__})
     if texto:
         _garantir_por_regra(ctx, texto)
+    if r["texto"].strip() == SILENCIO:
+        if ja_respondeu and not ctx.abertos:
+            # não há o que dizer: a mensagem fica lida, sem resposta e sem alerta
+            return {**AT._decisao_base(),
+                    **{k: r[k] for k in ("provedor", "modelo", "entrada", "saida",
+                                         "cache_escrita", "cache_lida", "chamadas", "custo")},
+                    "caso": AT.CASO_CORTESIA, "lido": lido, "motivo": MOTIVO_DO_SILENCIO,
+                    "resposta": ""}
+        # silêncio na primeira resposta, ou com pedido aberto agora, não vale: o
+        # marcador não vai ao cliente, e a conversa segue como resposta que não saiu
+        r = {**r, "texto": "", "motivo": "a IA quis ficar calada onde precisava responder"}
     if not r["texto"]:
         d = _falha(cfg, ctx.abertos[-1]["setor"] if ctx.abertos else setor, lido=lido,
                    frase=RESPOSTA_SEM_TEXTO, motivo=r["motivo"] or "a IA não escreveu resposta",
@@ -1001,7 +1066,8 @@ def ensaiar(db: Any, cfg: dict, texto: str, *, agora: str, pasta_de_dados: Any,
         conversa["setor"] = conversa["setor"] or (achado[0] if achado else None)
         d = atender(db, conversa, [{"id": n + 1, "texto": linha, "tipo": "text"}], cfg,
                     agora=agora, pasta_de_dados=pasta_de_dados, rotina=rotina,
-                    conversar=conversar, eventos=list(eventos), ensaio=True)
+                    conversar=conversar, eventos=list(eventos), ensaio=True,
+                    ja_respondeu=sum(1 for e in eventos if e["tipo"] == "assistant"))
         pedido = d.get("pedido") or {}
         setor = d.get("setor") or pedido.get("setor") or conversa["setor"] or WA.SETOR_PADRAO
         rotulo = AT.RAZOES.get(d.get("razao") or "", "")

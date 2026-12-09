@@ -510,9 +510,6 @@ def test_art_480_matricula_nova_sem_cpf_do_proprietario_e_recusada(casa):
     assert _contar(casa["db"], "ri_matriculas") == 0
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA arts. 479, I, e 480: a matrícula nova abre com CPF de dígito "
-    "inválido (grava documento_valido=0 e segue)"))
 def test_art_480_matricula_nova_com_cpf_invalido_e_recusada(casa):
     """Art. 480 e art. 479, I, «e»: CPF com dígito verificador errado não é
     inscrição no CPF — a matrícula não pode nascer com ele."""
@@ -574,9 +571,6 @@ def test_art_510_indisponibilidade_acha_a_pessoa_pelo_documento(db):
         assert consultar_cnib(con, [cnpj_matriz])
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 510, parágrafo único: a consulta à CNIB compara o CNPJ inteiro "
-    "— a filial da empresa indisponível passa como «nada consta»"))
 def test_art_510_indisponibilidade_atinge_filial_pela_raiz_do_cnpj(db):
     """Art. 510, parágrafo único: «a indisponibilidade atingirá matriz e filiais
     da pessoa jurídica, com pesquisa baseada nos primeiros oito dígitos do
@@ -601,9 +595,6 @@ def test_art_505_indisponibilidade_averbada_barra_a_venda_voluntaria(db):
     assert r and r["barra"] is True
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 505: a trava da indisponibilidade averbada não olha a data da "
-    "prenotação — barra também o título prenotado ANTES da ordem"))
 def test_art_505_indisponibilidade_posterior_nao_barra_titulo_prenotado_antes(db):
     """Art. 505: «a superveniência de ordem de indisponibilidade (...) não
     impede o registro de título anteriormente prenotado», cabendo ao
@@ -708,9 +699,6 @@ def test_art_599_prazo_de_impugnacao_e_de_15_dias_uteis(db):
         assert RT.prazo_ate(con, "2026-08-10", "IMPUGNAR") == "2026-08-31"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 599: a notificação aceita qualquer data-limite vinda de fora — "
-    "um prazo de 3 dias para impugnar é gravado sem conferência"))
 def test_art_599_notificacao_com_prazo_menor_que_15_dias_uteis_e_recusada(db):
     """Art. 599: «o prazo para apresentação de impugnação (...) é de 15 (quinze)
     dias úteis». Gravar a notificação com limite menor encurta o direito do
@@ -719,9 +707,6 @@ def test_art_599_notificacao_com_prazo_menor_que_15_dias_uteis_e_recusada(db):
         _retificacao(db, prazo_ate="2026-08-13")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 599, § 1º: o «silêncio — anuência presumida» se registra "
-    "antes de o prazo de impugnação acabar"))
 def test_art_599_silencio_antes_do_prazo_nao_vale_anuencia(db):
     """Art. 599, § 1º: presume-se a anuência de quem deixar de impugnar NO
     PRAZO. Antes de ele vencer, não há silêncio — e marcá-lo tira o

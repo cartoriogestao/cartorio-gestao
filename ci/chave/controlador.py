@@ -174,11 +174,28 @@ def _guardar_ultimo(texto: str) -> None:
     os.replace(tmp, ULTIMO_PEDIDO)
 
 
+def _mae_segura(mae: str) -> bool:
+    """A pasta-mãe é diretório de verdade (não link), do root — ou de quem roda isto, que em
+    produção é o root — e não é gravável pelo grupo nem pelos outros?"""
+    try:
+        st = os.lstat(mae)
+    except OSError:
+        return False
+    return (stat.S_ISDIR(st.st_mode) and st.st_uid in (0, os.geteuid())
+            and not st.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+
 def refazer_pasta_do_pedido(dono: str, texto: Optional[str], registrar,
                             caminho: str = PEDIDO) -> None:
     """Refaz o que sumiu: a pasta-mãe (do root), a pasta do pedido (do dono) e o pedido
     (do dono, com o último que conferiu). Só CRIA: o que existe não é tocado, nem trocado
-    de dono — um link ou arquivo no lugar fica como está (e o pedido segue recusado)."""
+    de dono — um link ou arquivo no lugar fica como está (e o pedido segue recusado).
+
+    A pasta-mãe fica em /Users/Shared, onde qualquer usuário do Mac grava (09/12/2026): se
+    outro usuário (o ci-runner, por exemplo) a criasse antes, poderia trocar a pasta do
+    pedido por um link entre o `mkdir` e o `chown`, e o root mudaria o dono do alvo. Por
+    isso só se refaz algo dentro de uma pasta-mãe que é diretório de verdade, do root (ou
+    de quem roda isto) e que só o dono grava; e o `chown` não segue link."""
     import pwd
     try:
         dono_uid, dono_gid = pwd.getpwnam(dono).pw_uid, pwd.getpwnam(dono).pw_gid
@@ -190,10 +207,13 @@ def refazer_pasta_do_pedido(dono: str, texto: Optional[str], registrar,
         os.mkdir(mae, 0o755)
         os.chmod(mae, 0o755)
         registrar("refeita a pasta " + mae)
+    if not _mae_segura(mae):
+        registrar("pasta-mãe de outro dono/insegura: não refaço " + mae)
+        return
     if not os.path.lexists(pasta):
         os.mkdir(pasta, 0o755)
         os.chmod(pasta, 0o755)
-        os.chown(pasta, dono_uid, dono_gid)
+        os.chown(pasta, dono_uid, dono_gid, follow_symlinks=False)
         registrar("refeita a pasta do pedido, de " + dono)
     if texto is not None and not os.path.lexists(caminho) and os.path.isdir(pasta) \
             and not os.path.islink(pasta) and os.lstat(pasta).st_uid == dono_uid:

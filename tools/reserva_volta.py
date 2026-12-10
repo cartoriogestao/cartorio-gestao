@@ -785,7 +785,10 @@ def powershell_da_volta(d: Destino, nome: str, *, so_testar: bool = False) -> st
     num arquivo ao lado, e os dois apagados ao fim. Nenhuma senha aparece aqui."""
     sql = d.pasta.rstrip("\\/") + "\\" + nome
     saida = sql + ".saida.txt"
-    base = (f"$env:PGPASSFILE = {_ps(d.arquivo_de_senha)}; $env:PGCLIENTENCODING = 'UTF8'; "
+    # UTF-8 na volta pelo ssh (o console do Windows fala cp850: «prévia» chegava quebrada) e sem a
+    # barra de progresso, que sai em CLIXML pelo canal de erro
+    base = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; "
+            f"$env:PGPASSFILE = {_ps(d.arquivo_de_senha)}; $env:PGCLIENTENCODING = 'UTF8'; "
             f"$p = {_ps(d.psql)}; ")
     if so_testar:
         return base + (f"if (-not (Test-Path $p)) {{ 'FALTA psql' }}; "
@@ -804,10 +807,22 @@ def codificado(roteiro: str) -> str:
     return base64.b64encode(roteiro.encode("utf-16-le")).decode("ascii")
 
 
+def _texto(dado) -> str:
+    """A resposta do Windows: UTF-8; se não for (a mensagem que o PowerShell solta antes de o
+    roteiro trocar a codificação vem em cp850), lê como cp850 em vez de quebrar."""
+    if isinstance(dado, str):
+        return dado
+    try:
+        return (dado or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return dado.decode("cp850", "replace")
+
+
 def _ssh(d: Destino, roteiro: str, rodar=subprocess.run):
-    return rodar(["ssh", "-o", "BatchMode=yes", d.ssh,
-                  f"powershell -NoProfile -NonInteractive -EncodedCommand {codificado(roteiro)}"],
-                 capture_output=True, text=True, check=False)
+    feito = rodar(["ssh", "-o", "BatchMode=yes", d.ssh,
+                   f"powershell -NoProfile -NonInteractive -EncodedCommand {codificado(roteiro)}"],
+                  capture_output=True, check=False)
+    return subprocess.CompletedProcess(feito.args, feito.returncode, _texto(feito.stdout), _texto(feito.stderr))
 
 
 def _limpo(texto: str) -> str:

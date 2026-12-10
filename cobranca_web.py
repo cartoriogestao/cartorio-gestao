@@ -68,7 +68,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return
         lancada = automacao.despachar_pedido(db, int(processo["id"]))
         if lancada:
-            flash("Envio iniciado. Atualize a ficha para ver o retorno do banco.", "info")
+            flash("Envio iniciado. A ficha mostra o retorno do banco sozinha em alguns segundos.", "info")
         else:
             flash("Não foi possível iniciar uma nova rodada agora. Consulte o andamento "
                   "na automação.", "info")

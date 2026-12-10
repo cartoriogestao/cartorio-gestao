@@ -57,6 +57,25 @@ DE PÉ SOBRE A PRODUÇÃO SEM O #738 (hotfix)
     daqui e a do gestor não se separem, o teste
     `test_a_regua_e_a_do_gestor` confere na main.
 
+A AVERBAÇÃO QUE MUDA DADO, E A FICHA (decisão do titular, 09/12/2026)
+    O piloto mostrou o furo: a averbação de retificação foi, e a ficha ainda
+    dizia o que a averbação corrigiu — a alteração mandaria ao SIRC o dado
+    VELHO por cima do registro. Por isso, quando um ato PENDENTE muda dado
+    (`muda_dado`: art. 109 ou 110, natureza de retificação, de nome, de
+    prenome ou de filiação, ou ato de RETIFICAÇÃO; o CPF não muda dado):
+      · a diferença de VALOR, em campo que existe nos dois lados, deixa de
+        recusar: vai listada ao lado do texto do ato, e o ADMIN a confirma UMA
+        A UMA no formulário do envio (conferida de novo no clique). Campo a
+        menos e campo a mais continuam recusando sempre;
+      · e se NÃO houver diferença de valor nenhuma, fica RETIDA: a ficha está
+        como antes, e a tela diz onde corrigi-la.
+    Sem ato que muda dado, qualquer diferença recusa, como antes.
+
+A DATA DO MOTIVO
+    `sirc_remessa.data_do_motivo` (09/12/2026): a averbação judicial sem a data
+    da sentença fica retida pelo montador, e a data se informa na tela «SIRC:
+    data do motivo» (`gravar_data_do_motivo`), aberta também à escrevente.
+
 O QUE NÃO FAZ
     Não entra na rotina automática (`sirc_envio_auto`), não faz lote, não manda
     dois de uma vez (intervalo de 60 s medido pela última linha DESTA tela), não
@@ -71,7 +90,7 @@ import math
 import re
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -229,10 +248,62 @@ def atos_do_assento(con, assento_id: int) -> list[dict]:
     """Todos os atos que vão no bloco — os MESMOS que `pendentes_de_remessa`
     junta na alteração: cada alteração leva o registro inteiro de novo, e o ato
     que ficasse de fora seria apagado lá."""
-    return banco(con).ler(
-        """SELECT id, tipo, data_ato, fundamento, origem FROM rc_atos
+    bd = banco(con)
+    # `data_motivo` é coluna nova (`rc_schema.MIGRACOES`, 09/12/2026); sem ela,
+    # vazia — e a averbação judicial fica retida, que é o lado seguro.
+    data_motivo = ("data_motivo" if bd.tem_coluna("rc_atos", "data_motivo")
+                   else "NULL AS data_motivo")
+    return bd.ler(
+        f"""SELECT id, tipo, data_ato, fundamento, origem, natureza, teor,
+                  {data_motivo} FROM rc_atos
             WHERE assento_id = %s AND tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
          ORDER BY data_ato NULLS FIRST, id""", (int(assento_id),))
+
+
+# ------------------------------------------------ o ato que muda dado
+#
+# Decisão do titular (09/12/2026): muda dado o art. 109 e o art. 110; as
+# naturezas de retificação, de nome, de prenome e de filiação; e o ato do tipo
+# RETIFICAÇÃO. O CPF averbado (art. 347) NÃO muda dado — acrescenta um.
+NATUREZAS_QUE_MUDAM_DADO = frozenset({
+    "retificacao", "alteracao_nome", "prenome_art56", "prenome_genero",
+    "reconhecimento_filiacao"})
+_ARTIGO_QUE_MUDA_DADO = re.compile(r"\bart(igo|\.)?\s*(109|110)\b")
+# O nome depois do casamento: o montador não o manda (`nomeConjugePosCasamento`
+# fica de fora do `_conjuge`), e por isso corrigi-lo na ficha não muda o XML.
+_NOME_DE_CASADO = re.compile(r"\bnome\b[^.;]{0,60}\bcasad[ao]\b|\bnome de casad[ao]\b"
+                             r"|\b(apos|pos)[ -]?(o )?casamento\b")
+
+
+def _texto_do_ato(ato: dict) -> str:
+    return SIRC._sem_acento_minusculo(
+        f"{_texto(ato.get('fundamento'))} \n {_texto(ato.get('teor'))}")
+
+
+def muda_dado(ato: dict) -> bool:
+    """O ato muda dado do registro? Só calcula. Ver a decisão acima."""
+    tipo = _texto(ato.get("tipo")).upper()
+    if tipo == "RETIFICACAO":
+        return True
+    if tipo != "AVERBACAO":
+        return False
+    if _texto(ato.get("natureza")).lower() in NATUREZAS_QUE_MUDAM_DADO:
+        return True
+    if (_texto(ato.get("natureza")).lower() == SIRC.NATUREZA_DO_CPF
+            or SIRC._motivo_averbacao(ato.get("fundamento")) == "ANOTACAO_CPF"):
+        return False
+    return bool(_ARTIGO_QUE_MUDA_DADO.search(_texto_do_ato(ato)))
+
+
+def _muda_campo_que_nao_vai(especie: str, atos: list[dict]) -> bool:
+    """O ato muda o nome de casado(a) — que o montador não manda? Só calcula."""
+    return especie in ("CASAMENTO", "CASAMENTO_RELIGIOSO") and any(
+        _NOME_DE_CASADO.search(_texto_do_ato(a)) for a in atos)
+
+
+#: A régua (iii), com as palavras da decisão.
+FICHA_COMO_ANTES = ("a averbação muda dado do registro e a ficha está como antes: "
+                    "atualize a ficha antes de enviar")
 
 
 #: A situação da dispensa com motivo do RC017 (`gestor_envios.DISPENSADO` na
@@ -359,8 +430,10 @@ def registro_da_alteracao(assento: dict, atos: list[dict]) -> dict:
     """O registro na forma em que `pendentes_de_remessa` o entrega a `montar`."""
     return {**assento, "tipo": _texto(assento.get("especie")).upper(),
             "assento_id": int(assento["id"]), "onde": "rc_atos",
-            "atos": [{"tipo": x["tipo"], "data_ato": x["data_ato"],
-                      "fundamento": x["fundamento"]} for x in atos]}
+            "atos": [{"id": x.get("id"), "tipo": x["tipo"], "data_ato": x["data_ato"],
+                      "fundamento": x["fundamento"], "natureza": x.get("natureza"),
+                      "teor": x.get("teor"), "data_motivo": x.get("data_motivo")}
+                     for x in atos]}
 
 
 @lru_cache(maxsize=4)
@@ -610,13 +683,24 @@ def _do_bloco_de_ato(caminho: str) -> str:
     return primeiro if primeiro.split("[")[0].startswith(_BLOCOS_DOS_ATOS) else ""
 
 
-def comparar(inclusao: dict[str, str], alteracao: dict[str, str]) -> dict:
+def token_da_diferenca(item: dict) -> str:
+    """A caixa de UMA diferença: o campo e os dois valores. Se a ficha mudar
+    entre a conferência e o clique, a caixa marcada não serve mais."""
+    return _md5(f"{item['campo']}\x00{item.get('inclusao')}\x00{item.get('alteracao')}")[:16]
+
+
+def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
+             muda_dado: bool = False) -> dict:
     """Campo a campo. RECUSA campo a menos, campo a mais e valor diferente;
     só o bloco dos atos e o `nomeEspecial` ausente na inclusão passam.
 
-    Devolve `iguais` (a conta), `permitidas` e `recusas` (listas de
-    `{campo, inclusao, alteracao, porque}`)."""
-    saida: dict = {"iguais": 0, "permitidas": [], "recusas": []}
+    Com `muda_dado` (há ato pendente que muda dado), o valor diferente em campo
+    que existe nos dois lados não recusa: vai para `a_confirmar`, com o
+    `token` da caixa que o ADMIN marca. Campo a menos e a mais recusam igual.
+
+    Devolve `iguais` (a conta), `permitidas`, `a_confirmar` e `recusas` (listas
+    de `{campo, inclusao, alteracao, porque}`)."""
+    saida: dict = {"iguais": 0, "permitidas": [], "a_confirmar": [], "recusas": []}
     blocos_vistos: set[str] = set()
     for c in list(alteracao) + [c for c in inclusao if c not in alteracao]:
         na_inc, na_alt = c in inclusao, c in alteracao
@@ -624,6 +708,10 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str]) -> dict:
         if na_inc and na_alt:
             if inclusao[c] == alteracao[c]:
                 saida["iguais"] += 1
+            elif muda_dado:
+                saida["a_confirmar"].append(
+                    {**item, "porque": "valor diferente, com ato que muda dado",
+                     "token": token_da_diferenca(item)})
             else:
                 saida["recusas"].append({**item, "porque": "valor diferente"})
         elif na_alt:
@@ -661,11 +749,18 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
     p = elegibilidade(con, assento_id)
     p.update({"xml": "", "xml_md5": "", "referencia": "", "blocos": [],
               "retidos": [], "comparacao": None, "erro_do_mrc": "",
-              "mrc_md5": "", "pode_enviar": False, "especie": ""})
+              "mrc_md5": "", "pode_enviar": False, "especie": "",
+              "mudam_dado": [], "incerto_md5": ""})
+    if p["incerto"]:
+        achado = _MD5_NA_MENSAGEM.search(_texto(p["incerto"].get("mensagem")))
+        p["incerto_md5"] = achado.group(1) if achado else ""
     a = p["assento"]
     if a is None:
         return p
     p["especie"] = _texto(a.get("especie")).upper()
+    # SÓ OS PENDENTES: o ato antigo que mudou dado já estava na ficha quando a
+    # carga subiu, e não explica diferença nenhuma de agora.
+    p["mudam_dado"] = [x for x in p["pendentes"] if muda_dado(x)]
     if not p["atos"]:
         return p
     m = montar(con, a, p["atos"], cns=cns)
@@ -695,7 +790,10 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
                 raise AlteracaoAcervoError(
                     f"O registro desta matrícula no arquivo é «{_nome(inclusao)}», "
                     "e não uma inclusão.")
-            p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]))
+            p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]),
+                                       muda_dado=bool(p["mudam_dado"]))
+            if p["mudam_dado"] and not p["comparacao"]["a_confirmar"]:
+                p["retidos"].append(_ficha_como_antes(a, p["especie"], p["mudam_dado"]))
         except AlteracaoAcervoError as erro:
             p["erro_do_mrc"] = str(erro)
         except RCM.MatriculaError as erro:
@@ -704,6 +802,24 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
         not p["recusas"] and not p["retidos"] and p["xml"]
         and p["comparacao"] is not None and not p["comparacao"]["recusas"])
     return p
+
+
+def _ficha_como_antes(assento: dict, especie: str, atos: list[dict]) -> str:
+    """A régua (iii), dizendo a verdade sobre onde se corrige."""
+    if _muda_campo_que_nao_vai(especie, atos):
+        return (f"{FICHA_COMO_ANTES} — mas o ato muda o nome de casado(a), e esse "
+                "campo (nomeConjugePosCasamento) NÃO vai ao SIRC pelo montador da "
+                "remessa: corrigir a ficha não muda o XML. Por ora não há envio "
+                "por esta tela; a decisão é do titular")
+    return (f"{FICHA_COMO_ANTES} — em «Editar informações» do assento "
+            f"(/rcpn/{int(assento['id'])}/editar), com o motivo da correção")
+
+
+def diferencas_sem_confirmacao(p: dict, confirmados: Any) -> list[dict]:
+    """As diferenças de valor cuja caixa não veio marcada. Só calcula."""
+    marcados = {_texto(x) for x in (confirmados or ())}
+    return [x for x in ((p.get("comparacao") or {}).get("a_confirmar") or [])
+            if x["token"] not in marcados]
 
 
 def confirmacao_confere(p: dict, marcado: Any, digitado: Any) -> bool:
@@ -797,8 +913,11 @@ def _gravar_desfecho(con, envio_id: int, desfecho: str, resumo: str,
 
 def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
            digitado: Any, registrado_por: str,
-           agora: datetime | None = None) -> dict:
+           agora: datetime | None = None, confirmados: Any = ()) -> dict:
     """Confere tudo de novo, grava o INCERTO, chama o SIRC e grava o desfecho.
+
+    `confirmados`: os `token` das diferenças de valor que o ADMIN marcou, uma a
+    uma. Faltando qualquer uma, não vai.
 
     Recusa antes do envio com `AlteracaoAcervoError` (nada enviado, nada
     gravado). Devolve `{desfecho, resumo, envio_id, referencia}`."""
@@ -813,6 +932,11 @@ def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
                    for x in (p["comparacao"] or {}).get("recusas", [])])
         raise AlteracaoAcervoError(
             "Não enviado: " + ("; ".join(motivos[:5]) or "falta a conferência do .mrc"))
+    faltam_caixas = diferencas_sem_confirmacao(p, confirmados)
+    if faltam_caixas:
+        raise AlteracaoAcervoError(
+            "Não enviado: confirme, uma a uma, as diferenças de valor — falta "
+            + ", ".join(f"«{x['campo']}»" for x in faltam_caixas[:5]))
     if not confirmacao_confere(p, marcado, digitado):
         raise AlteracaoAcervoError(
             "Não enviado: marque a caixa e digite a matrícula (ou o id) do assento.")
@@ -856,11 +980,16 @@ def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
 
 def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,
                      registrado_por: str, digitado: Any,
-                     agora: datetime | None = None) -> str:
+                     agora: datetime | None = None, recusado: bool = False) -> str:
     """O ADMIN conferiu no SIRC-Web a tentativa sem desfecho. GRAVA.
 
     Consta: a linha vira ENVIADO e a pendência fecha. Não consta: fica
-    REJEITADO como NÃO CONSTA, e a tela volta a deixar mandar."""
+    REJEITADO como NÃO CONSTA, e a tela volta a deixar mandar. Recusado
+    (`recusado`, o «Relatório de Movimentos com Erro» achou o código de
+    identificação = MD5 do XML): fica RECUSADO, com o motivo copiado em `nota`,
+    e o reenvio só com OUTRO XML — como o RECUSADO lido da resposta."""
+    if recusado and consta:
+        raise AlteracaoAcervoError("Ou consta, ou foi recusada — não as duas.")
     nota = " ".join(_texto(nota).split())
     if len(nota) < MINIMO_DA_NOTA:
         raise AlteracaoAcervoError("Escreva o que o SIRC-Web mostrou (ao menos uma frase).")
@@ -876,6 +1005,16 @@ def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,
     if not confirmacao_confere({"assento": a}, True, digitado):
         raise AlteracaoAcervoError("Digite a matrícula (ou o id) do assento.")
     dia = (agora or datetime.now()).strftime("%d/%m/%Y")
+    if recusado:
+        bd.escrever(
+            "UPDATE ge_envios SET situacao = %s, protocolo = %s, mensagem = %s "
+            "WHERE id = %s AND origem = %s",
+            (REJEITADO,
+             f"{RECUSADO}: o SIRC recusou a alteração (Relatório de Movimentos com "
+             f"Erro, conferido {dia} por {registrado_por}): {nota}"[:500],
+             f"{_texto(e.get('mensagem'))}. Relatório: {nota}"[:1000],
+             int(envio_id), ORIGEM_DA_TELA))
+        return RECUSADO
     if consta:
         situacao = GENV.ENVIADO
         protocolo = (f"SIRC-Web conferido {dia} por {registrado_por}: a alteração "
@@ -890,6 +1029,59 @@ def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,
          f"{_texto(e.get('mensagem'))}. Conferência: {nota}"[:1000],
          int(envio_id), ORIGEM_DA_TELA))
     return ACEITO if consta else NAO_CONSTA
+
+
+# ------------------------------------------------ a data do motivo
+
+
+def averbacoes_e_motivo(con, assento_id: int) -> list[dict]:
+    """As averbações do assento, cada uma com a natureza do motivo, a data que
+    vai ao SIRC e o que falta. Só lê."""
+    saida = []
+    for ato in atos_do_assento(con, assento_id):
+        if _texto(ato.get("tipo")).upper() != "AVERBACAO":
+            continue
+        saida.append({**ato, "natureza_do_motivo": SIRC.natureza_do_motivo(ato),
+                      "vai": SIRC.data_do_motivo(ato)[:10],
+                      "falta": SIRC.falta_da_data_do_motivo(ato)})
+    return saida
+
+
+def gravar_data_do_motivo(con, assento_id: int, ato_id: int, data: Any, *,
+                          hoje: date | None = None) -> dict:
+    """Grava a data da sentença na averbação judicial. GRAVA; devolve `{de, para}`.
+
+    Só na judicial (a administrativa vai com a data do ato); a data é um dia
+    que existe, não depois da averbação (manual, 4.8) nem depois de hoje."""
+    bd = banco(con)
+    if not bd.tem_coluna("rc_atos", "data_motivo"):
+        raise AlteracaoAcervoError("O banco ainda não tem a coluna da data do motivo; "
+                                   "reinicie o sistema para a atualização rodar.")
+    ato = next((x for x in atos_do_assento(con, assento_id)
+                if int(x["id"]) == int(ato_id)), None)
+    if ato is None or _texto(ato.get("tipo")).upper() != "AVERBACAO":
+        raise AlteracaoAcervoError("Essa averbação não é deste assento.")
+    if SIRC.natureza_do_motivo(ato) != SIRC.JUDICIAL:
+        raise AlteracaoAcervoError("Esta averbação é administrativa: vai ao SIRC com "
+                                   "a data do próprio ato, e não há data a informar.")
+    bruto = _texto(data)
+    try:
+        dia = date.fromisoformat(bruto[:10]) if len(bruto) == 10 else None
+    except ValueError:
+        dia = None
+    if dia is None:
+        raise AlteracaoAcervoError("Informe a data da sentença (dia, mês e ano).")
+    do_ato = _texto(ato.get("data_ato"))[:10]
+    if dia.isoformat() > do_ato:
+        raise AlteracaoAcervoError(
+            f"A data da sentença ({dia:%d/%m/%Y}) não pode ser depois da averbação "
+            f"({do_ato}).")
+    if dia > (hoje or date.today()):
+        raise AlteracaoAcervoError("A data da sentença não pode ser depois de hoje.")
+    antes = _texto(ato.get("data_motivo")) or None
+    bd.escrever("UPDATE rc_atos SET data_motivo = %s WHERE id = %s AND assento_id = %s",
+                (dia.isoformat(), int(ato_id), int(assento_id)))
+    return {"de": antes, "para": dia.isoformat()}
 
 
 def pendentes(con) -> list[dict]:

@@ -1108,6 +1108,53 @@ def regra_selo_retificador_pendente(con, hoje: date) -> list[dict]:
     return saida
 
 
+def regra_credito_de_selo_cancelado(con, hoje: date) -> list[dict]:
+    """O pagamento de selo cancelado que voltou ao caixa e ainda não foi usado.
+
+    F016 (09/12/2026): o selo cancelado devolve ao protocolo o que o cobria —
+    a unidade do item ou o débito do depósito (`selo_credito`). O próximo selo
+    do mesmo ato, ou do mesmo item, o usa sozinho. Aqui fica o que sobrou:
+    ato que não foi refeito, refeito com outro serviço, ou cliente que não
+    voltou. Usar no próximo selo do protocolo, ou devolver ao cliente pelo
+    caixa e fechar o crédito na ficha do protocolo.
+    """
+    import selo_credito as SCR
+    from caixa_schema import reais
+    saida = []
+    for c in SCR.abertos(con):
+        onde = (f"protocolo {c['protocolo_numero']}" if c.get("protocolo_numero")
+                else "sem protocolo")
+        de_que = (f"item {c['codigo_ato']}" if c.get("codigo_ato")
+                  else f"depósito {c['deposito_numero']}" if c.get("deposito_numero")
+                  else str(c.get("forma") or "").lower())
+        valor = (f"R$ {reais(c['valor_centavos'])}"
+                 if c.get("valor_centavos") is not None else "valor a conferir")
+        saida.append(_achado(
+            f"CREDITO_SELO:{c['selo_numero']}", "CREDITO_SELO_CANCELADO", "ATENCAO",
+            setor_da_tabela(c.get("tabela")),
+            f"Crédito de {valor} do selo cancelado {c['selo_numero']} ({onde})",
+            f"Cancelado em {_d(c['criado_em'])}: {c['motivo']}. O pagamento ({de_que}) "
+            f"voltou ao caixa e paga o próximo selo do mesmo serviço. Se o ato não "
+            f"vai ser refeito, devolva ao cliente pelo caixa e feche o crédito na "
+            f"ficha do protocolo.", None, "Selo cancelado — crédito do protocolo"))
+    # O PAGAMENTO PRESO de selo cancelado antes do F016 (ou pela carga do
+    # acervo): não virou crédito. Só se mostra; quem decide é o caixa.
+    for c in SCR.coberturas_presas(con):
+        onde = (f"protocolo {c['protocolo_numero']}" if c.get("protocolo_numero")
+                else "sem protocolo")
+        saida.append(_achado(
+            f"CREDITO_SELO_PRESO:{c['referencia']}", "CREDITO_SELO_CANCELADO", "ATENCAO",
+            setor_da_tabela(c.get("tabela")),
+            f"Pagamento preso ao selo cancelado {c['selo_numero']} ({onde})",
+            f"O selo foi cancelado antes da devolução automática, e o pagamento "
+            f"({str(c.get('forma') or '').lower()}) continua ligado a ele "
+            f"({c.get('tabela')} {c.get('ato_id')}). Se o ato pedir selo de novo, o "
+            f"pagamento volta sozinho; se o ato foi refeito noutro, ligue o "
+            f"pagamento ao ato novo pelo caixa ou devolva ao cliente.", None,
+            "Selo cancelado — crédito do protocolo"))
+    return saida
+
+
 # ------------------------------------------------------- Registro de Imóveis
 
 def regra_prenotacao_vencida(con, hoje: date) -> list[dict]:
@@ -2476,6 +2523,7 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("SELO_CANCELADO_LOCAL", regra_selo_cancelado_so_no_sistema),
     ("SELO_TOTAL_DIVERGE_DO_COBRADO", regra_selo_total_diverge_do_cobrado),
     ("SELO_RETIFICADOR_PENDENTE", regra_selo_retificador_pendente),
+    ("CREDITO_SELO_CANCELADO", regra_credito_de_selo_cancelado),
     ("PRENOTACAO_VENCIDA", regra_prenotacao_vencida),
     ("PRENOTACAO_A_VENCER", regra_prenotacao_a_vencer),
     ("DIGITALIZACAO_DA_FICHA", regra_digitalizacao_da_ficha),

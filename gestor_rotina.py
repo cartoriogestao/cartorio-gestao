@@ -150,6 +150,7 @@ ROTULOS = {
     "SELO_CANCELADO_LOCAL": "Selos cancelados: confirmar no Portal do Selo",
     "SELO_TOTAL_DIVERGE_DO_COBRADO": "Selo com Total diferente do item pago",
     "SELO_RETIFICADOR_PENDENTE": "Selo retificador: retificar no Portal do Selo",
+    "CREDITO_SELO_CANCELADO": "Crédito de selo cancelado: usar ou devolver",
     "PRENOTACAO_VENCIDA": "Prenotações vencidas ainda abertas",
     "REGISTRO_SEM_CNIB": "Registros com ordem de indisponibilidade no CNIB",
     "CNIB_PARADO": "Cópia local do CNIB parada",
@@ -212,6 +213,7 @@ GRC.registrar_na_didatica()
 REGRAS_QUE_SE_REPARTEM = ("CAIXA_ABERTO", "CAIXA_DO_DIA_ABERTO",
                           "ATO_SEM_SELO", "SELO_CANCELADO_LOCAL", "NUMERACAO",
                           "SELO_TOTAL_DIVERGE_DO_COBRADO", "SELO_RETIFICADOR_PENDENTE",
+                          "CREDITO_SELO_CANCELADO",
                           "SELO_ORFAO", "DOCUMENTO_INVALIDO", "TEXTO_CONTRA_CADASTRO",
                           "LEITURA_DO_TEXTO")
 

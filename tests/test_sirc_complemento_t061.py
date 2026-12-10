@@ -142,7 +142,8 @@ def test_o_complemento_curto_depois_do_corte_fica_retido(casa):
     texto = "Óbito (assento 8315); pendência rc_anotacoes 3"
     aid = _com_anotacao(casa, texto)
     p = _preparar(casa, aid)
-    assert p["blocos"][0]["complemento"] == "Óbito"
+    assert SIRC.complemento_para_o_sirc(texto)[0] == "Óbito"
+    # desde o C+A (T061), quem retém é a remessa (`o_que_falta`), antes do bloco
     assert any("o mínimo é 10" in x for x in p["retidos"]), p["retidos"]
     assert not p["pode_enviar"]
     assert _fundamento(casa, aid) == texto

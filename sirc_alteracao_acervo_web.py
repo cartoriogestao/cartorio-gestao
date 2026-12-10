@@ -139,3 +139,35 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               "Registrado: a alteração não consta no SIRC-Web. A tela volta a "
               "deixar mandar.", "success")
         return _voltar(assento_id)
+
+    @app.route("/rcpn/<int:assento_id>/sirc-fundamento-do-ato", methods=["GET", "POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def rcpn_sirc_fundamento_do_ato(assento_id: int):
+        """O fundamento do ato que vai ao SIRC sem ele (T061): vazio, curto ou só a
+        marca da importação do acervo. Grava só `rc_atos.fundamento`, e só nesses
+        casos, com auditoria do antes e do depois; o fundamento válido não se
+        sobrescreve aqui (é correção de ofício, pela fila)."""
+        if request.method == "POST":
+            try:
+                ato_id = int(request.form.get("ato_id") or 0)
+                with db.transaction() as con:
+                    feito = ALTA.gravar_fundamento_do_ato(
+                        con, assento_id, ato_id, request.form.get("fundamento"))
+            except (ALTA.AlteracaoAcervoError, ValueError) as erro:
+                flash(str(erro), "danger")
+            else:
+                audit("RCPN_SIRC_FUNDAMENTO_DO_ATO", "rc_atos", ato_id,
+                      {"assento_id": assento_id, **feito})
+                flash("Fundamento gravado. Ele vai ao SIRC como o complemento do ato.",
+                      "success")
+            return redirect(url_for("rcpn_sirc_fundamento_do_ato", assento_id=assento_id))
+        with db.connect() as con:
+            assento = ALTA._assento(con, assento_id)
+            if assento is None:
+                flash("O assento não existe.", "danger")
+                return redirect(url_for("rcpn_assentos"))
+            atos = ALTA.atos_e_fundamento(con, assento_id)
+        return render_template("rcpn_sirc_fundamento_do_ato.html", assento=assento,
+                               atos=atos, minimo=ALTA.MINIMO_DO_COMPLEMENTO,
+                               maximo=ALTA.MAXIMO_DO_COMPLEMENTO)

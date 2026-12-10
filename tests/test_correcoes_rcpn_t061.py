@@ -225,7 +225,7 @@ def test_o_numero_vai_com_o_tipo_e_vai_mascarado_na_auditoria(cg_casa):
 @pytest.mark.parametrize("quem,campos,trecho", [
     ("pai", {"documento_tipo": ""}, "não se limpa"),
     ("titular", {"documento_tipo": "CPF"}, "sem número, o tipo não se grava"),
-    ("titular", {"documento_numero": CPF_FICTICIO}, "vai com o tipo"),
+    ("titular", {"documento_numero": "MA-0002"}, "Escolha o tipo do documento"),
     ("mae", {"documento_numero": CPF_QUE_NAO_FECHA}, "não fecha o dígito"),
     ("titular", {"documento_tipo": "CPF", "documento_numero": CPF_QUE_NAO_FECHA},
      "não fecha o dígito"),
@@ -237,6 +237,20 @@ def test_a_regra_do_documento(cg_casa, quem, campos, trecho):
     r = _propor(db, p["carla"], DADOS, assento_id=a["assento"],
                 pessoas=[{"pessoa_id": a[quem], "campos": campos}])
     assert not r["ok"] and any(trecho in f for f in r["recusas"]), r["recusas"]
+
+
+def test_o_cpf_valido_sem_tipo_leva_o_tipo_cpf(cg_casa):
+    """Decisão do titular, 10/12/2026: o número sem tipo que é CPF válido grava «CPF»."""
+    db = cg_casa["db"]
+    p, a = _pessoas(db), _assento(db)
+    r = _propor(db, p["carla"], DADOS, assento_id=a["assento"],
+                pessoas=[{"pessoa_id": a["titular"], "campos": {"documento_numero": CPF_FICTICIO}}])
+    assert r["ok"], r["recusas"]
+    assert r["linhas"][0]["depois"] == {"documento_numero": CPF_FICTICIO, "documento_tipo": "CPF"}
+    assert _aprovar(db, p["mario"], r["id"])["ok"]
+    t = _um(db, "SELECT documento_tipo, documento_numero FROM rc_pessoas WHERE id=%s",
+            (a["titular"],))
+    assert (t["documento_tipo"], t["documento_numero"]) == ("CPF", CPF_FICTICIO)
 
 
 def test_o_documento_que_mudou_depois_da_proposta_falha(cg_casa):

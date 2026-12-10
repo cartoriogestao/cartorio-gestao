@@ -285,6 +285,49 @@ def test_o_tipo_sem_numero_nao_se_grava_na_correcao(cg_casa_logada):
     assert _foto(db, aid) == antes
 
 
+def test_a_troca_so_de_caixa_grava_fora_da_cor(cg_casa_logada):
+    """Decisão do titular, 10/12/2026: a caixa só não conta na cor ou raça."""
+    db = cg_casa_logada["db"]
+    aid = _assento(db, cor="branca")
+    html, _ = _salvar(cg_casa_logada["c"], aid, local_fato_nome="MATERNIDADE EXEMPLO",
+                      cor_raca="branca")
+    assert "Informações corrigidas" in html
+    with db.connect() as con:
+        x = banco(con).um("SELECT local_fato_nome, cor_raca FROM rc_assentos WHERE id=%s", (aid,))
+    assert (x["local_fato_nome"], x["cor_raca"]) == ("MATERNIDADE EXEMPLO", "branca")
+    [aud] = _auditorias(db, aid)
+    assert aud["campos"] == ["local_fato_nome"]
+    assert aud["de_para"] == {"local_fato_nome": {"de": "Maternidade Exemplo",
+                                                  "para": "MATERNIDADE EXEMPLO"}}
+
+
+def test_o_espaco_nas_pontas_continua_nao_contando(cg_casa_logada):
+    db = cg_casa_logada["db"]
+    aid = _assento(db, cor="PARDA")
+    antes = _foto(db, aid)
+    html, _ = _salvar(cg_casa_logada["c"], aid, local_fato_nome="  Maternidade Exemplo ")
+    assert "Nada foi alterado" in html
+    assert _foto(db, aid) == antes
+
+
+def test_o_numero_sem_tipo_na_correcao(cg_casa_logada):
+    """O CPF válido sem tipo grava «CPF»; outro número sem tipo volta ao balcão."""
+    db = cg_casa_logada["db"]
+    aid = _assento(db, cor="PARDA")
+    html, form = _salvar(cg_casa_logada["c"], aid, filiacao1_documento_numero=CPF_FICTICIO)
+    assert form["filiacao1_documento_tipo"] == ""
+    assert "Informações corrigidas" in html
+    with db.connect() as con:
+        mae = banco(con).um("SELECT documento_tipo, documento_numero FROM rc_pessoas "
+                            "WHERE assento_id=%s AND papel='MAE'", (aid,))
+    assert (mae["documento_tipo"], mae["documento_numero"]) == ("CPF", CPF_FICTICIO)
+    outro = _assento(db, cor="PARDA", chave="ACERVO-T061-3")
+    antes = _foto(db, outro)
+    html, _ = _salvar(cg_casa_logada["c"], outro, filiacao1_documento_numero="MA-0002")
+    assert "Escolha o tipo do documento" in html
+    assert _foto(db, outro) == antes
+
+
 # ------------------------------------------------------------ o cadastro novo
 
 def test_o_cadastro_novo_nao_grava_tipo_de_documento_sem_numero(cg_casa):
@@ -304,6 +347,28 @@ def test_o_cadastro_novo_nao_grava_tipo_de_documento_sem_numero(cg_casa):
     assert lidas[sem]["documento_tipo"] is None
     assert (lidas[com]["documento_tipo"], lidas[com]["documento_numero"]) == (
         "CPF", CPF_FICTICIO)
+
+
+def test_o_cadastro_novo_e_o_numero_sem_tipo(cg_casa):
+    """Os três casos (titular, 10/12/2026): CPF válido sem tipo grava «CPF»;
+    outro número sem tipo é recusado; sem número, o tipo fica nulo."""
+    db = cg_casa["db"]
+    aid = _assento(db, cor="PARDA", chave="ACERVO-T061-NOVO2")
+    with db.transaction() as con:
+        cpf = RC.registrar_pessoa(con, aid, papel="DECLARANTE", agora=AGORA,
+                                  nome="CARLA EXEMPLO", documento_numero=CPF_FICTICIO)
+        nada = RC.registrar_pessoa(con, aid, papel="TESTEMUNHA", agora=AGORA,
+                                   nome="JOAO EXEMPLO")
+        with pytest.raises(RC.RcError, match="Escolha o tipo do documento"):
+            RC.registrar_pessoa(con, aid, papel="TESTEMUNHA", agora=AGORA,
+                                nome="PEDRO EXEMPLO", documento_numero="MA-0002")
+        with pytest.raises(RC.RcError, match="Escolha o tipo do documento"):
+            RC.registrar_pessoa(con, aid, papel="TESTEMUNHA", agora=AGORA,
+                                nome="PEDRO EXEMPLO", documento_numero=CPF_FICTICIO[:-1] + "0")
+        lidas = {int(p["id"]): p for p in banco(con).ler(
+            "SELECT id, documento_tipo FROM rc_pessoas WHERE id IN (%s, %s)", (cpf, nada))}
+    assert lidas[cpf]["documento_tipo"] == "CPF"
+    assert lidas[nada]["documento_tipo"] is None
 
 
 @pytest.mark.parametrize("especie", ["nascimento", "obito", "casamento"])

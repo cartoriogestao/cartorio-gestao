@@ -2892,8 +2892,8 @@ CAMPOS_QUE_COMPOEM_A_MATRICULA = ("livro_volume", "numero", "folha")
 #: O documento da pessoa (T061, 10/12/2026). A lista de 01/12 o deixava de fora
 #: sem dizer por quê; a tela gravou «CPF» sem número em pessoas do acervo, e a
 #: volta é por aqui. Com regra: o número só vai com o tipo (o da pessoa ou o
-#: pedido junto), o CPF tem de fechar o dígito, e o tipo só se limpa onde não
-#: há número.
+#: pedido junto) — sem tipo, o CPF válido leva «CPF» e o resto se recusa —, o
+#: CPF tem de fechar o dígito, e o tipo só se limpa onde não há número.
 CAMPOS_DO_DOCUMENTO = ("documento_tipo", "documento_numero")
 #: Os tipos de documento — os do <select> de `_pessoa_do_assento.html`.
 TIPOS_DE_DOCUMENTO = ("CPF", "RG", "CNH", "PASSAPORTE", "OUTRO")
@@ -3349,17 +3349,23 @@ def _conferir_documento(pid: str, p: dict, mudar: dict, recusas: list[str]) -> N
     if not any(c in mudar for c in CAMPOS_DO_DOCUMENTO):
         return
     import cpf_cnpj
+    import rc_assento as RC
     tipo = mudar.get("documento_tipo", p.get("documento_tipo")) or ""
     numero = mudar.get("documento_numero", p.get("documento_numero")) or ""
+    # O NÚMERO SEM TIPO (titular, 10/12/2026): o CPF se reconhece e leva o tipo
+    # junto na proposta; o resto se recusa — a mesma regra da tela.
+    if "documento_numero" in mudar and numero and not tipo:
+        try:
+            tipo = mudar["documento_tipo"] = RC.tipo_do_numero_sem_tipo(numero)
+        except RC.RcError as erro:
+            recusas.append(f"A pessoa {pid}: {erro}")
+            return
     if "documento_tipo" in mudar and not mudar["documento_tipo"] and numero:
         recusas.append(f"A pessoa {pid} tem número de documento: o tipo não se limpa "
                        "enquanto houver número.")
     if "documento_tipo" in mudar and mudar["documento_tipo"] and not numero:
         recusas.append(f"A pessoa {pid} não tem número de documento: sem número, o tipo não "
                        "se grava. Mande o número na mesma proposta.")
-    if "documento_numero" in mudar and not tipo:
-        recusas.append(f"A pessoa {pid}: o número do documento vai com o tipo (CPF, RG…), "
-                       "o dela ou o pedido na mesma proposta.")
     if (tipo.upper() == "CPF" and numero
             and ("documento_numero" in mudar or "documento_tipo" in mudar)
             and not cpf_cnpj.cpf_valido(numero)):

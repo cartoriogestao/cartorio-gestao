@@ -7,6 +7,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ / "ci" / "chave"))
 
@@ -244,3 +246,99 @@ def test_dono_desconhecido_nao_refaz_nada(tmp_path):
     C.refazer_pasta_do_pedido("ninguem-com-esse-nome", '{"modo": "ia"}', _sem_registro,
                               caminho=str(tmp_path / "m" / "c" / "pedido.json"))
     assert not (tmp_path / "m").exists()
+
+
+# --- a pasta-mãe em /Users/Shared, que todo usuário grava (09/12/2026) -------
+def _registro():
+    msgs = []
+    return msgs, msgs.append
+
+
+def _mae_de_outro_dono(mae, monkeypatch):
+    # sem root, a pasta-mãe é do usuário do teste: «outro dono» é quem roda não ser ele
+    eu = os.getuid()
+    monkeypatch.setattr(C.os, "geteuid", lambda: eu + 4242)
+
+
+def _mae_gravavel_por_todos(mae, monkeypatch):
+    os.chmod(mae, 0o777)
+
+
+def _mae_que_e_link(mae, monkeypatch):
+    alvo = mae.parent / "alvo-da-mae"
+    alvo.mkdir(mode=0o755)
+    os.chmod(alvo, 0o755)
+    mae.rmdir()
+    mae.symlink_to(alvo)
+
+
+@pytest.mark.parametrize("estragar", [_mae_de_outro_dono, _mae_gravavel_por_todos, _mae_que_e_link])
+def test_pasta_mae_insegura_nao_refaz_nada(tmp_path, monkeypatch, estragar):
+    import getpass
+    mae = tmp_path / "Shared" / "CartorioGestao"
+    mae.mkdir(parents=True, mode=0o755)
+    os.chmod(mae, 0o755)
+    estragar(mae, monkeypatch)
+    msgs, registrar = _registro()
+    C.refazer_pasta_do_pedido(getpass.getuser(), '{"modo": "ia"}', registrar,
+                              caminho=str(mae / "chave-da-suite" / "pedido.json"))
+    assert not os.path.lexists(mae / "chave-da-suite")
+    assert not os.path.lexists(tmp_path / "Shared" / "alvo-da-mae" / "chave-da-suite")
+    assert any("pasta-mãe de outro dono/insegura" in m for m in msgs)
+
+
+def test_pasta_mae_do_root_e_so_dele_continua_refazendo(tmp_path):
+    import getpass
+    msgs, registrar = _registro()
+    mae = tmp_path / "Shared" / "CartorioGestao"
+    (tmp_path / "Shared").mkdir()
+    C.refazer_pasta_do_pedido(getpass.getuser(), '{"modo": "ia"}', registrar,
+                              caminho=str(mae / "chave-da-suite" / "pedido.json"))
+    assert (mae.stat().st_mode & 0o777) == 0o755
+    assert json.loads((mae / "chave-da-suite" / "pedido.json").read_text())["modo"] == "ia"
+    assert not any("insegura" in m for m in msgs)
+
+
+def test_o_chown_da_pasta_do_pedido_nao_segue_link(tmp_path, monkeypatch):
+    import getpass
+    chamadas = []
+    chown, lchown = os.chown, os.lchown
+
+    def chown_anotado(caminho, uid, gid, *, dir_fd=None, follow_symlinks=True):
+        chamadas.append((str(caminho), follow_symlinks))
+        return chown(caminho, uid, gid, follow_symlinks=follow_symlinks)
+
+    def lchown_anotado(caminho, uid, gid):
+        chamadas.append((str(caminho), False))
+        return lchown(caminho, uid, gid)
+
+    monkeypatch.setattr(C.os, "chown", chown_anotado)
+    monkeypatch.setattr(C.os, "lchown", lchown_anotado)
+    pasta = tmp_path / "Shared" / "CartorioGestao" / "chave-da-suite"
+    (tmp_path / "Shared").mkdir()
+    C.refazer_pasta_do_pedido(getpass.getuser(), '{"modo": "ia"}', _sem_registro,
+                              caminho=str(pasta / "pedido.json"))
+    assert (pasta / "pedido.json").exists()
+    da_pasta = [seguir for caminho, seguir in chamadas if caminho == str(pasta)]
+    assert da_pasta and not any(da_pasta)
+
+
+def test_o_link_que_aparece_no_lugar_do_pedido_nao_e_seguido(tmp_path, monkeypatch):
+    # A corrida: o pedido não existia na conferência (lexists), e um link aparece antes do
+    # open. O O_EXCL | O_NOFOLLOW recusa; um O_TRUNC sobrescreveria o alvo do link.
+    import getpass
+    pasta = tmp_path / "Shared" / "CartorioGestao" / "chave-da-suite"
+    pasta.mkdir(parents=True, mode=0o755)
+    os.chmod(pasta.parent, 0o755)
+    os.chmod(pasta, 0o755)
+    alvo = tmp_path / "alvo-do-root"
+    alvo.write_text("do root")
+    caminho = pasta / "pedido.json"
+    caminho.symlink_to(alvo)
+    lexists = os.path.lexists
+    monkeypatch.setattr(C.os.path, "lexists",
+                        lambda p: False if str(p) == str(caminho) else lexists(p))
+    with pytest.raises(OSError):
+        C.refazer_pasta_do_pedido(getpass.getuser(), '{"modo": "ia"}', _sem_registro,
+                                  caminho=str(caminho))
+    assert alvo.read_text() == "do root" and caminho.is_symlink()

@@ -763,7 +763,20 @@ def test_montar_agrupa_nascimento_e_casamento_em_arquivos_separados(casa):
 
 def _assento_obito(con, *, numero=1, falecido="FULANO DE TAL",
                    declarante="BELTRANO DECLARANTE", com_filiacao=True,
-                   matricula=None):
+                   matricula=None, naturalidade=True):
+    """`naturalidade`: desde 10/12/2026 (T060) o óbito do papel novo sem a
+    naturalidade do falecido fica retido na remessa — por isso o falecido
+    nasce em Cidade Exemplo/MA, o município fictício de `test_crc_carga`,
+    gravado em `ib_municipios` se ainda não estiver. `False` deixa a ficha
+    sem ela."""
+    if naturalidade:
+        con.execute(
+            """INSERT INTO ib_municipios (codigo_ibge, codigo_uf, codigo_mun,
+                   uf, nome, nome_norm, origem, criado_em)
+               SELECT 2198765, 21, '98765', 'MA', 'Cidade Exemplo',
+                      'cidade exemplo', 'TESTE', ?
+               WHERE NOT EXISTS (SELECT 1 FROM ib_municipios
+                                 WHERE codigo_ibge = 2198765)""", (AGORA,))
     if matricula is None:
         matricula = _matricula(termo=numero)
     cur = con.execute(
@@ -782,6 +795,11 @@ def _assento_obito(con, *, numero=1, falecido="FULANO DE TAL",
                estado_civil, idade_no_fato, criado_em)
            VALUES (?,'FALECIDO',?,?,'M','CASADO',72,?)""",
         (aid, falecido, falecido.lower(), AGORA))
+    if naturalidade:
+        con.execute(
+            "UPDATE rc_pessoas SET naturalidade_cidade='Cidade Exemplo', "
+            "naturalidade_uf='MA', naturalidade_pais='Brasil' "
+            "WHERE assento_id=? AND papel='FALECIDO'", (aid,))
     con.execute(
         """INSERT INTO rc_pessoas (assento_id, papel, nome, nome_norm,
                criado_em) VALUES (?,'DECLARANTE',?,?,?)""",

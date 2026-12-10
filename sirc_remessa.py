@@ -1730,9 +1730,12 @@ _MOTIVO_AVERBACAO_POR_PALAVRA: tuple[tuple[str, str], ...] = (
 #   propósito («cuidado para não cortar nada indevidamente»): o parêntese de lei,
 #   a palavra «assento» no texto jurídico e o «(alvo …)» que não vem colado à
 #   pendência ficam. Medido na réplica: só seis atos mudam.
+#   Os espaços têm teto ({0,8}): o `[ \t]*` aberto no começo das alternativas
+#   ficava quadrático com uma fileira de espaços (CodeQL, «polynomial regular
+#   expression»). Nos textos reais é um espaço só.
 _REFERENCIA_DO_SISTEMA = re.compile(
-    r"[ \t]*\(assento \d+\)"
-    r"|[ \t]*;[ \t]*pend[eê]ncia rc_anotacoes \d+(?: *\(alvo [^()]*\))?")
+    r"[ \t]{0,8}\(assento \d+\)"
+    r"|[ \t]{0,8};[ \t]{0,8}pend[eê]ncia rc_anotacoes \d+(?: {0,8}\(alvo [^()]*\))?")
 #: O que sobra solto nas pontas depois do corte.
 _SOLTO_NAS_PONTAS = " \t;,"
 

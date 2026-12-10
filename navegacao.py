@@ -630,6 +630,8 @@ PAI: dict[str, tuple[str, str]] = {
     "rcpn_eprotocolo_ficha": ("RCPN", "Certidões"),
     "rcpn_assento": ("RCPN", "Assento lavrado"),
     "rcpn_sirc_alteracao": ("RCPN", "Assento lavrado"),
+    "rcpn_sirc_alteracao_acervo": ("RCPN", "Comunicações"),  # a alteração do acervo pela API (#738)
+    "rcpn_sirc_alteracao_acervo_lista": ("RCPN", "Comunicações"),
     "rcpn_acervo_transcrito_lote": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_sequencia": ("RCPN", "Assento lavrado"),
     "rcpn_assento_editar": ("RCPN", "Assento lavrado"),

@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}SIRC — alteração do acervo pela API{% endblock %}
+{% block content %}
+<h1>SIRC — alteração do acervo pela API</h1>
+<p><a href="{{ url_for('rcpn_assento', assento_id=assento.id) }}">{{ assento.nome or 'assento' }}</a>
+   <span class="small muted">{{ p.especie|title }} · nº {{ assento.numero or '—' }} · matrícula {{ assento.matricula or '—' }} · origem {{ assento.origem or '—' }}</span>
+   · <a class="small" href="{{ url_for('rcpn_sirc_alteracao_acervo_lista') }}">outros assentos</a></p>
+
+<div class="alerta danger">
+  <p><strong>O campo que não vai na alteração é apagado no SIRC</strong> (manual, seção 6).
+     Por isso esta tela só manda quando o que vai é a inclusão que esta casa subiu, campo a
+     campo, mais os atos. <strong>Um assento por vez; {{ intervalo }} s entre dois envios.</strong></p>
+</div>
+
+{% if p.incerto %}
+<div class="card">
+  <h2 style="margin-top:0">Tentativa sem desfecho</h2>
+  <p class="danger">Em {{ (p.incerto.registrado_em or '')[:16] }}, {{ p.incerto.registrado_por }} mandou a alteração
+     e não se sabe se o SIRC a recebeu. Ela <strong>não</strong> teve baixa. Confira no SIRC-Web
+     (o registro da matrícula, com as averbações/anotações) e diga o que achou.</p>
+  <p class="small muted">{{ p.incerto.protocolo }} — {{ p.incerto.mensagem }}</p>
+  <form method="post" action="{{ url_for('rcpn_sirc_alteracao_acervo_resolver', assento_id=assento.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="envio_id" value="{{ p.incerto.id }}">
+    <p><label><input type="radio" name="desfecho" value="CONSTA"> A alteração consta no SIRC-Web</label><br>
+       <label><input type="radio" name="desfecho" value="NAO_CONSTA"> A alteração não consta no SIRC-Web</label></p>
+    <label>O que o SIRC-Web mostrou <input name="nota" autocomplete="off"></label>
+    <label>Digite a matrícula (ou o id) do assento <input name="matricula_digitada" autocomplete="off"></label>
+    <button class="button">Registrar a conferência</button>
+  </form>
+</div>
+{% endif %}
+
+{% if p.recusas %}
+<div class="card">
+  <p class="danger"><strong>Este assento não pode ir por esta tela ({{ p.recusas|length }} motivo(s)).</strong></p>
+  <ul>{% for x in p.recusas %}<li class="small">{{ x }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if p.retidos %}
+<div class="card">
+  <p class="danger"><strong>Retido ({{ p.retidos|length }} motivo(s)).</strong> Nada se corta nem se
+     completa aqui: o que for de texto, a decisão é do titular.</p>
+  <ul>{% for x in p.retidos %}<li class="small">{{ x }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if p.avisos %}
+<div class="card"><p><strong>A conferir</strong></p>
+  <ul>{% for x in p.avisos %}<li class="small">{{ x }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0">A inclusão que subiu</h2>
+  {% if p.inclusao %}
+    <p>{{ p.inclusao.protocolo }} <span class="small muted">({{ p.inclusao.referencia }}, registrado em {{ (p.inclusao.registrado_em or '')[:16] }})</span></p>
+    <p class="small">O arquivo é o <strong>{{ p.inclusao.carga }}.mrc</strong>; o MD5 dele tem de começar com <code>{{ p.inclusao.hash }}</code>.</p>
+  {% else %}
+    <p class="muted">Nenhuma inclusão por arquivo da carga registrada.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Os atos que vão ({{ p.blocos|length }})</h2>
+  {% if p.pendentes %}<p class="small muted">Pendentes na cobrança: {{ p.pendentes|length }} de {{ p.atos|length }} ato(s); a alteração leva todos, porque o bloco que faltasse seria apagado.</p>{% endif %}
+  {% if p.blocos %}
+  <div class="table-wrap"><table class="tabela">
+    <thead><tr><th>Bloco</th><th>Data</th><th>Motivo</th><th>Complemento</th></tr></thead>
+    <tbody>
+    {% for b in p.blocos %}
+      <tr><td class="small">{{ b.bloco }}</td><td class="small">{{ b.data }}</td><td class="small">{{ b.motivo or '—' }}</td>
+          <td class="small">{% if b.complemento is none %}<span class="muted">(sem complemento)</span>{% else %}{{ b.complemento }} <span class="muted">({{ b.complemento|length }} caracteres)</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <details><summary class="small">O XML dos blocos</summary>
+    <pre style="white-space:pre-wrap;font-size:11px">{% for b in p.blocos %}{{ b.xml }}
+{% endfor %}</pre></details>
+  {% else %}
+  <p class="muted">A alteração não montou.</p>
+  {% endif %}
+</div>
+
+{% if p.inclusao and p.xml and not p.recusas and not p.retidos %}
+<div class="card">
+  <h2 style="margin-top:0">Conferir contra o arquivo da inclusão</h2>
+  <p>Envie o <strong>{{ p.inclusao.carga }}.mrc</strong> que subiu ao SIRC-Web. A tela o abre com o CNS
+     da casa, acha este registro pela matrícula e compara com a alteração. O arquivo não fica guardado.</p>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="file" name="mrc" accept=".mrc">
+    <button class="button">Conferir</button>
+  </form>
+</div>
+{% endif %}
+
+{% if conferiu and p.erro_do_mrc %}
+<div class="card"><p class="danger"><strong>{{ p.erro_do_mrc }}</strong></p>
+  <p class="small muted">MD5 do arquivo enviado: {{ p.mrc_md5 or '—' }}</p></div>
+{% endif %}
+
+{% if p.comparacao %}
+<div class="card">
+  <h2 style="margin-top:0">A comparação</h2>
+  <p class="small muted">MD5 do arquivo: {{ p.mrc_md5 }} · MD5 do XML da alteração: {{ p.xml_md5 }}</p>
+  <p><strong>{{ p.comparacao.iguais }}</strong> campo(s) iguais.</p>
+  <p><strong>Diferenças permitidas ({{ p.comparacao.permitidas|length }})</strong></p>
+  <ul>{% for x in p.comparacao.permitidas %}<li class="small">{{ x.campo }}: {{ x.porque }}{% if x.alteracao and x.alteracao != '(bloco)' %} — vai «{{ x.alteracao }}»{% endif %}</li>{% endfor %}</ul>
+  <p class="{{ 'danger' if p.comparacao.recusas else '' }}"><strong>Diferenças que recusam ({{ p.comparacao.recusas|length }})</strong></p>
+  {% if p.comparacao.recusas %}
+  <div class="table-wrap"><table class="tabela">
+    <thead><tr><th>Campo</th><th>Na inclusão</th><th>Na alteração</th><th>Por quê</th></tr></thead>
+    <tbody>
+    {% for x in p.comparacao.recusas %}
+      <tr><td class="small">{{ x.campo }}</td><td class="small">{{ x.inclusao if x.inclusao is not none else '(não tem)' }}</td>
+          <td class="small">{{ x.alteracao if x.alteracao is not none else '(não tem)' }}</td><td class="small">{{ x.porque }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="small">Nenhuma.</p>{% endif %}
+</div>
+{% endif %}
+
+{% if p.pode_enviar %}
+<div class="card">
+  <h2 style="margin-top:0">Enviar ao SIRC</h2>
+  <p>Vai pela API (<code>enviarMovimento{{ p.especie|title }}</code>), com a credencial de produção, a
+     referência <code>{{ p.referencia }}</code>. Escolha de novo o mesmo .mrc: no clique a tela confere tudo outra vez.</p>
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('rcpn_sirc_alteracao_acervo_enviar', assento_id=assento.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="file" name="mrc" accept=".mrc">
+    <p><label><input type="checkbox" name="confirmo" value="1">
+      Conferi a comparação acima e mando ESTA alteração ao SIRC</label></p>
+    <label>Digite a matrícula (ou o id) do assento <input name="matricula_digitada" autocomplete="off"></label>
+    <button class="button">Enviar ao SIRC</button>
+  </form>
+</div>
+{% endif %}
+
+{% if p.tentativas %}
+<div class="card"><p><strong>Tentativas desta tela</strong></p>
+  <ul>{% for t in p.tentativas %}<li class="small">{{ (t.registrado_em or '')[:16] }} · {{ t.registrado_por }} · {{ t.situacao }} · {{ t.protocolo }}</li>{% endfor %}</ul></div>
+{% endif %}
+{% endblock %}

@@ -4124,6 +4124,11 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     sirc_alteracao_web.registrar_rotas(app, db, login_required, roles_required,
                                        audit, fmt_date)
 
+    # A alteração do acervo pela API: um assento por vez, só o ADMIN (#738)
+    import sirc_alteracao_acervo_web
+    sirc_alteracao_acervo_web.registrar_rotas(app, db, login_required,
+                                              roles_required, audit, fmt_date)
+
     import acervo_correcao_web
     acervo_correcao_web.registrar_rotas(app, db, login_required,
                                         roles_required, audit, fmt_date)

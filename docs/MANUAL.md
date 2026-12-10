@@ -532,6 +532,18 @@ o item continua a pagar, o selo fica travado e a ficha diz «parcial: falta
 R$ X». O **Quitar todos** grava uma forma só para o lote: para dividir entre
 formas, quite item a item.
 
+**Quitação quando entra o valor completo** (titular, 09/12/2026): a rodada da
+cobrança (a cada 30 minutos) olha de novo os protocolos com depósito prévio de
+saldo. Quando o saldo dos depósitos do protocolo é **exatamente** o que falta
+dos itens com valor, ela quita todos esses itens, um uso por depósito, e lança o
+uso no caixa bancário. Isso vale também quando o complemento entrou depois, no
+balcão, como depósito. Pagamento parcial não quita nada. Pagamento a mais
+também não quita: ele pode ser pagamento em dobro, e o oficial decide entre
+devolver e usar. O protocolo com estorno de parte fica com o balcão. **Item de
+R$ 0,00** que não é gratuito não entra na conta, mas a ficha o mostra («item sem
+valor: calcule ou remova») e o protocolo só fica pago depois que ele for
+resolvido.
+
 ### 6.3 Boleto, nota fiscal, despesas e livro diário
 
 - **Cobrança por boleto**: a cobrança nasce do protocolo, com o que falta pagar

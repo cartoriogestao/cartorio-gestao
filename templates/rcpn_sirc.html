@@ -89,7 +89,12 @@
    número grande AQUI é o esperado, ao contrário da lista de baixo: é
    justamente a subida do que nunca foi enviado. Mesma lógica da carga da
    CRC, mesmo envelope da remessa — só a fonte dos assentos muda. #}
-{% if carga %}
+{# **A ABERTURA SÓ CONTA; OS LOTES SE MONTAM NO BOTÃO** — 10/12/2026, PRJ-06
+   fase 7. Montar a carga inteira a cada abertura passava de 40 s. O que já
+   está no SIRC (Envios às Centrais) não volta; quem fica de fora diz por quê;
+   os óbitos esperam a conferência no SIRC-Web; e nada sai sozinho: cada lote
+   se baixa (ou se manda) um a um. #}
+{% if carga or (carga_resumo and carga_resumo.escopo) %}
 {% set a_carga %}
   <p class="small muted">
     <strong>Um número grande aqui é o esperado, e não atraso</strong> — é a
@@ -97,19 +102,42 @@
     digitado agora). Não tem o prazo de 1 dia útil da remessa acima: é
     carga de histórico, uma vez só.
   </p>
+  {% if carga_resumo %}
+  <p><strong>{{ carga_resumo.faltam }} assento(s) do acervo faltam no SIRC</strong>
+     — de {{ carga_resumo.escopo }} no acervo da carga, {{ carga_resumo.ja_enviados }}
+     já estão lá (registrados em Envios às Centrais) e não voltam aos lotes.</p>
+  {% endif %}
+  {% if not montado_carga %}
+  <form method="get" action="{{ url_for('rcpn_sirc') }}#sirc-carga">
+    <input type="hidden" name="carga" value="montar">
+    <button class="button">Montar os lotes</button>
+    <span class="small muted">Só lê e não grava nada; leva alguns segundos.</span>
+  </form>
+  {% else %}
   {% if montado_carga.quantos %}
   <p><strong>{{ montado_carga.lotes|length }} arquivo(s)</strong>, no mesmo
      limite de {{ norma.MAXIMO_DE_REGISTROS }} registros e
-     {{ norma.MAXIMO_DE_BYTES // 1024 }} KB por arquivo.</p>
+     {{ norma.MAXIMO_DE_BYTES // 1024 }} KB por arquivo — óbito primeiro, depois
+     casamento, depois nascimento, e cada espécie pela data do registro. Um de
+     cada vez: suba o <code>.mrc</code> no SIRC-Web e registre o envio em Envios
+     às Centrais antes do próximo.</p>
   <p>
   {% for x in montado_carga.lotes %}
     <form method="post"
           action="{{ url_for('rcpn_sirc_carga_arquivo', lote=x.numero) }}"
           style="display:inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="assinatura" value="{{ x.assinatura }}">
       <button class="button">Baixar o lote {{ x.numero }}{% if x.especie %} — {{ x.especie|title }}{% endif %} ({{ x.quantos }} registros,
         {{ x.bytes }} bytes)</button>
     </form>
+    {% if x.assinatura %}<form method="post"
+          action="{{ url_for('rcpn_sirc_carga_arquivo_mrc', lote=x.numero) }}"
+          style="display:inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="assinatura" value="{{ x.assinatura }}">
+      <button class="button secondary">.mrc do lote {{ x.numero }}</button>
+    </form>{% endif %}
   {% endfor %}
   </p>
   {% for x in montado_carga.lotes %}
@@ -123,15 +151,38 @@
     {% endif %}
   {% endfor %}
   {% else %}
-  <p class="danger"><strong>Nenhum arquivo pronto para baixar ainda.</strong>
-     O mesmo motivo da remessa acima: o envelope de cada espécie precisa
-     estar medido contra o XSD antes de sair.</p>
+  <p class="danger"><strong>Nenhum arquivo pronto para baixar agora.</strong>
+     Quem ficou de fora está logo abaixo, com o motivo.</p>
+  {% endif %}
+
+  {% if user and user.role == 'ADMIN' and (montado_carga.prontos or montado_carga.obitos_a_conferir) %}
+  <p class="small">
+    <strong>Lista para conferir</strong> (sem nome e sem CPF, para cruzar à mão
+    com o SIRC-Web): os prontos e os óbitos que esperam a conferência.
+  </p>
+  <p>
+  {% for especie in ['', 'OBITO', 'CASAMENTO', 'CASAMENTO_RELIGIOSO', 'NASCIMENTO'] %}
+    <form method="post" action="{{ url_for('rcpn_sirc_carga_conferir') }}"
+          style="display:inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="especie" value="{{ especie }}">
+      <button class="button secondary">Lista para conferir — {{ especie|replace('_', ' ')|title if especie else 'todas' }}</button>
+    </form>
+  {% endfor %}
+  </p>
   {% endif %}
 
   {{ quadro_a_conferir(montado_carga.a_conferir) }}
   {% if montado_carga.retidos %}
   <p class="danger"><strong>{{ montado_carga.retidos|length }} ficaram de
      fora da carga</strong>, e nenhum some calado.</p>
+  {% if montado_carga.por_motivo %}
+  <ul class="small">
+    {% for motivo, n in montado_carga.por_motivo|dictsort(by='value', reverse=true) %}
+    <li>{{ motivo }}: {{ n }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   <div class="table-wrap">
     <table class="tabela">
       <thead><tr><th>Quem</th><th>O quê</th><th>Por que ficou retido</th>
@@ -150,6 +201,7 @@
       </tbody>
     </table>
   </div>
+  {% endif %}
   {% endif %}
 {% endset %}
 {% endif %}
@@ -421,7 +473,7 @@
 
 {{ abre('sirc-cancelamento', 'Cancelamento de termo', (cancelamentos | length) ~ ' pendente(s)', aberto=cancelamentos | length > 0) }}<div class="cg-quadro-corpo">{{ cancelamento_de_termo }}</div></details>
 {{ abre('sirc-mes', 'Mês sem movimento', 'mês sem registro nenhum também se comunica') }}<div class="cg-quadro-corpo">{{ mes_sem_movimento }}</div></details>
-{% if carga %}{{ abre('sirc-carga', 'Carga do acervo em .docx', (carga | length) ~ ' registro(s), uma vez só · ' ~ (montado_carga.lotes | length) ~ ' arquivo(s)' ~ ((' · ' ~ (montado_carga.retidos | length) ~ ' retido(s)') if montado_carga.retidos else '')) }}<div class="cg-quadro-corpo">{{ a_carga }}</div></details>{% endif %}
+{% if carga or (carga_resumo and carga_resumo.escopo) %}{{ abre('sirc-carga', 'Carga do acervo em .docx', ((carga_resumo.faltam ~ ' faltam no SIRC, uma vez só') if carga_resumo else ((carga | length) ~ ' registro(s), uma vez só')) ~ ((' · ' ~ (montado_carga.lotes | length) ~ ' arquivo(s)' ~ ((' · ' ~ (montado_carga.retidos | length) ~ ' retido(s)') if montado_carga.retidos else '')) if montado_carga else ''), aberto=(montado_carga and carga_resumo) and true or false) }}<div class="cg-quadro-corpo">{{ a_carga }}</div></details>{% endif %}
 {{ abre('sirc-como', 'O que o SIRC recebe, e a credencial', 'as sete coisas e onde informar a senha') }}<div class="cg-quadro-corpo">{{ sete_coisas }}{{ a_credencial }}</div></details>
 {{ ferramentas() }}
 {% endblock %}

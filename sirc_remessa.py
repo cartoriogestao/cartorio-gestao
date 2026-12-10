@@ -1764,17 +1764,21 @@ OBITO_A_CONFERIR = "óbito: conferir no SIRC-Web"
 # tem operação de consulta (as do WSDL são enviar/validar e a inexistência),
 # e por isso a conferência é à mão, pela «Lista para conferir».
 #
-# LIBERAR NÃO PEDE PR: a configuração com esta chave (tabela `settings`) diz
-# quais óbitos foram conferidos — os ids dos assentos, separados por vírgula
-# ou espaço, ou «TODOS». O que JÁ ESTÁ no SIRC-Web se registra em «Envios às
-# Centrais» (central SIRC), e sai da carga como qualquer outro já enviado; o
-# que não está se escreve aqui, e entra no próximo «Montar os lotes».
+# A CONFERÊNCIA SE MARCA NA TELA DA CARGA, PELO ADMIN — decisão do titular,
+# 10/12/2026 (nada se grava por SQL, decisão de 29/10). Cada óbito seguro tem
+# duas ações, com auditoria:
+#   · «Já estava no SIRC»: vira registro em Envios às Centrais (`JA_NO_SIRC`,
+#     `MENSAGEM_JA_ESTAVA_NO_SIRC`) e sai da carga como qualquer já enviado;
+#   · «Não está no SIRC — pode mandar»: o id entra na lista guardada na
+#     configuração `CHAVE_DOS_OBITOS_CONFERIDOS` (só a rota grava nela), e o
+#     óbito entra no próximo «Montar os lotes». «Desmarcar» desfaz.
 CHAVE_DOS_OBITOS_CONFERIDOS = "sirc_carga_obitos_conferidos"
 ESPECIES_A_CONFERIR = ("OBITO", "NATIMORTO")
+MENSAGEM_JA_ESTAVA_NO_SIRC = "Já estava no SIRC (conferido no SIRC-Web)"
 TEXTO_DO_OBITO_A_CONFERIR = (
-    "conferir no SIRC-Web se já está lá (óbitos digitados à mão) — se está, "
-    "registre em Envios às Centrais; se não está, o ADMIN o libera na "
-    f"configuração «{CHAVE_DOS_OBITOS_CONFERIDOS}»")
+    "conferir no SIRC-Web se já está lá (óbitos digitados à mão) — depois, "
+    "o ADMIN marca aqui «Já estava no SIRC» ou «Não está no SIRC — pode "
+    "mandar»")
 
 
 def nome_anotado(nome: Any) -> bool:
@@ -1878,12 +1882,32 @@ def _categoria_da_falta(falta: str) -> str:
     return SEM_LOCAL if falta.startswith("o local do nascimento") else OUTRAS_FALTAS
 
 
-def obitos_liberados(valor: Any) -> tuple[bool, set[int]]:
-    """Lê a configuração `CHAVE_DOS_OBITOS_CONFERIDOS`: («TODOS»?, ids)."""
-    texto = _texto(valor)
-    if texto.upper() == "TODOS":
-        return True, set()
-    return False, {int(x) for x in re.findall(r"\d+", texto)}
+def obitos_liberados(valor: Any) -> set[int]:
+    """Os ids marcados «Não está no SIRC — pode mandar», como a configuração
+    `CHAVE_DOS_OBITOS_CONFERIDOS` os guarda (separados por vírgula)."""
+    return {int(x) for x in re.findall(r"\d+", _texto(valor))}
+
+
+def com_o_obito_liberado(valor: Any, assento_id: int,
+                         liberar: bool = True) -> str:
+    """O novo valor da configuração com o óbito marcado (ou desmarcado). Só
+    calcula; quem grava é a rota, com a auditoria."""
+    ids = obitos_liberados(valor)
+    if liberar:
+        ids.add(int(assento_id))
+    else:
+        ids.discard(int(assento_id))
+    return ",".join(str(i) for i in sorted(ids))
+
+
+def obito_da_carga(con, assento_id: int) -> dict | None:
+    """O óbito (ou natimorto) da carga que ainda falta no SIRC, ou `None`.
+    Só lê. As duas ações da conferência só valem para ele."""
+    for r in sem_os_ja_enviados(con, pendentes_de_carga_do_acervo(con)):
+        if (r.get("assento_id") == int(assento_id)
+                and _texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR):
+            return r
+    return None
 
 
 def _ordem_na_carga(r: dict) -> tuple:
@@ -1913,11 +1937,12 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
     `CHAVE_DOS_OBITOS_CONFERIDOS`. Devolve o que `montar` devolve (os lotes já
     na ordem da carga, cada um com a `assinatura`), e mais: `escopo`,
     `ja_enviados`, `faltam`, `prontos` (os registros dos lotes),
-    `obitos_a_conferir` e `por_motivo` (quantos ficaram de fora por categoria
-    — a primeira de cada um)."""
+    `obitos_a_conferir`, `obitos_liberados` (os marcados «pode mandar» que
+    ainda faltam) e `por_motivo` (quantos ficaram de fora por categoria — a
+    primeira de cada um)."""
     escopo = pendentes_de_carga_do_acervo(con)
     faltam = sorted(sem_os_ja_enviados(con, escopo), key=_ordem_na_carga)
-    todos_liberados, liberados = obitos_liberados(obitos_conferidos)
+    liberados = obitos_liberados(obitos_conferidos)
     repetidas = matriculas_repetidas(con)
     nomes = _nomes_da_carga(con, {r.get("assento_id") for r in faltam})
 
@@ -1936,7 +1961,7 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
                 + " (ativo) — confira no SIRC-Web qual está lá antes de "
                 "mandar")))
         segurar = (_texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR
-                   and not todos_liberados and aid not in liberados)
+                   and aid not in liberados)
         if not motivos and not segurar:
             candidatos.append(r)
             continue
@@ -1972,7 +1997,12 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
             "ja_enviados": len(escopo) - len(faltam), "faltam": len(faltam),
             "prontos": [r for r in candidatos
                         if r.get("assento_id") not in retidos_ids],
-            "obitos_a_conferir": obitos_a_conferir, "por_motivo": por_motivo}
+            "obitos_a_conferir": obitos_a_conferir,
+            "obitos_liberados": [r for r in faltam
+                                 if r.get("assento_id") in liberados
+                                 and _texto(r.get("tipo")).upper()
+                                 in ESPECIES_A_CONFERIR],
+            "por_motivo": por_motivo}
 
 
 #: As colunas da «Lista para conferir» — sem nome e sem CPF: é para cruzar à
@@ -2021,6 +2051,54 @@ def lista_para_conferir(carga: dict, especie: str = "") -> str:
                            livro, folha, termo, _data_br(r.get("data_ato")),
                            _data_br(r.get("data_fato"))))
     return saida.getvalue()
+
+
+# **O ENVIO DO LOTE SE REGISTRA NA TELA — 10/12/2026.** Sem o registro em
+# `ge_envios`, a montagem seguinte oferece de novo o mesmo lote, e
+# `sirc_alteracao_acervo.elegibilidade` recusa as averbações desses assentos
+# (ela exige a inclusão «por arquivo da carga»). As cargas de 04/12 e 06/12
+# foram gravadas fora das rotas; esta é a forma do sistema, com a MESMA
+# frase do protocolo (`sirc_alteracao_acervo._PROTOCOLOS_DA_CARGA`, a
+# primeira) e o MD5 do `.mrc` — é ele que `abrir_mrc` confere.
+PROTOCOLO_DO_LOTE_DA_CARGA = "SIRC-Web {data}, carga-acervo-{numero:03d} (arquivo {md5})"
+_NUMERO_DA_CARGA = re.compile(r"carga-acervo-(\d{3})")
+
+
+def md5_do_mrc(xml: str, *, cns: str) -> str:
+    """O MD5 do `.mrc` do lote — o mesmo arquivo que a tela baixa, porque o
+    `.mrc` sai igual sempre que o conteúdo é igual (`arquivo_mrc`)."""
+    return hashlib.md5(arquivo_mrc(xml, cns=cns)).hexdigest()
+
+
+def proximo_numero_da_carga(con) -> int:
+    """O NNN do próximo `carga-acervo-NNN`: depois do maior já registrado em
+    `ge_envios` (as cargas de 04/12 foram até o 066). Só lê."""
+    try:
+        linhas = banco(con).ler(
+            "SELECT protocolo FROM ge_envios WHERE protocolo LIKE %s",
+            ("%carga-acervo-%",))
+    except sqlite3.OperationalError:
+        return 1
+    maior = 0
+    for linha in linhas:
+        for numero in _NUMERO_DA_CARGA.findall(_texto(linha["protocolo"])):
+            maior = max(maior, int(numero))
+    return maior + 1
+
+
+def lote_ja_registrado(con, md5: str) -> bool:
+    """Se já há envio registrado com este arquivo. Só lê."""
+    try:
+        return bool(banco(con).ler(
+            "SELECT 1 FROM ge_envios WHERE central = %s AND protocolo LIKE %s "
+            "LIMIT 1", ("SIRC", f"%(arquivo {md5})%")))
+    except sqlite3.OperationalError:
+        return False
+
+
+def protocolo_do_lote(numero: int, md5: str, dia: date) -> str:
+    return PROTOCOLO_DO_LOTE_DA_CARGA.format(
+        data=dia.strftime("%d/%m/%Y"), numero=numero, md5=md5)
 
 
 # ------------------------------------- os TRÊS ATOS, embutidos na Alteração

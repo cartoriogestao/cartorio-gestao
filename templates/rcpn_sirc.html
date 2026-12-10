@@ -119,8 +119,9 @@
      limite de {{ norma.MAXIMO_DE_REGISTROS }} registros e
      {{ norma.MAXIMO_DE_BYTES // 1024 }} KB por arquivo — óbito primeiro, depois
      casamento, depois nascimento, e cada espécie pela data do registro. Um de
-     cada vez: suba o <code>.mrc</code> no SIRC-Web e registre o envio em Envios
-     às Centrais antes do próximo.</p>
+     cada vez: suba o <code>.mrc</code> no SIRC-Web e, se o resumo disser que
+     entraram todos, registre o envio do lote aqui (o ADMIN informa quantos
+     entraram) antes de montar o próximo. Registrar não manda nada ao SIRC.</p>
   <p>
   {% for x in montado_carga.lotes %}
     <form method="post"
@@ -137,6 +138,15 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="assinatura" value="{{ x.assinatura }}">
       <button class="button secondary">.mrc do lote {{ x.numero }}</button>
+    </form>{% endif %}
+    {% if x.assinatura and user and user.role == 'ADMIN' %}<form method="post"
+          action="{{ url_for('rcpn_sirc_carga_registrar', lote=x.numero) }}"
+          style="display:inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="assinatura" value="{{ x.assinatura }}">
+      <input type="number" name="inseridos" min="0" style="max-width:7rem"
+             placeholder="inseridos" title="quantos o resumo do SIRC-Web diz que entraram">
+      <button class="button secondary">Registrar o envio do lote {{ x.numero }}</button>
     </form>{% endif %}
   {% endfor %}
   </p>
@@ -195,12 +205,43 @@
           <td class="small">{% for f in x.faltas %}{{ f }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
           <td>{% if x.assento_id %}<a class="button secondary"
                 href="{{ url_for('rcpn_assento', assento_id=x.assento_id) }}"
-                >abrir e corrigir</a>{% endif %}</td>
+                >abrir e corrigir</a>{% endif %}
+              {% if x.categoria == norma.OBITO_A_CONFERIR and user and user.role == 'ADMIN' %}
+              <form method="post" style="display:inline"
+                    action="{{ url_for('rcpn_sirc_carga_obito_ja_no_sirc', assento_id=x.assento_id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="button secondary">Já estava no SIRC</button>
+              </form>
+              <form method="post" style="display:inline"
+                    action="{{ url_for('rcpn_sirc_carga_obito_conferido', assento_id=x.assento_id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="acao" value="liberar">
+                <button class="button secondary">Não está no SIRC — pode mandar</button>
+              </form>
+              {% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% endif %}
+  {% if montado_carga.obitos_liberados %}
+  <p class="small"><strong>{{ montado_carga.obitos_liberados|length }} óbito(s)
+     marcado(s) «não está no SIRC — pode mandar»</strong>: entram no lote de
+     óbito (se não houver outra falta). Desmarque se foi engano.</p>
+  <ul class="small">
+    {% for r in montado_carga.obitos_liberados %}
+    <li>assento {{ r.assento_id }} — {{ r.nome or '—' }}
+      {% if user and user.role == 'ADMIN' %}
+      <form method="post" style="display:inline"
+            action="{{ url_for('rcpn_sirc_carga_obito_conferido', assento_id=r.assento_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="acao" value="desmarcar">
+        <button class="button secondary">desmarcar</button>
+      </form>
+      {% endif %}</li>
+    {% endfor %}
+  </ul>
   {% endif %}
   {% endif %}
 {% endset %}

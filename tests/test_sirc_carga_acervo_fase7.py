@@ -161,6 +161,22 @@ def test_o_cpf_com_nota_vai_ao_xml_so_com_os_digitos(cg_casa):
     assert "averbado" not in c["lotes"][0]["xml"]
 
 
+def test_na_remessa_do_dia_o_cpf_com_nota_tambem_vai_so_com_os_digitos(cg_casa):
+    """Decisão do titular (10/12/2026): também na remessa do dia. A nota fica
+    na ficha."""
+    con = _con(cg_casa)
+    nota = (f"{CPF_BOM[:3]}.{CPF_BOM[3:6]}.{CPF_BOM[6:9]}-{CPF_BOM[9:]}"
+            " (averbado)")
+    aid = _acervo(con, cpf=nota, origem="SISTEMA", data_ato="2026-08-20")
+    con.commit()
+    pendentes = SIRC.pendentes_de_remessa(con)
+    assert [r["assento_id"] for r in pendentes] == [aid]
+    xml = SIRC.montar(con, pendentes, cns="000000")["lotes"][0]["xml"]
+    assert f"<cpf>{CPF_BOM}</cpf>" in xml and "averbado" not in xml
+    assert con.execute("SELECT cpf_registrado FROM rc_assentos WHERE id=?",
+                       (aid,)).fetchone()[0] == nota
+
+
 def test_a_limpeza_da_v2_deixa_de_fora_com_o_motivo(cg_casa):
     con = _con(cg_casa)
     bom = _acervo(con, termo=1)
@@ -254,13 +270,21 @@ def test_os_obitos_ficam_seguros_ate_a_conferencia(cg_casa):
     assert [x["especie"] for x in c["lotes"]] == ["NASCIMENTO"]
 
 
-@pytest.mark.parametrize("valor", ["TODOS", "todos", "{id}", "1, {id} 99"])
-def test_o_obito_conferido_se_libera_pela_configuracao(cg_casa, valor):
+@pytest.mark.parametrize("valor", ["{id}", "1,{id},99"])
+def test_o_obito_marcado_entra_no_lote(cg_casa, valor):
     con = _con(cg_casa)
     obito = _acervo(con, especie="OBITO", termo=1, nome="FULANO INVENTADO")
     c = _carga(con, valor.format(id=obito))
     assert _ids(c["prontos"]) == [obito] and not c["obitos_a_conferir"]
+    assert _ids(c["obitos_liberados"]) == [obito]
     assert c["lotes"][0]["especie"] == "OBITO"
+
+
+def test_marcar_e_desmarcar_so_calcula_o_valor():
+    assert SIRC.com_o_obito_liberado("", 7) == "7"
+    assert SIRC.com_o_obito_liberado("3,7", 5) == "3,5,7"
+    assert SIRC.com_o_obito_liberado("3,5,7", 5, False) == "3,7"
+    assert SIRC.obitos_liberados("TODOS") == set()
 
 
 def test_o_obito_com_falta_fica_pela_falta_e_nao_vai_a_lista(cg_casa):
@@ -280,7 +304,7 @@ def test_a_ordem_dos_lotes_e_obito_casamento_nascimento_e_a_data(cg_casa):
     cas = _acervo(con, especie="CASAMENTO", termo=1, data_ato="2000-01-01")
     ob = _acervo(con, especie="OBITO", termo=1, data_ato="2010-01-01",
                  nome="FULANO INVENTADO")
-    c = _carga(con, "TODOS")
+    c = _carga(con, str(ob))
     assert [x["especie"] for x in c["lotes"]] == ["OBITO", "CASAMENTO",
                                                   "NASCIMENTO"]
     assert _ids(c["prontos"]) == [ob, cas, n1, n2]
@@ -409,3 +433,228 @@ def test_a_lista_para_conferir_recusa_quem_nao_e_admin(cg_casa):
                data={"csrf_token": _token(html)})
     assert r.status_code in (302, 403)
     assert r.mimetype != "text/csv"
+
+
+# ------------------------------------------------ a conferência dos óbitos na tela
+
+def _obito_na_tela(casa):
+    con = _con(casa)
+    aid = _acervo(con, especie="OBITO", termo=1, nome="FULANO INVENTADO")
+    con.commit()
+    html = _abrir(casa, "/rcpn/sirc?carga=montar")
+    return aid, _token(html), html
+
+
+def _auditorias(casa, acao):
+    return _con(casa).execute(
+        "SELECT entity_id, details, username_snapshot FROM audit_logs "
+        "WHERE action=? "
+        "ORDER BY id", (acao,)).fetchall()
+
+
+def test_a_tela_mostra_as_duas_acoes_no_obito_seguro(cg_casa_logada):
+    aid, _, html = _obito_na_tela(cg_casa_logada)
+    assert "Já estava no SIRC" in html
+    assert "Não está no SIRC — pode mandar" in html
+    assert f"/rcpn/sirc/carga/obito/{aid}/conferido" in html
+    assert "settings" not in SIRC.TEXTO_DO_OBITO_A_CONFERIR
+    assert SIRC.CHAVE_DOS_OBITOS_CONFERIDOS not in SIRC.TEXTO_DO_OBITO_A_CONFERIR
+
+
+def test_pode_mandar_poe_no_lote_e_desmarcar_tira(cg_casa_logada):
+    casa = cg_casa_logada
+    aid, token, _ = _obito_na_tela(casa)
+    r = casa["c"].post(f"/rcpn/sirc/carga/obito/{aid}/conferido",
+                       data={"csrf_token": token, "acao": "liberar"})
+    assert r.status_code == 302
+    html = _abrir(casa, "/rcpn/sirc?carga=montar")
+    assert "Baixar o lote 1 — Obito" in html and "desmarcar" in html
+    with casa["db"].connect() as con:
+        c = SIRC.carga_do_acervo(con, cns="000000", obitos_conferidos=casa[
+            "db"].get_setting(SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, ""))
+    assert _ids(c["prontos"]) == [aid]
+    r = casa["c"].post(f"/rcpn/sirc/carga/obito/{aid}/conferido",
+                       data={"csrf_token": token, "acao": "desmarcar"})
+    assert r.status_code == 302
+    html = _abrir(casa, "/rcpn/sirc?carga=montar")
+    assert "Baixar o lote" not in html and SIRC.OBITO_A_CONFERIR in html
+    assert casa["db"].get_setting(SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, "") == ""
+    marcou = _auditorias(casa, "SIRC_CARGA_OBITO_CONFERIDO")
+    desmarcou = _auditorias(casa, "SIRC_CARGA_OBITO_DESMARCADO")
+    assert [x["entity_id"] for x in marcou] == [aid]
+    assert [x["entity_id"] for x in desmarcou] == [aid]
+    assert marcou[0]["username_snapshot"] == "mario"
+    assert f"rc_assentos:{aid}:" in marcou[0]["details"]
+
+
+def test_ja_estava_no_sirc_vira_envio_e_sai_da_carga(cg_casa_logada):
+    casa = cg_casa_logada
+    aid, token, _ = _obito_na_tela(casa)
+    r = casa["c"].post(f"/rcpn/sirc/carga/obito/{aid}/ja-no-sirc",
+                       data={"csrf_token": token})
+    assert r.status_code == 302
+    con = _con(casa)
+    envio = con.execute(
+        "SELECT central, referencia, situacao, protocolo, mensagem, canal "
+        "FROM ge_envios WHERE referencia LIKE ?",
+        (f"rc_assentos:{aid}:%",)).fetchone()
+    assert envio is not None
+    assert (envio["central"], envio["situacao"]) == ("SIRC", GENV.JA_NO_SIRC)
+    assert envio["mensagem"] == "Já estava no SIRC (conferido no SIRC-Web)"
+    assert envio["protocolo"] == envio["mensagem"]
+    c = _carga(con)
+    assert (c["ja_enviados"], c["faltam"]) == (1, 0)
+    assert aid not in _ids(c["retidos"]) and not c["obitos_a_conferir"]
+    feito = _auditorias(casa, "SIRC_CARGA_OBITO_JA_NO_SIRC")
+    assert [x["entity_id"] for x in feito] == [aid]
+    # já saiu: a segunda vez não acha o óbito e não grava de novo
+    casa["c"].post(f"/rcpn/sirc/carga/obito/{aid}/ja-no-sirc",
+                   data={"csrf_token": token})
+    assert con.execute("SELECT COUNT(*) FROM ge_envios WHERE referencia LIKE ?",
+                       (f"rc_assentos:{aid}:%",)).fetchone()[0] == 1
+
+
+def test_as_acoes_nao_valem_para_o_que_nao_e_obito(cg_casa_logada):
+    casa = cg_casa_logada
+    con = _con(casa)
+    nasc = _acervo(con, termo=1)
+    con.commit()
+    token = _token(_abrir(casa, "/rcpn/sirc?carga=montar"))
+    for acao in ("conferido", "ja-no-sirc"):
+        casa["c"].post(f"/rcpn/sirc/carga/obito/{nasc}/{acao}",
+                       data={"csrf_token": token, "acao": "liberar"})
+    assert casa["db"].get_setting(SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, "") == ""
+    assert _con(casa).execute("SELECT COUNT(*) FROM ge_envios").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("rota", ["conferido", "ja-no-sirc"])
+def test_quem_nao_e_admin_recebe_403(cg_casa, rota):
+    from conftest import cg_login
+    con = _con(cg_casa)
+    aid = _acervo(con, especie="OBITO", termo=1, nome="FULANO INVENTADO")
+    con.commit()
+    cg_casa["db"].create_user("balcao", "BALCAO INVENTADO", "Senha#12345",
+                              "USER")
+    c = cg_casa["c"]
+    cg_login(c, "balcao", "Senha#12345")
+    token = _token(_abrir(cg_casa))
+    r = c.post(f"/rcpn/sirc/carga/obito/{aid}/{rota}",
+               data={"csrf_token": token, "acao": "liberar"})
+    assert r.status_code == 403
+    assert cg_casa["db"].get_setting(SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, "") == ""
+    assert _con(cg_casa).execute("SELECT COUNT(*) FROM ge_envios").fetchone()[0] == 0
+
+
+# ------------------------------------------------ o registro do envio do lote
+
+def _lote_na_tela(casa, termos=(1, 2)):
+    con = _con(casa)
+    ids = [_acervo(con, termo=t, data_ato=f"1980-05-0{t}") for t in termos]
+    # a carga de antes, de outro assento, chegou ao 066
+    con.commit()
+    GENV.registrar(con, "SIRC", registrado_por="teste",
+                   protocolo="SIRC-Web 04/12/2026, carga-acervo-066 "
+                             "(arquivo 0123abcd…)",
+                   referencias=["rc_assentos:999999:1970-01-01"])
+    html = _abrir(casa, "/rcpn/sirc?carga=montar")
+    assinatura = re.search(r'name="assinatura" value="([0-9a-f]{12})"',
+                           html).group(1)
+    return ids, _token(html), assinatura
+
+
+def _registrar(casa, token, assinatura, inseridos):
+    return casa["c"].post("/rcpn/sirc/carga/arquivo/1/registrar",
+                          data={"csrf_token": token, "assinatura": assinatura,
+                                "inseridos": str(inseridos)})
+
+
+def _envios_da_carga(casa, ids):
+    return _con(casa).execute(
+        "SELECT referencia, protocolo, situacao, canal FROM ge_envios "
+        "WHERE referencia IN (%s) ORDER BY referencia" % ",".join(
+            f"'rc_assentos:{i}:1980-05-0{n}'" for n, i in enumerate(ids, 1))
+    ).fetchall()
+
+
+def test_registrar_o_lote_grava_o_protocolo_da_carga_e_tira_da_montagem(
+        cg_casa_logada):
+    import sirc_alteracao_acervo as ALT
+    casa = cg_casa_logada
+    ids, token, assinatura = _lote_na_tela(casa)
+    mrc = casa["c"].post("/rcpn/sirc/carga/arquivo/1/mrc",
+                         data={"csrf_token": token,
+                               "assinatura": assinatura}).data
+    r = _registrar(casa, token, assinatura, 2)
+    assert r.status_code == 302
+    envios = _envios_da_carga(casa, ids)
+    assert len(envios) == 2
+    protocolos = {e["protocolo"] for e in envios}
+    assert len(protocolos) == 1
+    protocolo = protocolos.pop()
+    md5 = __import__("hashlib").md5(mrc).hexdigest()
+    assert re.fullmatch(r"SIRC-Web \d{2}/\d{2}/\d{4}, carga-acervo-067 "
+                        rf"\(arquivo {md5}\)", protocolo)
+    assert all((e["situacao"], e["canal"]) == (GENV.ENVIADO, "PORTAL")
+               for e in envios)
+    # a alteração do acervo reconhece a inclusão, com o hash do .mrc baixado
+    assert ALT.inclusao_da_carga(protocolo) == {"carga": "carga-acervo-067",
+                                                 "hash": md5}
+    with casa["db"].connect() as con:
+        inclusao = ALT.elegibilidade(con, ids[0])["inclusao"]
+    assert inclusao and inclusao["hash"] == md5
+    # e a próxima montagem não oferece de novo
+    c = _carga(_con(casa))
+    assert (c["ja_enviados"], c["faltam"], c["lotes"]) == (2, 0, [])
+    feito = _auditorias(casa, "SIRC_CARGA_LOTE_REGISTRADO")
+    assert len(feito) == 1 and "carga-acervo-067" in feito[0]["details"]
+    assert feito[0]["username_snapshot"] == "mario"
+
+
+def test_registrar_duas_vezes_e_recusado(cg_casa_logada):
+    casa = cg_casa_logada
+    ids, token, assinatura = _lote_na_tela(casa)
+    assert _registrar(casa, token, assinatura, 2).status_code == 302
+    r = _registrar(casa, token, assinatura, 2)
+    assert r.status_code == 302 and "carga=montar" in r.headers["Location"]
+    assert len(_envios_da_carga(casa, ids)) == 2
+    assert len(_auditorias(casa, "SIRC_CARGA_LOTE_REGISTRADO")) == 1
+
+
+def test_o_mesmo_arquivo_nao_se_registra_de_novo(cg_casa):
+    con = _con(cg_casa)
+    _acervo(con, termo=1)
+    c = _carga(con)
+    md5 = SIRC.md5_do_mrc(c["lotes"][0]["xml"], cns="000000")
+    assert not SIRC.lote_ja_registrado(con, md5)
+    GENV.registrar(con, "SIRC", registrado_por="teste",
+                   protocolo=SIRC.protocolo_do_lote(5, md5,
+                                                    __import__("datetime").date(2026, 12, 10)),
+                   referencias=["rc_assentos:999999:1970-01-01"])
+    assert SIRC.lote_ja_registrado(con, md5)
+    assert SIRC.proximo_numero_da_carga(con) == 6
+
+
+@pytest.mark.parametrize("inseridos", ["1", "", "3"])
+def test_so_se_registra_o_lote_aceito_inteiro(cg_casa_logada, inseridos):
+    casa = cg_casa_logada
+    ids, token, assinatura = _lote_na_tela(casa)
+    assert _registrar(casa, token, assinatura, inseridos).status_code == 302
+    assert _envios_da_carga(casa, ids) == []
+    assert not _auditorias(casa, "SIRC_CARGA_LOTE_REGISTRADO")
+
+
+def test_registrar_o_lote_pede_admin(cg_casa):
+    from conftest import cg_login
+    con = _con(cg_casa)
+    ids = [_acervo(con, termo=1, data_ato="1980-05-01")]
+    con.commit()
+    cg_casa["db"].create_user("balcao", "BALCAO INVENTADO", "Senha#12345",
+                              "USER")
+    cg_login(cg_casa["c"], "balcao", "Senha#12345")
+    html = _abrir(cg_casa, "/rcpn/sirc?carga=montar")
+    assert "Registrar o envio" not in html
+    assinatura = re.search(r'name="assinatura" value="([0-9a-f]{12})"',
+                           html).group(1)
+    r = _registrar(cg_casa, _token(html), assinatura, 1)
+    assert r.status_code == 403
+    assert _envios_da_carga(cg_casa, ids) == []

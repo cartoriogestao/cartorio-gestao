@@ -9907,6 +9907,61 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             mimetype="application/octet-stream",
             headers={"Content-Disposition": f'attachment; filename="{nome}"'})
 
+    @app.route("/rcpn/sirc/carga/arquivo/<int:lote>/registrar",
+               methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_registrar(lote: int):
+        """«Registrar o envio deste lote»: grava em Envios às Centrais o que o
+        ADMIN subiu no SIRC-Web. NÃO MANDA NADA ao SIRC. O protocolo é o da
+        carga por arquivo (`SIRC.PROTOCOLO_DO_LOTE_DA_CARGA`), com o MD5 do
+        `.mrc`, para a alteração do acervo reconhecer a inclusão.
+
+        Só o lote que o SIRC-Web aceitou inteiro: quem informa quantos
+        entraram é o resumo da transmissão. Com erro, registra-se um a um em
+        Envios às Centrais, pelo relatório de transmissão."""
+        alvo = _lote_da_carga(lote)
+        if alvo is None:
+            return redirect(url_for("rcpn_sirc", carga="montar",
+                                    _anchor="sirc-carga"))
+        inseridos = (request.form.get("inseridos") or "").strip()
+        if inseridos != str(alvo["quantos"]):
+            flash(f"O lote {lote} tem {alvo['quantos']} registro(s), e o "
+                  f"resumo informado foi «{inseridos or 'vazio'}» inserido(s). "
+                  "Só se registra aqui o lote que o SIRC-Web aceitou inteiro; "
+                  "com erro, registre em Envios às Centrais só os que entraram, "
+                  "pelo relatório de transmissão.", "danger")
+            return redirect(url_for("rcpn_sirc", carga="montar",
+                                    _anchor="sirc-carga"))
+        md5 = SIRC.md5_do_mrc(alvo["xml"], cns=_cns_rcpn())
+        try:
+            with db.transaction() as con:
+                if SIRC.lote_ja_registrado(con, md5):
+                    raise GENV.EnvioError(
+                        "este arquivo já tem envio registrado")
+                numero = SIRC.proximo_numero_da_carga(con)
+                protocolo = SIRC.protocolo_do_lote(numero, md5, date.today())
+                GENV.registrar(
+                    con, "SIRC", protocolo=protocolo,
+                    registrado_por=usuario_nome() or "sistema",
+                    referencias=alvo["referencias"], canal="PORTAL",
+                    mensagem=(f"Carga do acervo por arquivo de movimento "
+                              f"({alvo['especie'].lower()}); resumo do SIRC: "
+                              f"{alvo['quantos']} inserido(s). Registrado na "
+                              "tela da carga pelo ADMIN."))
+        except (GENV.EnvioError, sqlite3.Error) as erro:
+            flash(f"O envio do lote {lote} não foi registrado ({erro}).",
+                  "danger")
+            return redirect(url_for("rcpn_sirc", carga="montar",
+                                    _anchor="sirc-carga"))
+        audit("SIRC_CARGA_LOTE_REGISTRADO", "ge_envios", None,
+              {"lote": lote, "protocolo": protocolo, "especie": alvo["especie"],
+               "quantos": alvo["quantos"], "assinatura": alvo["assinatura"]})
+        flash(f"Registrado em Envios às Centrais: {protocolo}, "
+              f"{alvo['quantos']} registro(s). Eles saem da próxima "
+              "montagem.", "success")
+        return redirect(url_for("rcpn_sirc", carga="montar",
+                                _anchor="sirc-carga"))
+
     @app.route("/rcpn/sirc/carga/conferir.csv", methods=["POST"])
     @roles_required("ADMIN")
     def rcpn_sirc_carga_conferir():
@@ -9924,6 +9979,75 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return Response(
             ("\ufeff" + csv_texto).encode("utf-8"), mimetype="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{nome}"'})
+
+    # ------------------------------------------ a conferência dos óbitos
+    #
+    # **DECISÃO DO TITULAR EM 10/12/2026**: o óbito seguro na carga se libera
+    # NA TELA, pelo ADMIN, com auditoria — e não por SQL (decisão de 29/10).
+    # Ver `SIRC.CHAVE_DOS_OBITOS_CONFERIDOS`.
+    def _volta_para_a_carga():
+        return redirect(url_for("rcpn_sirc", carga="montar",
+                                _anchor="sirc-carga"))
+
+    @app.route("/rcpn/sirc/carga/obito/<int:assento_id>/conferido",
+               methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_obito_conferido(assento_id: int):
+        """«Não está no SIRC — pode mandar» (`acao=liberar`) ou «desmarcar»
+        (`acao=desmarcar`). Grava só a marca na configuração e a auditoria."""
+        liberar = request.form.get("acao") != "desmarcar"
+        with db.connect() as con:
+            obito = SIRC.obito_da_carga(con, assento_id)
+        if obito is None:
+            flash("Esse assento não é um óbito que falta na carga do acervo.",
+                  "danger")
+            return _volta_para_a_carga()
+        antes = db.get_setting(SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, "")
+        db.set_settings({SIRC.CHAVE_DOS_OBITOS_CONFERIDOS:
+                         SIRC.com_o_obito_liberado(antes, assento_id, liberar)})
+        audit("SIRC_CARGA_OBITO_CONFERIDO" if liberar
+              else "SIRC_CARGA_OBITO_DESMARCADO", "rc_assentos", assento_id,
+              {"acao": "nao esta no SIRC, pode mandar" if liberar
+               else "desmarcado", "referencia": SIRC.referencia_do_envio(obito)})
+        flash(("Marcado: não está no SIRC. Ele entra no lote de óbito na "
+               "próxima montagem.") if liberar else
+              "Desmarcado: o óbito volta a esperar a conferência.", "success")
+        return _volta_para_a_carga()
+
+    @app.route("/rcpn/sirc/carga/obito/<int:assento_id>/ja-no-sirc",
+               methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_obito_ja_no_sirc(assento_id: int):
+        """«Já estava no SIRC»: o registro em Envios às Centrais (`JA_NO_SIRC`),
+        pelo caminho do gestor, e a auditoria. Sai da carga como já enviado."""
+        with db.connect() as con:
+            obito = SIRC.obito_da_carga(con, assento_id)
+        if obito is None:
+            flash("Esse assento não é um óbito que falta na carga do acervo.",
+                  "danger")
+            return _volta_para_a_carga()
+        referencia = SIRC.referencia_do_envio(obito)
+        try:
+            with db.transaction() as con:
+                GENV.registrar(
+                    con, "SIRC", protocolo=SIRC.MENSAGEM_JA_ESTAVA_NO_SIRC,
+                    registrado_por=usuario_nome() or "sistema",
+                    referencias=[referencia], canal="PORTAL",
+                    mensagem=SIRC.MENSAGEM_JA_ESTAVA_NO_SIRC,
+                    situacao=GENV.JA_NO_SIRC)
+        except (GENV.EnvioError, sqlite3.Error) as erro:
+            flash(f"Não ficou registrado ({erro}).", "danger")
+            return _volta_para_a_carga()
+        antes = db.get_setting(SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, "")
+        if assento_id in SIRC.obitos_liberados(antes):
+            db.set_settings({SIRC.CHAVE_DOS_OBITOS_CONFERIDOS:
+                             SIRC.com_o_obito_liberado(antes, assento_id,
+                                                       False)})
+        audit("SIRC_CARGA_OBITO_JA_NO_SIRC", "rc_assentos", assento_id,
+              {"acao": "ja estava no SIRC", "referencia": referencia})
+        flash("Registrado em Envios às Centrais: já estava no SIRC. Ele sai "
+              "da carga.", "success")
+        return _volta_para_a_carga()
 
     @app.route("/rcpn/sirc/inexistencia", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")

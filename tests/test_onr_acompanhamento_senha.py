@@ -154,3 +154,41 @@ def test_a_ficha_e_o_comprovante_mostram_a_senha(cg_casa_logada):
     db.set_settings({A.CHAVE_LIGADO: "1"})
     papel = texto(c.get(f"/registro-imoveis/protocolo/{pid}/comprovante"))
     assert senha in papel and "Acompanhamento Registral Online" in papel
+
+
+# ------------------------------------------------ os valores (09/12/2026)
+
+def test_os_valores_vao_sempre_no_insert_titulo(con, pasta):
+    """Duas provas sem `ValorDeposito`/`ValorEmolumentos` voltaram com «código 0».
+    O WSDL os declara `decimal` com minOccurs=1: vão sempre, com ponto e duas
+    casas, na ordem do contrato. Sem depósito, zero."""
+    A.anotar_prenotacao(con, 10, agora=AGORA)
+    con.commit()
+    onr = ONRDeMentira()
+    assert _enviar(con, pasta, onr)["enviados"] == 1
+    (titulo,) = onr.de("InsertTituloAT")
+    assert "<ValorDeposito>0.00</ValorDeposito>" in titulo
+    assert "<ValorEmolumentos>0.00</ValorEmolumentos>" in titulo
+    nomes = re.findall(r"<(\w+)>", titulo.split("<oRequest>")[1].split("</oRequest>")[0])
+    assert nomes.index("ApresentanteCPFCNPJ") < nomes.index("ValorDeposito") \
+        < nomes.index("ValorEmolumentos") < nomes.index("DataProtocolo")
+
+
+def test_o_deposito_previo_da_prenotacao_vai_no_valor(con, pasta):
+    banco(con).escrever("""CREATE TABLE cx_depositos (id bigint PRIMARY KEY, valor TEXT,
+                           ri_protocolo_id INTEGER)""")
+    banco(con).escrever("""INSERT INTO cx_depositos VALUES (1, '1.234,56', 10), (2, '15,00', 10),
+                           (3, '999,00', 11)""")
+    A.anotar_prenotacao(con, 10, agora=AGORA)
+    con.commit()
+    assert A.deposito_do_titulo(banco(con), 10) == 124956
+    previa = A.previa_da_prova(con, 10, amb=W.HOMOLOGACAO)
+    assert dict(previa["vai"]["campos"])["ValorDeposito"] == "1249.56"
+    onr = ONRDeMentira()
+    _enviar(con, pasta, onr)
+    assert "<ValorDeposito>1249.56</ValorDeposito>" in onr.de("InsertTituloAT")[0]
+
+
+def test_valor_do_onr():
+    assert A.valor_do_onr(0) == "0.00" and A.valor_do_onr(5) == "0.05"
+    assert A.valor_do_onr(123456) == "1234.56" and A.valor_do_onr(-10) == "0.00"

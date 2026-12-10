@@ -74,6 +74,18 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="protocolo_id" value="{{ previa.protocolo.id }}">
       <input type="hidden" name="evento_id" value="{{ previa.vai.evento.id }}">
+      {# 09/12/2026 — o que muda só NESTE envio, para testar uma hipótese do
+         «código 0» por vez. Auditado. #}
+      {% if previa.vai.metodo == 'InsertTituloAT' %}
+      <fieldset class="small" data-variantes>
+        <legend>Variantes desta prova (opcional, uma hipótese por vez)</legend>
+        {% for chave, rotulo in variantes.items() %}
+        <label><input type="checkbox" name="variante" value="{{ chave }}"> {{ rotulo }}</label><br>
+        {% endfor %}
+        <span class="muted">A senha só com algarismos substitui a do título (a ficha e o comprovante
+          passam a mostrá-la). O texto sem acento vale só para este envio.</span>
+      </fieldset>
+      {% endif %}
       <label>Para confirmar, digite o número do protocolo
         <input type="text" name="confirmacao" required autocomplete="off"></label>
       <button class="button primary" type="submit" {% if not ligado %}disabled{% endif %}>

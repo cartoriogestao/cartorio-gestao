@@ -115,3 +115,48 @@ def test_a_tela_le_audita_e_nao_grava(cg_casa_logada, monkeypatch):
                data={"csrf_token": _token(tela), "de": "09/12/2026"},
                follow_redirects=True).get_data(as_text=True)
     assert "AAAA-MM-DD" in r and len(chamadas) == 1
+
+
+def test_a_tela_da_prova_oferece_as_variantes_e_as_audita(cg_casa_logada, monkeypatch):
+    """09/12/2026: as variantes da prova (senha só com algarismos, texto sem
+    acento) aparecem na tela, chegam ao envio e ficam na auditoria."""
+    import json
+    c, db = cg_casa_logada["c"], cg_casa_logada["db"]
+    html = c.get("/registro-imoveis/protocolo").get_data(as_text=True)
+    c.post("/registro-imoveis/protocolo", data={
+        "apresentante": "MARIO DE TESTE", "natureza_titulo": "COMPRA E VENDA",
+        "objeto": "escritura", "livro_destino": "2", "telefone": "(99) 90000-0000",
+        "csrf_token": _token(html)}, follow_redirects=True)
+    with db.connect() as cx:
+        bd = banco(cx)
+        pid = bd.valor("SELECT MAX(id) FROM ri_protocolos")
+        numero = bd.valor("SELECT numero FROM ri_protocolos WHERE id=%s", (pid,))
+        ev_id = bd.valor("SELECT id FROM onr_at_eventos WHERE protocolo_id=%s", (pid,))
+    enviados = []
+
+    class SessaoFalsa:
+        def __init__(self, **_):
+            pass
+
+        def cadastrar_titulo_no_acompanhamento(self, campos):
+            enviados.append(campos)
+            return {"RETORNO": True, "IDTitulo": "900", "IDStatus": "1"}
+
+    import onr_acompanhamento_web as AW
+    monkeypatch.setattr(AW.WS, "Sessao", SessaoFalsa)
+    previa = c.get(f"/ri/onr/acompanhamento/prova?protocolo_id={pid}").get_data(as_text=True)
+    assert "data-variantes" in previa and 'value="SENHA_NUMERICA"' in previa
+    tok = _token(previa)
+    c.post("/ri/onr/acompanhamento/ligar", data={"csrf_token": tok, "ligar": "1"})
+    r = c.post("/ri/onr/acompanhamento/prova", data={
+        "csrf_token": tok, "protocolo_id": pid, "evento_id": ev_id, "confirmacao": str(numero),
+        "variante": ["SENHA_NUMERICA", "TEXTO_SEM_ACENTO"]},
+        follow_redirects=True).get_data(as_text=True)
+    assert "Prova enviada ao ONR" in r and "algarismos" in r
+    (campos,) = enviados
+    assert campos["CodigoVerificador"].isdigit()
+    with db.connect() as cx:
+        det = banco(cx).valor("""SELECT details FROM audit_logs
+                                  WHERE action='ONR_ACOMPANHAMENTO_PROVA' ORDER BY id DESC LIMIT 1""")
+    det = det if isinstance(det, dict) else json.loads(det)
+    assert det["variantes"] == ["SENHA_NUMERICA", "TEXTO_SEM_ACENTO"]

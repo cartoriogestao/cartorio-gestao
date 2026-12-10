@@ -51,8 +51,11 @@ pytestmark = pytest.mark.lento
 CNS = "000000"
 SENHA = "Senha#12345"
 AGORA = "2026-08-20T09:00"
-TEXTO_DO_ATO = ("Averbação de retificação administrativa do prenome, "
-                "art. 110 da Lei 6.015/1973, a requerimento do registrado")
+# O ATO PADRÃO NÃO MUDA DADO (09/12/2026): administrativo, motivo OUTROS, com o
+# complemento. O que muda dado (art. 110) tem régua própria — ver
+# `test_sirc_alteracao_acervo_muda_dado.py`.
+TEXTO_DO_ATO = ("Averbação de nota administrativa à margem do termo, a "
+                "requerimento do registrado, sem alteração dos dados do registro")
 
 
 @pytest.fixture()
@@ -623,7 +626,7 @@ def test_recusado_nao_fecha_e_so_volta_com_outro_xml(casa, monkeypatch):
     assert any("já recusou este mesmo XML" in x for x in _preparar(casa, aid, mrc)["recusas"])
     con = _con(casa)
     con.execute("UPDATE rc_atos SET fundamento=? WHERE assento_id=?",
-                (TEXTO_DO_ATO + ", conforme o processo", aid))
+                (TEXTO_DO_ATO + ", conforme o requerimento", aid))
     con.commit()
     assert _preparar(casa, aid, mrc)["pode_enviar"]
 

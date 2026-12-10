@@ -1135,6 +1135,12 @@ def registrar_pessoa(con: Any, assento_id: int, *,
 
     valores = {c: (str(campos.get(c)).strip() if campos.get(c) not in
                    (None, "") else None) for c in CAMPOS_DA_PESSOA}
+    # SEM NÚMERO, O TIPO DO DOCUMENTO NÃO SE GRAVA (T061, 10/12/2026). O
+    # <select> do tipo não tinha opção em branco e o navegador mandava «CPF»
+    # de toda pessoa: a réplica tinha pessoas com «CPF» e sem número, que a
+    # carga e a certidão leem como «tem CPF e ele sumiu».
+    if not valores.get("documento_numero"):
+        valores["documento_tipo"] = None
     nome = valores.get("nome") or (
         (linha["nome"] or "").strip() if papel in PAPEIS_TITULARES
         else "")
@@ -2387,6 +2393,21 @@ def desbloquear(con: Any, assento_id: int, *, ordem_judicial: str, agora: str,
 # fundamento): e a correção direta dos CAMPOS da ficha, com motivo e
 # auditoria de quem alterou. criado_por do assento NAO muda.
 
+def _quebras(texto: Any) -> str:
+    """O texto com as quebras de linha numa forma só (`\\n`). Só calcula.
+
+    O <textarea> manda `\\r\\n`, e o teor gravado tem `\\n`: comparar sem isto
+    fazia o teor intocado contar como «mudou» (T061, 10/12/2026)."""
+    return str(texto or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _mesmo_valor(novo: Any, antigo: Any) -> bool:
+    """Se o que a tela mandou é o que está gravado: sem caixa e sem espaço
+    nas pontas, e o vazio igual a nulo. Só calcula."""
+    return (str("" if novo is None else novo).strip().casefold()
+            == str("" if antigo is None else antigo).strip().casefold())
+
+
 def corrigir_informacoes(con: Any, assento_id: int, *,
                          motivo: str, agora: str,
                          usuario: str | None = None,
@@ -2480,9 +2501,11 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
                 "de": antigo_suf or None, "para": novo_suf or None}
 
     if teor is not None:
-        novo_teor = str(teor).strip()
+        # AS QUEBRAS DE LINHA NÃO SÃO MUDANÇA (T061): o teor igual não grava
+        # nem dispara a trava do termo selado. Mudou de verdade, grava com `\n`.
+        novo_teor = _quebras(teor).strip()
         antigo_teor = (linha["teor"] or "")
-        if novo_teor != antigo_teor.strip():
+        if novo_teor != _quebras(antigo_teor).strip():
             sets["teor"] = novo_teor or None
             mudancas["teor"] = {
                 "de": ((antigo_teor[:80] + "…") if len(antigo_teor) > 80
@@ -2527,9 +2550,11 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
                  if c in mudancas]
     if folha is not None:
         ato_reg = bd.um(
-            "SELECT folha FROM rc_atos WHERE assento_id = %s AND tipo='REGISTRO' "
+            "SELECT folha, rotulo FROM rc_atos WHERE assento_id = %s AND tipo='REGISTRO' "
             "ORDER BY id DESC LIMIT 1", (int(assento_id),))
-        if ato_reg and str(ato_reg["folha"] or "") != str(folha).strip():
+        # A tela mostra o rótulo («102V») quando há; ele também é «não mexeu».
+        if ato_reg and str(folha).strip().upper() not in (
+                str(ato_reg["folha"] or ""), str(ato_reg["rotulo"] or "").strip().upper()):
             trancados.append("folha")
     if trancados and termo_lavrado_trancado(bd, int(assento_id)):
         nomes = {"teor": "o termo", "numero": "o número do termo",
@@ -2553,8 +2578,13 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
     if termo:
         permitidos_termo = CAMPOS_DO_TERMO_POR_ESPECIE.get(
             (linha["especie"] or "").strip().upper(), ())
+        # O CAMPO NÃO TOCADO NÃO SE GRAVA (T061, 10/12/2026). A cor do acervo
+        # («branca», «morena», «—») não estava na lista da tela, o <select>
+        # vinha vazio e o ramo «limpar» apagava a cor. O que vem igual ao
+        # gravado (sem caixa e sem espaço nas pontas) não é mudança.
         kwargs = {k: v for k, v in termo.items()
-                  if v is not None and k in permitidos_termo}
+                  if v is not None and k in permitidos_termo
+                  and not _mesmo_valor(v, linha[k] if k in linha.keys() else None)}
         if kwargs:
             limpar = [k for k, v in kwargs.items()
                       if str(v).strip() == ""]
@@ -2562,11 +2592,17 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             if preencher:
                 r = anotar_do_termo(con, assento_id,
                                     especie=linha["especie"], **preencher)
+                gravados = [c for c in r.get("gravados") or [] if c in linha.keys()]
+                lido = bd.um(
+                    "SELECT " + ", ".join(gravados) + " FROM rc_assentos WHERE id = %s",
+                    (int(assento_id),)) if gravados else None
                 for c in r.get("gravados") or []:
-                    mudancas[c] = {
-                        "de": linha[c] if c in linha.keys() else None,
-                        "para": preencher.get(c),
-                    }
+                    # O «para» é o que ficou no banco (a cor vai em caixa alta).
+                    para = lido[c] if lido and c in gravados else preencher.get(c)
+                    de = linha[c] if c in linha.keys() else None
+                    if _mesmo_valor(para, de):
+                        continue
+                    mudancas[c] = {"de": de, "para": para}
             if limpar:
                 bd.escrever(
                     "UPDATE rc_assentos SET "
@@ -2692,7 +2728,10 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
                 continue
             retirar = bool(p.get("retirar"))
             campos = {c: p.get(c) for c in CAMPOS_DA_PESSOA if c in p}
-            if (not retirar
+            # LIMPAR O TIPO DO DOCUMENTO (T061) é pedido, e não «nada digitado»:
+            # a fila de correções de ofício o manda vazio de propósito.
+            limpar_tipo = campos.get("documento_tipo") == ""
+            if (not retirar and not limpar_tipo
                     and not any(v not in (None, "") for v in campos.values())):
                 continue
             n = vistas.get(papel, 0)
@@ -2731,8 +2770,16 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
                     if c == "sexo":
                         novo = _sexo_da_pessoa(novo)
                     antigo = existente[c]
+                    if isinstance(antigo, str):
+                        antigo = antigo.strip()
                     if (novo or None) != (antigo or None):
                         upd[c] = novo
+                # SEM NÚMERO, O TIPO DO DOCUMENTO NÃO SE GRAVA (T061): o número
+                # vazio no formulário e no banco deixa o tipo como está.
+                if upd.get("documento_tipo") and not (
+                        upd.get("documento_numero") if "documento_numero" in upd
+                        else str(existente["documento_numero"] or "").strip()):
+                    del upd["documento_tipo"]
                 if "nome" in upd and upd["nome"]:
                     upd["nome_norm"] = normalizar_nome(upd["nome"])
                 if upd:

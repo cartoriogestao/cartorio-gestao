@@ -132,7 +132,17 @@ CODIFICACAO = "utf-8"
 # escrita. `ARQUIVO` (33 assentos, ate 1967) e a terceira: `rc_certidao.
 # origens_importadas_sem_selo_de_registro()` ja trata as duas — EOFICIO e
 # ARQUIVO — como "veio de fora"; aqui faltava so estender para as tres.
-ORIGENS_QUE_NAO_SE_REMETEM = ("EOFICIO", "ARQUIVO", "IMPORTACAO")
+#
+# **`ACERVO` ENTROU EM 09/12/2026 (PRJ-06, fase 4)** — a origem do lançamento
+# direto do livro de papel (16/11/2026), que grava em `data_ato` a data da
+# DIGITAÇÃO: três assentos antigos (um casamento e dois nascimentos)
+# caíam na remessa do dia, como inclusão e como alteração. O gestor já os
+# tirava da cobrança desde 26/11 (`gestor_conferencia.ORIGENS_DO_ACERVO`);
+# faltava aqui. As listas das origens do acervo têm de ser a MESMA — o teste
+# `test_sirc_origem_acervo` as confere com a do gestor, a da conformidade e a
+# do lote do acervo (`rc_acervo_lote.ORIGENS`), para a próxima origem nova
+# não depender de alguém lembrar deste arquivo.
+ORIGENS_QUE_NAO_SE_REMETEM = ("EOFICIO", "ARQUIVO", "IMPORTACAO", "ACERVO")
 
 # **O SIRC NUNCA RECEBEU O ACERVO EM .DOCX, E O OFICIAL QUER FECHAR ESSA
 # LACUNA** — decisão dele em 14/09/2026, ao relatar "segue sem aparecer
@@ -1716,8 +1726,14 @@ def _motivo_averbacao(fundamento: Any) -> str:
 
 def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
     """Os blocos `averbacoes{Especie}`/`anotacoes{Especie}`/
-    `retificacoes{Especie}`, na ordem em que `atos` chegou (que já é a da
-    data, mais antigo primeiro — ver `pendentes_de_remessa`).
+    `retificacoes{Especie}`: **PRIMEIRO TODAS AS AVERBAÇÕES, DEPOIS AS
+    ANOTAÇÕES, DEPOIS AS RETIFICAÇÕES** — a ordem do `xs:sequence` do
+    `registro{Especie}Alteracao` nos três XSD —, e dentro de cada tipo a da
+    data, mais antigo primeiro.
+
+    **ATÉ 09/12/2026 SAÍAM SÓ NA ORDEM DA DATA** (PRJ-06, fase 4): a
+    retificação lavrada antes de uma averbação saía antes dela, e o XSD
+    recusava o arquivo (assentos 8346 e 8399, medidos na réplica).
 
     **`motivoAnotacao` E O CAMPO ALTERADO DA RETIFICAÇÃO NÃO SÃO
     MEDIDOS** — esta casa tem **zero** anotações e retificações em
@@ -1728,8 +1744,9 @@ def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
     """
     tag_averbacao, tag_anotacao, tag_retificacao = _TAG_DOS_ATOS.get(
         especie, _TAG_DOS_ATOS["NASCIMENTO"])
-    partes = []
-    for ato in atos:
+    por_tipo: dict[str, list[str]] = {"AVERBACAO": [], "ANOTACAO": [],
+                                      "RETIFICACAO": []}
+    for ato in sorted(atos, key=lambda a: _texto(a.get("data_ato"))):
         tipo_ato = _texto(ato.get("tipo")).upper()
         data = data_hora_sirc(ato.get("data_ato"))
         fundamento = _texto(ato.get("fundamento"))
@@ -1737,26 +1754,27 @@ def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
             motivo = _motivo_averbacao(fundamento)
             complementares = (_tag("dadosComplementares", fundamento)
                              if motivo == "OUTROS" else "")
-            partes.append(
+            por_tipo["AVERBACAO"].append(
                 f"<{tag_averbacao}>"
                 f"{_tag('dataAverbacao', data)}"
                 f"{_tag('motivoAverbacao', motivo)}"
                 f"{complementares}"
                 f"</{tag_averbacao}>")
         elif tipo_ato == "ANOTACAO":
-            partes.append(
+            por_tipo["ANOTACAO"].append(
                 f"<{tag_anotacao}>"
                 f"{_tag('dataAnotacao', data)}"
                 f"{_tag('motivoAnotacao', 'OUTROS')}"
                 f"{_tag('dadosComplementares', fundamento or 'Anotação')}"
                 f"</{tag_anotacao}>")
         elif tipo_ato == "RETIFICACAO":
-            partes.append(
+            por_tipo["RETIFICACAO"].append(
                 f"<{tag_retificacao}>"
                 f"{_tag('dataRetificacao', data)}"
                 f"{_tag('dadosComplementares', fundamento or 'Retificação')}"
                 f"</{tag_retificacao}>")
-    return "".join(partes)
+    return "".join(por_tipo["AVERBACAO"] + por_tipo["ANOTACAO"]
+                   + por_tipo["RETIFICACAO"])
 
 
 def _filiacoes_nascimento(con,

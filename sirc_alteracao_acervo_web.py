@@ -1,0 +1,141 @@
+"""A tela da alteração do acervo pela API (ver `sirc_alteracao_acervo`).
+
+Só o ADMIN. Um assento por vez: a página mostra o que impede, o que vai nos
+blocos dos atos e — com o `.mrc` da inclusão enviado — a comparação campo a
+campo, e só então o botão. O envio confere tudo de novo, com o arquivo enviado
+outra vez: nada do primeiro clique é guardado (nem o `.mrc`, nem o XML aberto).
+"""
+from __future__ import annotations
+
+import sqlite3
+
+from flask import flash, redirect, render_template, request, url_for
+
+import sirc_alteracao_acervo as ALTA
+
+
+def registrar_rotas(app, db, login_required, roles_required, audit,
+                    fmt_date=str):
+    """A ASSINATURA É A DA CASA — ver `ajuda_web.registrar_rotas`."""
+
+    def _cns() -> str:
+        # A mesma régua de `atribuicoes_web._cns_rcpn`: a produção não tem
+        # `serventia_cns`, e o CNS mora em `ri_cns`.
+        return (str(db.get_setting("serventia_cns", "") or "").strip()
+                or str(db.get_setting("ri_cns", "") or "").strip())
+
+    def _quem() -> str:
+        nome = app.extensions["usuario_nome"]()
+        if nome:
+            return nome
+        user = app.extensions["current_user"]()
+        return str(user["username"]) if user else ""
+
+    def _mrc() -> bytes | None:
+        arquivo = request.files.get("mrc")
+        if not arquivo or not arquivo.filename:
+            return None
+        # Lido para a memória e só: o arquivo não se grava em lugar nenhum.
+        return arquivo.read(ALTA.MAXIMO_DO_MRC + 1)
+
+    def _voltar(assento_id: int):
+        return redirect(url_for("rcpn_sirc_alteracao_acervo", assento_id=assento_id))
+
+    @app.route("/rcpn/sirc/alteracao-acervo")
+    @login_required
+    @roles_required("ADMIN")
+    def rcpn_sirc_alteracao_acervo_lista():
+        """Os assentos do acervo com ato lavrado aqui por mandar. Só LÊ."""
+        with db.connect() as con:
+            itens = ALTA.pendentes(con)
+        return render_template("rcpn_sirc_alteracao_acervo_lista.html", itens=itens)
+
+    @app.route("/rcpn/<int:assento_id>/sirc-alteracao-acervo", methods=["GET", "POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def rcpn_sirc_alteracao_acervo(assento_id: int):
+        """O que impede, o que vai, e — com o `.mrc` — a comparação. Só LÊ."""
+        mrc = _mrc() if request.method == "POST" else None
+        if request.method == "POST" and mrc is None:
+            flash("Escolha o arquivo .mrc da inclusão.", "warning")
+        with db.connect() as con:
+            p = ALTA.preparar(con, assento_id, cns=_cns(), mrc=mrc)
+        if p["assento"] is None:
+            flash("O assento não existe.", "danger")
+            return redirect(url_for("rcpn_sirc_alteracao_acervo_lista"))
+        return render_template("rcpn_sirc_alteracao_acervo.html", p=p,
+                               assento=p["assento"], conferiu=mrc is not None,
+                               intervalo=ALTA.INTERVALO_SEGUNDOS)
+
+    @app.route("/rcpn/<int:assento_id>/sirc-alteracao-acervo/enviar", methods=["POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def rcpn_sirc_alteracao_acervo_enviar(assento_id: int):
+        """Manda a alteração DESTE assento ao SIRC pela API. Uma por vez."""
+        mrc = _mrc()
+        if mrc is None:
+            flash("Não enviado: escolha de novo o arquivo .mrc da inclusão — a "
+                  "tela confere tudo outra vez no clique.", "danger")
+            return _voltar(assento_id)
+        try:
+            r = ALTA.enviar(db, assento_id, mrc=mrc, cns=_cns(),
+                            marcado=request.form.get("confirmo"),
+                            digitado=request.form.get("matricula_digitada"),
+                            registrado_por=_quem())
+        except ALTA.AlteracaoAcervoError as erro:
+            flash(str(erro), "danger")
+            return _voltar(assento_id)
+        except sqlite3.Error as erro:
+            flash(f"Não deu para gravar o envio ({erro}). Se a tela já tinha "
+                  "chamado o SIRC, confira no SIRC-Web antes de qualquer reenvio.",
+                  "danger")
+            return _voltar(assento_id)
+        audit("RCPN_SIRC_ALTERACAO_ACERVO_ENVIO", "ge_envios", r["envio_id"],
+              {"assento_id": assento_id, "desfecho": r["desfecho"],
+               "referencia": r["referencia"], "xml_md5": r["xml_md5"]})
+        if r["desfecho"] == ALTA.ACEITO:
+            flash(f"O SIRC aceitou a alteração. Ficou registrada em Envios às "
+                  f"Centrais ({r['referencia']}). Lido: {r['resumo']}", "success")
+        elif r["desfecho"] == ALTA.RECUSADO:
+            flash(f"O SIRC RECUSOU a alteração, e ela segue devida. Lido: "
+                  f"{r['resumo']}. Novo envio por esta tela só com o XML "
+                  "corrigido.", "danger")
+        elif r["desfecho"] == ALTA.NAO_ENVIADO:
+            flash(f"Nada foi enviado: {r['resumo']}", "danger")
+        else:
+            flash("NÃO SE SABE se o SIRC recebeu a alteração "
+                  f"({r['resumo']}). Ela NÃO teve baixa e esta tela está "
+                  "bloqueada para este assento: confira no SIRC-Web e diga aqui "
+                  "o que achou antes de qualquer reenvio.", "warning")
+        return _voltar(assento_id)
+
+    @app.route("/rcpn/<int:assento_id>/sirc-alteracao-acervo/resolver", methods=["POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def rcpn_sirc_alteracao_acervo_resolver(assento_id: int):
+        """O ADMIN diz o que o SIRC-Web mostra da tentativa sem desfecho."""
+        desfecho = request.form.get("desfecho")
+        if desfecho not in ("CONSTA", "NAO_CONSTA"):
+            flash("Diga se a alteração consta ou não no SIRC-Web.", "danger")
+            return _voltar(assento_id)
+        try:
+            envio_id = int(request.form.get("envio_id") or 0)
+            with db.transaction() as con:
+                e = ALTA.elegibilidade(con, assento_id)["incerto"]
+                if not e or int(e["id"]) != envio_id:
+                    raise ALTA.AlteracaoAcervoError(
+                        "Essa tentativa não é a que está sem desfecho neste assento.")
+                feito = ALTA.resolver_incerto(
+                    con, envio_id, consta=desfecho == "CONSTA",
+                    nota=request.form.get("nota"), registrado_por=_quem(),
+                    digitado=request.form.get("matricula_digitada"))
+        except (ALTA.AlteracaoAcervoError, ValueError) as erro:
+            flash(str(erro), "danger")
+            return _voltar(assento_id)
+        audit("RCPN_SIRC_ALTERACAO_ACERVO_CONFERIDA", "ge_envios", envio_id,
+              {"assento_id": assento_id, "desfecho": feito})
+        flash("Registrado: a alteração consta no SIRC, e a cobrança fecha."
+              if feito == ALTA.ACEITO else
+              "Registrado: a alteração não consta no SIRC-Web. A tela volta a "
+              "deixar mandar.", "success")
+        return _voltar(assento_id)

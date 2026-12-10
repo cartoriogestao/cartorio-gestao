@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}SIRC — alterações do acervo por mandar{% endblock %}
+{% block content %}
+<h1>SIRC — alterações do acervo por mandar</h1>
+<p>Averbação, anotação ou retificação lavrada aqui sobre assento do acervo, que o SIRC ainda
+   não recebeu (a mesma lista que o gestor cobra). Abra um assento para ver se ele pode ir pela API.</p>
+{% if itens %}
+<div class="table-wrap"><table class="tabela">
+  <thead><tr><th>Assento</th><th>O que falta</th><th>Desde</th></tr></thead>
+  <tbody>
+  {% for x in itens %}
+    <tr><td><a href="{{ url_for('rcpn_sirc_alteracao_acervo', assento_id=x.assento_id) }}">{{ x.titulo }}</a></td>
+        <td class="small">{{ x.detalhe }}</td><td class="small">{{ x.desde.strftime('%d/%m/%Y') if x.desde else '—' }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p class="muted">Nenhuma.</p>
+{% endif %}
+{% endblock %}

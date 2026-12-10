@@ -1715,6 +1715,36 @@ _MOTIVO_AVERBACAO_POR_PALAVRA: tuple[tuple[str, str], ...] = (
 )
 
 
+# A REFERÊNCIA INTERNA NÃO VAI AO SIRC — decisão do titular, 10/12/2026 (T061).
+#
+#   O fundamento da anotação lançada pela pendência de `rc_anotacoes` termina
+#   com o rastro do sistema: «(assento N)», «; pendência rc_anotacoes N» e, na
+#   compartilhada, «(alvo NASCIMENTO, …)» logo depois. Isso é do banco, e não do
+#   registro: no SIRC vira texto que ninguém lá entende. O corte é SÓ no que se
+#   monta para o XML — `rc_atos.fundamento` não muda — e é estreito de
+#   propósito («cuidado para não cortar nada indevidamente»): o parêntese de lei,
+#   a palavra «assento» no texto jurídico e o «(alvo …)» que não vem colado à
+#   pendência ficam. Medido na réplica: só seis atos mudam.
+_REFERENCIA_DO_SISTEMA = re.compile(
+    r"[ \t]*\(assento \d+\)"
+    r"|[ \t]*;[ \t]*pend[eê]ncia rc_anotacoes \d+(?: *\(alvo [^()]*\))?")
+#: O que sobra solto nas pontas depois do corte.
+_SOLTO_NAS_PONTAS = " \t;,"
+
+
+def complemento_para_o_sirc(fundamento: Any) -> tuple[str, list[str]]:
+    """O texto do ato como vai ao SIRC, e os trechos cortados. Só calcula.
+
+    Usado por `_bloco_dos_atos` (a remessa e a alteração do acervo montam por
+    ele) e pela tela da alteração, que mostra o que não vai.
+    """
+    texto = _texto(fundamento)
+    cortados = [m.group(0).strip() for m in _REFERENCIA_DO_SISTEMA.finditer(texto)]
+    if not cortados:
+        return texto, []
+    return _REFERENCIA_DO_SISTEMA.sub("", texto).strip(_SOLTO_NAS_PONTAS), cortados
+
+
 def _motivo_averbacao(fundamento: Any) -> str:
     """O `motivoAverbacao` medido, ou `OUTROS` — nunca inventado. Só calcula."""
     bruto = _texto(fundamento).upper()
@@ -1749,7 +1779,7 @@ def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
     for ato in sorted(atos, key=lambda a: _texto(a.get("data_ato"))):
         tipo_ato = _texto(ato.get("tipo")).upper()
         data = data_hora_sirc(ato.get("data_ato"))
-        fundamento = _texto(ato.get("fundamento"))
+        fundamento, _cortado = complemento_para_o_sirc(ato.get("fundamento"))
         if tipo_ato == "AVERBACAO":
             motivo = _motivo_averbacao(fundamento)
             complementares = (_tag("dadosComplementares", fundamento)

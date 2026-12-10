@@ -70,7 +70,8 @@
     <tbody>
     {% for b in p.blocos %}
       <tr><td class="small">{{ b.bloco }}</td><td class="small">{{ b.data }}</td><td class="small">{{ b.motivo or '—' }}</td>
-          <td class="small">{% if b.complemento is none %}<span class="muted">(sem complemento)</span>{% else %}{{ b.complemento }} <span class="muted">({{ b.complemento|length }} caracteres)</span>{% endif %}</td></tr>
+          <td class="small">{% if b.complemento is none %}<span class="muted">(sem complemento)</span>{% else %}{{ b.complemento }} <span class="muted">({{ b.complemento|length }} caracteres)</span>{% endif %}
+            {% if b.cortado %}<br><span class="muted">cortado do complemento: {{ b.cortado|join(' · ') }}</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>

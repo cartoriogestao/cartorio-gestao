@@ -25,6 +25,11 @@ O COMPLEMENTO NÃO SE CONSERTA AQUI
     OUTROS nunca sem ele. O que não passa fica RETIDO, com o motivo: não se corta,
     não se completa e não se tira nada do teor (a escolha é do titular). A régua
     é desta tela; a remessa do dia segue como está.
+    A ÚNICA EXCEÇÃO (T061, decisão do titular de 10/12/2026): a referência
+    interna do sistema — «(assento N)», «; pendência rc_anotacoes N» e o
+    «(alvo …)» colado a ela — sai na montagem, em
+    `sirc_remessa.complemento_para_o_sirc`, para a remessa e para esta tela; a
+    régua mede o que sobra, e a tela mostra o trecho cortado.
 
 O DESFECHO, E POR QUE O INCERTO NASCE ANTES DA CHAMADA
     A linha em `ge_envios` (central SIRC, referência `rc_atos:<id>:<data do ato
@@ -444,7 +449,8 @@ def regua_do_complemento(atos: list[dict], blocos: list[dict]) -> list[str]:
     for n, (ato, bloco) in enumerate(zip(_na_ordem_do_bloco(atos), blocos), 1):
         rotulo = (f"{bloco['tipo'].lower()} de "
                   f"{_texto(ato.get('data_ato'))[:10] or 'sem data'} (bloco {n})")
-        texto_do_ato = _texto(ato.get("fundamento"))
+        # O texto do ato como vai ao SIRC: sem a referência interna (T061).
+        texto_do_ato = SIRC.complemento_para_o_sirc(ato.get("fundamento"))[0]
         complemento = bloco["complemento"]
         if bloco["tipo"] in ("ANOTACAO", "RETIFICACAO") and not texto_do_ato:
             retidos.append(f"{rotulo}: o ato não tem texto, e a remessa poria "
@@ -501,6 +507,11 @@ def montar(con, assento: dict, atos: list[dict], *, cns: str) -> dict:
         return saida
     saida["registro"] = registros[0]
     saida["blocos"] = blocos_dos_atos(registros[0])
+    # O QUE FOI CORTADO DO COMPLEMENTO (T061): o ADMIN vê, por bloco, o trecho
+    # do fundamento que não vai ao SIRC.
+    if len(atos) == len(saida["blocos"]):
+        for ato, bloco in zip(_na_ordem_do_bloco(atos), saida["blocos"]):
+            bloco["cortado"] = SIRC.complemento_para_o_sirc(ato.get("fundamento"))[1]
     saida["retidos"].extend(regua_do_complemento(atos, saida["blocos"]))
     saida["avisos"].extend(
         f"o complemento do bloco {n} ({b['bloco']}) cita referência interna do "

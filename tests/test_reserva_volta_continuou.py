@@ -133,6 +133,25 @@ def test_a_senha_nao_passa_por_aqui():
     assert base64.b64decode(V.codificado(roteiro)).decode("utf-16-le") == roteiro
 
 
+def test_a_resposta_do_windows_em_cp850_nao_derruba_a_volta(tmp_path):
+    """08/12, 22h: o primeiro teste real do destino quebrou no «Preparando módulos» do PowerShell,
+    que vem em cp850 antes de o roteiro trocar a codificação. Depois de um COMMIT, isso derrubaria
+    o desligar antes da conferência e da réplica."""
+    arquivo = tmp_path / "volta.sql"
+    arquivo.write_text("BEGIN;\nCOMMIT;\n", encoding="utf-8")
+
+    def rodar(argv, **_):
+        if argv[0] == "scp":
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        return subprocess.CompletedProcess(argv, 0, "COMMIT\nSAIDA 0\n".encode(),
+                                           "Preparando módulos".encode("cp850"))
+    assert V.transmitir_por_ssh(arquivo, DESTINO, rodar) == 0
+    assert V._texto("prévia".encode("cp850")) == "prévia" and V._texto("prévia".encode()) == "prévia"
+    roteiro = V.powershell_da_volta(DESTINO, "volta.sql")
+    assert roteiro.startswith("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;")
+    assert "$ProgressPreference = 'SilentlyContinue'" in roteiro
+
+
 def test_a_gravacao_so_vale_com_commit(tmp_path):
     arquivo = tmp_path / "volta-1.sql"
     arquivo.write_text("BEGIN;\nCOMMIT;\n", encoding="utf-8")

@@ -458,3 +458,21 @@ def test_sem_nada_no_meio_tempo_cada_escrita_confere_e_grava(cluster, tmp_path):
             assert V.conferir_levadas(cm, cw, "producao", planos, tabs) == []
     finally:
         V.apagar_marco(mac)
+
+
+def test_o_desligar_poe_o_processo_em_modo_reserva_para_refazer_a_replica(tmp_path, monkeypatch):
+    """11/12/2026: o reserva.env mudou, mas o processo seguiu «principal» e a trava recusou
+    refazer a réplica no fim do desligar. Depois do passo, a trava aceita o banco da reserva."""
+    import reserva
+    import trava_producao as TRAVA
+    env = tmp_path / "reserva.env"
+    env.write_text('CG_MODO_RESERVA=0\nCG_PG_DSN="host=127.0.0.1 port=5434 user=cg dbname=c"\n',
+                   encoding="utf-8")
+    monkeypatch.setenv("CG_MODO_RESERVA", "0")
+    local = "host=127.0.0.1 port=5434 user=cg dbname=c"
+    with pytest.raises(TRAVA.ProducaoProtegida):
+        TRAVA.recusar_montar(local, "host=10.0.0.9 port=5432 dbname=c", "producao")
+    reserva.ficar_em_modo_reserva(env)
+    assert "CG_MODO_RESERVA=1" in env.read_text(encoding="utf-8")
+    assert "user=cg_leitor" in env.read_text(encoding="utf-8")
+    TRAVA.recusar_montar(local, "host=10.0.0.9 port=5432 dbname=c", "producao")

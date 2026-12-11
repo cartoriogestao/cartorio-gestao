@@ -1053,6 +1053,15 @@ def _apagar_slot_velho(principal: str) -> None:
 
 # ------------------------------------------------------------------ desligar (o Mac devolve)
 
+def ficar_em_modo_reserva(env: Path) -> None:
+    """O reserva.env volta ao modo reserva, e ESTE processo também: a trava do `montar` lê o modo
+    do ambiente. Em 11/12/2026 só o arquivo mudou, e a réplica não foi refeita ao fim do desligar
+    («recuso apagar schema na porta 5434 da produção»): o processo ainda se via principal."""
+    import reserva_volta as V
+    env.write_text(V.env_de_reserva(env.read_text(encoding="utf-8")), encoding="utf-8")
+    os.environ["CG_MODO_RESERVA"] = "1"
+
+
 def desligar(local: str, principal: str, schema: str, confirmacao: str, *, gravar: bool,
              marco: Path, env: Path, dados: Path) -> int:
     """O Mac, que assumiu, leva ao Windows o que só ele gravou e volta a ser reserva
@@ -1115,7 +1124,7 @@ def desligar(local: str, principal: str, schema: str, confirmacao: str, *, grava
     def mac_so_le() -> None:
         em_andamento.write_text(carimbo + "\n", encoding="utf-8")
         shutil.copy2(env, env.with_name(env.name + f".antes-da-volta-{carimbo}"))
-        env.write_text(V.env_de_reserva(env.read_text(encoding="utf-8")), encoding="utf-8")
+        ficar_em_modo_reserva(env)
         prefixo = os.environ.get("CG_LAUNCHD_PREFIXO") or "br.com.cartoriogestao"
         subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{prefixo}.servidor"],
                        check=False)

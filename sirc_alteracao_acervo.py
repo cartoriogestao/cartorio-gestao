@@ -367,7 +367,10 @@ PORQUE_NOME_POS_NOVO = ("nome depois do casamento, que a inclusão não levava "
 #     SIRC tinha o campo nulo, e «ignorado» diz o mesmo — passa, sem caixa;
 #   · o DADO que a inclusão não tinha é dado novo no SIRC: vai a confirmar, com
 #     a caixa, como o nome depois do casamento da T062. Não prova que a ficha
-#     foi corrigida pelo ato (`_diferencas_do_ato`).
+#     foi corrigida pelo ato (`_diferencas_do_ato`);
+#   · o MARCADOR em `true` que a inclusão tinha e sai porque o dado dele entra
+#     (a inclusão feita depois da T063-C) passa, sem caixa: quem se confirma é
+#     o dado.
 # Só no nível do cônjuge (`conjuge1[1]/...`): as filiações seguem como estão.
 _MARCADORES_DO_CONJUGE = frozenset(SIRC.MARCADORES_DO_CONJUGE)
 _DADOS_DO_CONJUGE = frozenset(SIRC.DADOS_DO_CONJUGE)
@@ -376,6 +379,13 @@ PORQUE_MARCADOR_DO_CONJUGE = ("marcador de ignorado do cônjuge (T063-C): a "
                               "inclusão não tinha o dado, e ele continua sem")
 PORQUE_DADO_DO_CONJUGE_NOVO = ("dado do cônjuge que a inclusão não levava "
                                "(T063-C): o SIRC passa a tê-lo")
+PORQUE_MARCADOR_DO_CONJUGE_SAI = ("marcador de ignorado do cônjuge (T063-C) que "
+                                  "sai porque o dado entra")
+# O marcador → o campo dele, no nível do cônjuge. O de documentos fica com a
+# régua do CPF averbado (`CAMINHOS_DO_CPF`).
+_DADO_DO_MARCADOR = {
+    **{SIRC.MARCADOR_IGNORADO[d]: d for d in SIRC.DADOS_DO_CONJUGE},
+    "nomeConjugePosCasamentoIgnorado": NOME_POS_CASAMENTO}
 
 
 def _do_conjuge(caminho: str, nomes: frozenset) -> bool:
@@ -1042,10 +1052,25 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
             else:
                 saida["recusas"].append(
                     {**item, "porque": "campo a mais: a inclusão não tinha"})
+        elif _marcador_que_sai_com_o_dado(c, inclusao, alteracao):
+            saida["permitidas"].append(
+                {**item, "porque": PORQUE_MARCADOR_DO_CONJUGE_SAI})
         else:
             saida["recusas"].append(
                 {**item, "porque": "campo a menos: o SIRC o apagaria"})
     return saida
+
+
+def _marcador_que_sai_com_o_dado(campo: str, inclusao: dict[str, str],
+                                 alteracao: dict[str, str]) -> bool:
+    """O marcador do cônjuge em `true` na inclusão que sai porque o dado dele
+    entra na alteração (e a inclusão não o tinha). Só calcula."""
+    m = _NIVEL_DO_CONJUGE.fullmatch(campo)
+    if not m or m.group(1) not in _DADO_DO_MARCADOR:
+        return False
+    dado = campo[: m.start(1)] + _DADO_DO_MARCADOR[m.group(1)]
+    return (_texto(inclusao.get(campo)).lower() == "true"
+            and dado in alteracao and dado not in inclusao)
 
 
 def _idade_ignorada_na_carga(inclusao: dict[str, str],

@@ -244,6 +244,34 @@ def test_a_regua_nao_alcanca_a_filiacao_nem_o_marcador_false():
         "conjuge1[1]/logradouroConjugeIgnorado"]
 
 
+def test_a_regua_o_marcador_que_sai_porque_o_dado_entra_passa():
+    """A inclusão feita depois da T063-C já leva o marcador; a ficha ganha o
+    dado. O dado vai a confirmar; o marcador que sai, não."""
+    inc = {**_inclusao_antiga(),
+           "conjuge2[1]/nomeConjugePosCasamentoIgnorado": "true",
+           "conjuge2[1]/dataNascimentoIgnorada": "true",
+           "conjuge2[1]/logradouroConjugeIgnorado": "true"}
+    alt = {**_inclusao_antiga(),
+           "conjuge2[1]/nomeConjugePosCasamento": CASADA,
+           "conjuge2[1]/nomeConjugePosCasamentoEspecial": "false",
+           "conjuge2[1]/dataNascimento": "1992-07-08T00:00:00.000-03:00",
+           "conjuge2[1]/logradouroConjugeIgnorado": "true"}
+    r = ALTA.comparar(inc, alt)
+    assert r["recusas"] == []
+    assert sorted(x["campo"] for x in r["a_confirmar"]) == [
+        "conjuge2[1]/dataNascimento", "conjuge2[1]/nomeConjugePosCasamento"]
+    sai = sorted(x["campo"] for x in r["permitidas"]
+                 if x["porque"] == ALTA.PORQUE_MARCADOR_DO_CONJUGE_SAI)
+    assert sai == ["conjuge2[1]/dataNascimentoIgnorada",
+                   "conjuge2[1]/nomeConjugePosCasamentoIgnorado"]
+
+
+def test_a_regua_o_marcador_que_sai_sem_o_dado_recusa():
+    inc = {**_inclusao_antiga(), "conjuge1[1]/dataNascimentoIgnorada": "true"}
+    r = ALTA.comparar(inc, _inclusao_antiga())
+    assert [x["campo"] for x in r["recusas"]] == ["conjuge1[1]/dataNascimentoIgnorada"]
+
+
 def test_a_regua_o_dado_que_a_inclusao_tinha_e_some_recusa():
     inc = {**_inclusao_antiga(), "conjuge1[1]/dataNascimento": "1990-03-04T00:00:00.000-03:00"}
     alt = {**_inclusao_antiga(), "conjuge1[1]/dataNascimentoIgnorada": "true"}

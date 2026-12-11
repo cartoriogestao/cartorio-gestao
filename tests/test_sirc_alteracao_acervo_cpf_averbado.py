@@ -294,6 +294,8 @@ def test_no_casamento_vai_o_cpf_do_nubente_do_teor(casa, monkeypatch):
     assert c["recusas"] == [], c["recusas"]
     assert sorted((x["campo"], x["inclusao"], x["alteracao"]) for x in c["a_confirmar"]) == [
         ("conjuge2[1]/cpfConjugeIgnorado", "true", "false"),
+        # T063-C: sem CPF, a inclusão levou `documentosConjugeIgnorado`; sai com ele.
+        ("conjuge2[1]/documentosConjugeIgnorado", "true", None),
         ("conjuge2[1]/documentosConjuge[CPF]/numero", None, CPF_A)]
     doc = {x["campo"]: x["alteracao"] for x in c["permitidas"]
            if x["porque"] == ALTA.PORQUE_DOC_DO_CPF}

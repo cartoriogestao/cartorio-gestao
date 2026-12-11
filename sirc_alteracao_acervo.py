@@ -93,6 +93,18 @@ A CORREÇÃO DA CARGA (T067-B, 11/12/2026)
     do envio (nada do primeiro clique é guardado), e o motivo e quem declarou
     ficam na linha do envio em `ge_envios` e na auditoria.
 
+A IDADE QUE A CARGA LEVOU COMO IGNORADA (11/12/2026)
+    A carga subiu a idade da filiação como «ignorada» quando a ficha a
+    escrevia com texto («32 anos»): o montador só leva a idade que é número
+    (`sirc_remessa`, data OU idade). Arrumada a ficha («32»), a alteração leva
+    a idade e tira os marcadores `idadeIgnorada` e `dataNascimentoIgnorada` —
+    era «campo a mais» e «campo a menos», e o assento ficava sem caminho
+    (`_idade_ignorada_na_carga`). Agora, SÓ na filiação, SÓ com a inclusão
+    dizendo `idadeIgnorada` true e sem idade nem data de nascimento, e SÓ
+    com idade de 1 a 3 dígitos na alteração (sem data de nascimento), a idade
+    e os marcadores que saem vão a confirmar, uma a uma, como o CPF averbado.
+    Qualquer outro campo a mais ou a menos recusa como antes.
+
 A DATA DO MOTIVO
     `sirc_remessa.data_do_motivo` (09/12/2026): a averbação judicial sem a data
     da sentença fica retida pelo montador, e a data se informa na tela «SIRC:
@@ -374,6 +386,18 @@ PORQUE_CORRECAO_DA_CARGA = "correção da carga (manual 5.9)"
 MINIMO_DO_MOTIVO_DA_CORRECAO = 20
 MAXIMO_DO_MOTIVO_DA_CORRECAO = 300
 _ONDE_SE_CONFERIU = re.compile(r"\b(livro|folha|fls?|termo|digitaliza\w*|imagem)\b")
+
+
+# A IDADE QUE A CARGA LEVOU COMO IGNORADA: ver o cabeçalho. Os três porquês
+# começam por `_PORQUE_IDADE`, que o template lê para dizer «como está na ficha».
+_PORQUE_IDADE = "idade que a carga levou como ignorada"
+PORQUE_IDADE_IGNORADA = (f"{_PORQUE_IDADE} (o texto «NN anos» não era só "
+                         "número): o SIRC passa a tê-la, como está na ficha")
+PORQUE_MARCA_DA_IDADE = (f"{_PORQUE_IDADE}: o marcador idadeIgnorada sai porque "
+                         "a idade passa a ir")
+PORQUE_MARCA_DA_DATA = (f"{_PORQUE_IDADE}: o marcador dataNascimentoIgnorada sai "
+                        "porque vai a idade (data OU idade, como o montador escreve)")
+_IDADE_DE_NUMERO = re.compile(r"\d{1,3}")
 
 
 def _doc_do_cpf(bloco: str, dono: str) -> dict:
@@ -919,6 +943,10 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     false) vão para `a_confirmar` — só se o número é o do teor do ato (só os
     dígitos); senão recusam, dizendo por quê (`_cpf_averbado`).
 
+    A idade da filiação que a carga levou como ignorada (`_idade_ignorada_na_
+    carga`) e os marcadores que saem com ela vão para `a_confirmar`, com ou sem
+    ato.
+
     Com `correcao_da_carga` (o motivo da declaração já conferida por
     `conferir_correcao_da_carga`), o valor diferente em campo que existe nos
     dois lados vai para `a_confirmar`, com o porquê da correção da carga e o
@@ -929,7 +957,8 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     de `{campo, inclusao, alteracao, porque}`)."""
     saida: dict = {"iguais": 0, "permitidas": [], "a_confirmar": [], "recusas": []}
     blocos_vistos: set[str] = set()
-    do_cpf = _cpf_averbado(inclusao, alteracao, cpf_do_ato)
+    do_cpf = {**_idade_ignorada_na_carga(inclusao, alteracao),
+              **_cpf_averbado(inclusao, alteracao, cpf_do_ato)}
     for c in list(alteracao) + [c for c in inclusao if c not in alteracao]:
         na_inc, na_alt = c in inclusao, c in alteracao
         item = {"campo": c, "inclusao": inclusao.get(c), "alteracao": alteracao.get(c)}
@@ -976,6 +1005,38 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
         else:
             saida["recusas"].append(
                 {**item, "porque": "campo a menos: o SIRC o apagaria"})
+    return saida
+
+
+def _idade_ignorada_na_carga(inclusao: dict[str, str],
+                             alteracao: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """A idade da filiação que a carga levou como ignorada (ver o cabeçalho):
+    os campos, cada um com a lista (`a_confirmar`) e o porquê. Só calcula.
+
+    Vale por filiação (o prefixo de `.../idade`) só se: a inclusão diz
+    `idadeIgnorada` true e não tem idade nem data de nascimento; a alteração
+    leva a idade com 1 a 3 dígitos, sem data de nascimento e sem
+    `idadeIgnorada` true. Fora disso, nada: os campos ficam na régua de
+    sempre (e recusam)."""
+    saida: dict[str, tuple[str, str]] = {}
+    for campo in alteracao:
+        if not campo.endswith("/idade") or "filiac" not in campo.lower():
+            continue
+        pre = campo[: -len("idade")]
+        marca_idade, marca_data = f"{pre}idadeIgnorada", f"{pre}dataNascimentoIgnorada"
+        if (campo in inclusao
+                or _texto(inclusao.get(marca_idade)).lower() != "true"
+                or f"{pre}dataNascimento" in inclusao
+                or f"{pre}dataNascimento" in alteracao
+                or _texto(alteracao.get(marca_idade)).lower() == "true"
+                or not _IDADE_DE_NUMERO.fullmatch(_texto(alteracao[campo]))):
+            continue
+        saida[campo] = ("a_confirmar", PORQUE_IDADE_IGNORADA)
+        if marca_idade not in alteracao:
+            saida[marca_idade] = ("a_confirmar", PORQUE_MARCA_DA_IDADE)
+        if (_texto(inclusao.get(marca_data)).lower() == "true"
+                and marca_data not in alteracao):
+            saida[marca_data] = ("a_confirmar", PORQUE_MARCA_DA_DATA)
     return saida
 
 

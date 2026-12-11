@@ -1015,18 +1015,39 @@ def _passo_da_regra(regra: str) -> str:
         return ""
 
 
+def _onde_esta_o_resto(regra: str, com_tarefa: dict) -> str:
+    """Onde está o que o boletim não lista (passou de 8). Só calcula.
+
+    «NA TAREFA DA REGRA» SÓ QUANDO ELA EXISTE (RC017-B, 11/12/2026): a regra sem
+    tarefa — as Centrais, as comunicações, o aviso — mandava a pessoa procurar
+    uma tarefa que não havia. Sem tarefa aberta, o resto está na tela da regra
+    («Onde abrir»); sem tela conhecida, no relatório do gestor."""
+    if com_tarefa.get(regra):
+        return "na tarefa da regra"
+    try:
+        import gestor_didatica
+        tela = {**gestor_didatica.TELA, **TELA}.get(regra)
+    except Exception:                                   # noqa: BLE001
+        tela = TELA.get(regra)
+    if tela:
+        return f"(sem tarefa) em {tela[0]} — {tela[1]}"
+    return "(sem tarefa) no relatório do gestor"
+
+
 def boletim_texto(con, hoje: date) -> str:
     """O dia do Registro Civil, numa tarefa só. SÓ LÊ `ge_achados` e `tasks`.
 
     Junta o que é deste agente e o que é das Centrais (agente de cargas e
     gestor), sem recalcular nada: a fonte de cada achado é quem o mediu.
     """
+    import gestor_destino as GDS
     import gestor_rotina as GR
     bd = banco(con)
     rotulos = {**GR.ROTULOS, **ROTULOS}
     linhas = [f"O DIA DO REGISTRO CIVIL — {hoje:%d/%m/%Y}",
               "Boletim do agente do RCPN: tudo o que o RCPN tem para hoje, na ordem "
-              "do aperto. Cada item é cobrado na própria tarefa; aqui é o mapa.", ""]
+              "do aperto. Cada item é cobrado na própria tarefa, quando a regra abre "
+              "tarefa, ou na tela onde se resolve; aqui é o mapa.", ""]
     abertos = []
     if _tem_tabela(con, "ge_achados"):
         abertos = bd.ler(
@@ -1038,6 +1059,7 @@ def boletim_texto(con, hoje: date) -> str:
               ("2. COM PRAZO CORRENDO", ("PRAZO",)),
               ("3. PARA CONFERIR QUANDO DER", ("ATENCAO",)))
     vistas: set[str] = set()
+    com_tarefa = GDS.tarefas_do_gestor(con) if _tem_tabela(con, "tasks") else {}
     for titulo, gravs in blocos:
         do_bloco = [a for a in abertos if a["gravidade"] in gravs]
         linhas.append(f"{titulo} ({len(do_bloco)})")
@@ -1055,7 +1077,7 @@ def boletim_texto(con, hoje: date) -> str:
                 prazo = f" (prazo {_br(a['prazo'])})" if a["prazo"] else ""
                 linhas.append(f"     - {a['titulo']}{prazo}")
             if len(itens) > 8:
-                linhas.append(f"     … e mais {len(itens) - 8} na tarefa da regra.")
+                linhas.append(f"     … e mais {len(itens) - 8} {_onde_esta_o_resto(regra, com_tarefa)}.")
         if not do_bloco:
             linhas.append("   nada")
         linhas.append("")

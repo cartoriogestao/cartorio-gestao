@@ -119,6 +119,7 @@ DESTINO: dict[str, tuple[str, str]] = {
     # ---- as centrais e as cargas (ordem de 13/10/2026: centralizadas por agentes)
     "SIRC": (TI_ADMIN, _CARGA),
     "SIRC_CANCELAMENTO": (TI_ADMIN, _CARGA),
+    "SIRC_SEM_MOVIMENTO": (TI_ADMIN, _CARGA),     # T069: mês sem movimento (§ 3º)
     "CRC": (TI_ADMIN, _CARGA),
     "FUNAI": (TI_ADMIN, _CARGA),
     "IBGE": (TI_ADMIN, _CARGA),

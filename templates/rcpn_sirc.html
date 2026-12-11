@@ -122,7 +122,7 @@
      cada vez: suba o <code>.mrc</code> no SIRC-Web e, se o resumo disser que
      entraram todos, registre o envio do lote aqui (o ADMIN informa quantos
      entraram) antes de montar o próximo. Registrar não manda nada ao SIRC.</p>
-  <p>
+  <div>
   {% for x in montado_carga.lotes %}
     <form method="post"
           action="{{ url_for('rcpn_sirc_carga_arquivo', lote=x.numero) }}"
@@ -148,8 +148,28 @@
              placeholder="inseridos" title="quantos o resumo do SIRC-Web diz que entraram">
       <button class="button secondary">Registrar o envio do lote {{ x.numero }}</button>
     </form>{% endif %}
+    {% if x.assinatura and user and user.role == 'ADMIN' %}<details class="small">
+      <summary>Registrar pelo relatório de transmissão (lote {{ x.numero }} com erro)</summary>
+      <form method="post"
+            action="{{ url_for('rcpn_sirc_carga_registrar_pelo_relatorio', lote=x.numero) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="assinatura" value="{{ x.assinatura }}">
+        <p>Cole o relatório do SIRC-Web (a tabela «Resultado Matrícula Mensagem») ou um CSV
+           <code>matricula;OK|DUP|REP1|ERRO</code>, uma linha por registro, cobrindo os
+           {{ x.quantos }} do lote. Inserido fica ENVIADO; «mais de um registro com mesma
+           matrícula» e «indicador de repetição» ficam JA_NO_SIRC; o resto não se registra e
+           volta na próxima montagem. Não manda nada ao SIRC.</p>
+        <label>Identificação do Arquivo (SIRC-Web)
+          <input type="text" name="identificacao" required maxlength="32"
+                 pattern="[0-9a-fA-F]{32}" autocomplete="off"
+                 placeholder="32 caracteres, de 0 a 9 e de a a f"></label>
+        <label>Relatório de transmissão
+          <textarea name="relatorio" rows="8" required></textarea></label>
+        <button class="button secondary">Registrar o lote {{ x.numero }} pelo relatório</button>
+      </form>
+    </details>{% endif %}
   {% endfor %}
-  </p>
+  </div>
   {% for x in montado_carga.lotes %}
     {% for aviso in x.avisos %}
       <p class="danger small">Lote {{ x.numero }}: {{ aviso }}</p>

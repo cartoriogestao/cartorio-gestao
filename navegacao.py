@@ -629,6 +629,7 @@ PAI: dict[str, tuple[str, str]] = {
     # Registro Civil
     "rcpn_eprotocolo_ficha": ("RCPN", "Certidões"),
     "rcpn_assento": ("RCPN", "Assento lavrado"),
+    "rcpn_sirc_carga_registrar_pelo_relatorio": ("RCPN", "Comunicações"),  # o lote pelo relatório de transmissão (T063-B)
     "rcpn_sirc_alteracao": ("RCPN", "Assento lavrado"),
     "rcpn_sirc_alteracao_acervo": ("RCPN", "Comunicações"),  # a alteração do acervo pela API (#738)
     "rcpn_sirc_alteracao_acervo_lista": ("RCPN", "Comunicações"),

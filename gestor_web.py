@@ -30,6 +30,10 @@ from seguranca_web import PRATICA  # M2 (LX11): o AUDITOR vê e não grava
 from seguranca_web import numero_digitado  # LD13: o número que a tela mandou
 
 
+#: O filtro da tela que mostra só a dispensa em lote do CPF (RC017-B).
+FILTRO_CPF_NA_INCLUSAO = "cpf-na-inclusao"
+
+
 def registrar_rotas(app, db, login_required, roles_required, audit,
                     fmt_date=str):
     """Pendura a tela dos envios no app já construído."""
@@ -57,15 +61,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     @login_required
     def gestor_envios():
         """O que a conferência cobra das Centrais, e o que já se registrou. Só LÊ."""
+        # A DISPENSA É DO ADMIN (RC017-B, 11/12/2026): o botão só aparece para
+        # ele, e a rota recusa os outros. Registrar o envio continua de todos.
+        eh_admin = PAP.equivale_a(app.extensions["current_user"](), "ADMIN")
+        filtro = (request.args.get("filtro") or "").strip()
         with db.connect() as con:
             itens = GE.pendentes(con)
             feitos = GE.recentes(con, limite=40)
+            cpf_na_inclusao = GE.cpf_ja_na_inclusao(con, itens) if eh_admin else []
+        marcadas = set(cpf_na_inclusao) if filtro == FILTRO_CPF_NA_INCLUSAO else set()
+        if marcadas:
+            # O FILTRO mostra só a lista do lote, já marcada.
+            itens = [i for i in itens if i["chave"] in marcadas]
         grupos: dict[str, list[dict]] = {}
         for item in itens:
             grupos.setdefault(item["central"], []).append(item)
         return render_template(
             "gestor_envios.html", grupos=grupos, feitos=feitos, canais=GE.CANAIS,
-            nomes=GE.NOME_DA_CENTRAL)
+            nomes=GE.NOME_DA_CENTRAL, eh_admin=eh_admin,
+            cpf_na_inclusao=cpf_na_inclusao, filtro=filtro,
+            filtro_cpf=FILTRO_CPF_NA_INCLUSAO, marcadas=marcadas)
 
     @app.route("/administrativo/gestor/envios/registrar", methods=["POST"])
     @login_required
@@ -77,20 +92,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         canal = (request.form.get("canal") or "PORTAL").strip().upper()
         mensagem = (request.form.get("mensagem") or "").strip()
         if request.form.get("acao") == "dispensar":
-            # A DISPENSA COM MOTIVO (RC017): o mesmo formulário, outro botão.
-            motivo = (request.form.get("motivo") or "").strip()
-            try:
-                with db.transaction() as con:
-                    n = GE.dispensar_pelas_chaves(
-                        con, chaves, motivo=motivo, registrado_por=usuario_nome())
-            except GE.EnvioError as erro:
-                flash(str(erro), "danger")
-                return redirect(url_for("gestor_envios"))
-            audit("GESTOR_ENVIO_DISPENSADO", "ge_envios", None,
-                  {"chaves": chaves, "motivo": motivo})
-            flash(f"{n} cobrança(s) dispensada(s), com o motivo. Ela(s) sai(em) na "
-                  "próxima conferência.", "success")
-            return redirect(url_for("gestor_envios"))
+            # O botão antigo do mesmo formulário: passa pela rota do ADMIN, que
+            # recusa (403) quem não é.
+            return gestor_envios_dispensar()
         try:
             with db.transaction() as con:
                 n = GE.registrar_pelas_chaves(
@@ -104,6 +108,53 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               {"chaves": chaves, "protocolo": protocolo, "canal": canal})
         flash(f"{n} envio(s) registrado(s) com o protocolo {protocolo}. A cobrança "
               "sai na próxima conferência (todo dia às 07:30).", "success")
+        return redirect(url_for("gestor_envios"))
+
+    @app.route("/administrativo/gestor/envios/dispensar", methods=["POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def gestor_envios_dispensar():
+        """A DISPENSA COM MOTIVO (RC017) dos itens marcados. Só o ADMIN."""
+        chaves = [c for c in request.form.getlist("chave") if c.strip()]
+        motivo = (request.form.get("motivo") or "").strip()
+        try:
+            with db.transaction() as con:
+                n = GE.dispensar_pelas_chaves(
+                    con, chaves, motivo=motivo, registrado_por=usuario_nome())
+        except GE.EnvioError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("gestor_envios"))
+        audit("GESTOR_ENVIO_DISPENSADO", "ge_envios", None,
+              {"chaves": chaves, "motivo": motivo})
+        flash(f"{n} cobrança(s) dispensada(s), com o motivo. Ela(s) sai(em) na "
+              "próxima conferência.", "success")
+        return redirect(url_for("gestor_envios"))
+
+    @app.route("/administrativo/gestor/envios/dispensar-cpf-na-inclusao",
+               methods=["POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def gestor_envios_dispensar_cpf_na_inclusao():
+        """A DISPENSA EM LOTE das alterações de CPF que a inclusão pela carga já
+        levou (RC017-B). A lista se refaz aqui, pela régua do gestor; o número
+        que a tela mostrou tem de bater. Só o ADMIN."""
+        motivo = (request.form.get("motivo") or "").strip()
+        try:
+            esperadas = int(request.form.get("quantas") or "")
+        except ValueError:
+            esperadas = -1
+        try:
+            with db.transaction() as con:
+                chaves = GE.dispensar_cpf_ja_na_inclusao(
+                    con, motivo=motivo, registrado_por=usuario_nome(),
+                    esperadas=esperadas)
+        except GE.EnvioError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("gestor_envios", filtro=FILTRO_CPF_NA_INCLUSAO))
+        audit("GESTOR_ENVIO_DISPENSADO_CPF_NA_INCLUSAO", "ge_envios", None,
+              {"quantas": len(chaves), "chaves": chaves, "motivo": motivo})
+        flash(f"{len(chaves)} alteração(ões) de CPF dispensada(s), com o motivo. "
+              "Elas saem na próxima conferência.", "success")
         return redirect(url_for("gestor_envios"))
 
     # ---------------------------------------- o Recibo de Entrega do SIRC

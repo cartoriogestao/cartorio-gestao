@@ -55,6 +55,24 @@ dois, ou um número repetido, para tudo (`docs/SERVIDOR_RESERVA_MACOS.md`, «A v
 do principal»). O `voltar` abaixo leva só as linhas de id novo; serve quando o
 Mac só acrescentou.
 
+### A volta automática (ordem do oficial, 11/12/2026)
+
+Não precisa do botão. Com o Mac principal, a sincronia (de 5 em 5 minutos) testa o
+Windows: o banco pela conexão da réplica e o psql de lá pelo ssh. Quando ele responde
+**10 minutos seguidos**, o Mac roda o desligar com gravação sozinho
+(`reserva.py volta-automatica`): fica só lendo, leva ao Windows o que gravou, confere
+e refaz a réplica. Uma falha no meio é tentada de novo na rodada seguinte; o macOS
+avisa na tela quando termina ou para.
+
+As tabelas da automação que os dois servidores gravam não param a volta: o WhatsApp
+(`wa_*`), a contagem da IA (`ia_*`) e o código de dois fatores ficam como estão no
+Windows; nas dispensas de aviso e nas tarefas vai o que só o Mac mexeu, e a linha que
+os dois mexeram fica a do Windows. Conflito nos atos, no caixa ou nos envios para a
+volta: o Mac fica só lendo, o plano fica em `contingencia/plano-da-volta-*.txt`, e
+`contingencia/volta-parada-por-conflito.txt` segura a sincronia até o oficial decidir
+(apagar o arquivo libera). `CG_RESERVA_VOLTA_AUTOMATICA=0` no `reserva.env` desliga a
+volta automática.
+
 Com os dois bancos no ar e o Windows ainda somente leitura, no Mac, com as
 variáveis do `reserva.env`:
 

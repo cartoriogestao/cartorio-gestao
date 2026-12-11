@@ -276,23 +276,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                       "Nada foi enviado.", "danger")
                 return redirect(url_for("onr_acompanhamento_prova", protocolo_id=pid))
             try:
+                # AS VARIANTES DA PROVA (09/12/2026): o que muda só NESTE envio,
+                # para testar uma hipótese do «código 0» por vez.
+                variantes = [v for v in request.form.getlist("variante") if v]
                 feito = ACOMP.enviar_prova(db, lambda: WS.Sessao(ambiente=amb), amb=amb,
                                            quem=_quem() or "?", agora=db.now,
-                                           protocolo_id=pid, evento_id=evento_id)
+                                           protocolo_id=pid, evento_id=evento_id,
+                                           variantes=variantes)
             except (ACOMP.AcompanhamentoError, WS.WSOficioError) as erro:
                 flash(str(erro), "danger")
                 return redirect(url_for("onr_acompanhamento_prova", protocolo_id=pid))
             audit("ONR_ACOMPANHAMENTO_PROVA", "RI_PROTOCOLO", pid,
                   {"evento_id": evento_id, "ambiente": amb, "enviados": feito["enviados"],
                    "recusados": feito["recusados"], "parou": feito["parou"],
-                   "recusas": feito["recusas"]})
+                   "recusas": feito["recusas"], "variantes": feito.get("variantes", [])})
+            com = (" Variantes: " + "; ".join(ACOMP.VARIANTES[v] for v in feito["variantes"])
+                   + "." if feito.get("variantes") else "")
             if feito["enviados"]:
                 flash(f"Prova enviada ao ONR ({amb.lower()}): 1 andamento. Confira na Central "
-                      "antes de liberar o resto.", "ok")
+                      "antes de liberar o resto." + com, "ok")
             else:
                 flash("A prova não subiu: " + (feito["parou"] or "; ".join(
                     f"código {r['codigo']} — {r['texto']}" for r in feito["recusas"])
-                    or "o ONR não aceitou."), "danger")
+                    or "o ONR não aceitou.") + com, "danger")
             return redirect(url_for("onr_acompanhamento_prova", protocolo_id=pid))
         pid = numero_digitado(request.args.get("protocolo_id"))
         previa, erro = None, ""
@@ -308,6 +314,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
                 except ACOMP.AcompanhamentoError as e:
                     erro = str(e)
         return render_template("onr_acompanhamento_prova.html", candidatos=candidatos,
+                               variantes=ACOMP.VARIANTES,
                                protocolo_id=pid, previa=previa, erro=erro, ambiente=amb,
                                producao=(amb == WS.PRODUCAO), endereco=WS.BASE[amb],
                                ligado=ACOMP.ligado(db.get_setting))

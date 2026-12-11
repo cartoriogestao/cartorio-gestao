@@ -192,3 +192,70 @@ def test_o_deposito_previo_da_prenotacao_vai_no_valor(con, pasta):
 def test_valor_do_onr():
     assert A.valor_do_onr(0) == "0.00" and A.valor_do_onr(5) == "0.05"
     assert A.valor_do_onr(123456) == "1234.56" and A.valor_do_onr(-10) == "0.00"
+
+
+# ---------------------------------------------- as variantes da prova (09/12)
+
+def _sessao_de(pasta, onr):
+    return lambda: W.Sessao(ambiente=W.HOMOLOGACAO, pasta=pasta, transporte=onr,
+                            certificado=CERT)
+
+
+def test_variante_senha_numerica_troca_e_grava_a_que_sobe(con, pasta):
+    banco(con).escrever("UPDATE ri_protocolos SET natureza_titulo='AVERBAÇÃO nº 1' WHERE id=10")
+    A.anotar_prenotacao(con, 10, agora=AGORA)
+    con.commit()
+    ev = _eventos(con)[0]
+    onr = ONRDeMentira()
+    feito = A.enviar_prova(_Db(con), _sessao_de(pasta, onr), amb=W.HOMOLOGACAO,
+                           quem="oficial", agora=lambda: AGORA, protocolo_id=10,
+                           evento_id=ev["id"], variantes=["SENHA_NUMERICA"])
+    assert feito["enviados"] == 1 and feito["variantes"] == ["SENHA_NUMERICA"]
+    senha = A.senha_ja_gravada(con, 10)
+    assert senha.isdigit() and len(senha) == 8 and A.senha_valida(senha)
+    (titulo,) = onr.de("InsertTituloAT")
+    assert f"<CodigoVerificador>{senha}</CodigoVerificador>" in titulo
+    assert "AVERBAÇÃO nº 1" in titulo                          # sem a outra variante, com acento
+
+
+def test_variante_texto_sem_acento_so_neste_envio(con, pasta):
+    banco(con).escrever("UPDATE ri_protocolos SET natureza_titulo='AVERBAÇÕES – nº 1' WHERE id=10")
+    A.anotar_prenotacao(con, 10, agora=AGORA)
+    con.commit()
+    antes = A.senha_ja_gravada(con, 10)
+    ev = _eventos(con)[0]
+    onr = ONRDeMentira()
+    A.enviar_prova(_Db(con), _sessao_de(pasta, onr), amb=W.HOMOLOGACAO, quem="oficial",
+                   agora=lambda: AGORA, protocolo_id=10, evento_id=ev["id"],
+                   variantes=["TEXTO_SEM_ACENTO"])
+    (titulo,) = onr.de("InsertTituloAT")
+    corpo = titulo.split("<oRequest>")[1]
+    assert "<NaturezaTitulo>AVERBACOES - no 1</NaturezaTitulo>" in corpo
+    assert all(ord(c) < 128 for c in corpo)
+    assert A.senha_ja_gravada(con, 10) == antes                # a senha não muda
+    assert "Título prenotado" in _eventos(con)[0]["descricao"]  # a fila guarda o original
+
+
+def test_variante_desconhecida_e_recusada_sem_enviar(con, pasta):
+    A.anotar_prenotacao(con, 10, agora=AGORA)
+    con.commit()
+    onr = ONRDeMentira()
+    with pytest.raises(A.AcompanhamentoError, match="desconhecida"):
+        A.enviar_prova(_Db(con), _sessao_de(pasta, onr), amb=W.HOMOLOGACAO, quem="oficial",
+                       agora=lambda: AGORA, protocolo_id=10, evento_id=_eventos(con)[0]["id"],
+                       variantes=["APAGAR_TUDO"])
+    assert onr.chamadas == []
+
+
+def test_senha_numerica_nao_troca_a_de_titulo_que_ja_esta_no_onr(con, pasta):
+    A.anotar_prenotacao(con, 10, agora=AGORA)
+    banco(con).escrever("""INSERT INTO onr_at_titulos (ambiente, protocolo_id, protocolo_numero,
+        id_titulo_onr, como, cadastrado_em) VALUES ('HOMOLOGACAO', 10, '11600', 900,
+        'CADASTRADO', %s)""", (AGORA,))
+    con.commit()
+    antes = A.senha_ja_gravada(con, 10)
+    assert A.senha_do_titulo(con, 10, agora=AGORA, numerica=True) == antes
+
+
+def test_sem_acento_ascii():
+    assert A.sem_acento_ascii("AVERBAÇÕES nº 2 – «às» 1ª") == 'AVERBACOES no 2 - "as" 1a'

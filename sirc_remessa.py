@@ -89,6 +89,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import re
 import sqlite3
 import unicodedata
@@ -523,7 +524,28 @@ MARCADOR_IGNORADO: dict[str, str] = {
     "codigoIBGEUFLogradouro": "codigoIBGEUFLogradouroIgnorado",
     "codigoIBGEUFLogradouroObito": "codigoIBGEUFLogradouroObitoIgnorado",
     "numeroLogradouroObito": "numeroLogradouroObitoIgnorado",
+    # **OS QUATRO DO ENDEREÇO DO CÔNJUGE (T063-C, 11/12/2026)**, lidos em
+    # `conjugeAbstrato` (MovimentoCasamentoTO.xsd): o SIRC-Web recusou seis
+    # casamentos de 2016 a 2022 da carga pedindo «informado ou ignorado» para o
+    # logradouro, o número, o município e a UF de cada cônjuge. No cônjuge o
+    # nome leva o sufixo `Conjuge`, e o marcador também.
+    "logradouroConjuge": "logradouroConjugeIgnorado",
+    "numeroLogradouroConjuge": "numeroLogradouroConjugeIgnorado",
+    "codigoIBGEMunicipioLogradouroConjuge":
+        "codigoIBGEMunicipioLogradouroConjugeIgnorado",
+    "codigoIBGEUFLogradouroConjuge": "codigoIBGEUFLogradouroConjugeIgnorado",
 }
+
+# OS CAMPOS DO CÔNJUGE QUE A T063-C PASSOU A MANDAR (o dado OU o marcador), em
+# `_conjuge`. A alteração do acervo os lê (`sirc_alteracao_acervo.comparar`):
+# a inclusão anterior não levava nem um nem outro.
+DADOS_DO_CONJUGE: tuple[str, ...] = (
+    "codigoIBGEMunicipioLogradouroConjuge", "codigoIBGEUFLogradouroConjuge",
+    "codigoOcupacaoSDC", "dataNascimento", "logradouroConjuge",
+    "numeroLogradouroConjuge")
+MARCADORES_DO_CONJUGE: tuple[str, ...] = tuple(
+    MARCADOR_IGNORADO[c] for c in DADOS_DO_CONJUGE) + (
+    "documentosConjugeIgnorado", "nomeConjugePosCasamentoIgnorado")
 
 
 def _texto(v: Any) -> str:
@@ -1446,9 +1468,14 @@ def _tag_nome_especial(nome: Any, tag: str = "nomeEspecial") -> str:
 # de solteiro(a), e a alteração do acervo não tinha como corrigir isso.
 #
 # SÓ SAI DE QUEM MUDOU DE NOME. O XSD declara o campo `minOccurs="0"`, e a
-# carga do acervo inteira foi aceita sem ele; o marcador
-# `nomeConjugePosCasamentoIgnorado` diria «não se sabe», que é falso para quem
-# simplesmente manteve o nome. Por isso, sem troca, nem o campo nem o marcador.
+# carga do acervo inteira foi aceita sem ele.
+#
+# **SEM TROCA, VAI O MARCADOR (T063-C, decisão do titular de 11/12/2026).** A
+# T062 não mandava nem o campo nem o marcador; o SIRC-Web recusou seis
+# casamentos de 2016 a 2022 por falta de `nomeConjugePosCasamentoIgnorado`
+# («ignorado preenchido ou não ignorado vazio»). Agora, quando esta função
+# volta vazia, `_conjuge` manda o marcador. Quem mudou de nome segue como na
+# T062: o campo, a marca do nome especial e nenhum marcador.
 #
 # «Não mudou» é: `nome_pos` vazio; a frase «O MESMO» com que esta casa escreve
 # que o nome não mudou (a mesma leitura de `crc_carga._SEM_TROCA`, e «MESMO» é
@@ -1798,6 +1825,23 @@ V2_FILIACAO = "limpeza v2: nome da filiação anotado"
 V2_NOME = "limpeza v2: nome do registrado anotado"
 MATRICULA_REPETIDA = "matrícula repetida"
 OBITO_A_CONFERIR = "óbito: conferir no SIRC-Web"
+SEGURADO_PELO_ADMIN = "segurado pelo ADMIN"
+
+# **O ASSENTO SEGURADO FORA DA CARGA PELO ADMIN — T063-C, 11/12/2026.** Com o
+# cônjuge «ignorado», o casamento que o SIRC recusava por falta de dado passa a
+# entrar — inclusive o importado cuja matrícula pode estar errada até as
+# escreventes conferirem no livro. A carga não tinha como segurar um assento à
+# mão. Agora o ADMIN o segura, na tela da carga, com o motivo (no mínimo
+# `MINIMO_DO_MOTIVO_DE_SEGURAR` letras), e o libera depois; as duas ações têm
+# auditoria. A marca mora na configuração `CHAVE_DOS_SEGURADOS` (JSON
+# `{"<assento_id>": "<motivo>"}`; só a rota grava nela), como a dos óbitos
+# conferidos. Segurado, o assento vai para `retidos` com o motivo e não entra
+# em lote nenhum. Só a carga do acervo lê a marca: a remessa do dia não leva o
+# acervo (`ORIGENS_QUE_NAO_SE_REMETEM`), e a alteração do acervo só serve a
+# assento que já subiu pela carga.
+CHAVE_DOS_SEGURADOS = "sirc_carga_segurados"
+MINIMO_DO_MOTIVO_DE_SEGURAR = 10
+MAXIMO_DO_MOTIVO_DE_SEGURAR = 300
 
 # **OS ÓBITOS FICAM SEGUROS ATÉ A CONFERÊNCIA — plano da fase 7, 10/12/2026.**
 # O SIRC-Web tem 516 óbitos desta serventia de 2010 a 08/2026, a maior parte
@@ -1942,6 +1986,62 @@ def com_o_obito_liberado(valor: Any, assento_id: int,
     return ",".join(str(i) for i in sorted(ids))
 
 
+def segurados_da_carga(valor: Any) -> dict[int, str]:
+    """Assento → motivo, como a configuração `CHAVE_DOS_SEGURADOS` os guarda.
+    Só calcula. Valor vazio ou ilegível é «nenhum segurado» — quem grava é só
+    a rota, e ela grava sempre por `com_o_assento_segurado`."""
+    try:
+        bruto = json.loads(_texto(valor) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(bruto, dict):
+        return {}
+    saida: dict[int, str] = {}
+    for chave, motivo in bruto.items():
+        if str(chave).isdigit():
+            saida[int(chave)] = _texto(motivo)
+    return saida
+
+
+def motivo_de_segurar(motivo: Any) -> str:
+    """O motivo com os espaços arrumados, ou `SircError` se ele não serve:
+    menos de `MINIMO_DO_MOTIVO_DE_SEGURAR` letras, ou mais de
+    `MAXIMO_DO_MOTIVO_DE_SEGURAR` caracteres. Só calcula."""
+    texto = " ".join(_texto(motivo).split())
+    if sum(1 for c in texto if c.isalpha()) < MINIMO_DO_MOTIVO_DE_SEGURAR:
+        raise SircError(
+            f"Escreva o motivo de segurar o assento, com ao menos "
+            f"{MINIMO_DO_MOTIVO_DE_SEGURAR} letras (por exemplo: «matrícula "
+            f"a conferir no livro»).")
+    if len(texto) > MAXIMO_DO_MOTIVO_DE_SEGURAR:
+        raise SircError(f"O motivo passa de {MAXIMO_DO_MOTIVO_DE_SEGURAR} "
+                        f"caracteres.")
+    return texto
+
+
+def com_o_assento_segurado(valor: Any, assento_id: int,
+                           motivo: Any = None) -> str:
+    """O novo valor da configuração com o assento segurado (com `motivo`) ou
+    liberado (`motivo=None`). Só calcula; quem grava é a rota, com a
+    auditoria. Motivo que não serve levanta `SircError`."""
+    segurados = segurados_da_carga(valor)
+    if motivo is None:
+        segurados.pop(int(assento_id), None)
+    else:
+        segurados[int(assento_id)] = motivo_de_segurar(motivo)
+    return json.dumps({str(k): segurados[k] for k in sorted(segurados)},
+                      ensure_ascii=False)
+
+
+def assento_da_carga(con, assento_id: int) -> dict | None:
+    """O assento do acervo que ainda falta no SIRC pela carga, ou `None`. Só
+    lê. Só ele se segura."""
+    for r in sem_os_ja_enviados(con, pendentes_de_carga_do_acervo(con)):
+        if r.get("assento_id") == int(assento_id):
+            return r
+    return None
+
+
 def obito_da_carga(con, assento_id: int) -> dict | None:
     """O óbito (ou natimorto) da carga que ainda falta no SIRC, ou `None`.
     Só lê. As duas ações da conferência só valem para ele."""
@@ -1972,11 +2072,14 @@ def resumo_da_carga(con) -> dict:
             "faltam": faltam}
 
 
-def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
+def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
+                    segurados: Any = "") -> dict:
     """A carga do acervo em lotes, e quem fica de fora com o motivo. Só lê.
 
     `obitos_conferidos` é o valor da configuração
-    `CHAVE_DOS_OBITOS_CONFERIDOS`. Devolve o que `montar` devolve (os lotes já
+    `CHAVE_DOS_OBITOS_CONFERIDOS`; `segurados`, o de `CHAVE_DOS_SEGURADOS` (o
+    segurado pelo ADMIN fica de fora, com o motivo dele em primeiro lugar, e
+    sai também em `segurados`). Devolve o que `montar` devolve (os lotes já
     na ordem da carga, cada um com a `assinatura`), e mais: `escopo`,
     `ja_enviados`, `faltam`, `prontos` (os registros dos lotes),
     `obitos_a_conferir`, `obitos_liberados` (os marcados «pode mandar» que
@@ -1985,6 +2088,7 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
     escopo = pendentes_de_carga_do_acervo(con)
     faltam = sorted(sem_os_ja_enviados(con, escopo), key=_ordem_na_carga)
     liberados = obitos_liberados(obitos_conferidos)
+    seguros_do_admin = segurados_da_carga(segurados)
     repetidas = matriculas_repetidas(con)
     nomes = _nomes_da_carga(con, {r.get("assento_id") for r in faltam})
 
@@ -2004,11 +2108,14 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
                 "mandar")))
         segurar = (_texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR
                    and aid not in liberados)
-        if not motivos and not segurar:
+        if not motivos and not segurar and aid not in seguros_do_admin:
             candidatos.append(r)
             continue
         faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
         motivos = [(_categoria_da_falta(f), f) for f in faltas] + motivos
+        if aid in seguros_do_admin:
+            motivos.insert(0, (SEGURADO_PELO_ADMIN, f"{SEGURADO_PELO_ADMIN}: "
+                                                    f"{seguros_do_admin[aid]}"))
         if not motivos:
             motivos = [(OBITO_A_CONFERIR, TEXTO_DO_OBITO_A_CONFERIR)]
             obitos_a_conferir.append(r)
@@ -2044,6 +2151,8 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
                                  if r.get("assento_id") in liberados
                                  and _texto(r.get("tipo")).upper()
                                  in ESPECIES_A_CONFERIR],
+            "segurados": [{"assento_id": aid, "motivo": motivo}
+                          for aid, motivo in sorted(seguros_do_admin.items())],
             "por_motivo": por_motivo}
 
 
@@ -2658,8 +2767,18 @@ def _filiacoes_casamento(con, assento_id: Any,
 def _conjuge(con, assento_id: Any,
             indice: int, cpf: str | None = None) -> str:
     """Um `<conjuge1>` ou `<conjuge2>` inteiro — nome, nome depois do
-    casamento (só se mudou: `nome_pos_casamento`), sexo, CPF e as duas
-    filiações.
+    casamento (só se mudou: `nome_pos_casamento`), sexo, CPF, data de
+    nascimento, ocupação, endereço e as duas filiações.
+
+    **O QUE A FICHA NÃO TEM VAI «IGNORADO» (T063-C, decisão do titular de
+    11/12/2026).** O SIRC-Web recusou seis casamentos de 2016 a 2022 da carga
+    por falta, nos dois cônjuges, de: data de nascimento, ocupação, nome depois
+    do casamento, documentos (sem CPF), logradouro, número, município e UF — e
+    a mensagem é «informado ou ignorado». Os 151 mais antigos, no mesmo
+    formato, entraram: o SIRC cobra mais dos recentes, e a data de corte não se
+    sabe. Por isso não há corte por data aqui: «ignorado» quer dizer «sem o
+    dado», em todo casamento (carga, remessa do dia e alteração do acervo).
+    Com o dado, sai o dado e nenhum marcador dele.
 
     **O CPF VAI DENTRO DE `documentosConjuge`, e não como campo direto** —
     medido no XSD: `conjugeAbstrato` só tem `cpfConjugeIgnorado` (booleano);
@@ -2686,6 +2805,17 @@ def _conjuge(con, assento_id: Any,
         f"<documentosConjuge><dono>CONJUGE{indice}</dono>"
         f"{_tag('numero', cpf)}<tipo>CPF</tipo></documentosConjuge>"
         if cpf else "")
+    # O ENDEREÇO DO CÔNJUGE (T063-C) — a mesma leitura do endereço do falecido
+    # no óbito: logradouro e número partidos da linha da ficha
+    # (`_endereco_em_partes`), município e UF pela tabela do IBGE
+    # (`_municipio_sirc`), com a cidade e a UF da ficha, ou as do fim da linha
+    # («Cidade/UF»). O que não se acha vai ignorado; não se adivinha.
+    endereco = _endereco_em_partes(pessoa.get("endereco"))
+    mun, uf = _municipio_sirc(con, _texto(pessoa.get("cidade"))
+                              or endereco["cidade"],
+                              _texto(pessoa.get("uf")) or endereco["uf"])
+    data_nasc = (data_hora_sirc(pessoa.get("data_nascimento"))
+                 if _texto(pessoa.get("data_nascimento")) else "")
     # **A ORDEM É A DO `xs:sequence` DE `conjugeAbstrato`, e não a ordem
     # "natural" de escrever (nome, sexo, documento)** — achado só ao validar
     # contra o XSD de verdade: `documentosConjuge`/`cpfConjugeIgnorado` e
@@ -2695,17 +2825,33 @@ def _conjuge(con, assento_id: Any,
     # `_registro()` (nascimento) já tinha aprendido, agora num nível mais
     # fundo.
     partes = [
+        # T063-C: o município e a UF do endereço — `textoLivreMunicipio-
+        # Logradouro`, entre o código e o marcador no XSD, não sai.
+        campo("codigoIBGEMunicipioLogradouroConjuge", mun and int(mun)),
+        campo("codigoIBGEUFLogradouroConjuge", uf and int(uf)),
+        # A ocupação é CÓDIGO da CBO-CNIS, e essa tabela não veio para esta
+        # casa — a profissão está na ficha em texto, o código não. Ignorada é
+        # a verdade (a mesma régua da filiação do nascimento).
+        campo("codigoOcupacaoSDC", ""),
+        campo("dataNascimento", data_nasc),
         documento,
         _tag("cpfConjugeIgnorado", "false" if documento else "true"),
+        # Sem CPF, os outros documentos vão ignorados (T063-C): esta casa só
+        # manda o CPF (ver `_documento_obito`). Com CPF, nenhum marcador.
+        "" if documento else _tag("documentosConjugeIgnorado", "true"),
         _filiacoes_casamento(con, assento_id, indice),
+        campo("logradouroConjuge", endereco["logradouro"][:100]),
         _tag("nome", nome),
         # `nomeEspecial` do CÔNJUGE, logo depois de `nome` em `conjugeAbstrato`
         # (T057, 12/2026) — a mesma régua das filiações.
         _tag_nome_especial(nome),
         # T062: o nome depois do casamento e a marca dele, logo depois de
-        # `nomeEspecial` em `conjugeAbstrato` — e nada de quem não mudou.
+        # `nomeEspecial` em `conjugeAbstrato`.
         _tag("nomeConjugePosCasamento", nome_pos) if nome_pos else "",
         _tag_nome_especial(nome_pos, "nomeConjugePosCasamentoEspecial"),
+        # T063-C: sem troca de nome, o marcador (ver `nome_pos_casamento`).
+        "" if nome_pos else _tag("nomeConjugePosCasamentoIgnorado", "true"),
+        campo("numeroLogradouroConjuge", endereco["numero"][:20]),
         campo("sexo", SEXO.get(sexo_bruto, "")),
     ]
     return f"<conjuge{indice}>" + "".join(partes) + f"</conjuge{indice}>"
@@ -2717,9 +2863,10 @@ def _registro_casamento(con, r: dict) -> str:
 
     NÃO INVENTA O QUE NÃO MEDIU: campos do XSD que dependem de dado que este
     sistema ainda não guarda por casamento (celebrante religioso, escritura
-    antenupcial, proclamas, endereço e ocupação dos cônjuges) saem OMITIDOS
-    — são todos `minOccurs="0"` sem marcador de ignorado, e escolher por
-    semelhança seria assinar por quem preencheu.
+    antenupcial, proclamas) saem OMITIDOS — são todos `minOccurs="0"` sem
+    marcador de ignorado, e escolher por semelhança seria assinar por quem
+    preencheu. O endereço, a data de nascimento e a ocupação dos cônjuges
+    saem desde a T063-C, ou o marcador deles (ver `_conjuge`).
     """
     assento_id = r.get("assento_id")
     p = RCM.partes(_texto(r.get("matricula")))

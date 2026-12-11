@@ -358,6 +358,31 @@ _MARCA_DO_NOME_POS = "nomeConjugePosCasamentoEspecial"
 PORQUE_NOME_POS_NOVO = ("nome depois do casamento, que a inclusão não levava "
                         "(T062): o SIRC passa a tê-lo")
 
+# O CÔNJUGE «IGNORADO» (T063-C, 11/12/2026). Desde a decisão do titular, o
+# montador manda, em cada cônjuge, o dado da ficha ou o marcador de ignorado
+# (`sirc_remessa._conjuge`): data de nascimento, ocupação, nome depois do
+# casamento, documentos sem CPF e o endereço. A inclusão da carga anterior não
+# levava nem um nem outro. Na alteração:
+#   · o MARCADOR em `true` que a inclusão não tinha não é mudança de dado: o
+#     SIRC tinha o campo nulo, e «ignorado» diz o mesmo — passa, sem caixa;
+#   · o DADO que a inclusão não tinha é dado novo no SIRC: vai a confirmar, com
+#     a caixa, como o nome depois do casamento da T062. Não prova que a ficha
+#     foi corrigida pelo ato (`_diferencas_do_ato`).
+# Só no nível do cônjuge (`conjuge1[1]/...`): as filiações seguem como estão.
+_MARCADORES_DO_CONJUGE = frozenset(SIRC.MARCADORES_DO_CONJUGE)
+_DADOS_DO_CONJUGE = frozenset(SIRC.DADOS_DO_CONJUGE)
+_NIVEL_DO_CONJUGE = re.compile(r"conjuge[12]\[1\]/(\w+)")
+PORQUE_MARCADOR_DO_CONJUGE = ("marcador de ignorado do cônjuge (T063-C): a "
+                              "inclusão não tinha o dado, e ele continua sem")
+PORQUE_DADO_DO_CONJUGE_NOVO = ("dado do cônjuge que a inclusão não levava "
+                               "(T063-C): o SIRC passa a tê-lo")
+
+
+def _do_conjuge(caminho: str, nomes: frozenset) -> bool:
+    """Se o caminho é um destes campos no nível do cônjuge. Só calcula."""
+    m = _NIVEL_DO_CONJUGE.fullmatch(caminho)
+    return bool(m) and m.group(1) in nomes
+
 # O CPF AVERBADO DEPOIS DA INCLUSÃO (11/12/2026). A carga subiu com o CPF
 # «ignorado»; averbado o CPF, a alteração leva o número e o marcador sai (ou
 # vira false) — o par que o montador escreve (o valor OU o marcador; o XSD deixa
@@ -372,7 +397,8 @@ PORQUE_NOME_POS_NOVO = ("nome depois do casamento, que a inclusão não levava "
 #     marcadores `cpfFalecidoIgnorado` e `documentosFalecidoIgnorado`;
 #   · CASAMENTO — o cônjuge do «primeiro/segundo nubente» do teor (ou, sem o
 #     rótulo, do nome do teor, se for de um nubente só): `conjugeN[1]/
-#     documentosConjuge[CPF]` e `conjugeN[1]/cpfConjugeIgnorado`.
+#     documentosConjuge[CPF]` e os marcadores `conjugeN[1]/cpfConjugeIgnorado` e
+#     `documentosConjugeIgnorado` (este desde a T063-C).
 # A filiação, o declarante e o resto seguem a régua de sempre. O dono e o tipo do
 # documento (valores fixos, conferidos) vão como diferença permitida.
 PORQUE_CPF_AVERBADO = ("CPF averbado depois da inclusão (ato de CPF pendente, o "
@@ -416,7 +442,9 @@ CAMINHOS_DO_CPF: dict[str, dict[str, dict]] = {
                                       "documentosFalecidoIgnorado")}},
     **{especie: {f"NUBENTE{n}": {
         **_doc_do_cpf(f"conjuge{n}[1]/documentosConjuge", f"CONJUGE{n}"),
-        "marcas": (f"conjuge{n}[1]/cpfConjugeIgnorado",)} for n in (1, 2)}
+        # `documentosConjugeIgnorado` sai com o CPF desde a T063-C.
+        "marcas": (f"conjuge{n}[1]/cpfConjugeIgnorado",
+                   f"conjuge{n}[1]/documentosConjugeIgnorado")} for n in (1, 2)}
        for especie in ("CASAMENTO", "CASAMENTO_RELIGIOSO")},
 }
 _NUBENTE_DO_TEOR = re.compile(r"referente\s+ao?\s+(primeiro|segundo)\s+nubente\b")
@@ -934,6 +962,10 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     O `nomeConjugePosCasamento` que a inclusão não tinha (T062) vai SEMPRE para
     `a_confirmar`: é diferença, e só vai com a caixa dela.
 
+    T063-C: o marcador de ignorado do cônjuge em `true` que a inclusão não
+    tinha passa (`permitidas`); o dado do cônjuge que ela não tinha (data de
+    nascimento, endereço) vai a `a_confirmar`, com a caixa.
+
     Com `muda_dado` (há ato pendente que muda dado), o valor diferente em campo
     que existe nos dois lados não recusa: vai para `a_confirmar`, com o
     `token` da caixa que o ADMIN marca. Campo a menos e a mais recusam igual.
@@ -999,6 +1031,14 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
                 saida["permitidas"].append(
                     {**item, "porque": "marca do nome especial do nome depois do "
                                        "casamento (T062), que a inclusão não levava"})
+            elif (_do_conjuge(c, _MARCADORES_DO_CONJUGE)
+                  and _texto(alteracao[c]).lower() == "true"):
+                saida["permitidas"].append(
+                    {**item, "porque": PORQUE_MARCADOR_DO_CONJUGE})
+            elif _do_conjuge(c, _DADOS_DO_CONJUGE):
+                saida["a_confirmar"].append(
+                    {**item, "porque": PORQUE_DADO_DO_CONJUGE_NOVO,
+                     "token": token_da_diferenca(item)})
             else:
                 saida["recusas"].append(
                     {**item, "porque": "campo a mais: a inclusão não tinha"})
@@ -1168,9 +1208,12 @@ def _diferencas_do_ato(p: dict) -> list[dict]:
     """As diferenças que mostram a ficha corrigida pelo ato. O nome depois do
     casamento que a inclusão não levava (T062) só conta quando o ato é sobre o
     nome de casado(a): sem isso, ele não prova que a ficha foi atualizada. O
-    CPF averbado (e o marcador dele) é do ato de CPF, e não prova nada aqui."""
+    CPF averbado (e o marcador dele) é do ato de CPF, e não prova nada aqui;
+    nem o dado do cônjuge que a inclusão não levava (T063-C), que sai da ficha
+    com ou sem ato."""
     dif = [x for x in p["comparacao"]["a_confirmar"]
-           if x["porque"] not in (PORQUE_CPF_AVERBADO, PORQUE_MARCA_DO_CPF)]
+           if x["porque"] not in (PORQUE_CPF_AVERBADO, PORQUE_MARCA_DO_CPF,
+                                  PORQUE_DADO_DO_CONJUGE_NOVO)]
     if _muda_nome_de_casado(p["especie"], p["mudam_dado"]):
         return dif
     return [x for x in dif if x["porque"] != PORQUE_NOME_POS_NOVO]

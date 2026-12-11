@@ -9854,7 +9854,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return SIRC.carga_do_acervo(
             con, cns=_cns_rcpn(),
             obitos_conferidos=db.get_setting(
-                SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, ""))
+                SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, ""),
+            segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""))
 
     def _lote_da_carga(lote: int):
         """O lote pedido, ou `None` com o aviso. **Confere a assinatura**: os
@@ -10087,6 +10088,55 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               {"acao": "ja estava no SIRC", "referencia": referencia})
         flash("Registrado em Envios às Centrais: já estava no SIRC. Ele sai "
               "da carga.", "success")
+        return _volta_para_a_carga()
+
+    # ------------------------------------- segurar um assento fora da carga
+    #
+    # **T063-C, 11/12/2026**: o ADMIN segura um assento fora da carga do SIRC
+    # (matrícula a conferir no livro, por exemplo), com motivo, e o libera
+    # depois. Ver `SIRC.CHAVE_DOS_SEGURADOS`.
+    @app.route("/rcpn/sirc/carga/segurar", methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_segurar():
+        """«Segurar fora da carga do SIRC» (`acao=segurar`, com `assento_id` e
+        `motivo`) ou «Liberar» (`acao=liberar`, com `assento_id`). Grava só a
+        marca na configuração e a auditoria."""
+        try:
+            assento_id = int(request.form.get("assento_id") or "")
+        except ValueError:
+            flash("Informe o número do assento.", "danger")
+            return _volta_para_a_carga()
+        segurar = request.form.get("acao") != "liberar"
+        antes = db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, "")
+        if segurar:
+            with db.connect() as con:
+                assento = SIRC.assento_da_carga(con, assento_id)
+            if assento is None:
+                flash("Esse assento não falta na carga do acervo do SIRC "
+                      "(não é do acervo, ou já foi enviado).", "danger")
+                return _volta_para_a_carga()
+            try:
+                novo = SIRC.com_o_assento_segurado(
+                    antes, assento_id, request.form.get("motivo"))
+            except SIRC.SircError as erro:
+                flash(str(erro), "danger")
+                return _volta_para_a_carga()
+        else:
+            if assento_id not in SIRC.segurados_da_carga(antes):
+                flash("Esse assento não está segurado.", "warning")
+                return _volta_para_a_carga()
+            novo = SIRC.com_o_assento_segurado(antes, assento_id, None)
+        motivo = SIRC.segurados_da_carga(
+            novo if segurar else antes).get(assento_id, "")
+        db.set_settings({SIRC.CHAVE_DOS_SEGURADOS: novo})
+        audit("SIRC_CARGA_ASSENTO_SEGURADO" if segurar
+              else "SIRC_CARGA_ASSENTO_LIBERADO", "rc_assentos", assento_id,
+              {"acao": "segurado fora da carga" if segurar else "liberado",
+               "motivo": motivo})
+        flash(("Segurado: o assento fica fora da carga do SIRC até ser "
+               "liberado.") if segurar else
+              "Liberado: o assento volta à carga na próxima montagem.",
+              "success")
         return _volta_para_a_carga()
 
     @app.route("/rcpn/sirc/inexistencia", methods=["POST"])

@@ -238,6 +238,15 @@
                 <input type="hidden" name="acao" value="liberar">
                 <button class="button secondary">Não está no SIRC — pode mandar</button>
               </form>
+              {% endif %}
+              {% if x.categoria == norma.SEGURADO_PELO_ADMIN and user and user.role == 'ADMIN' %}
+              <form method="post" style="display:inline"
+                    action="{{ url_for('rcpn_sirc_carga_segurar') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="assento_id" value="{{ x.assento_id }}">
+                <input type="hidden" name="acao" value="liberar">
+                <button class="button secondary">Liberar</button>
+              </form>
               {% endif %}</td>
         </tr>
       {% endfor %}
@@ -262,6 +271,39 @@
       {% endif %}</li>
     {% endfor %}
   </ul>
+  {% endif %}
+  {% if user and user.role == 'ADMIN' %}
+  {# T063-C: segurar um assento fora da carga (matrícula a conferir no livro,
+     por exemplo), com motivo e auditoria. Ver `SIRC.CHAVE_DOS_SEGURADOS`. #}
+  <form method="post" class="small"
+        action="{{ url_for('rcpn_sirc_carga_segurar') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="acao" value="segurar">
+    <strong>Segurar fora da carga do SIRC</strong> (só ADMIN): o assento fica
+    retido, com o motivo, até ser liberado.
+    <label>Assento nº <input type="number" name="assento_id" min="1" required></label>
+    <label>Motivo <input type="text" name="motivo" minlength="{{ norma.MINIMO_DO_MOTIVO_DE_SEGURAR }}"
+           maxlength="{{ norma.MAXIMO_DO_MOTIVO_DE_SEGURAR }}" required
+           placeholder="matrícula a conferir no livro"></label>
+    <button class="button secondary">Segurar fora da carga do SIRC</button>
+  </form>
+  {% if montado_carga.segurados %}
+  <p class="small"><strong>{{ montado_carga.segurados|length }} assento(s)
+     segurado(s) pelo ADMIN</strong>: não entram em lote nenhum até serem
+     liberados.</p>
+  <ul class="small">
+    {% for s in montado_carga.segurados %}
+    <li>assento {{ s.assento_id }} — {{ s.motivo }}
+      <form method="post" style="display:inline"
+            action="{{ url_for('rcpn_sirc_carga_segurar') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="assento_id" value="{{ s.assento_id }}">
+        <input type="hidden" name="acao" value="liberar">
+        <button class="button secondary">Liberar</button>
+      </form></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% endif %}
   {% endif %}
 {% endset %}

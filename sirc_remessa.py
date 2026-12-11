@@ -1284,6 +1284,30 @@ def faltas_so_da_remessa(con, registro: dict) -> list[str]:
             "como «ignorado» sem ninguém ter dito. Informe em «Editar "
             "informações» na ficha: solteiro, para a criança; «ignorado», se "
             "ninguém sabe")
+    # **A NATURALIDADE DO FALECIDO — 10/12/2026 (T060).** O primeiro óbito
+    # enviado pela API (assento 23832) foi ACEITO e caiu na pendência
+    # «Dados Obrigatórios Incompletos — Naturalidade»: o XSD a tem como
+    # opcional, e o SIRC só a cobra depois. A ficha a tinha; o montador não a
+    # levava. Agora vai — e quem não a tem, ou tem um município que a tabela
+    # do IBGE não acha (`_municipio_sirc`), fica retido aqui, antes de sair
+    # aceito e pendente. A naturalidade dos PAIS não se cobra.
+    ficha = dict(falecido[0]) if falecido else {}
+    cidade = _texto(ficha.get("naturalidade_cidade"))
+    uf = _texto(ficha.get("naturalidade_uf"))
+    if not cidade:
+        faltas.append(
+            "a naturalidade do falecido (cidade e UF) — o campo está em "
+            "branco, e o SIRC aceita o óbito sem ela, mas o põe na pendência "
+            "«Dados obrigatórios incompletos — Naturalidade». Informe em "
+            "«Editar informações» na ficha")
+    elif not _municipio_sirc(con, cidade, uf)[0]:
+        faltas.append(
+            f"a naturalidade do falecido («{cidade}"
+            f"{'/' + uf if uf and '/' not in cidade else ''}») não se acha na "
+            "tabela de municípios do IBGE — sem o código do município, o SIRC "
+            "põe o óbito na pendência «Dados obrigatórios incompletos — "
+            "Naturalidade». Confira o nome da cidade e a UF em «Editar "
+            "informações» na ficha")
     return faltas
 
 
@@ -2363,14 +2387,28 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
         # também «DESCONHECIDO», «NÃO CONSTA», «PAI DESCONHECIDO»...
         if pessoa and nome_ausente(pessoa["nome"]):
             pessoa = {}
-        nome = pessoa["nome"] if pessoa else ""
-        sexo_bruto = _texto(pessoa["sexo"]).upper() if pessoa else ""
+        pessoa = dict(pessoa)
+        nome = pessoa.get("nome") or ""
+        sexo_bruto = _texto(pessoa.get("sexo")).upper()
+        # **A NATURALIDADE DE CADA GENITOR — 10/12/2026 (T060)**, a mesma
+        # forma de `_filiacoes_nascimento`: o município e a UF quando a
+        # tabela do IBGE os acha, e com eles o país (76); sem eles, nada —
+        # nem marcador, como no nascimento. Não se cobra (ver
+        # `faltas_so_da_remessa`). Na ordem do `xs:sequence` de
+        # `filiacaoObito`: município, UF, ..., nome, ..., país, sexo.
+        nat_mun, nat_uf = _municipio_sirc(con, pessoa.get("naturalidade_cidade"),
+                                          pessoa.get("naturalidade_uf"))
         partes.append(
             "<filiacoesObito>"
-            f"{campo('nome', nome)}"
-            f"{_tag_nome_especial(nome)}"
-            f"{campo('sexo', SEXO.get(sexo_bruto, ''))}"
-            "</filiacoesObito>")
+            + (_tag("codigoIBGEMunicipioNaturalidade", int(nat_mun))
+               if nat_mun else "")
+            + (_tag("codigoIBGEUFNaturalidade", int(nat_uf)) if nat_uf else "")
+            + campo("nome", nome)
+            + _tag_nome_especial(nome)
+            + (_tag("paisNascimento", NACIONALIDADE_BRASIL_SIRC)
+               if nat_mun else "")
+            + campo("sexo", SEXO.get(sexo_bruto, ""))
+            + "</filiacoesObito>")
     return "".join(partes)
 
 
@@ -2454,6 +2492,15 @@ def _registro_obito(con, r: dict) -> str:
     end_obito = _endereco_em_partes(
         _coluna_do_assento(con, r, "local_fato_endereco"))
     ob_mun, ob_uf = _municipio_sirc(con, end_obito["cidade"], end_obito["uf"])
+    # **A NATURALIDADE DO FALECIDO NÃO SAÍA — 10/12/2026 (T060).** O SIRC
+    # aceitou o óbito 23832 e o pôs na pendência «Naturalidade», com a ficha
+    # preenchida. A forma é a do nascimento: município e UF quando a tabela do
+    # IBGE os acha, e com o município o país (76); sem eles, nada sai — nem
+    # marcador: o manual (10.1) diz que fora do Brasil a naturalidade não é
+    # «nem informada nem ignorada». O papel novo sem ela já ficou retido em
+    # `faltas_so_da_remessa`. Serve também ao natimorto (`REGISTRADO`).
+    nat_mun, nat_uf = _municipio_sirc(con, falecido.get("naturalidade_cidade"),
+                                      falecido.get("naturalidade_uf"))
     data_nasc_falecido = data_hora_sirc(falecido.get("data_nascimento")) \
         if _texto(falecido.get("data_nascimento")) else ""
     hora_bruta = _texto(r.get("hora_fato"))
@@ -2499,8 +2546,11 @@ def _registro_obito(con, r: dict) -> str:
         (_tag("causaMorteConhecidaIgnorada", "false") if causa_morte else ""),
         campo("codigoIBGEMunicipioLogradouro", fal_mun and int(fal_mun)),
         campo("codigoIBGEMunicipioLogradouroObito", ob_mun and int(ob_mun)),
+        (_tag("codigoIBGEMunicipioNaturalidade", int(nat_mun))
+         if nat_mun else ""),
         campo("codigoIBGEUFLogradouro", fal_uf and int(fal_uf)),
         campo("codigoIBGEUFLogradouroObito", ob_uf and int(ob_uf)),
+        (_tag("codigoIBGEUFNaturalidade", int(nat_uf)) if nat_uf else ""),
         campo("corPele", COR_PELE_SIRC.get(cor_bruta, "")),
         campo("dataNascimentoFalecido", data_nasc_falecido),
         campo("dataObito", data_do_sirc(r.get("data_fato"))),
@@ -2544,6 +2594,11 @@ def _registro_obito(con, r: dict) -> str:
         campo("nomeLocalObito", nome_local[:255]),
         campo("numeroLogradouro", end_falecido["numero"][:20]),
         campo("numeroLogradouroObito", end_obito["numero"][:20]),
+        # `paisNascimento` vem depois de `numeroLogradouroObito` (e de
+        # `paisFalecimento`, que não sai) e antes de `sexo` no `xs:sequence`.
+        # **COM A NATURALIDADE BRASILEIRA VAI O PAÍS** — a regra do validador
+        # medida no nascimento (09/10/2026). A nacionalidade NÃO se deduz dele.
+        (_tag("paisNascimento", NACIONALIDADE_BRASIL_SIRC) if nat_mun else ""),
         campo("sexo", SEXO.get(sexo_bruto, "")),
         campo("tipoLocalObito", tipo_local),
         campo("tipoMorte", tipo_morte),

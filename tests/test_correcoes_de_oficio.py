@@ -263,7 +263,9 @@ def test_a_lista_fechada_do_cadastro_nao_tem_o_que_identifica_o_titulo():
                                  # a cópia repetida e a matrícula errada do acervo
                                  "RC_ASSENTO_REPETIDO", "RC_MATRICULA_DO_ACERVO",
                                  # e o dado de transcrição do assento do acervo
-                                 "RC_DADOS_DO_ASSENTO"}
+                                 "RC_DADOS_DO_ASSENTO",
+                                 # e a natureza da averbação do acervo (T061)
+                                 "RC_NATUREZA_DA_AVERBACAO"}
     assert CDO.TIPOS_QUE_SE_COPIAM == ("PAGAMENTO",)
 
 

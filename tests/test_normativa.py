@@ -49,10 +49,12 @@ def test_nenhuma_norma_tem_dois_artigos_com_o_mesmo_numero():
 
 
 def test_os_codigos_tem_os_artigos_que_tem():
-    """Contados no arquivo em 05/11/2026 (ver base_normativa/README.md)."""
+    """Contados no arquivo em 05/11/2026; o CNN passou de 906 para 912 com os
+    arts. 191-A, 193-A e 195-A a 195-D do Prov. CN 259/2026, em 11/12/2026
+    (ver base_normativa/README.md)."""
     por_chave = {n["chave"]: n for n in N.normas()}
     assert len(por_chave["codigo_de_normas_tjma"]["artigos"]) == 1036
-    assert len(por_chave["codigo_nacional_de_normas_cnj"]["artigos"]) == 906
+    assert len(por_chave["codigo_nacional_de_normas_cnj"]["artigos"]) == 912
 
 
 def test_o_artigo_do_provimento_nao_e_o_artigo_do_codigo():

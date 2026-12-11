@@ -38,7 +38,7 @@ from test_sirc_alteracao_acervo import AGORA, _con, casa          # noqa: E402,F
 from test_sirc_carga_acervo_fase7 import (                       # noqa: E402
     _abrir, _acervo, _auditorias, _carga, _cpf, _ids, _retido, _token)
 from test_sirc_nome_pos_casamento_t062 import (                  # noqa: E402
-    CASADA, NUBENTE2, XSD, _casamento, _lote_valido)
+    CASADA, ESPECIAL, NUBENTE2, XSD, _casamento, _lote_valido)
 
 pytestmark = pytest.mark.lento
 
@@ -179,6 +179,53 @@ def test_o_nome_de_casada_segue_como_na_t062(casa):
     um = xml.split("<conjuge1>")[1].split("</conjuge1>")[0]
     assert "<nomeConjugePosCasamentoIgnorado>true</nomeConjugePosCasamentoIgnorado>" in um
     assert "<nomeConjugePosCasamento>" not in um
+
+
+@pytest.mark.parametrize("nome_pos, sai", [
+    # caso 3: a ficha não tem o dado (ou declara que não se sabe)
+    (None, ""), ("", ""), ("   ", ""), ("IGNORADO", ""), ("NÃO DECLARADO", ""),
+    ("DESCONHECIDO", ""), ("NÃO CONSTA", ""),
+    # caso 2: não mudou — vai o próprio nome, nunca «MESMO»
+    ("O MESMO", NUBENTE2), ("o mesmo.", NUBENTE2), ("A MESMA", NUBENTE2),
+    ("MESMA", NUBENTE2), (NUBENTE2, NUBENTE2),
+    ("Clara Exemplo Dias", NUBENTE2), ("CLARA EXEMPLO DIÁS", NUBENTE2),
+    # caso 1: mudou — como na T062
+    (CASADA, CASADA), (f"  {CASADA} ", CASADA),
+])
+def test_os_tres_casos_do_nome_depois_do_casamento(nome_pos, sai):
+    assert SIRC.nome_pos_do_sirc({"nome": NUBENTE2, "nome_pos": nome_pos}) == sai
+
+
+def test_sem_o_nome_do_conjuge_nao_ha_o_que_repetir():
+    assert SIRC.nome_pos_do_sirc({"nome": "", "nome_pos": "O MESMO"}) == ""
+    assert SIRC.nome_pos_do_sirc(None) == ""
+
+
+def test_o_nome_repetido_leva_a_marca_calculada_sobre_ele(casa):
+    """«O MESMO» de quem tem nome especial: vai o nome, com a marca true."""
+    con = _con(casa)
+    aid = _casamento(con, numero=36, nome_pos2="O MESMO")
+    con.execute("UPDATE rc_pessoas SET nome=? WHERE assento_id=? AND papel='NUBENTE2'",
+                (ESPECIAL, aid))
+    con.commit()
+    xml = _lote_valido(con, aid)                             # valida no XSD
+    dois = xml.split("<conjuge2>")[1].split("</conjuge2>")[0]
+    assert (f"<nomeConjugePosCasamento>{ESPECIAL}</nomeConjugePosCasamento>"
+            "<nomeConjugePosCasamentoEspecial>true</nomeConjugePosCasamentoEspecial>"
+            "<numeroLogradouroConjugeIgnorado>") in dois
+    assert "nomeConjugePosCasamentoIgnorado" not in dois
+
+
+def test_a_regua_o_nome_repetido_que_a_inclusao_nao_tinha_vai_a_confirmar():
+    """Como está a régua (sem mudança na T063-C): o nome repetido do caso 2,
+    num casamento que já está no SIRC sem o campo, é diferença com caixa."""
+    inc = _inclusao_antiga()
+    alt = {**inc, "conjuge1[1]/nomeConjugePosCasamento": "NUBENTE 1 INVENTADO",
+           "conjuge1[1]/nomeConjugePosCasamentoEspecial": "false"}
+    r = ALTA.comparar(inc, alt)
+    assert r["recusas"] == []
+    assert [(x["campo"], x["porque"]) for x in r["a_confirmar"]] == [
+        ("conjuge1[1]/nomeConjugePosCasamento", ALTA.PORQUE_NOME_POS_NOVO)]
 
 
 def test_a_alteracao_tambem_leva_os_marcadores(casa):

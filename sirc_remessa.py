@@ -1467,21 +1467,27 @@ def _tag_nome_especial(nome: Any, tag: str = "nomeEspecial") -> str:
 # saía: o cônjuge que passou a assinar outro nome continuava no SIRC só com o
 # de solteiro(a), e a alteração do acervo não tinha como corrigir isso.
 #
-# SÓ SAI DE QUEM MUDOU DE NOME. O XSD declara o campo `minOccurs="0"`, e a
-# carga do acervo inteira foi aceita sem ele.
+# Na T062 só saía de quem mudou de nome (o XSD declara o campo
+# `minOccurs="0"`, e a carga do acervo de antes foi aceita sem ele). Desde a
+# T063-C, sai sempre: o campo ou o marcador.
 #
-# **SEM TROCA, VAI O MARCADOR (T063-C, decisão do titular de 11/12/2026).** A
-# T062 não mandava nem o campo nem o marcador; o SIRC-Web recusou seis
-# casamentos de 2016 a 2022 por falta de `nomeConjugePosCasamentoIgnorado`
-# («ignorado preenchido ou não ignorado vazio»). Agora, quando esta função
-# volta vazia, `_conjuge` manda o marcador. Quem mudou de nome segue como na
-# T062: o campo, a marca do nome especial e nenhum marcador.
-#
-# «Não mudou» é: `nome_pos` vazio; a frase «O MESMO» com que esta casa escreve
-# que o nome não mudou (a mesma leitura de `crc_carga._SEM_TROCA`, e «MESMO» é
-# palavra especial do SIRC, que marcaria o nome como especial); a ausência
-# declarada (`nome_ausente`); ou o mesmo nome, sem contar caixa, acento e
-# pontuação.
+# **TRÊS CASOS, POR CÔNJUGE (T063-C, decisões do titular de 11/12/2026).** A
+# T062 não mandava nem o campo nem o marcador de quem não mudou de nome; o
+# SIRC-Web recusou seis casamentos de 2016 a 2022 por falta de
+# `nomeConjugePosCasamentoIgnorado` («ignorado preenchido ou não ignorado
+# vazio»). Agora (`nome_pos_do_sirc`):
+#   1. MUDOU DE NOME — como na T062: o nome novo, a marca do nome especial
+#      dele e nenhum marcador (`nome_pos_casamento`);
+#   2. NÃO MUDOU — o próprio `nome` do cônjuge (o de solteiro, o mesmo texto da
+#      tag `nome`) no campo, a marca calculada sobre ele e nenhum marcador.
+#      «Não mudou» é a frase com que esta casa o escreve («O MESMO», a mesma
+#      leitura de `crc_carga._SEM_TROCA`) ou o mesmo nome sem contar caixa,
+#      acento e pontuação. A palavra «MESMO» nunca vai como nome (e é palavra
+#      especial do SIRC, que marcaria o nome como especial);
+#   3. A FICHA NÃO TEM O DADO — `nome_pos` vazio, ou a ausência declarada
+#      (`nome_ausente`: «IGNORADO», «NÃO DECLARADO», «DESCONHECIDO», «NÃO
+#      CONSTA»...), que diz que não se sabe, e não que o nome ficou o mesmo:
+#      `nomeConjugePosCasamentoIgnorado` true.
 _SEM_TROCA_DE_NOME = frozenset({"O MESMO", "A MESMA", "MESMO", "MESMA"})
 
 
@@ -1493,6 +1499,19 @@ def nome_pos_casamento(pessoa: dict) -> str:
             or letras == _letras((pessoa or {}).get("nome"))):
         return ""
     return nome_pos
+
+
+def nome_pos_do_sirc(pessoa: dict) -> str:
+    """O que vai em `nomeConjugePosCasamento`: o nome novo de quem mudou (caso
+    1), o próprio nome de quem não mudou (caso 2) — e vazio quando a ficha não
+    tem o dado (caso 3, que vai com o marcador). Ver os três casos acima."""
+    nome_pos = _texto((pessoa or {}).get("nome_pos"))
+    letras = _letras(nome_pos)
+    if not letras or nome_ausente(nome_pos):
+        return ""
+    if letras in _SEM_TROCA_DE_NOME or letras == _letras((pessoa or {}).get("nome")):
+        return _texto((pessoa or {}).get("nome"))
+    return nome_pos_casamento(pessoa)
 
 
 def _conferir_um_pedaco(xml: str) -> list[str]:
@@ -2767,7 +2786,7 @@ def _filiacoes_casamento(con, assento_id: Any,
 def _conjuge(con, assento_id: Any,
             indice: int, cpf: str | None = None) -> str:
     """Um `<conjuge1>` ou `<conjuge2>` inteiro — nome, nome depois do
-    casamento (só se mudou: `nome_pos_casamento`), sexo, CPF, data de
+    casamento (`nome_pos_do_sirc`), sexo, CPF, data de
     nascimento, ocupação, endereço e as duas filiações.
 
     **O QUE A FICHA NÃO TEM VAI «IGNORADO» (T063-C, decisão do titular de
@@ -2795,7 +2814,7 @@ def _conjuge(con, assento_id: Any,
                                          (f"NUBENTE{indice}",))
         pessoa = dict(achados[0]) if achados else {}
     nome = pessoa.get("nome", "")
-    nome_pos = nome_pos_casamento(pessoa)
+    nome_pos = nome_pos_do_sirc(pessoa)
     sexo_bruto = _texto(pessoa.get("sexo")).upper()
     # O CPF vem de `_registro_casamento`, que olha também a habilitação; a
     # chamada solta fica com o da ficha.
@@ -2849,7 +2868,7 @@ def _conjuge(con, assento_id: Any,
         # `nomeEspecial` em `conjugeAbstrato`.
         _tag("nomeConjugePosCasamento", nome_pos) if nome_pos else "",
         _tag_nome_especial(nome_pos, "nomeConjugePosCasamentoEspecial"),
-        # T063-C: sem troca de nome, o marcador (ver `nome_pos_casamento`).
+        # T063-C: sem o dado na ficha, o marcador (ver `nome_pos_do_sirc`).
         "" if nome_pos else _tag("nomeConjugePosCasamentoIgnorado", "true"),
         campo("numeroLogradouroConjuge", endereco["numero"][:20]),
         campo("sexo", SEXO.get(sexo_bruto, "")),

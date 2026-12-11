@@ -139,14 +139,21 @@ def test_sem_nome_pos_o_xml_e_valido_e_nao_leva_o_campo(casa):
     assert xml.count("<nomeConjugePosCasamentoIgnorado>true</nomeConjugePosCasamentoIgnorado>") == 2
 
 
-def test_o_mesmo_nome_nao_leva_o_campo_so_o_marcador(casa):
+def test_o_mesmo_nome_vai_repetido_no_campo(casa):
     con = _con(casa)
     xml = _lote_valido(con, _casamento(con, numero=2, nome_pos1="O MESMO",
                                        nome_pos2=NUBENTE2))
-    # T063-C: sem troca, só o marcador — nem o campo nem a marca do especial.
-    assert "<nomeConjugePosCasamento>" not in xml
-    assert "nomeConjugePosCasamentoEspecial" not in xml
-    assert xml.count("<nomeConjugePosCasamentoIgnorado>true</nomeConjugePosCasamentoIgnorado>") == 2
+    # T063-C (11/12/2026): quem não mudou leva o próprio nome, sem marcador.
+    assert (f"<nome>{NUBENTE1}</nome><nomeEspecial>false</nomeEspecial>"
+            f"<nomeConjugePosCasamento>{NUBENTE1}</nomeConjugePosCasamento>"
+            "<nomeConjugePosCasamentoEspecial>false</nomeConjugePosCasamentoEspecial>"
+            ) in _conjuge(xml, 1)
+    assert (f"<nome>{NUBENTE2}</nome><nomeEspecial>false</nomeEspecial>"
+            f"<nomeConjugePosCasamento>{NUBENTE2}</nomeConjugePosCasamento>"
+            "<nomeConjugePosCasamentoEspecial>false</nomeConjugePosCasamentoEspecial>"
+            ) in _conjuge(xml, 2)
+    assert "MESMO" not in xml
+    assert "nomeConjugePosCasamentoIgnorado" not in xml
 
 
 def test_com_nome_pos_sai_logo_depois_de_nome_especial(casa):

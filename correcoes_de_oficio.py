@@ -1711,6 +1711,183 @@ class TituloDevolvido(Tipo):
         return problemas + _conferir_situacoes(bd, depois)
 
 
+# ------------------------- 5b. o pagamento que a Central registra (Protesto)
+
+#: Quem o ato nasce dizendo que lavrou: o E-Ofício, como os desfechos de
+#: 30/10/2026. É o que o tira do XML da CENPROT (`protesto_cenprot_xml.
+#: pendentes` só manda o que ESTE sistema lavrou).
+ORIGEM_DO_PAGAMENTO_DA_CENTRAL = "EOFICIO"
+#: Com um destes válido, o título já tem desfecho: esta proposta não é o caminho.
+ATOS_QUE_IMPEDEM_O_PAGAMENTO_DA_CENTRAL = ("PROTESTO", "PAGAMENTO", "DESISTENCIA",
+                                           "RETIRADA", "CANCELAMENTO", "DEVOLUCAO")
+SITUACOES_DO_PAGAMENTO_DA_CENTRAL = ("APONTADO", "INTIMADO")
+
+
+class PagamentoConformeACentral(Tipo):
+    """Lança o PAGAMENTO que a CRA registra e que o E-Ofício nunca gravou.
+
+    O CASO (09/12/2026): o título 2, apontado em 17/07/2020, ficou APONTADO
+    desde a migração. A «Ficha do título» na CRA diz PAGO, com retorno em
+    20/07/2020 e repasse ao apresentante; o E-Ofício não tem ocorrência nem
+    caixa dele. Em 30/10/2026 o mesmo desfecho se lançava por script direto no
+    banco (`desfecho_conforme_cenprot_30_10.py`); desde a decisão de 29/10 a
+    escrita é do sistema, pela fila.
+
+    O EFEITO: um ato PAGAMENTO na data da Central, sem selo, livro, folha nem
+    caixa (não houve recebimento aqui), com `origem = 'EOFICIO'` e amarrado ao
+    arquivo «retornos antes da virada» (`protesto_retorno.
+    NOME_DO_INFORMADO_PELO_EOFICIO`) — a CRA já o tem, e ele não pode sair no
+    próximo retorno nem no XML da CENPROT. A situação vai a PAGO, e o título
+    sai da rotina das custas da CRA. O caminho de volta é tornar o ato sem
+    efeito (`PT_ATO_SEM_EFEITO`).
+
+    O MOTIVO CITA A PROVA: onde, na Central, está o pagamento (protocolo, data
+    do retorno). A ficha da CRA vai anexada à proposta.
+    """
+
+    chave = "PT_PAGAMENTO_CONFORME_A_CENTRAL"
+    atribuicao = ATRIBUICAO_PROTESTO
+    rotulo = "Lançar o pagamento que a CRA registra"
+    descricao = ("Título da CRA que ficou APONTADO ou INTIMADO, mas que a CRA dá "
+                 "como PAGO no tempo do E-Ofício: lança o PAGAMENTO na data da CRA, "
+                 "sem selo nem caixa, já como informado à CRA. O motivo cita onde "
+                 "está o pagamento na CRA (protocolo e data do retorno).")
+    alvo_tabela = "pt_titulos"
+    campos = (
+        ("titulo_id", "O título (número do sistema)", "numero",
+         "o número do título no sistema (o da ficha), e não o do papel"),
+        ("data_pagamento", "A data do pagamento na CRA", "data",
+         "a do retorno «Pago» na ficha do título da CRA"),
+    )
+
+    def normalizar(self, pedido):
+        # O pagamento é do tempo do E-Ofício: depois da virada, vai pela ficha.
+        from protesto_roteiro import VIRADA_DO_PROTESTO
+        recusas = []
+        ids, ruins = _ids(pedido.get("titulo_id"))
+        if ruins or len(ids) != 1:
+            recusas.append("Informe UM título, pelo número do sistema.")
+        data = _data_iso(pedido.get("data_pagamento"))
+        if data is None:
+            recusas.append("Informe a data do pagamento na CRA.")
+        elif data >= VIRADA_DO_PROTESTO:
+            recusas.append(
+                f"O pagamento de {_data_br(data)} é de depois da virada do Protesto "
+                f"({_data_br(VIRADA_DO_PROTESTO)}): ele se lança pela ficha do "
+                "título, e não por aqui.")
+        return {"titulo_id": ids[0] if len(ids) == 1 else None,
+                "data_pagamento": data}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        import protesto_pix as PIX
+        import protesto_retorno as PRT
+        tid = int(parametros["titulo_id"])
+        t = bd.um("SELECT origem FROM pt_titulos WHERE id = %s", (tid,))
+        ativo = PIX.ativo_do_titulo(bd, tid)
+        virada = bd.valor("SELECT id FROM pt_retornos WHERE nome_arquivo = %s",
+                          (PRT.NOME_DO_INFORMADO_PELO_EOFICIO["SDTBFORTP"],))
+        return {"titulos": _titulos(bd, [tid], travar=travar),
+                "origem": str(t["origem"] or "") if t else None,
+                "pix_esperando": int(ativo["id"]) if ativo else None,
+                "retorno_da_virada": int(virada) if virada else None}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        tid = str(parametros["titulo_id"])
+        t = antes["titulos"].get(tid)
+        if t is None:
+            return parametros, [f"O título {tid} não existe."], []
+        recusas, avisos = [], []
+        if antes["origem"] != "CRA":
+            recusas.append(f"O título {tid} não veio da CRA (origem "
+                           f"{antes['origem'] or '—'}): esta correção é só para o "
+                           "pagamento que a CRA registra.")
+        if t["situacao"] not in SITUACOES_DO_PAGAMENTO_DA_CENTRAL:
+            recusas.append(
+                f"O título {tid} está {t['situacao']}: só se lança o pagamento da "
+                f"Central em título {', '.join(SITUACOES_DO_PAGAMENTO_DA_CENTRAL)}.")
+        for aid, tipo in t["atos_validos"]:
+            if tipo in ATOS_QUE_IMPEDEM_O_PAGAMENTO_DA_CENTRAL:
+                recusas.append(
+                    f"O título {tid} já tem {tipo} válido (ato {aid}): o desfecho "
+                    "dele já está lançado.")
+        if antes["pix_esperando"]:
+            recusas.append(f"O título {tid} tem o PIX nº {antes['pix_esperando']} sem "
+                           "virar pagamento: resolva o PIX antes.")
+        if antes["retorno_da_virada"] is None:
+            recusas.append("Não há o registro «retornos antes da virada» do E-Ofício: "
+                           "sem ele, o pagamento sairia de novo no próximo retorno "
+                           "à CRA.")
+        tipos = [tipo for _aid, tipo in t["atos_validos"]]
+        sustacoes = [tipo for tipo in tipos if tipo in ("SUSTACAO", "REVOGACAO_SUSTACAO")]
+        if sustacoes and sustacoes[-1] == "SUSTACAO":
+            avisos.append(f"O título {tid} está sustado: confira a ordem antes de "
+                          "aprovar.")
+        avisos.append("O pagamento entra sem selo, livro, folha nem caixa: o "
+                      "recebimento foi no tempo do E-Ofício. Ele nasce como já "
+                      "informado à CRA e fica fora do retorno e do XML da CENPROT.")
+        return parametros, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        tid = str(parametros["titulo_id"])
+        data = parametros["data_pagamento"]
+        detalhe = {"pagamento_conforme_a_central": True, "central": "CRA",
+                   "data_na_central": data, "correcao_de_oficio": numero,
+                   "motivo": motivo}
+        novo = {"titulo_id": int(tid), "tipo": "PAGAMENTO", "data_ato": data,
+                "origem": ORIGEM_DO_PAGAMENTO_DA_CENTRAL,
+                "origem_chave": f"correcao_de_oficio:{numero or 0}",
+                "observacao": (f"Correção de ofício {_numero(numero)}: pagamento de "
+                               f"{_data_br(data)} conforme a CRA, ocorrido no tempo do "
+                               f"E-Ofício e que não constava aqui. {motivo}"),
+                "detalhe_json": json.dumps(detalhe, ensure_ascii=False)}
+        return {"ato_novo": novo, "retorno_id": antes["retorno_da_virada"],
+                "titulos": _situacao_depois({tid: antes["titulos"][tid]},
+                                            mais={tid: ["PAGAMENTO"]})}
+
+    def alvos(self, parametros, antes):
+        return [int(parametros["titulo_id"])], [int(parametros["titulo_id"])]
+
+    def resumo(self, parametros, antes, depois):
+        tid = str(parametros["titulo_id"])
+        return (f"Lançar no título {tid} o pagamento de "
+                f"{_data_br(parametros['data_pagamento'])} que a CRA registra "
+                f"({antes['titulos'][tid]['situacao']} → PAGO).")
+
+    def mudancas(self, antes, depois, resultado):
+        novo = depois["ato_novo"]
+        aid = (resultado or {}).get("ato_novo_id")
+        return [{"tabela": "pt_atos", "id": aid, "titulo_id": novo["titulo_id"],
+                 "rotulo": "ato novo (PAGAMENTO)" + (f" {aid}" if aid else ""),
+                 "antes": {},
+                 "depois": {**{k: novo[k] for k in ("tipo", "data_ato", "origem",
+                                                    "origem_chave", "observacao")},
+                            "retorno_id": depois["retorno_id"]}}
+                ] + _mudancas_de_situacao(antes, depois)
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        aid = _inserir_ato(bd, depois["ato_novo"], contexto)
+        bd.escrever("UPDATE pt_atos SET retorno_id = %s WHERE id = %s "
+                    "AND retorno_id IS NULL", (int(depois["retorno_id"]), aid))
+        return {"ato_novo_id": aid,
+                "titulos_com_situacao_nova": _trocar_situacoes(bd, antes, depois)}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        novo = depois["ato_novo"]
+        r = bd.um("""SELECT titulo_id, tipo, data_ato, origem, cancelado, selo,
+                            retorno_id
+                       FROM pt_atos WHERE id = %s""", (resultado["ato_novo_id"],))
+        problemas = []
+        if not r or int(r["titulo_id"]) != novo["titulo_id"] \
+                or r["tipo"] != "PAGAMENTO" or str(r["data_ato"]) != novo["data_ato"] \
+                or r["origem"] != ORIGEM_DO_PAGAMENTO_DA_CENTRAL \
+                or int(r["cancelado"] or 0) != 0 or str(r["selo"] or "").strip():
+            problemas.append("o pagamento não ficou como o depois dizia")
+        elif int(r["retorno_id"] or 0) != int(depois["retorno_id"]):
+            problemas.append("o pagamento não ficou amarrado aos retornos do "
+                             "E-Ofício: sairia de novo no próximo retorno à CRA")
+        return problemas + _conferir_situacoes(bd, depois)
+
+
 # ------------------------------- 6. o registro repetido do acervo (RTD/PJ)
 
 #: As situações de `rg_registros` (ATIVO | CANCELADO).
@@ -3249,7 +3426,7 @@ class DadosDoAssento(Tipo):
 #: O CATÁLOGO FECHADO. Tipo novo entra aqui, com a atribuição dele.
 CATALOGO: dict[str, Tipo] = {t.chave: t for t in (
     AtoSemEfeito(), SituacaoSustentada(), CadastroDoTitulo(), AtoDeCorrecao(),
-    TituloDevolvido(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
+    TituloDevolvido(), PagamentoConformeACentral(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
     TermoCanceladoNoLivro(), TermoCanceladoDesfeito(), AssentoRepetidoDoAcervo(),
     MatriculaDoAcervo(), DadosDoAssento())}
 

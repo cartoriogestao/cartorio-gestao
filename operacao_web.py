@@ -252,14 +252,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date):
             "notas":("Tabelionato de Notas",["atendimento","firma","autenticacao","procuracao","notas_ato","ata","certidao","caixa","entrega"]),
             "civil":("Registro Civil",["atendimento","nascimento","casamento","obito","rcpn","certidao","caixa","entrega"]),
             "imoveis":("Registro de Imóveis",["prenotacao","qualificacao","nota","reingresso","ri_ato","livro3","especial_ri","certidao"]),
-            "protesto":("Protesto",["atendimento","protesto","nota","caixa","certidao"]),
+            "protesto":(TR.CURSO.TITULO,[TR.CURSO.aula_id(m) for m in TR.CURSO.MODULOS]),
             "rtd-rpj":("RTD e RCPJ",["atendimento","rtd_rpj","qualificacao","nota","reingresso","certidao","caixa","entrega"])}
         if trilha not in trilhas:abort(404)
         titulo,ids=trilhas[trilha]
-        if 'entrega' not in ids:
-            ids=[*ids,'entrega']
+        if trilha!="protesto":
+            # O curso do protesto entrega instrumento e certidão nos próprios módulos.
+            ids=["roteiro-"+i for i in ids]+([] if 'entrega' in ids else ["roteiro-entrega"])
         with db.connect() as con:
-            aulas=[TR.aula_corrente(con,"roteiro-"+i,papel()) for i in ids]
+            aulas=[TR.aula_corrente(con,i,papel()) for i in ids]
             prog=TR.progresso(con,uid())
         for a in aulas:
             p=prog.get(a["id"])

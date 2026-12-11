@@ -293,10 +293,11 @@ def _alfabeto() -> str:
     return AC.ALFABETO
 
 
-def gerar_senha() -> str:
-    """Uma senha nova: `TAMANHO_DA_SENHA` caracteres sorteados por `secrets`."""
+def gerar_senha(*, numerica: bool = False) -> str:
+    """Uma senha nova: `TAMANHO_DA_SENHA` caracteres sorteados por `secrets`.
+    `numerica`: só os algarismos do alfabeto (2 a 9) — a variante da prova."""
     import secrets
-    alfabeto = _alfabeto()
+    alfabeto = "".join(c for c in _alfabeto() if c.isdigit()) if numerica else _alfabeto()
     return "".join(secrets.choice(alfabeto) for _ in range(TAMANHO_DA_SENHA))
 
 
@@ -382,18 +383,24 @@ def senha_ja_gravada(con, protocolo_id: int) -> str | None:
         return None
 
 
-def senha_do_titulo(con, protocolo_id: int, *, agora: str) -> str:
+def senha_do_titulo(con, protocolo_id: int, *, agora: str, numerica: bool = False) -> str:
     """A senha de consulta do título; cria e grava na primeira vez. ESCREVE.
 
     A cifra que não abre mais (o cofre perdeu a chave) é trocada por uma nova
     SÓ enquanto o título não subiu: depois, a do ONR é a antiga, e a troca
-    pediria `UpdateTituloAT`."""
+    pediria `UpdateTituloAT`.
+
+    `numerica` (a variante da prova, 09/12/2026): a senha que não é só de
+    algarismos é TROCADA por uma que é, enquanto o título não está no ONR —
+    a ficha e o comprovante passam a mostrar a nova, que é a que sobe."""
     init_schema(con)
     bd = banco(con)
     linha = bd.um("SELECT cifra FROM onr_at_senhas WHERE protocolo_id=%s", (int(protocolo_id),))
+    no_onr = bool(bd.valor("SELECT COUNT(*) FROM onr_at_titulos WHERE protocolo_id=%s",
+                           (int(protocolo_id),)))
     if linha:
         guardada = _decifrar(con, int(protocolo_id), linha["cifra"])
-        if guardada:
+        if guardada and (not numerica or guardada.isdigit() or no_onr):
             return guardada
         if bd.valor("SELECT COUNT(*) FROM onr_at_titulos WHERE protocolo_id=%s",
                     (int(protocolo_id),)):
@@ -402,7 +409,7 @@ def senha_do_titulo(con, protocolo_id: int, *, agora: str) -> str:
                                       "UpdateTituloAT, que o sistema ainda não faz.")
         LOG.warning("protocolo %s: a senha de consulta do ONR não abriu e foi trocada",
                     protocolo_id)
-    senha = gerar_senha()
+    senha = gerar_senha(numerica=numerica)
     bd.escrever("""INSERT INTO onr_at_senhas (protocolo_id, cifra, criada_em) VALUES (%s,%s,%s)
                    ON CONFLICT (protocolo_id) DO UPDATE SET cifra=excluded.cifra,
                        criada_em=excluded.criada_em""",
@@ -1050,7 +1057,8 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                      agora: Callable[[], str], limite: int = 100,
                      criado_ate: str | None = None, prazo_s: float | None = None,
                      so_protocolo: int | None = None, forcar: bool = False,
-                     relogio: Callable[[], float] = time.monotonic) -> dict:
+                     relogio: Callable[[], float] = time.monotonic,
+                     variantes: frozenset = frozenset()) -> dict:
     """Manda a fila ao ONR, um evento por chamada, NA ORDEM de cada título.
 
     A REDE NUNCA DENTRO DE TRANSAÇÃO: lê a fila, chama o ONR, e só então abre
@@ -1122,7 +1130,8 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                 # e a gravação de depois falhar, a próxima rodada manda a mesma.
                 try:
                     with db.transaction() as con:
-                        senha = senha_do_titulo(con, pid, agora=agora())
+                        senha = senha_do_titulo(con, pid, agora=agora(),
+                                                numerica="SENHA_NUMERICA" in variantes)
                 except Exception as e:                  # noqa: BLE001 — cofre, disco
                     erro = f"não deu para gerar a senha de consulta do ONR ({type(e).__name__})"
                     _anotar_erro(db, ev, erro, agora(), conta=False, espera=None)
@@ -1130,7 +1139,8 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                     break
                 try:
                     r = sessao.cadastrar_titulo_no_acompanhamento(
-                        dict(v["campos"], CodigoVerificador=senha))
+                        _aplicar_variantes(dict(v["campos"], CodigoVerificador=senha),
+                                           variantes))
                     id_titulo, como = _id_do_onr(r, "IDTitulo"), "CADASTRADO"
                     id_status = _id_do_onr(r, "IDStatus")
                 except WS.WSOficioRecusou as e:
@@ -1151,9 +1161,11 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                         (amb, pid, str(p["numero"]), id_titulo, como, agora(), quem))
                 feito["titulos_novos"] += 1
                 if como == "JA_EXISTIA":
-                    id_status = _mandar_status(sessao, id_titulo, ev, v["texto"])
+                    id_status = _mandar_status(sessao, id_titulo, ev, _aplicar_variantes(
+                        {"t": v["texto"]}, variantes)["t"])
             else:
-                id_status = _mandar_status(sessao, int(titulo["id_titulo_onr"]), ev, v["texto"])
+                id_status = _mandar_status(sessao, int(titulo["id_titulo_onr"]), ev,
+                                           _aplicar_variantes({"t": v["texto"]}, variantes)["t"])
         except WS.WSOficioRecusou as e:
             _anotar_erro(db, ev, str(e), agora(), conta=True, espera="RECUSA")
             feito["recusados"] += 1
@@ -1432,12 +1444,42 @@ def ler_titulos_no_onr(sessao, *, de: str, ate: str, protocolo: str = "") -> dic
     return {"ok": True, "codigo": "", "descricao": "", "qtde": qtde, "titulos": titulos}
 
 
+#: AS VARIANTES DA PROVA (09/12/2026). Quatro provas do título de prova voltaram
+#: com «código 0 — Erro de sistema», com e sem os campos de valor, enquanto a
+#: leitura do serviço responde. Para testar uma hipótese por vez sem um hotfix
+#: a cada tentativa, o ADMIN marca na tela da prova o que muda NESTE envio.
+VARIANTES = {
+    "SENHA_NUMERICA": "senha de consulta só com algarismos",
+    "TEXTO_SEM_ACENTO": "nomes, natureza e descrição sem acento nem símbolo",
+}
+
+
+def sem_acento_ascii(texto: Any) -> str:
+    """O texto só com ASCII: tira o acento, troca «º»/«ª» por «o»/«a» e os
+    traços e aspas tipográficos pelos simples; o que sobrar fora do ASCII sai."""
+    troca = {"º": "o", "ª": "a", "–": "-", "—": "-", "«": '"', "»": '"', "“": '"',
+             "”": '"', "‘": "'", "’": "'", "…": "...", "•": "*"}
+    t = "".join(troca.get(c, c) for c in str(texto or ""))
+    t = unicodedata.normalize("NFKD", t)
+    return "".join(c for c in t if not unicodedata.combining(c)).encode(
+        "ascii", "ignore").decode("ascii")
+
+
+def _aplicar_variantes(campos: dict, variantes) -> dict:
+    """Os campos do envio com a variante de texto aplicada. A da senha se
+    resolve antes, em `senha_do_titulo`."""
+    if "TEXTO_SEM_ACENTO" not in variantes:
+        return campos
+    return {k: (sem_acento_ascii(v) if isinstance(v, str) else v) for k, v in campos.items()}
+
+
 #: O que a prévia mostra no lugar da senha de consulta.
 MASCARA_DA_SENHA = "•" * TAMANHO_DA_SENHA
 
 
 def enviar_prova(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
-                 agora: Callable[[], str], protocolo_id: int, evento_id: int) -> dict:
+                 agora: Callable[[], str], protocolo_id: int, evento_id: int,
+                 variantes=()) -> dict:
     """Manda a chamada de prova: UM evento, o que a prévia mostrou. Se a fila
     mudou entre a prévia e o clique (outro evento seria o primeiro), recusa."""
     with db.connect() as con:
@@ -1448,9 +1490,14 @@ def enviar_prova(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
     if int(previa["vai"]["evento"]["id"]) != int(evento_id):
         raise AcompanhamentoError("A fila deste título mudou desde a prévia: confira de novo o "
                                   "que vai subir antes de confirmar. Nada foi enviado.")
+    estranhas = set(variantes) - set(VARIANTES)
+    if estranhas:
+        raise AcompanhamentoError(f"Variante de prova desconhecida: {sorted(estranhas)}.")
     feito = enviar_pendentes(db, sessao_de, amb=amb, quem=quem, agora=agora, limite=1,
-                             so_protocolo=int(protocolo_id), forcar=True)
+                             so_protocolo=int(protocolo_id), forcar=True,
+                             variantes=frozenset(variantes))
     feito["evento_id"] = int(evento_id)
+    feito["variantes"] = sorted(variantes)
     return feito
 
 

@@ -8,7 +8,7 @@
   portal ou pela tela da Central, depois marque aqui o que foi e escreva o
   protocolo que a Central devolveu. <strong>Esta tela não envia nada</strong>:
   ela registra que foi enviado. O que não é devido se <strong>dispensa com o
-  motivo escrito</strong>, que fica no histórico.</p>
+  motivo escrito</strong>, que fica no histórico — a dispensa é do ADMIN.</p>
   <p class="muted">O item registrado continua na lista, marcado, até a próxima
   conferência — é ela que confere o registro e fecha a cobrança.</p>
 </section>
@@ -28,6 +28,31 @@
   </details>
 </section>
 
+{% if eh_admin and cpf_na_inclusao %}
+<section class="panel">
+  <h2>CPF que já foi na inclusão ({{ cpf_na_inclusao|length }})</h2>
+  <p>Alterações do acervo em que <strong>todos</strong> os atos pendentes são de
+  CPF e de data até a inclusão do assento pela carga do acervo: o registro subiu
+  inteiro, com o CPF que a ficha já tinha. A lista é a régua do gestor; quem
+  dispensa é o ADMIN, com o motivo, e ela se confere de novo no clique.</p>
+  {% if filtro == filtro_cpf %}
+  <p><a href="{{ url_for('gestor_envios') }}">mostrar a lista inteira</a></p>
+  {% else %}
+  <p><a href="{{ url_for('gestor_envios', filtro=filtro_cpf) }}">mostrar só estas {{ cpf_na_inclusao|length }}</a></p>
+  {% endif %}
+  <form method="post" action="{{ url_for('gestor_envios_dispensar_cpf_na_inclusao') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="quantas" value="{{ cpf_na_inclusao|length }}">
+    <div class="form-row">
+      <label>Motivo da dispensa
+        <input name="motivo" required minlength="10" maxlength="300" size="50"
+               placeholder="o CPF já foi na inclusão do assento pela carga do acervo"></label>
+      <button type="submit">Dispensar estas {{ cpf_na_inclusao|length }}</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
 {% if not grupos %}
 <section class="panel">
   <p><strong>Nenhum envio cobrado agora.</strong> Ou está tudo registrado, ou a
@@ -45,7 +70,7 @@
       <tr><th></th><th>O que é</th><th>Prazo</th><th>Situação</th></tr>
       {% for i in itens %}
       <tr>
-        <td>{% if not i.ja_registrado %}<input type="checkbox" name="chave" value="{{ i.chave }}">{% endif %}</td>
+        <td>{% if not i.ja_registrado %}<input type="checkbox" name="chave" value="{{ i.chave }}"{% if i.chave in marcadas %} checked{% endif %}>{% endif %}</td>
         <td>{{ i.titulo }}{% if i.detalhe %}<br><small class="muted">{{ i.detalhe }}</small>{% endif %}</td>
         <td>{{ i.prazo or '—' }}</td>
         <td>{% if i.ja_registrado %}registrado — sai na próxima conferência
@@ -63,11 +88,13 @@
       <label>Observação <input name="mensagem" maxlength="300"></label>
       <button type="submit" name="acao" value="registrar">Registrar os marcados</button>
     </div>
+    {% if eh_admin %}
     <div class="form-row">
       <label>Motivo da dispensa (o que não é devido)
         <input name="motivo" maxlength="300" size="50"></label>
-      <button type="submit" name="acao" value="dispensar" formnovalidate>Dispensar os marcados</button>
+      <button type="submit" formaction="{{ url_for('gestor_envios_dispensar') }}" formnovalidate>Dispensar os marcados</button>
     </div>
+    {% endif %}
   </form>
 </section>
 {% endfor %}

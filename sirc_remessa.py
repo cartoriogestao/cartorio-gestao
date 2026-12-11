@@ -793,7 +793,7 @@ def pendentes_de_remessa(con,
 
 
 def pendentes_de_carga_do_acervo(con,
-                                 limite: int = 20_000) -> list[dict]:
+                                 limite: int | None = None) -> list[dict]:
     """O acervo em .docx que o SIRC nunca recebeu — não é a remessa do dia.
 
     **DECISÃO DO OFICIAL EM 14/09/2026**: o lote de 6.757 assentos
@@ -806,6 +806,11 @@ def pendentes_de_carga_do_acervo(con,
     da transcrição do livro de papel (`PREFIXO_DO_ACERVO_TRANSCRITO`,
     decisão de 17/11/2026). O E-Ofício e o resto do `ARQUIVO` ficam de fora
     até se confirmar se já cumpriram a obrigação sozinhos.
+
+    **SEM TETO DESDE 10/12/2026 (PRJ-06, fase 7).** O de 20.000 era o da
+    remessa, copiado: o acervo passou dele, a lista parou em 04/06/2013 e
+    1.887 assentos ficaram de fora sem a tela dizer. `limite` só corta quando
+    quem chama pede.
     """
     bd = banco(con)
     achados: list[dict] = []
@@ -822,10 +827,12 @@ def pendentes_de_carga_do_acervo(con,
                   AND (COALESCE(origem,'') IN ({marcadores})
                        OR (origem = %s AND (origem_chave LIKE %s
                                             OR dados_json LIKE %s)))
-             ORDER BY data_ato NULLS FIRST, id LIMIT %s""",
+             ORDER BY data_ato NULLS FIRST, id
+             {"" if limite is None else "LIMIT %s"}""",
             (*ORIGENS_DA_CARGA_DO_ACERVO, ORIGEM_DO_ACERVO_TRANSCRITO,
              PREFIXO_DO_ACERVO_TRANSCRITO + "%",
-             "%" + MARCA_DO_PACOTE_TRANSCRITO + "%", limite)):
+             "%" + MARCA_DO_PACOTE_TRANSCRITO + "%",
+             *(() if limite is None else (limite,)))):
         achados.append({**r, "onde": "rc_assentos"})
 
     achados.sort(key=lambda x: (_texto(x.get("data_ato")), x.get("id") or 0))
@@ -1685,6 +1692,415 @@ def montar(con, registros: list[dict], *,
             "a_conferir": a_conferir}
 
 
+# ------------------------------------------ a carga do acervo, em lotes
+#
+# **FASE 7 DO PRJ-06, APROVADA PELO TITULAR EM 10/12/2026.** A tela da carga
+# montava 20.000 registros a cada abertura (mais de 40 s na produção), parava
+# em 04/06/2013 pelo teto e deixava 1.887 de fora sem dizer, e oferecia de
+# novo os 15.550 que as cargas de 04/12 e 06/12 já tinham levado. Aqui:
+#
+#   · desconta o que já foi, com a regra da remessa (`sem_os_ja_enviados`);
+#   · não tem teto;
+#   · deixa de fora, com o motivo, o que a limpeza da v2 (04/12/2026) tirou à
+#     mão e a matrícula que outro assento ativo também tem;
+#   · segura os óbitos até a conferência no SIRC-Web (ver
+#     `CHAVE_DOS_OBITOS_CONFERIDOS`);
+#   · ordena por espécie — óbito, casamento, nascimento — e, dentro de cada
+#     uma, pela data do registro.
+#
+# SÓ LÊ, E NÃO MANDA NADA: quem chama decide quando montar (a tela monta no
+# botão), e cada lote continua saindo um a um, com a palavra do titular.
+
+#: A ordem dos lotes da carga: óbito primeiro, depois casamento, depois
+#: nascimento. Um número por espécie, para que os lotes de cada uma fiquem
+#: juntos (`montar` separa por espécie na ordem em que as encontra).
+ORDEM_DA_CARGA: dict[str, int] = {"OBITO": 0, "NATIMORTO": 1, "CASAMENTO": 2,
+                                  "CASAMENTO_RELIGIOSO": 3, "NASCIMENTO": 4}
+
+# **A LIMPEZA DA V2 (04/12/2026) VIRA REGRA, E NÃO LISTA DE IDS.** A v2 da
+# carga tirou 393 nascimentos à mão — o script não ficou no repositório. A
+# regra abaixo foi reconstruída comparando os 393 com os 14.577 que a v2
+# mandou, nos XML das duas versões: ela acha os 393, com o mesmo motivo, e
+# nenhum dos 14.577.
+#
+#   · NOME ANOTADO: a marca da transcrição do livro no nome do registrado ou
+#     da filiação — «[ilegível]», «[?]», o «digo» da emenda, parênteses
+#     («(averbado)», «(por averbação …)»), vírgula, ponto e vírgula. Dois
+#     pontos e aspas a v2 deixou passar, e aqui também.
+#   · CPF INCERTO: marca de transcrição («[?]», «[ilegível]»), número que não
+#     tem a forma de um CPF, ou dígito que não confere. O CPF seguido só de
+#     uma nota entre parênteses («(averbado)») a v2 mandou, só os 11 dígitos
+#     (`cpf_do_texto`).
+#   · DNV ANOTADA: «[?]» ou colchete no número.
+MARCA_DE_TRANSCRICAO = re.compile(r"[\[\]()?,;]|\bdigo\b", re.IGNORECASE)
+_MARCA_NO_NUMERO = re.compile(r"[\[\]?]")
+_CPF_COM_NOTA = re.compile(
+    r"\s*(\d{3})[.\s]?(\d{3})[.\s]?(\d{3})[-.\s]?(\d{2})(?!\d)\s*(?:\(.*\))?\s*$")
+
+#: Quem tem o nome no arquivo, além do nome do assento: a filiação e, no
+#: casamento e no óbito, os cônjuges e o falecido. O REGISTRADO não entra: o
+#: nome do nascimento que vai ao SIRC é o do assento.
+PAPEIS_COM_NOME_NA_CARGA = ("PAI", "MAE", "FALECIDO", "NUBENTE1", "NUBENTE2",
+                            "PAI_NUBENTE1", "MAE_NUBENTE1", "PAI_NUBENTE2",
+                            "MAE_NUBENTE2")
+_PAPEIS_DA_FILIACAO = ("PAI", "MAE", "PAI_NUBENTE1", "MAE_NUBENTE1",
+                       "PAI_NUBENTE2", "MAE_NUBENTE2")
+
+# As categorias de quem fica de fora — as da contagem da tela e da varredura.
+JA_NO_SIRC_DA_CARGA = "já no SIRC"
+SEM_LOCAL = "sem o local do nascimento"
+OUTRAS_FALTAS = "outras faltas"
+V2_CPF = "limpeza v2: CPF incerto"
+V2_DNV = "limpeza v2: DNV anotada"
+V2_FILIACAO = "limpeza v2: nome da filiação anotado"
+V2_NOME = "limpeza v2: nome do registrado anotado"
+MATRICULA_REPETIDA = "matrícula repetida"
+OBITO_A_CONFERIR = "óbito: conferir no SIRC-Web"
+
+# **OS ÓBITOS FICAM SEGUROS ATÉ A CONFERÊNCIA — plano da fase 7, 10/12/2026.**
+# O SIRC-Web tem 516 óbitos desta serventia de 2010 a 08/2026, a maior parte
+# digitada à mão em 2016–2018, às vezes com matrícula diferente da nossa: os
+# óbitos que o sistema acha que faltam provavelmente já estão lá. O SIRC não
+# tem operação de consulta (as do WSDL são enviar/validar e a inexistência),
+# e por isso a conferência é à mão, pela «Lista para conferir».
+#
+# A CONFERÊNCIA SE MARCA NA TELA DA CARGA, PELO ADMIN — decisão do titular,
+# 10/12/2026 (nada se grava por SQL, decisão de 29/10). Cada óbito seguro tem
+# duas ações, com auditoria:
+#   · «Já estava no SIRC»: vira registro em Envios às Centrais (`JA_NO_SIRC`,
+#     `MENSAGEM_JA_ESTAVA_NO_SIRC`) e sai da carga como qualquer já enviado;
+#   · «Não está no SIRC — pode mandar»: o id entra na lista guardada na
+#     configuração `CHAVE_DOS_OBITOS_CONFERIDOS` (só a rota grava nela), e o
+#     óbito entra no próximo «Montar os lotes». «Desmarcar» desfaz.
+CHAVE_DOS_OBITOS_CONFERIDOS = "sirc_carga_obitos_conferidos"
+ESPECIES_A_CONFERIR = ("OBITO", "NATIMORTO")
+MENSAGEM_JA_ESTAVA_NO_SIRC = "Já estava no SIRC (conferido no SIRC-Web)"
+TEXTO_DO_OBITO_A_CONFERIR = (
+    "conferir no SIRC-Web se já está lá (óbitos digitados à mão) — depois, "
+    "o ADMIN marca aqui «Já estava no SIRC» ou «Não está no SIRC — pode "
+    "mandar»")
+
+
+def nome_anotado(nome: Any) -> bool:
+    """Se o nome traz marca da transcrição do livro. Só calcula."""
+    return bool(MARCA_DE_TRANSCRICAO.search(_texto(nome)))
+
+
+def cpf_do_texto(texto: Any) -> str:
+    """Os 11 dígitos do CPF escrito no assento, ou vazio. Só calcula.
+
+    Aceita a pontuação e uma nota entre parênteses depois do número
+    («123.456.789-09 (averbado)»: a v2 mandou só os dígitos); não aceita marca
+    de transcrição nem dígito que não confere."""
+    bruto = _texto(texto)
+    if not bruto or _MARCA_NO_NUMERO.search(bruto):
+        return ""
+    achado = _CPF_COM_NOTA.match(bruto)
+    if not achado:
+        return ""
+    numero = "".join(achado.groups())
+    return numero if _cpf_valido(numero) else ""
+
+
+def cpf_incerto(texto: Any) -> bool:
+    """O CPF escrito que não se pode afirmar ao SIRC. Vazio não é incerto."""
+    return bool(_texto(texto)) and not cpf_do_texto(texto)
+
+
+def dnv_anotada(texto: Any) -> bool:
+    return bool(_MARCA_NO_NUMERO.search(_texto(texto)))
+
+
+def _so_digitos_da_matricula(valor: Any) -> str:
+    return "".join(c for c in _texto(valor) if c.isdigit())
+
+
+def matriculas_repetidas(con) -> dict[str, list[int]]:
+    """Matrícula (só os dígitos) → os assentos ATIVOS que a têm, quando são
+    mais de um. Só lê. Medido em 10/12/2026: 101 matrículas, 203 assentos
+    (67 pares de E-Ofício com importação)."""
+    donos: dict[str, list[int]] = {}
+    for linha in banco(con).ler(
+            """SELECT id, matricula FROM rc_assentos
+                WHERE COALESCE(situacao,'ATIVO') = 'ATIVO'
+                  AND COALESCE(matricula,'') <> ''"""):
+        chave = _so_digitos_da_matricula(linha["matricula"])
+        if chave:
+            donos.setdefault(chave, []).append(int(linha["id"]))
+    return {m: sorted(ids) for m, ids in donos.items() if len(ids) > 1}
+
+
+def _nomes_da_carga(con, ids: set) -> dict[int, list[tuple[str, str]]]:
+    """(papel, nome) de quem tem o nome no arquivo, por assento. Uma consulta
+    só, e não uma por assento."""
+    if not ids:
+        return {}
+    marcadores = ",".join(["%s"] * len(PAPEIS_COM_NOME_NA_CARGA))
+    nomes: dict[int, list[tuple[str, str]]] = {}
+    for linha in banco(con).ler(
+            f"""SELECT assento_id, papel, nome FROM rc_pessoas
+                 WHERE papel IN ({marcadores})""",
+            PAPEIS_COM_NOME_NA_CARGA):
+        aid = int(linha["assento_id"])
+        if aid in ids:
+            nomes.setdefault(aid, []).append(
+                (_texto(linha["papel"]).upper(), _texto(linha["nome"])))
+    return nomes
+
+
+def motivos_da_limpeza(r: dict,
+                       nomes: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """(categoria, texto) do que a limpeza da v2 deixa de fora. Só calcula.
+    Na ordem em que o campo aparece no arquivo, como a v2 relatava."""
+    motivos: list[tuple[str, str]] = []
+    if cpf_incerto(r.get("cpf_registrado")):
+        motivos.append((V2_CPF, (
+            "o CPF do registrado não se pode afirmar (marca de transcrição, "
+            "número incompleto ou dígito que não confere) — corrija pelo "
+            "livro, ou deixe em branco")))
+    if dnv_anotada(r.get("dnv")):
+        motivos.append((V2_DNV, (
+            "a DNV tem marca de transcrição («[?]») — corrija pelo livro, "
+            "ou deixe em branco")))
+    if any(nome_anotado(nome) for papel, nome in nomes
+           if papel in _PAPEIS_DA_FILIACAO and not nome_ausente(nome)):
+        motivos.append((V2_FILIACAO, (
+            "o nome da filiação tem marca de transcrição («[?]», "
+            "«[ilegível]», «digo», parênteses, vírgula) — escreva o nome como "
+            "ficou valendo")))
+    principais = [nome for papel, nome in nomes
+                  if papel not in _PAPEIS_DA_FILIACAO]
+    if nome_anotado(r.get("nome")) or any(nome_anotado(n) for n in principais):
+        motivos.append((V2_NOME, (
+            "o nome do registrado tem marca de transcrição («[?]», "
+            "«[ilegível]», «digo», parênteses, vírgula) — escreva o nome como "
+            "ficou valendo")))
+    return motivos
+
+
+def _categoria_da_falta(falta: str) -> str:
+    return SEM_LOCAL if falta.startswith("o local do nascimento") else OUTRAS_FALTAS
+
+
+def obitos_liberados(valor: Any) -> set[int]:
+    """Os ids marcados «Não está no SIRC — pode mandar», como a configuração
+    `CHAVE_DOS_OBITOS_CONFERIDOS` os guarda (separados por vírgula)."""
+    return {int(x) for x in re.findall(r"\d+", _texto(valor))}
+
+
+def com_o_obito_liberado(valor: Any, assento_id: int,
+                         pode_mandar: bool = True) -> str:
+    """O novo valor da configuração com o óbito marcado (ou desmarcado). Só
+    calcula; quem grava é a rota, com a auditoria."""
+    ids = obitos_liberados(valor)
+    if pode_mandar:
+        ids.add(int(assento_id))
+    else:
+        ids.discard(int(assento_id))
+    return ",".join(str(i) for i in sorted(ids))
+
+
+def obito_da_carga(con, assento_id: int) -> dict | None:
+    """O óbito (ou natimorto) da carga que ainda falta no SIRC, ou `None`.
+    Só lê. As duas ações da conferência só valem para ele."""
+    for r in sem_os_ja_enviados(con, pendentes_de_carga_do_acervo(con)):
+        if (r.get("assento_id") == int(assento_id)
+                and _texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR):
+            return r
+    return None
+
+
+def _ordem_na_carga(r: dict) -> tuple:
+    return (ORDEM_DA_CARGA.get(_texto(r.get("tipo")).upper(), len(ORDEM_DA_CARGA)),
+            _data_iso(r.get("data_ato")) or "9999", r.get("assento_id") or 0)
+
+
+def assinatura_do_lote(lote: dict) -> str:
+    """O que o lote leva, em 12 caracteres — para o botão de baixar conferir
+    que o lote de agora é o mesmo que a tela mostrou."""
+    return hashlib.sha256("|".join(lote.get("referencias") or [])
+                          .encode("utf-8")).hexdigest()[:12]
+
+
+def resumo_da_carga(con) -> dict:
+    """As contagens da abertura da tela, sem montar nada. Só lê."""
+    escopo = pendentes_de_carga_do_acervo(con)
+    faltam = len(sem_os_ja_enviados(con, escopo))
+    return {"escopo": len(escopo), "ja_enviados": len(escopo) - faltam,
+            "faltam": faltam}
+
+
+def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "") -> dict:
+    """A carga do acervo em lotes, e quem fica de fora com o motivo. Só lê.
+
+    `obitos_conferidos` é o valor da configuração
+    `CHAVE_DOS_OBITOS_CONFERIDOS`. Devolve o que `montar` devolve (os lotes já
+    na ordem da carga, cada um com a `assinatura`), e mais: `escopo`,
+    `ja_enviados`, `faltam`, `prontos` (os registros dos lotes),
+    `obitos_a_conferir`, `obitos_liberados` (os marcados «pode mandar» que
+    ainda faltam) e `por_motivo` (quantos ficaram de fora por categoria — a
+    primeira de cada um)."""
+    escopo = pendentes_de_carga_do_acervo(con)
+    faltam = sorted(sem_os_ja_enviados(con, escopo), key=_ordem_na_carga)
+    liberados = obitos_liberados(obitos_conferidos)
+    repetidas = matriculas_repetidas(con)
+    nomes = _nomes_da_carga(con, {r.get("assento_id") for r in faltam})
+
+    candidatos: list[dict] = []
+    de_fora: list[dict] = []
+    obitos_a_conferir: list[dict] = []
+    for r in faltam:
+        aid = r.get("assento_id")
+        motivos = motivos_da_limpeza(r, nomes.get(aid, []))
+        outros = [i for i in repetidas.get(
+            _so_digitos_da_matricula(r.get("matricula")), []) if i != aid]
+        if outros:
+            motivos.append((MATRICULA_REPETIDA, (
+                "a matrícula é a mesma do assento "
+                + ", ".join(str(i) for i in outros)
+                + " (ativo) — confira no SIRC-Web qual está lá antes de "
+                "mandar")))
+        segurar = (_texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR
+                   and aid not in liberados)
+        if not motivos and not segurar:
+            candidatos.append(r)
+            continue
+        faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
+        motivos = [(_categoria_da_falta(f), f) for f in faltas] + motivos
+        if not motivos:
+            motivos = [(OBITO_A_CONFERIR, TEXTO_DO_OBITO_A_CONFERIR)]
+            obitos_a_conferir.append(r)
+        de_fora.append({"nome": r.get("nome"), "tipo": r.get("tipo"),
+                        "onde": r.get("onde"), "assento_id": aid,
+                        "data_ato": r.get("data_ato"),
+                        "categoria": motivos[0][0],
+                        "categorias": [c for c, _ in motivos],
+                        "faltas": [t for _, t in motivos]})
+
+    montado = montar(con, candidatos, cns=cns)
+    por_id = {r.get("assento_id"): r for r in candidatos}
+    for x in montado["retidos"]:
+        x["data_ato"] = por_id.get(x.get("assento_id"), {}).get("data_ato")
+        x["categorias"] = [_categoria_da_falta(f) for f in x["faltas"]]
+        x["categoria"] = x["categorias"][0]
+    retidos_ids = {x.get("assento_id") for x in montado["retidos"]}
+    for lote in montado["lotes"]:
+        lote["assinatura"] = assinatura_do_lote(lote)
+
+    retidos = sorted(de_fora + montado["retidos"], key=lambda x: (
+        ORDEM_DA_CARGA.get(_texto(x.get("tipo")).upper(), len(ORDEM_DA_CARGA)),
+        _data_iso(x.get("data_ato")) or "9999", x.get("assento_id") or 0))
+    por_motivo: dict[str, int] = {}
+    for x in retidos:
+        por_motivo[x["categoria"]] = por_motivo.get(x["categoria"], 0) + 1
+    return {**montado, "retidos": retidos, "escopo": len(escopo),
+            "ja_enviados": len(escopo) - len(faltam), "faltam": len(faltam),
+            "prontos": [r for r in candidatos
+                        if r.get("assento_id") not in retidos_ids],
+            "obitos_a_conferir": obitos_a_conferir,
+            "obitos_liberados": [r for r in faltam
+                                 if r.get("assento_id") in liberados
+                                 and _texto(r.get("tipo")).upper()
+                                 in ESPECIES_A_CONFERIR],
+            "por_motivo": por_motivo}
+
+
+#: As colunas da «Lista para conferir» — sem nome e sem CPF: é para cruzar à
+#: mão com o SIRC-Web, pela matrícula ou por livro, folha e termo.
+COLUNAS_DA_LISTA = ("assento_id", "especie", "situacao", "matricula", "livro",
+                    "folha", "termo", "data_registro", "data_fato")
+
+
+def _data_br(valor: Any) -> str:
+    iso = _data_iso(valor)
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if iso else ""
+
+
+def lista_para_conferir(carga: dict, especie: str = "") -> str:
+    """O CSV da «Lista para conferir»: os prontos e os óbitos seguros para a
+    conferência, na ordem da carga. Só calcula; nome e CPF não entram."""
+    import io
+    import csv_seguro as CSVS
+    alvo = _texto(especie).upper()
+    saida = io.StringIO()
+    escritor = CSVS.escritor(saida, delimiter=";", lineterminator="\r\n")
+    escritor.writerow(COLUNAS_DA_LISTA)
+    linhas = ([(r, "pronto") for r in carga.get("prontos") or []]
+              + [(r, "óbito a conferir")
+                 for r in carga.get("obitos_a_conferir") or []])
+    linhas.sort(key=lambda par: _ordem_na_carga(par[0]))
+    for r, situacao in linhas:
+        tipo = _texto(r.get("tipo")).upper()
+        if alvo and tipo != alvo:
+            continue
+        matricula = _so_digitos_da_matricula(r.get("matricula"))
+        livro = folha = termo = ""
+        try:
+            p = RCM.partes(matricula)
+        except RCM.MatriculaError:
+            p = None
+        if p:
+            # NA FORMA DO SIRC-WEB («CCCCCCAASS-AAAA-L-LLLLL-FFF-TTTTTTT-DD»),
+            # e com hífen: a planilha não a lê como número e não a arredonda.
+            matricula = "-".join((p["cns"] + p["acervo"] + p["servico"],
+                                  p["ano"], p["livro_tipo"], p["livro"],
+                                  p["folha"], p["termo"], p["dv"]))
+            livro, folha, termo = (str(int(p["livro"])), str(int(p["folha"])),
+                                   str(int(p["termo"])))
+        escritor.writerow((r.get("assento_id"), tipo, situacao, matricula,
+                           livro, folha, termo, _data_br(r.get("data_ato")),
+                           _data_br(r.get("data_fato"))))
+    return saida.getvalue()
+
+
+# **O ENVIO DO LOTE SE REGISTRA NA TELA — 10/12/2026.** Sem o registro em
+# `ge_envios`, a montagem seguinte oferece de novo o mesmo lote, e
+# `sirc_alteracao_acervo.elegibilidade` recusa as averbações desses assentos
+# (ela exige a inclusão «por arquivo da carga»). As cargas de 04/12 e 06/12
+# foram gravadas fora das rotas; esta é a forma do sistema, com a MESMA
+# frase do protocolo (`sirc_alteracao_acervo._PROTOCOLOS_DA_CARGA`, a
+# primeira) e o MD5 do `.mrc` — é ele que `abrir_mrc` confere.
+PROTOCOLO_DO_LOTE_DA_CARGA = "SIRC-Web {data}, carga-acervo-{numero:03d} (arquivo {md5})"
+_NUMERO_DA_CARGA = re.compile(r"carga-acervo-(\d{3})")
+
+
+def md5_do_mrc(xml: str, *, cns: str) -> str:
+    """O MD5 do `.mrc` do lote — o mesmo arquivo que a tela baixa, porque o
+    `.mrc` sai igual sempre que o conteúdo é igual (`arquivo_mrc`)."""
+    return hashlib.md5(arquivo_mrc(xml, cns=cns)).hexdigest()
+
+
+def proximo_numero_da_carga(con) -> int:
+    """O NNN do próximo `carga-acervo-NNN`: depois do maior já registrado em
+    `ge_envios` (as cargas de 04/12 foram até o 066). Só lê."""
+    try:
+        linhas = banco(con).ler(
+            "SELECT protocolo FROM ge_envios WHERE protocolo LIKE %s",
+            ("%carga-acervo-%",))
+    except sqlite3.OperationalError:
+        return 1
+    maior = 0
+    for linha in linhas:
+        for numero in _NUMERO_DA_CARGA.findall(_texto(linha["protocolo"])):
+            maior = max(maior, int(numero))
+    return maior + 1
+
+
+def lote_ja_registrado(con, md5: str) -> bool:
+    """Se já há envio registrado com este arquivo. Só lê."""
+    try:
+        return bool(banco(con).ler(
+            "SELECT 1 FROM ge_envios WHERE central = %s AND protocolo LIKE %s "
+            "LIMIT 1", ("SIRC", f"%(arquivo {md5})%")))
+    except sqlite3.OperationalError:
+        return False
+
+
+def protocolo_do_lote(numero: int, md5: str, dia: date) -> str:
+    return PROTOCOLO_DO_LOTE_DA_CARGA.format(
+        data=dia.strftime("%d/%m/%Y"), numero=numero, md5=md5)
+
+
 # ------------------------------------- os TRÊS ATOS, embutidos na Alteração
 #
 # **NÃO HÁ ENVELOPE PRÓPRIO PARA AVERBAÇÃO/ANOTAÇÃO/RETIFICAÇÃO** — medido no
@@ -1915,6 +2331,11 @@ def _registro(con, r: dict) -> str:
             reg = dict(pessoas[0])
     sexo_bruto = _texto(reg.get("sexo")).upper()
     cpf = _texto(reg.get("cpf")) or _texto(r.get("cpf_registrado"))
+    # **O CPF COM NOTA SAI SÓ COM OS 11 DÍGITOS** (10/12/2026, PRJ-06 fase 7):
+    # «123.456.789-09 (averbado)» ia inteiro para `<cpf>`; a v2 da carga
+    # mandou só os dígitos. O incerto segue como estava — a carga o retém
+    # (`motivos_da_limpeza`).
+    cpf = cpf_do_texto(cpf) or cpf
     # **`dnv` É `string11` NO XSD — 11 CARACTERES, NO MÁXIMO.** Achado
     # conferindo o primeiro lote real: o valor guardado vem com hífens
     # (`30-94275444-3`, 13 caracteres) e estourava o limite. É a mesma

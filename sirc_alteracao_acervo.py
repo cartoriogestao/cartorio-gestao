@@ -685,8 +685,12 @@ def _do_bloco_de_ato(caminho: str) -> str:
 
 def token_da_diferenca(item: dict) -> str:
     """A caixa de UMA diferença: o campo e os dois valores. Se a ficha mudar
-    entre a conferência e o clique, a caixa marcada não serve mais."""
-    return _md5(f"{item['campo']}\x00{item.get('inclusao')}\x00{item.get('alteracao')}")[:16]
+    entre a conferência e o clique, a caixa marcada não serve mais.
+
+    SHA-256, e não o MD5 do XML: o valor do campo pode ser dado pessoal, e o
+    CodeQL recusa MD5 sobre ele (o MD5 fica só onde o SIRC o pede)."""
+    texto = f"{item['campo']}\x00{item.get('inclusao')}\x00{item.get('alteracao')}"
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16]
 
 
 def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,

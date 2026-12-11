@@ -320,6 +320,59 @@ def _pessoa(p: Mapping[str, Any], comp: Mapping[str, Any], *, relacao: int | Non
     return saida
 
 
+def _data_ordem(v: Any) -> tuple[str, str, str] | None:
+    m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", str(v or ""))
+    return (m.group(3), m.group(2), m.group(1)) if m else None
+
+
+def _donos_por_documento(donos: Iterable[Mapping[str, Any]], comp_partes: Mapping[str, Mapping[str, Any]],
+                         faltas: list[str]) -> list[tuple[dict, dict, str | None, str]]:
+    """Uma pessoa por CPF/CNPJ entre os donos ativos.
+
+    O sistema grava uma linha de `ri_partes` por ato para o mesmo dono, e o Mapa recusa o documento repetido.
+    Junta as linhas assim: a data de início é a mais antiga; o percentual é o de alguma linha que o tenha
+    (não se soma); os outros campos vêm do complemento de qualquer das linhas. Valores diferentes entre as
+    linhas, e o mesmo documento com nomes diferentes, viram falta: nada se escolhe por presunção.
+    A pessoa juntada fica com o id da primeira linha; o complemento dela vale para todas.
+    """
+    grupos: dict[str, list[Mapping[str, Any]]] = {}
+    for p in donos:
+        doc = CC.so_digitos(p.get("documento_numero"))
+        grupos.setdefault(doc or f"id:{p.get('id')}", []).append(p)
+    saida: list[tuple[dict, dict, str | None, str]] = []
+    for linhas in grupos.values():
+        base = dict(linhas[0])
+        ids = [str(p.get("id")) for p in linhas]
+        rotulo = f"proprietário {ids[0]}" + (f" (mesma pessoa nas partes {', '.join(ids[1:])})" if ids[1:] else "")
+        comps = [comp_partes.get(i, {}) for i in ids]
+        comp: dict[str, Any] = {}
+        for campo in sorted({c for k in comps for c in k} - {"percentual", "data_inicio_rel_juridica"}):
+            valores = {json.dumps(k[campo], sort_keys=True): k[campo] for k in comps if k.get(campo) is not None}
+            if len(valores) == 1:
+                comp[campo] = next(iter(valores.values()))
+            elif len(valores) > 1:
+                faltas.append(f"{rotulo}: o complemento diz {campo} diferente nas linhas da mesma pessoa")
+        # O percentual do complemento vale sobre o do banco; só se compara o banco quando ninguém o disse.
+        percentuais = {k["percentual"] for k in comps if k.get("percentual") is not None}
+        if not percentuais and len(linhas) > 1:
+            percentuais = {v for p in linhas if (v := _numero(p.get("participacao"))) is not None}
+        if len(percentuais) == 1:
+            comp["percentual"] = percentuais.pop()
+        elif len(percentuais) > 1:
+            faltas.append(f"{rotulo}: percentuais diferentes nas linhas da mesma pessoa "
+                          f"({', '.join(f'{v:g}' for v in sorted(percentuais))}); dizer o atual no complemento")
+            comp["percentual"] = None
+        if len(linhas) > 1:
+            if len({chave(p.get("nome")) for p in linhas}) > 1:
+                faltas.append(f"{rotulo}: o mesmo CPF/CNPJ com nomes diferentes; corrigir as partes")
+            base["qualificacao"] = " ".join(str(p.get("qualificacao") or "") for p in linhas)
+        datas = [d for k, p in zip(comps, linhas)
+                 if (d := k.get("data_inicio_rel_juridica") or _data_br(p.get("data_aquisicao")))]
+        datas.sort(key=lambda d: _data_ordem(d) or ("9999",))
+        saida.append((base, comp, datas[0] if datas else None, rotulo))
+    return saida
+
+
 def _partes_do_ato(classe: Classe, partes: Iterable[Mapping[str, Any]], donos: Iterable[Mapping[str, Any]],
                    data_ato: str | None, comp_partes: Mapping[str, Mapping[str, Any]], faltas: list[str],
                    avisos: list[str], precisa: dict) -> list[dict]:
@@ -359,11 +412,9 @@ def _partes_do_ato(classe: Classe, partes: Iterable[Mapping[str, Any]], donos: I
             faltas.append("a alienação fiduciária precisa do credor fiduciário entre as partes")
     else:
         # Ato que não troca o dono: vão os proprietários atuais, com a data do ato que os fez donos.
-        for p in donos:
-            comp = comp_partes.get(str(p.get("id")), {})
-            rotulo = f"proprietário {p.get('id')}"
-            saida.append(_pessoa(p, comp, relacao=PROPRIETARIO, condicao=None,
-                                 data_inicio=_data_br(p.get("data_aquisicao")), rotulo=rotulo, faltas=faltas,
+        for p, comp, data_inicio, rotulo in _donos_por_documento(donos, comp_partes, faltas):
+            saida.append(_pessoa(p, comp, relacao=PROPRIETARIO, condicao=None, data_inicio=data_inicio,
+                                 rotulo=rotulo, faltas=faltas,
                                  precisa=precisa["partes"].setdefault(str(p.get("id")), set())))
     if not saida:
         faltas.append("nenhuma pessoa para dados_pessoa (o leiaute pede ao menos uma)")

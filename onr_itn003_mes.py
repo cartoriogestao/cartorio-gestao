@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+import cpf_cnpj as CC
 import csv_seguro
 import onr_itn003 as ITN
 import onr_ir_json as J
@@ -126,6 +127,11 @@ def _anotar(modelo: dict, a: Mapping[str, Any], m: Mapping[str, Any], pessoas: l
         linha = modelo["partes"].setdefault(pid, {
             "_nome": p.get("nome"), "_documento": p.get("documento_numero"), "_papel": p.get("papel"),
             "_matricula": m.get("numero"), "_qualificacao": " ".join(str(p.get("qualificacao") or "").split())[:300]})
+        doc = CC.so_digitos(p.get("documento_numero"))
+        iguais = sorted({str(q.get("id")) for q in pessoas if q.get("proprietario_ativo") == 1 and doc
+                         and CC.so_digitos(q.get("documento_numero")) == doc and str(q.get("id")) != pid}, key=int)
+        if iguais and p.get("proprietario_ativo") == 1:
+            linha.setdefault("_mesma_pessoa_nas_partes", iguais)
         for c in sorted(campos):
             linha.setdefault(c, None)
 

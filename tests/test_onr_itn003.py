@@ -205,6 +205,42 @@ def test_averbacao_leva_os_donos_atuais_com_a_data_da_aquisicao():
     assert any("nenhuma pessoa" in f for f in sem_dono.faltas)
 
 
+AVERBACAO = {"id": 8, "tipo": "AV", "numero": 5, "data_ato": "2026-04-01",
+             "natureza_titulo": "CLÁUSULA DE INALIENABILIDADE"}
+
+
+def test_o_mesmo_dono_em_varias_linhas_vai_uma_vez_so():
+    # O sistema grava uma linha de ri_partes por ato; o Mapa recusa o CPF repetido.
+    linhas = [dict(PARTES[1], id=71, participacao="", data_aquisicao="2021-07-08"),
+              dict(PARTES[1], id=75, participacao="100", data_aquisicao="2019-01-02"),
+              dict(PARTES[1], id=79, participacao="", data_aquisicao="2024-03-04", documento_numero="11144477735")]
+    r = _montar(ato=AVERBACAO, partes=[], donos=linhas, complemento={"partes": {"79": {"estado_civil": 1}}})
+    assert r.faltas == [], r.faltas
+    [pessoa] = r.item["dados_pessoa"]
+    assert pessoa["data_inicio_rel_juridica"] == "02/01/2019"  # a mais antiga
+    assert pessoa["percentual"] == 100 and pessoa["estado_civil"] == 1
+    # Quem falta fica no id da primeira linha, e o modelo diz quais linhas são a mesma pessoa.
+    sem = _montar(ato=AVERBACAO, partes=[], donos=linhas, complemento={})
+    assert set(sem.precisa["partes"]) == {"71"}
+
+
+def test_linhas_do_mesmo_dono_que_se_contradizem_nao_saem():
+    a = dict(PARTES[1], id=71, participacao="50", data_aquisicao="2021-07-08")
+    b = dict(PARTES[1], id=75, participacao="100", data_aquisicao="2019-01-02")
+    r = _montar(ato=AVERBACAO, partes=[], donos=[a, b], complemento={"partes": {"71": {"estado_civil": 1}}})
+    assert r.item is None and any("percentuais diferentes" in f for f in r.faltas)
+    # O percentual do complemento resolve: não se soma nem se escolhe.
+    ok = _montar(ato=AVERBACAO, partes=[], donos=[a, b],
+                 complemento={"partes": {"71": {"estado_civil": 1, "percentual": 100}}})
+    assert ok.faltas == [] and ok.item["dados_pessoa"][0]["percentual"] == 100
+    briga = _montar(ato=AVERBACAO, partes=[], donos=[a, b],
+                    complemento={"partes": {"71": {"estado_civil": 1, "percentual": 100}, "75": {"estado_civil": 2}}})
+    assert any("estado_civil diferente" in f for f in briga.faltas)
+    outro_nome = _montar(ato=AVERBACAO, partes=[], donos=[a, dict(b, nome="Outra Pessoa")],
+                         complemento={"partes": {"71": {"estado_civil": 1, "percentual": 100}}})
+    assert any("nomes diferentes" in f for f in outro_nome.faltas)
+
+
 def test_pessoa_juridica_nao_tem_estado_civil_nem_e_estrangeira():
     banco_pj = {"id": 72, "nome": "Banco Exemplo S.A.", "documento_numero": "00.000.010/0001-27", "papel": "credor",
                 "participacao": "100"}
@@ -320,3 +356,22 @@ def test_a_competencia_separa_o_que_vai_o_que_falta_e_o_que_nao_vai(casa):
 
     assert [i["numero_ato"] for i in completo.itens] == ["R.3"]
     assert ITN.conferir_documento(ITN.documento(completo.itens, CASA)) == []
+
+
+def test_o_modelo_do_complemento_diz_quais_linhas_sao_o_mesmo_dono(casa):
+    db = casa["db"]
+    with db.transaction() as con:
+        b = banco(con)
+        b.escrever("CREATE TABLE IF NOT EXISTS onr_ir_fichas_fora (numero TEXT PRIMARY KEY, motivo TEXT NOT NULL, "
+                   "por TEXT NOT NULL, em TEXT NOT NULL)")
+        ficha = _ficha(b, 106)
+        compra = _ato(b, ficha, "R", 1, "2020-05-06", "COMPRA E VENDA")
+        _ato(b, ficha, "AV", 2, "2026-03-17", "CLÁUSULA DE INALIENABILIDADE")
+        for doc in ("11144477735", "111.444.777-35"):  # uma linha por ato, o mesmo dono
+            _inserir(b, "ri_partes", matricula_id=ficha, ato_id=compra, nome="Compradora Exemplo",
+                     documento_numero=doc, papel="adquirente", proprietario_ativo=1, participacao="100")
+    with db.connect() as con:
+        ids = [str(r["id"]) for r in banco(con).ler("SELECT id FROM ri_partes ORDER BY id")]
+        c = MES.competencia(con, 2026, 3)
+    assert list(c.a_completar["partes"]) == [ids[0]]
+    assert c.a_completar["partes"][ids[0]]["_mesma_pessoa_nas_partes"] == [ids[1]]

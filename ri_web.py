@@ -885,6 +885,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     # Vocabulario do SAUIN disponivel em qualquer tela: e o mesmo nome que o
     # selo eletronico reconhece, e nao adianta uma tela oferecer e outra nao.
     app.jinja_env.globals["NATUREZAS_SAUIN"] = nomes_natureza()
+    # «QUAL ATO SE CANCELA» SÓ NO ATO QUE CANCELA (T059, 10/12/2026): a ficha mostra o campo pela
+    # mesma régua com que a rota aceita o alvo — o modelo ou a natureza.
+    app.jinja_env.globals["ri_cancela_pelo_modelo_ou_natureza"] = RICANCEL.cancela_pelo_modelo_ou_natureza
+    app.jinja_env.globals["RI_PALAVRAS_QUE_CANCELAM"] = list(RICANCEL.PALAVRAS_DA_NATUREZA)
     # O campo da busca da certidão (15/10/2026) se monta na tela — a mesma
     # função que `atribuicoes_web` registra, para o RI não depender da ordem
     # em que os dois módulos sobem.
@@ -5269,6 +5273,27 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                            (alvo_id, matricula_id))
             if candidato and not candidato["cancelado"]:
                 alvos_do_cancelamento.append(dict(candidato))
+        # SÓ O ATO QUE CANCELA CANCELA (T059, 10/12/2026). A lista «Qual ato se cancela» aparecia em
+        # todo ato e o que viesse marcado era cancelado sem pergunta: uma AV de óbito cancelou uma AV
+        # de cláusulas resolutivas. Alvo marcado em ato cujo modelo e natureza não são de
+        # cancelamento, extinção ou baixa se recusa — antes de gastar número. O teor não conta
+        # aqui: o de um óbito pode citar uma baixa antiga sem cancelar nada.
+        if ids_cancela and not RICANCEL.cancela_pelo_modelo_ou_natureza(
+                natureza=request.form.get("natureza_titulo"), modelo=modelo_pedido):
+            marcados = (RICANCEL.o_que_se_cancela(alvos_do_cancelamento, m["numero"])
+                        or "um ato desta matrícula")
+            flash(f"«Qual ato se cancela» veio marcado ({marcados}), mas este ato não é de "
+                  f"cancelamento, extinção ou baixa — nem o modelo nem a natureza do título dizem "
+                  f"isso. Desmarque em «Qual ato se cancela»; se este ato cancela mesmo outro, "
+                  f"escreva na natureza (Cancelamento de…, Baixa de…, Extinção de…). O ato NÃO "
+                  f"foi lavrado — nada se perdeu.", "danger")
+            audit("RI_CANCELAMENTO_RECUSADO", "RI_MATRICULA", matricula_id,
+                  {"numero": m["numero"], "motivo": "ato_nao_e_de_cancelamento",
+                   "natureza": (request.form.get("natureza_titulo") or "").strip() or None,
+                   "modelo": modelo_pedido or None, "ids": ids_cancela})
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id,
+                                    **({"minuta": minuta_pedida}
+                                       if minuta_pedida else {})))
         if modelo_pedido in MODELOS_QUE_CANCELAM and not alvos_do_cancelamento:
             flash("Este modelo cancela ou extingue outro ato da matrícula: escolha em «Qual ato "
                   "se cancela» um ou mais atos desta matrícula que estejam de pé (Lei 6.015/1973, "
@@ -5276,6 +5301,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return redirect(url_for("ri_ficha", matricula_id=matricula_id,
                                     **({"minuta": minuta_pedida}
                                        if minuta_pedida else {})))
+        # A CONFIRMAÇÃO (T059): quem lavra diz, com todas as letras, que este ato vai cancelar
+        # aquele. Sem a caixa «Confirmo», nada se lavra.
+        if alvos_do_cancelamento and not request.form.get("confirmo_cancelamento"):
+            flash(f"Este ato vai CANCELAR {RICANCEL.o_que_se_cancela(alvos_do_cancelamento, m['numero'])}. "
+                  f"Se é isso mesmo, marque «Confirmo» ao lado de «Qual ato se cancela» e lavre de "
+                  f"novo; se não, desmarque o ato. O ato NÃO foi lavrado — nada se perdeu.",
+                  "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id,
+                                    **({"minuta": minuta_pedida}
+                                       if minuta_pedida else {})))
+        cancelamento_pelo = "formulario" if alvos_do_cancelamento else None
         if (e_acervo and not alvos_do_cancelamento
                 and RICANCEL.e_de_cancelamento(natureza=request.form.get("natureza_titulo"),
                                                teor=teor, modelo=modelo_pedido)):
@@ -5284,6 +5320,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     c for c in RICANCEL.citados_do_teor(
                         banco(con_cit), matricula_id, teor)
                     if not c.get("cancelado")]
+            cancelamento_pelo = "teor" if alvos_do_cancelamento else None
 
         # CNIB NA LAVRATURA (TJMA 506): a consulta sempre fica gravada no ato;
         # o protocolo da Central so e exigido quando a casa liga a regra.
@@ -5779,6 +5816,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                "minuta_id": minuta["id"] if minuta else None,
                "encerrou_a_ficha": encerra or None,
                "motivo_encerramento": encerra_motivo or None,
+               # OS ATOS QUE ESTE CANCELOU (T059): a marca no livro tem de aparecer na auditoria,
+               # com de onde veio — o formulário (confirmado) ou os rótulos do teor (acervo).
+               "cancelou": [{"id": int(a["id"]), "ato": RICANCEL.rotulo(a)}
+                            for a in alvos_do_cancelamento] or None,
+               "cancelamento_pelo": cancelamento_pelo,
                "cnib": {"fonte": consulta_cnib["fonte"],
                         "base_ate": consulta_cnib["base_ate"],
                         "protocolo": consulta_cnib["protocolo_consulta"],
@@ -5849,6 +5891,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  f"possível lavrar atos nela." if encerra else "")
               + f"{recado_da_prenotacao(amarrado)}{recado_do_selo}{recado_do_arquivamento}"
               + recado_dos_titulares
+              + (f" Este ato CANCELOU {RICANCEL.o_que_se_cancela(alvos_do_cancelamento, m['numero'])}."
+                 if alvos_do_cancelamento else "")
               + CNIB.recado_da_consulta(consulta_cnib),
               "warning" if ("SEM SELO" in recado_do_selo
                             or "PENDENTE" in recado_do_arquivamento

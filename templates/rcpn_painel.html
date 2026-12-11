@@ -60,7 +60,14 @@
         {% if x.alteracoes_do_acervo %}
           <br><span class="small danger">+ {{ x.alteracoes_do_acervo }} alteração(ões) sobre
           assento do acervo, fora do arquivo do dia — cobradas na Checklist</span>
-        {% elif x.erro_alteracoes_do_acervo %}
+        {% endif %}
+        {% if x.esperam_inclusao and x.esperam_inclusao.assentos %}
+          <br><span class="small muted">{{ x.esperam_inclusao.atos }} alteração(ões) em
+          {{ x.esperam_inclusao.assentos }} assento(s) esperam a inclusão do assento pela
+          carga do acervo — o SIRC ainda não tem o registro; depois da inclusão, passam
+          a ser cobradas</span>
+        {% endif %}
+        {% if x.erro_alteracoes_do_acervo %}
           <br><span class="small danger">alterações do acervo: {{ x.erro_alteracoes_do_acervo }}</span>
         {% endif %}
         {% if x.sem_protocolo %}

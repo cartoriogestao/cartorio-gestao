@@ -287,7 +287,11 @@ def _alteracoes_do_acervo(con: sqlite3.Connection, hoje: str) -> dict:
     import gestor_conferencia as GC
     try:
         dia = date.fromisoformat(_texto(hoje)[:10])
-        return {"alteracoes_do_acervo": len(GC.regra_sirc_alteracao_do_acervo(con, dia))}
+        # A QUE ESPERA A INCLUSÃO (RC017-B): o assento que o SIRC ainda não tem
+        # vai pela carga do acervo e não é cobrado como alteração — mas a conta
+        # fica à vista, para não sumir calada.
+        return {"alteracoes_do_acervo": len(GC.regra_sirc_alteracao_do_acervo(con, dia)),
+                "esperam_inclusao": GC.alteracoes_esperando_inclusao(con)}
     except Exception as erro:                # noqa: BLE001 — o motivo vai à tela
         return {"alteracoes_do_acervo": None,
                 "erro_alteracoes_do_acervo": f"não deu para medir: {erro}"}

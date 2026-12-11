@@ -118,7 +118,8 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "fica nesta lista.",
         ["Suba pelo SIRC-Web como «Alteração» do registro, com o registro inteiro.",
          "Registre o envio, com o protocolo, em Administrativo → Envios às Centrais.",
-         "Se o ato não é devido ao SIRC, dispense ali mesmo, com o motivo escrito."]),
+         "Se o ato não é devido ao SIRC, o ADMIN o dispensa ali mesmo, com o "
+         "motivo escrito."]),
     "RCPN_AVERIGUACAO_REMESSA": (
         "O termo de alegação de paternidade vai ao juiz (Lei 8.560/1992, art. 2º); "
         "a casa tem 30 dias.",

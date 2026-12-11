@@ -483,10 +483,110 @@ def regra_sirc_alteracao_do_acervo(con, hoje: date) -> list[dict]:
     do SIRC (`SIRC:rc_atos:<assento>:<data do ato mais novo>`), e por isso o
     registro do envio em «Envios às Centrais» — ou a dispensa com motivo — a
     fecha, e o conserto, quando vier, não muda a chave.
+
+    A ALTERAÇÃO ESPERA A INCLUSÃO (RC017-B, 11/12/2026): o assento que o SIRC
+    ainda não tem — nenhuma inclusão registrada — não recebe «Alteração»; ele vai
+    inteiro pela carga do acervo. Não vira achado aqui, e não some calado: o
+    painel do RCPN conta quantos esperam (`alteracoes_esperando_inclusao`).
+    Registrada a inclusão, os atos dele voltam a ser cobrados como alteração —
+    a carga não leva o bloco dos atos.
     """
+    saida = []
+    for g in _alteracoes_do_acervo(con):
+        if not g["incluido"]:
+            continue
+        pendentes = [a["data"] for a in g["pendentes"]]
+        prazo = soma_dias_uteis(min(pendentes), 1)
+        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
+        saida.append(_achado(
+            _chave_da_alteracao(g), "SIRC_ALTERACAO_ACERVO", gravidade, "RCPN",
+            f"SIRC: alteração de {str(g['especie'] or '').lower()} nº {g['numero']} "
+            f"({g['nome']}), do acervo, não enviada",
+            f"{len(pendentes)} ato(s) lavrado(s) aqui desde {min(pendentes):%d/%m/%Y} "
+            f"({', '.join(sorted(set(g['tipos'])))}). O arquivo do dia ainda não leva "
+            "alteração sobre assento do acervo: suba pelo SIRC-Web como «Alteração» "
+            "do registro e registre em Envios às Centrais; se não é devido, o ADMIN "
+            "o dispensa lá, com o motivo.", prazo,
+            "art. 225 do Código de Normas do TJMA; art. 68 da Lei 8.212/1991"))
+    return saida
+
+
+def _chave_da_alteracao(g: dict) -> str:
+    return f"SIRC:rc_atos:{g['assento_id']}:{g['ultima']}"
+
+
+#: As situações de `ge_envios` que põem o registro no SIRC (`gestor_envios.
+#: SITUACOES_DO_REGISTRO`, sem importar o módulo daqui).
+SITUACOES_DA_INCLUSAO = ("ENVIADO", "JA_NO_SIRC")
+
+#: A natureza da averbação de CPF (Provimento CNJ 63/2017, art. 6º, e o 347).
+NATUREZA_DO_CPF = "cpf_347"
+
+
+def _e_de_cpf(ato: dict) -> bool:
+    """O ato é a averbação de CPF: a natureza `cpf_347`, ou o teor no modelo da
+    casa («Averbo neste assento o CPF…», `rc_cpf.eh_teor_cpf`).
+
+    NÃO basta «CPF» em qualquer ponto do teor: a retificação que cita os
+    documentos da parte («… RG …; e CPF n.º …») também o tem, e ela é
+    alteração de verdade."""
+    if str(ato.get("natureza") or "").strip().lower() == NATUREZA_DO_CPF:
+        return True
+    import rc_cpf
+    return rc_cpf.eh_teor_cpf(ato.get("teor"))
+
+
+def _inclusoes_no_sirc(con) -> dict[int, dict]:
+    """assento -> {"carga": data da inclusão pela CARGA POR ARQUIVO, ou None}.
+
+    Inclusão é a linha do SIRC do próprio assento (`rc_assentos:<id>` ou
+    `rc_assentos:<id>:<data>`) ENVIADA ou «já estava no SIRC» (JA_NO_SIRC) — o
+    envio do dia, a carga, a resposta do SIRC. A REJEITADA e a DISPENSADA não
+    põem o registro no SIRC. A da carga por arquivo se reconhece pelo protocolo
+    (`sirc_alteracao_acervo.inclusao_da_carga`); sem o módulo, nenhuma é da
+    carga, e a dispensa em lote fica vazia. Só lê."""
+    try:
+        from sirc_alteracao_acervo import inclusao_da_carga
+    except ImportError:                      # instalação sem a tela do #778
+        def inclusao_da_carga(_protocolo):
+            return None
+    saida: dict[int, dict] = {}
+    for e in _envios(con, "SIRC"):
+        if str(e.get("situacao") or "").upper() not in SITUACOES_DA_INCLUSAO:
+            continue
+        partes = str(e["referencia"] or "").split(":")
+        if len(partes) < 2 or partes[0] != "rc_assentos" or not partes[1].isdigit():
+            continue
+        g = saida.setdefault(int(partes[1]), {"carga": None})
+        if inclusao_da_carga(e.get("protocolo")):
+            dia = _dia(e.get("enviado_em"))
+            if dia and (g["carga"] is None or dia > g["carga"]):
+                g["carga"] = dia
+    return saida
+
+
+def _tem_inclusao_no_sirc(con, assento_id: int) -> bool:
+    """A mesma régua de `_inclusoes_no_sirc`, para um assento só. Só lê."""
+    marcas = ",".join(["%s"] * len(SITUACOES_DA_INCLUSAO))
+    return banco(con).um(
+        f"""SELECT 1 AS um FROM ge_envios WHERE central = 'SIRC'
+              AND situacao IN ({marcas})
+              AND (referencia = %s OR referencia LIKE %s) LIMIT 1""",
+        (*SITUACOES_DA_INCLUSAO, f"rc_assentos:{int(assento_id)}",
+         f"rc_assentos:{int(assento_id)}:%")) is not None
+
+
+def _alteracoes_do_acervo(con) -> list[dict]:
+    """Os assentos do acervo com ato lavrado aqui ainda por mandar ao SIRC. Só lê.
+
+    Cada grupo traz os atos PENDENTES (mais novos que a última alteração
+    registrada), se o assento tem inclusão no SIRC e a data da inclusão pela
+    carga por arquivo. É a régua de `regra_sirc_alteracao_do_acervo`, da
+    dispensa em lote e do painel — uma só."""
     marcas = ",".join(["%s"] * len(ORIGENS_DO_ACERVO))
     linhas = banco(con).ler(
-        f"""SELECT a.assento_id, a.data_ato, a.tipo, s.especie, s.numero, s.nome
+        f"""SELECT a.assento_id, a.data_ato, a.tipo, a.natureza, a.teor,
+                   s.especie, s.numero, s.nome
               FROM rc_atos a JOIN rc_assentos s ON s.id = a.assento_id
              WHERE a.tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
                AND COALESCE(s.situacao,'ATIVO') = 'ATIVO'
@@ -497,33 +597,49 @@ def regra_sirc_alteracao_do_acervo(con, hoje: date) -> list[dict]:
         (*ORIGENS_DO_ACERVO, *ORIGENS_DO_ACERVO, IMPLANTACAO))
     grupos: dict[int, dict] = {}
     for r in linhas:
-        g = grupos.setdefault(int(r["assento_id"]), {**r, "datas": [], "tipos": []})
+        g = grupos.setdefault(int(r["assento_id"]), {
+            "assento_id": int(r["assento_id"]), "especie": r["especie"],
+            "numero": r["numero"], "nome": r["nome"], "atos": [], "tipos": []})
         d = _dia(r["data_ato"])
         if d:
-            g["datas"].append(d)
+            g["atos"].append({"data": d, "cpf": _e_de_cpf(r)})
             g["tipos"].append(str(r["tipo"] or "").lower())
     enviados = _referencias_enviadas(con, "SIRC")
+    inclusoes = _inclusoes_no_sirc(con)
     saida = []
     for aid, g in grupos.items():
-        if not g["datas"]:
+        if not g["atos"]:
             continue
-        ultima = max(g["datas"])
         ja = _ultimo_envio_da_alteracao(enviados, aid)
-        pendentes = [d for d in g["datas"] if ja is None or d > ja]
+        pendentes = [a for a in g["atos"] if ja is None or a["data"] > ja]
         if not pendentes:
             continue
-        prazo = soma_dias_uteis(min(pendentes), 1)
-        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
-        saida.append(_achado(
-            f"SIRC:rc_atos:{aid}:{ultima}", "SIRC_ALTERACAO_ACERVO", gravidade, "RCPN",
-            f"SIRC: alteração de {str(g['especie'] or '').lower()} nº {g['numero']} "
-            f"({g['nome']}), do acervo, não enviada",
-            f"{len(pendentes)} ato(s) lavrado(s) aqui desde {min(pendentes):%d/%m/%Y} "
-            f"({', '.join(sorted(set(g['tipos'])))}). O arquivo do dia ainda não leva "
-            "alteração sobre assento do acervo: suba pelo SIRC-Web como «Alteração» "
-            "do registro e registre em Envios às Centrais, ou dispense lá com o "
-            "motivo.", prazo,
-            "art. 225 do Código de Normas do TJMA; art. 68 da Lei 8.212/1991"))
+        inclusao = inclusoes.get(aid)
+        saida.append({**g, "ultima": max(a["data"] for a in g["atos"]),
+                      "pendentes": pendentes, "incluido": inclusao is not None,
+                      "carga": (inclusao or {}).get("carga")})
+    return saida
+
+
+def alteracoes_esperando_inclusao(con) -> dict:
+    """Quantas alterações do acervo esperam a inclusão do assento pela carga (e
+    por isso não são cobradas como alteração). Só lê."""
+    sem = [g for g in _alteracoes_do_acervo(con) if not g["incluido"]]
+    return {"assentos": len(sem), "atos": sum(len(g["pendentes"]) for g in sem)}
+
+
+def alteracoes_de_cpf_ja_na_inclusao(con) -> list[str]:
+    """As chaves das alterações do acervo que a inclusão pela carga já levou.
+
+    TODOS os atos pendentes são de CPF (`_e_de_cpf`) e de data até a da inclusão
+    do assento pela carga por arquivo: o CPF estava na ficha quando o registro
+    subiu inteiro. É o que a dispensa em lote de «Envios às Centrais» marca —
+    ela não decide, só propõe; quem dispensa é o ADMIN, com o motivo. Só lê."""
+    saida = []
+    for g in _alteracoes_do_acervo(con):
+        if (g["incluido"] and g["carga"]
+                and all(a["cpf"] and a["data"] <= g["carga"] for a in g["pendentes"])):
+            saida.append(_chave_da_alteracao(g))
     return saida
 
 
@@ -646,7 +762,11 @@ def _segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
         onde, aid = partes[1], int(partes[2])
         refs = _referencias_enviadas(con, "SIRC")
         alvo = ":".join(partes[1:])
-        if alvo in refs or f"rc_assentos:{aid}" in refs:
+        if alvo in refs:
+            return False
+        # A INCLUSÃO NÃO DÁ BAIXA NA ALTERAÇÃO DO ACERVO (RC017-B): ela só é
+        # cobrada depois da inclusão, e a carga não leva o bloco dos atos.
+        if regra == "SIRC" and f"rc_assentos:{aid}" in refs:
             return False
         if onde == "rc_assentos" and any(r.startswith(f"rc_assentos:{aid}:") for r in refs):
             return False            # o registro subiu (a data do ato foi corrigida depois)
@@ -656,6 +776,8 @@ def _segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
                 return False
         if _cancelado_ou_sumiu(con, aid):
             return False
+        if regra == "SIRC_ALTERACAO_ACERVO" and not _tem_inclusao_no_sirc(con, aid):
+            return False            # espera a inclusão pela carga do acervo (RC017-B)
         if regra == "SIRC" and aid in assentos_fora_da_cobranca(con):
             return False            # reclassificado: acervo ou sem termo (RCPN_INACABADO)
         # A MESMA OBRIGAÇÃO COM OUTRA CHAVE: averbação nova muda a data da chave.

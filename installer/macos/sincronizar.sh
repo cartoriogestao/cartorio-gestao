@@ -10,19 +10,34 @@
 #   5. a situação da réplica, anotada em sincronia.log — o `situacao` sai 1 se atrasou ou
 #      perdeu a ligação com o principal, e este script sai com o mesmo código: é o que o
 #      launchd mostra em `launchctl list` (coluna do meio) e o que a conferência lê.
-# Depois de assumir (CG_MODO_RESERVA=0), não faz mais nada: não há de onde copiar.
+# Depois de assumir (CG_MODO_RESERVA=0) não há de onde copiar: a rodada só faz a VOLTA
+# AUTOMÁTICA (ordem do oficial, 11/12/2026) — quando o Windows responde há 10 minutos seguidos,
+# o Mac devolve a ele o que gravou e volta a ser reserva (`reserva.py volta-automatica`). Um
+# desligar que parou no meio é tentado de novo na rodada seguinte; conflito nos atos fica para
+# o oficial (contingencia/volta-parada-por-conflito.txt).
 set -uo pipefail
 # A pasta da instalação: este script mora em <pasta>/sistema/installer/macos.
 PASTA="$(cd "$(dirname "$0")/../../.." && pwd)"
 LOG="$PASTA/sincronia.log"
 set -a; source "$PASTA/reserva.env"; set +a
 export PGPASSFILE="${PGPASSFILE:-$HOME/.pgpass}"
-[ "${CG_MODO_RESERVA:-0}" = "1" ] || exit 0
-# No meio de um desligar (o Mac devolvendo ao Windows), a sincronia espera: o esquema e a
-# versão não mudam debaixo da transmissão.
-[ -e "${CARTORIO_GESTAO_DATA:-$PASTA}/contingencia/volta-em-andamento" ] && exit 0
 PY="$PASTA/venv/bin/python"; FERRAMENTA="$PASTA/sistema/tools/reserva.py"
 agora() { date "+%Y-%m-%d %H:%M:%S"; }
+avisar() { /usr/bin/osascript -e "display notification \"$1\" with title \"Servidor reserva\"" >/dev/null 2>&1 || true; }
+if [ "${CG_MODO_RESERVA:-0}" != "1" ] || [ -e "${CARTORIO_GESTAO_DATA:-$PASTA}/contingencia/volta-em-andamento" ]; then
+  VOLTA="$("$PY" "$FERRAMENTA" volta-automatica 2>&1)"
+  CODIGO_DA_VOLTA=$?
+  if [ -n "$VOLTA" ]; then
+    printf '%s\n' "$VOLTA" > "$PASTA/logs/volta-automatica-$(date +%Y%m%d-%H%M%S).log"
+    echo "$(agora) $(printf '%s' "$VOLTA" | grep -E '^(volta automática|PRONTO|PAROU|Recuso)' | tr '\n' ' ' | cut -c1-400)" >>"$LOG"
+  fi
+  case "$CODIGO_DA_VOLTA" in
+    0) printf '%s' "$VOLTA" | grep -q '^PRONTO' && avisar "O Windows voltou: o Mac devolveu o que gravou e é a reserva de novo." ;;
+    3) printf '%s' "$VOLTA" | grep -q 'volta automática' && avisar "A volta ao Windows parou num conflito: o Mac só lê. Ver contingencia/plano-da-volta." ;;
+    *) avisar "A volta ao Windows não terminou (código $CODIGO_DA_VOLTA): tenta de novo em 5 minutos." ;;
+  esac
+  exit "$CODIGO_DA_VOLTA"
+fi
 
 # 1. os arquivos (a senha do compartilhamento fica nas Chaves do macOS: ver o roteiro)
 if [ -n "${CG_RESERVA_SMB:-}" ]; then

@@ -476,3 +476,117 @@ def test_o_desligar_poe_o_processo_em_modo_reserva_para_refazer_a_replica(tmp_pa
     assert "CG_MODO_RESERVA=1" in env.read_text(encoding="utf-8")
     assert "user=cg_leitor" in env.read_text(encoding="utf-8")
     TRAVA.recusar_montar(local, "host=10.0.0.9 port=5432 dbname=c", "producao")
+
+
+# ------------------------------------------------------------------ a volta automática (11/12/2026)
+
+def test_whatsapp_e_ia_ficam_com_o_windows_mesmo_em_conflito():
+    """Os dois servidores puxaram as mesmas mensagens: o que o Mac mexeu no WhatsApp não vai."""
+    p = V.aplicar_regras(V.Plano("wa_mensagem", levar=[(225,)], conflitos=[(217,), (218,)]))
+    assert not p.mexe and not p.conflitos and len(p.do_windows) == 3
+    p = V.aplicar_regras(V.Plano("ia_uso", levar=[(1,)], conflitos=[(883,)]))
+    assert not p.mexe and not p.conflitos
+    p = V.aplicar_regras(V.Plano("dois_fatores", conflitos=[(1,)]))
+    assert not p.conflitos
+
+
+def test_dispensa_e_tarefa_levam_o_que_so_o_mac_mexeu_e_o_conflito_fica_no_windows():
+    p = V.aplicar_regras(V.Plano("nu_aviso_dispensa", levar=[(11, 1)], conflitos=[(11, 2)]))
+    assert p.levar == [(11, 1)] and not p.conflitos and p.do_windows == [(11, 2)]
+    p = V.aplicar_regras(V.Plano("tasks", levar=[(838,)]))
+    assert p.levar == [(838,)]
+
+
+def test_conflito_nos_atos_continua_parando_a_volta():
+    p = V.aplicar_regras(V.Plano("ge_envios", conflitos=[(15858,)]))
+    assert p.conflitos == [(15858,)]
+    p = V.aplicar_regras(V.Plano("rc_assentos", conflitos=[(8399,)]))
+    assert p.conflitos == [(8399,)]
+
+
+def test_o_windows_tem_de_responder_dez_minutos_seguidos(tmp_path):
+    estado = tmp_path / "desde.txt"
+    assert not V.windows_de_volta(estado, True, 1000.0)
+    assert not V.windows_de_volta(estado, True, 1000.0 + 9 * 60)
+    assert V.windows_de_volta(estado, True, 1000.0 + 10 * 60)
+    # uma falha zera a conta
+    assert not V.windows_de_volta(estado, False, 2000.0)
+    assert not estado.exists()
+    assert not V.windows_de_volta(estado, True, 3000.0)
+    assert not V.windows_de_volta(estado, True, 3000.0 + 5 * 60)
+
+
+def _instalacao(tmp_path, *, modo="0"):
+    dados = tmp_path
+    (dados / "contingencia").mkdir()
+    env = dados / "reserva.env"
+    env.write_text(f"CG_MODO_RESERVA={modo}\n", encoding="utf-8")
+    marco = dados / "contingencia" / "assumir.dump"
+    marco.write_bytes(b"x")
+    return dados, env, marco
+
+
+def _volta(monkeypatch, tmp_path, *, responde=True, codigo=0, modo="0", agora=0.0, dados=None):
+    import reserva
+    if dados is None:
+        dados, env, marco = _instalacao(tmp_path, modo=modo)
+    else:
+        env, marco = dados / "reserva.env", dados / "contingencia" / "assumir.dump"
+    chamadas = []
+    monkeypatch.setattr(reserva, "_principal_responde", lambda dsn: responde)
+    monkeypatch.setattr(V, "testar_destino", lambda d: [])
+
+    def desligar_(*a, **k):
+        chamadas.append(k)
+        return codigo
+    saida = reserva.volta_automatica("local", "principal", "producao", marco=marco, env=env,
+                                     dados=dados, agora=agora, desligar_=desligar_)
+    return saida, chamadas, dados
+
+
+def test_volta_automatica_espera_e_depois_desliga_gravando(monkeypatch, tmp_path):
+    saida, chamadas, dados = _volta(monkeypatch, tmp_path, agora=0.0)
+    assert saida == 0 and not chamadas
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, agora=600.0, dados=dados)
+    assert saida == 0 and chamadas and chamadas[0]["gravar"] is True
+    assert not (dados / "contingencia" / "windows-respondendo-desde.txt").exists()
+
+
+def test_volta_automatica_nao_faz_nada_com_o_mac_reserva(monkeypatch, tmp_path):
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, modo="1", agora=10_000.0)
+    assert saida == 0 and not chamadas
+
+
+def test_volta_automatica_desligada_pela_variavel(monkeypatch, tmp_path):
+    monkeypatch.setenv("CG_RESERVA_VOLTA_AUTOMATICA", "0")
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path)
+    assert saida == 0 and not chamadas
+
+
+def test_conflito_para_e_a_sincronia_nao_insiste(monkeypatch, tmp_path):
+    import reserva
+    saida, chamadas, dados = _volta(monkeypatch, tmp_path, codigo=3, agora=0.0)
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, codigo=3, agora=600.0, dados=dados)
+    assert saida == 3 and len(chamadas) == 1
+    assert (dados / "contingencia" / reserva.ARQUIVO_DE_CONFLITO).exists()
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, codigo=3, agora=1200.0, dados=dados)
+    assert saida == 3 and not chamadas
+
+
+def test_desligar_que_parou_no_meio_e_tentado_de_novo(monkeypatch, tmp_path):
+    dados, env, marco = _instalacao(tmp_path, modo="1")
+    (dados / "contingencia" / "volta-em-andamento").write_text("x\n", encoding="utf-8")
+    _volta(monkeypatch, tmp_path, agora=0.0, dados=dados)
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, agora=600.0, dados=dados)
+    assert saida == 0 and chamadas
+
+
+def test_o_ssh_da_volta_tem_tempo_limite():
+    vistos = []
+
+    def rodar(argv, **k):
+        vistos.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"cg_sistema", b"")
+    d = V.Destino(ssh="windows", psql="C:/psql.exe", arquivo_de_senha="C:/pgpass", pasta="C:/t")
+    V.testar_destino(d, rodar)
+    assert "ConnectTimeout=15" in vistos[0]

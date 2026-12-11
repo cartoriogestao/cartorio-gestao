@@ -33,12 +33,17 @@ case "${1:-estado}" in
       [ -f "$MARCADOR" ] && echo "Assumiu em $(stat -f '%Sm' -t '%d/%m/%Y %H:%M' "$(cat "$MARCADOR")" 2>/dev/null || echo '?')."
       echo "Endereço pelo Tailscale: $(endereco)"
       echo "O servidor Windows NÃO pode lançar enquanto isso."
+      echo "A volta é automática: quando o Windows responder por 10 minutos seguidos, o Mac devolve"
+      echo "a ele o que gravou e volta a ser reserva (a sincronia confere de 5 em 5 minutos)."
     else
       echo "RESERVA"
       echo "Este Mac é a reserva: copia o Windows e só consulta."
-      if [ -e "$CONT/volta-em-andamento" ]; then
-        echo "ATENÇÃO: um desligar parou no meio. O Windows e o Mac estão só lendo."
-        echo "Ligar devolve o lançamento ao Mac; desligar de novo tenta terminar a volta."
+      if [ -e "$CONT/volta-parada-por-conflito.txt" ]; then
+        echo "ATENÇÃO: a volta ao Windows parou num conflito (o plano está em contingencia/)."
+        echo "O Mac só lê; o Windows segue lançando. Quem decide é o oficial."
+      elif [ -e "$CONT/volta-em-andamento" ]; then
+        echo "ATENÇÃO: a volta ao Windows parou no meio. O Mac só lê; o Windows segue lançando."
+        echo "A sincronia tenta terminar de 5 em 5 minutos; desligar de novo tenta agora."
       fi
       tail -n 1 "$PASTA/sincronia.log" 2>/dev/null | cut -c1-200
     fi

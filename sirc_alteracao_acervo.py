@@ -57,6 +57,59 @@ DE PÉ SOBRE A PRODUÇÃO SEM O #738 (hotfix)
     daqui e a do gestor não se separem, o teste
     `test_a_regua_e_a_do_gestor` confere na main.
 
+A AVERBAÇÃO QUE MUDA DADO, E A FICHA (decisão do titular, 09/12/2026)
+    O piloto mostrou o furo: a averbação de retificação foi, e a ficha ainda
+    dizia o que a averbação corrigiu — a alteração mandaria ao SIRC o dado
+    VELHO por cima do registro. Por isso, quando um ato PENDENTE muda dado
+    (`muda_dado`: art. 109 ou 110, natureza de retificação, de nome, de
+    prenome ou de filiação, ou ato de RETIFICAÇÃO; o CPF não muda dado):
+      · a diferença de VALOR, em campo que existe nos dois lados, deixa de
+        recusar: vai listada ao lado do texto do ato, e o ADMIN a confirma UMA
+        A UMA no formulário do envio (conferida de novo no clique). Campo a
+        menos e campo a mais continuam recusando sempre — salvo o CPF
+        averbado depois da inclusão (11/12/2026, `cpf_dos_atos`): com ato de
+        CPF pendente da pessoa e o mesmo número do teor, o número a mais e o
+        marcador de ignorado que sai também vão a confirmar;
+      · e se NÃO houver diferença de valor nenhuma, fica RETIDA: a ficha está
+        como antes, e a tela diz onde corrigi-la.
+    Sem ato que muda dado, qualquer diferença recusa, como antes.
+
+A CORREÇÃO DA CARGA (T067-B, 11/12/2026)
+    A carga subiu um valor errado (erro de leitura da transcrição), e a ficha
+    está certa pelo livro — sem ato nenhum que mude dado. O manual do SIRC,
+    seção 5.9: «para a simples correção de erro de digitação no SIRC basta
+    alterar o campo correspondente». Por isso o ADMIN pode DECLARAR, na tela, a
+    correção da carga (`conferir_correcao_da_carga`):
+      · com o motivo, que diz onde se conferiu (livro, folha, termo ou a
+        digitalização), de `MINIMO_DO_MOTIVO_DA_CORRECAO` a
+        `MAXIMO_DO_MOTIVO_DA_CORRECAO` caracteres;
+      · e só no assento com a digitalização do termo anexada
+        (`rc_assentos.digi_sha256`, a mesma régua da fila RC_DADOS_DO_ASSENTO).
+    Declarada e de pé, a diferença de VALOR em campo que existe nos dois lados
+    vai a confirmar, uma a uma, como a do ato que muda dado, com o porquê
+    `PORQUE_CORRECAO_DA_CARGA` e o motivo. Campo a menos e campo a mais
+    continuam recusando; o CPF e o nome depois do casamento seguem a régua
+    deles (`_fora_da_correcao_da_carga`). A declaração vai de novo no clique
+    do envio (nada do primeiro clique é guardado), e o motivo e quem declarou
+    ficam na linha do envio em `ge_envios` e na auditoria.
+
+A IDADE QUE A CARGA LEVOU COMO IGNORADA (11/12/2026)
+    A carga subiu a idade da filiação como «ignorada» quando a ficha a
+    escrevia com texto («32 anos»): o montador só leva a idade que é número
+    (`sirc_remessa`, data OU idade). Arrumada a ficha («32»), a alteração leva
+    a idade e tira os marcadores `idadeIgnorada` e `dataNascimentoIgnorada` —
+    era «campo a mais» e «campo a menos», e o assento ficava sem caminho
+    (`_idade_ignorada_na_carga`). Agora, SÓ na filiação, SÓ com a inclusão
+    dizendo `idadeIgnorada` true e sem idade nem data de nascimento, e SÓ
+    com idade de 1 a 3 dígitos na alteração (sem data de nascimento), a idade
+    e os marcadores que saem vão a confirmar, uma a uma, como o CPF averbado.
+    Qualquer outro campo a mais ou a menos recusa como antes.
+
+A DATA DO MOTIVO
+    `sirc_remessa.data_do_motivo` (09/12/2026): a averbação judicial sem a data
+    da sentença fica retida pelo montador, e a data se informa na tela «SIRC:
+    data do motivo» (`gravar_data_do_motivo`), aberta também à escrevente.
+
 O QUE NÃO FAZ
     Não entra na rotina automática (`sirc_envio_auto`), não faz lote, não manda
     dois de uma vez (intervalo de 60 s medido pela última linha DESTA tela), não
@@ -71,7 +124,7 @@ import math
 import re
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -82,6 +135,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 import centrais_cred as CRED
 import gestor_conferencia as GC
 import gestor_envios as GENV
+import rc_cpf as RCPF
 import rc_matricula as RCM
 import sirc_cliente as SC
 import sirc_remessa as SIRC
@@ -229,10 +283,63 @@ def atos_do_assento(con, assento_id: int) -> list[dict]:
     """Todos os atos que vão no bloco — os MESMOS que `pendentes_de_remessa`
     junta na alteração: cada alteração leva o registro inteiro de novo, e o ato
     que ficasse de fora seria apagado lá."""
-    return banco(con).ler(
-        """SELECT id, tipo, data_ato, fundamento, origem FROM rc_atos
+    bd = banco(con)
+    # `data_motivo` é coluna nova (`rc_schema.MIGRACOES`, 09/12/2026); sem ela,
+    # vazia — e a averbação judicial fica retida, que é o lado seguro.
+    data_motivo = ("data_motivo" if bd.tem_coluna("rc_atos", "data_motivo")
+                   else "NULL AS data_motivo")
+    return bd.ler(
+        f"""SELECT id, tipo, data_ato, fundamento, origem, natureza, teor,
+                  {data_motivo} FROM rc_atos
             WHERE assento_id = %s AND tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
          ORDER BY data_ato NULLS FIRST, id""", (int(assento_id),))
+
+
+# ------------------------------------------------ o ato que muda dado
+#
+# Decisão do titular (09/12/2026): muda dado o art. 109 e o art. 110; as
+# naturezas de retificação, de nome, de prenome e de filiação; e o ato do tipo
+# RETIFICAÇÃO. O CPF averbado (art. 347) NÃO muda dado — acrescenta um.
+NATUREZAS_QUE_MUDAM_DADO = frozenset({
+    "retificacao", "alteracao_nome", "prenome_art56", "prenome_genero",
+    "reconhecimento_filiacao"})
+_ARTIGO_QUE_MUDA_DADO = re.compile(r"\bart(igo|\.)?\s*(109|110)\b")
+# O nome depois do casamento. Desde o T062 o montador o manda
+# (`nomeConjugePosCasamento`, em `sirc_remessa._conjuge`), e corrigi-lo na ficha
+# muda o XML como qualquer outro campo.
+_NOME_DE_CASADO = re.compile(r"\bnome\b[^.;]{0,60}\bcasad[ao]\b|\bnome de casad[ao]\b"
+                             r"|\b(apos|pos)[ -]?(o )?casamento\b")
+
+
+def _texto_do_ato(ato: dict) -> str:
+    return SIRC._sem_acento_minusculo(
+        f"{_texto(ato.get('fundamento'))} \n {_texto(ato.get('teor'))}")
+
+
+def muda_dado(ato: dict) -> bool:
+    """O ato muda dado do registro? Só calcula. Ver a decisão acima."""
+    tipo = _texto(ato.get("tipo")).upper()
+    if tipo == "RETIFICACAO":
+        return True
+    if tipo != "AVERBACAO":
+        return False
+    if _texto(ato.get("natureza")).lower() in NATUREZAS_QUE_MUDAM_DADO:
+        return True
+    if (_texto(ato.get("natureza")).lower() == SIRC.NATUREZA_DO_CPF
+            or SIRC._motivo_averbacao(ato.get("fundamento")) == "ANOTACAO_CPF"):
+        return False
+    return bool(_ARTIGO_QUE_MUDA_DADO.search(_texto_do_ato(ato)))
+
+
+def _muda_nome_de_casado(especie: str, atos: list[dict]) -> bool:
+    """O ato muda o nome de casado(a)? Só calcula."""
+    return especie in ("CASAMENTO", "CASAMENTO_RELIGIOSO") and any(
+        _NOME_DE_CASADO.search(_texto_do_ato(a)) for a in atos)
+
+
+#: A régua (iii), com as palavras da decisão.
+FICHA_COMO_ANTES = ("a averbação muda dado do registro e a ficha está como antes: "
+                    "atualize a ficha antes de enviar")
 
 
 #: A situação da dispensa com motivo do RC017 (`gestor_envios.DISPENSADO` na
@@ -240,6 +347,205 @@ def atos_do_assento(con, assento_id: int) -> list[dict]:
 DISPENSADO = "DISPENSADO"
 
 _TIPOS_DOS_ATOS = ("AVERBACAO", "ANOTACAO", "RETIFICACAO")
+
+# O NOME DEPOIS DO CASAMENTO QUE A INCLUSÃO NÃO LEVAVA (T062). A carga do acervo
+# subiu sem `nomeConjugePosCasamento`; a alteração montada hoje o leva para quem
+# mudou de nome. Não é «campo a mais» que recusa: é dado novo para o SIRC, e por
+# isso vai a confirmar, com a caixa dele, como a diferença de valor. A marca de
+# nome especial dele passa como as outras marcas.
+NOME_POS_CASAMENTO = "nomeConjugePosCasamento"
+_MARCA_DO_NOME_POS = "nomeConjugePosCasamentoEspecial"
+PORQUE_NOME_POS_NOVO = ("nome depois do casamento, que a inclusão não levava "
+                        "(T062): o SIRC passa a tê-lo")
+
+# O CÔNJUGE «IGNORADO» (T063-C, 11/12/2026). Desde a decisão do titular, o
+# montador manda, em cada cônjuge, o dado da ficha ou o marcador de ignorado
+# (`sirc_remessa._conjuge`): data de nascimento, ocupação, nome depois do
+# casamento, documentos sem CPF e o endereço. A inclusão da carga anterior não
+# levava nem um nem outro. Na alteração:
+#   · o MARCADOR em `true` que a inclusão não tinha não é mudança de dado: o
+#     SIRC tinha o campo nulo, e «ignorado» diz o mesmo — passa, sem caixa;
+#   · o DADO que a inclusão não tinha é dado novo no SIRC: vai a confirmar, com
+#     a caixa, como o nome depois do casamento da T062. Não prova que a ficha
+#     foi corrigida pelo ato (`_diferencas_do_ato`);
+#   · o MARCADOR em `true` que a inclusão tinha e sai porque o dado dele entra
+#     (a inclusão feita depois da T063-C) passa, sem caixa: quem se confirma é
+#     o dado.
+# Só no nível do cônjuge (`conjuge1[1]/...`): as filiações seguem como estão.
+_MARCADORES_DO_CONJUGE = frozenset(SIRC.MARCADORES_DO_CONJUGE)
+_DADOS_DO_CONJUGE = frozenset(SIRC.DADOS_DO_CONJUGE)
+_NIVEL_DO_CONJUGE = re.compile(r"conjuge[12]\[1\]/(\w+)")
+PORQUE_MARCADOR_DO_CONJUGE = ("marcador de ignorado do cônjuge (T063-C): a "
+                              "inclusão não tinha o dado, e ele continua sem")
+PORQUE_DADO_DO_CONJUGE_NOVO = ("dado do cônjuge que a inclusão não levava "
+                               "(T063-C): o SIRC passa a tê-lo")
+PORQUE_MARCADOR_DO_CONJUGE_SAI = ("marcador de ignorado do cônjuge (T063-C) que "
+                                  "sai porque o dado entra")
+# O marcador → o campo dele, no nível do cônjuge. O de documentos fica com a
+# régua do CPF averbado (`CAMINHOS_DO_CPF`).
+_DADO_DO_MARCADOR = {
+    **{SIRC.MARCADOR_IGNORADO[d]: d for d in SIRC.DADOS_DO_CONJUGE},
+    "nomeConjugePosCasamentoIgnorado": NOME_POS_CASAMENTO}
+
+
+def _do_conjuge(caminho: str, nomes: frozenset) -> bool:
+    """Se o caminho é um destes campos no nível do cônjuge. Só calcula."""
+    m = _NIVEL_DO_CONJUGE.fullmatch(caminho)
+    return bool(m) and m.group(1) in nomes
+
+# O CPF AVERBADO DEPOIS DA INCLUSÃO (11/12/2026). A carga subiu com o CPF
+# «ignorado»; averbado o CPF, a alteração leva o número e o marcador sai (ou
+# vira false) — o par que o montador escreve (o valor OU o marcador; o XSD deixa
+# os dois opcionais, e a regra «nunca os dois» é do manual). Era «campo a mais» e
+# «campo a menos», e toda averbação de CPF posterior à inclusão ficava sem
+# caminho. Com ato de CPF PENDENTE daquela pessoa, o número e o marcador vão a
+# confirmar, com a caixa, SE o número que vai é o que o teor do ato averba (só
+# os dígitos); outro número recusa. Só a pessoa A QUEM O ATO SE REFERE, pelos
+# caminhos do XSD (`schemas/sirc`), como `achatar` os lê:
+#   · NASCIMENTO — o registrado: `cpf` e `cpfIgnorado`, na raiz do registro;
+#   · ÓBITO — o falecido: `documentosFalecido[CPF]` (dono, número e tipo) e os
+#     marcadores `cpfFalecidoIgnorado` e `documentosFalecidoIgnorado`;
+#   · CASAMENTO — o cônjuge do «primeiro/segundo nubente» do teor (ou, sem o
+#     rótulo, do nome do teor, se for de um nubente só): `conjugeN[1]/
+#     documentosConjuge[CPF]` e os marcadores `conjugeN[1]/cpfConjugeIgnorado` e
+#     `documentosConjugeIgnorado` (este desde a T063-C).
+# A filiação, o declarante e o resto seguem a régua de sempre. O dono e o tipo do
+# documento (valores fixos, conferidos) vão como diferença permitida.
+PORQUE_CPF_AVERBADO = ("CPF averbado depois da inclusão (ato de CPF pendente, o "
+                       "mesmo número do teor): o SIRC passa a tê-lo")
+PORQUE_MARCA_DO_CPF = ("o marcador de CPF ignorado sai porque o CPF averbado "
+                       "passa a ir (ato de CPF pendente)")
+PORQUE_DOC_DO_CPF = "dono e tipo do documento do CPF averbado (ato de CPF pendente)"
+
+# A CORREÇÃO DA CARGA (T067-B): ver o cabeçalho. O porquê leva o motivo.
+PORQUE_CORRECAO_DA_CARGA = "correção da carga (manual 5.9)"
+MINIMO_DO_MOTIVO_DA_CORRECAO = 20
+MAXIMO_DO_MOTIVO_DA_CORRECAO = 300
+_ONDE_SE_CONFERIU = re.compile(r"\b(livro|folha|fls?|termo|digitaliza\w*|imagem)\b")
+
+
+# A IDADE QUE A CARGA LEVOU COMO IGNORADA: ver o cabeçalho. Os três porquês
+# começam por `_PORQUE_IDADE`, que o template lê para dizer «como está na ficha».
+_PORQUE_IDADE = "idade que a carga levou como ignorada"
+PORQUE_IDADE_IGNORADA = (f"{_PORQUE_IDADE} (o texto «NN anos» não era só "
+                         "número): o SIRC passa a tê-la, como está na ficha")
+PORQUE_MARCA_DA_IDADE = (f"{_PORQUE_IDADE}: o marcador idadeIgnorada sai porque "
+                         "a idade passa a ir")
+PORQUE_MARCA_DA_DATA = (f"{_PORQUE_IDADE}: o marcador dataNascimentoIgnorada sai "
+                        "porque vai a idade (data OU idade, como o montador escreve)")
+_IDADE_DE_NUMERO = re.compile(r"\d{1,3}")
+
+
+def _doc_do_cpf(bloco: str, dono: str) -> dict:
+    return {"numero": f"{bloco}[CPF]/numero",
+            "junto": {f"{bloco}[CPF]/dono": dono, f"{bloco}[CPF]/tipo": "CPF"}}
+
+
+#: De quem é o CPF, por espécie, e os caminhos dele no registro achatado:
+#: `numero`; `junto` (os outros campos do documento, com o valor fixo);
+#: `marcas` (os marcadores de ignorado que eram true e saem ou viram false).
+CAMINHOS_DO_CPF: dict[str, dict[str, dict]] = {
+    "NASCIMENTO": {"REGISTRADO": {"numero": "cpf", "junto": {},
+                                  "marcas": ("cpfIgnorado",)}},
+    "OBITO": {"FALECIDO": {**_doc_do_cpf("documentosFalecido", "FALECIDO"),
+                           "marcas": ("cpfFalecidoIgnorado",
+                                      "documentosFalecidoIgnorado")}},
+    **{especie: {f"NUBENTE{n}": {
+        **_doc_do_cpf(f"conjuge{n}[1]/documentosConjuge", f"CONJUGE{n}"),
+        # `documentosConjugeIgnorado` sai com o CPF desde a T063-C.
+        "marcas": (f"conjuge{n}[1]/cpfConjugeIgnorado",
+                   f"conjuge{n}[1]/documentosConjugeIgnorado")} for n in (1, 2)}
+       for especie in ("CASAMENTO", "CASAMENTO_RELIGIOSO")},
+}
+_NUBENTE_DO_TEOR = re.compile(r"referente\s+ao?\s+(primeiro|segundo)\s+nubente\b")
+_NOME_DO_TEOR = re.compile(r"referente\s+a[oa]?\s+([^,.]+?)\s*(?:,\s*([^.]+?))?\s*\.",
+                           re.I)
+
+
+def eh_ato_de_cpf(ato: dict) -> bool:
+    """Averbação ou anotação de CPF: natureza `cpf_347`, teor de CPF
+    (`rc_cpf.eh_teor_cpf`) ou motivo ANOTACAO_CPF pelo fundamento. Só calcula."""
+    if _texto(ato.get("tipo")).upper() not in ("AVERBACAO", "ANOTACAO"):
+        return False
+    return (_texto(ato.get("natureza")).lower() == SIRC.NATUREZA_DO_CPF
+            or RCPF.eh_teor_cpf(ato.get("teor"))
+            or SIRC._motivo_averbacao(ato.get("fundamento")) == "ANOTACAO_CPF")
+
+
+def _so_digitos(valor: Any) -> str:
+    return re.sub(r"\D", "", _texto(valor))
+
+
+def _de_quem(especie: str, ato: dict, nubentes: dict[str, list[str]]) -> str:
+    """A pessoa do ato de CPF, ou "" quando o teor não diz. Só calcula.
+
+    Nascimento e óbito têm um principal só. No casamento vale o rótulo que o
+    sistema escreve no teor («referente ao primeiro/segundo nubente»); sem ele,
+    o nome do teor, se for o (nome ou nome depois do casamento) de UM nubente."""
+    pessoas = list(CAMINHOS_DO_CPF.get(especie, {}))
+    if len(pessoas) == 1:
+        return pessoas[0]
+    teor = _texto(ato.get("teor"))
+    rotulo = _NUBENTE_DO_TEOR.search(SIRC._sem_acento_minusculo(teor))
+    if rotulo:
+        return "NUBENTE1" if rotulo.group(1) == "primeiro" else "NUBENTE2"
+    achado = _NOME_DO_TEOR.search(teor)
+    if not achado:
+        return ""
+    nome = SIRC._letras(achado.group(2) or achado.group(1))
+    donos = [papel for papel, nomes in nubentes.items() if nome and nome in nomes]
+    return donos[0] if len(donos) == 1 else ""
+
+
+def nubentes(con, assento_id: int) -> dict[str, list[str]]:
+    """Os nomes (e o nome depois do casamento) de cada nubente. Só lê."""
+    saida: dict[str, list[str]] = {}
+    for r in banco(con).ler(
+            "SELECT * FROM rc_pessoas WHERE assento_id = %s "
+            "AND papel IN ('NUBENTE1','NUBENTE2')", (int(assento_id),)):
+        saida.setdefault(_texto(r.get("papel")).upper(), []).extend(
+            SIRC._letras(r.get(c)) for c in ("nome", "nome_pos") if _texto(r.get(c)))
+    return saida
+
+
+def cpf_dos_atos(especie: str, pendentes: list[dict],
+                 nomes: dict[str, list[str]] | None = None) -> dict | None:
+    """O CPF que os atos de CPF pendentes averbam, por pessoa. Só calcula.
+
+    None sem ato de CPF pendente (ou em espécie sem CPF: o natimorto): nada
+    muda. Senão `{pessoa: {numero, problema, caminhos}}` — `numero` só com
+    dígitos, lido do teor (`rc_cpf.extrair_cpf_do_teor`, que confere o dígito);
+    `problema` diz por que não há um número só. O ato de casamento que não diz
+    de qual nubente é põe problema nos dois: na dúvida, nenhum se confirma."""
+    especie = _texto(especie).upper()
+    caminhos = CAMINHOS_DO_CPF.get(especie)
+    atos = [a for a in pendentes if eh_ato_de_cpf(a)]
+    if not caminhos or not atos:
+        return None
+    por_pessoa: dict[str, list[dict]] = {}
+    for a in atos:
+        por_pessoa.setdefault(_de_quem(especie, a, nomes or {}), []).append(a)
+    saida = {}
+    for pessoa, seus in por_pessoa.items():
+        if not pessoa:
+            continue
+        numeros = {_so_digitos(n) for n in (RCPF.extrair_cpf_do_teor(a.get("teor"))
+                                            for a in seus) if n}
+        um = len(numeros) == 1
+        saida[pessoa] = {
+            "numero": next(iter(numeros)) if um else "",
+            "caminhos": caminhos[pessoa],
+            "problema": "" if um else (
+                "os atos de CPF pendentes desta pessoa averbam números diferentes"
+                if numeros else
+                "o teor do ato de CPF pendente não traz um CPF que se leia (com o "
+                "dígito que fecha)")}
+    if "" in por_pessoa:
+        for pessoa in caminhos:
+            saida[pessoa] = {"numero": "", "caminhos": caminhos[pessoa],
+                             "problema": "há ato de CPF pendente que não diz de qual "
+                                         "nubente é (nem pelo rótulo, nem pelo nome)"}
+    return saida
 
 
 def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int):
@@ -359,8 +665,10 @@ def registro_da_alteracao(assento: dict, atos: list[dict]) -> dict:
     """O registro na forma em que `pendentes_de_remessa` o entrega a `montar`."""
     return {**assento, "tipo": _texto(assento.get("especie")).upper(),
             "assento_id": int(assento["id"]), "onde": "rc_atos",
-            "atos": [{"tipo": x["tipo"], "data_ato": x["data_ato"],
-                      "fundamento": x["fundamento"]} for x in atos]}
+            "atos": [{"id": x.get("id"), "tipo": x["tipo"], "data_ato": x["data_ato"],
+                      "fundamento": x["fundamento"], "natureza": x.get("natureza"),
+                      "teor": x.get("teor"), "data_motivo": x.get("data_motivo")}
+                     for x in atos]}
 
 
 @lru_cache(maxsize=4)
@@ -610,20 +918,107 @@ def _do_bloco_de_ato(caminho: str) -> str:
     return primeiro if primeiro.split("[")[0].startswith(_BLOCOS_DOS_ATOS) else ""
 
 
-def comparar(inclusao: dict[str, str], alteracao: dict[str, str]) -> dict:
+#: Os caminhos do CPF (número, documento e marcadores), de todas as espécies.
+_CAMINHOS_DO_CPF = frozenset(
+    c for pessoas in CAMINHOS_DO_CPF.values() for d in pessoas.values()
+    for c in (d["numero"], *d["junto"], *d["marcas"]))
+
+
+def _fora_da_correcao_da_carga(campo: str) -> bool:
+    """O CPF e o nome depois do casamento seguem a régua deles: a correção da
+    carga não os alcança. Só calcula."""
+    return (campo in _CAMINHOS_DO_CPF or "cpf" in campo.lower()
+            or campo.split("/")[-1] in (NOME_POS_CASAMENTO, _MARCA_DO_NOME_POS))
+
+
+def conferir_correcao_da_carga(assento: dict | None, motivo: Any) -> tuple[str, list[str]]:
+    """A declaração de correção da carga (ver o cabeçalho). Só calcula.
+
+    Devolve `(motivo, problemas)`: o motivo com os espaços arrumados e o que a
+    impede — motivo curto, longo ou que não diz onde se conferiu, e o assento
+    sem a digitalização do termo anexada. Com problema, a declaração não vale."""
+    motivo = " ".join(_texto(motivo).split())
+    problemas = []
+    if len(motivo) < MINIMO_DO_MOTIVO_DA_CORRECAO:
+        problemas.append(
+            "correção da carga sem motivo: escreva onde se conferiu o valor certo "
+            f"(livro, folha, termo ou a digitalização), com ao menos "
+            f"{MINIMO_DO_MOTIVO_DA_CORRECAO} caracteres")
+    elif len(motivo) > MAXIMO_DO_MOTIVO_DA_CORRECAO:
+        problemas.append(f"o motivo da correção da carga passa de "
+                         f"{MAXIMO_DO_MOTIVO_DA_CORRECAO} caracteres")
+    elif not _ONDE_SE_CONFERIU.search(SIRC._sem_acento_minusculo(motivo)):
+        problemas.append("o motivo da correção da carga não diz onde se conferiu "
+                         "(livro, folha, termo ou a digitalização)")
+    if not _texto((assento or {}).get("digi_sha256")):
+        problemas.append(
+            "o assento não tem a digitalização do termo anexada: a correção da "
+            "carga só vale conferida com a imagem do livro (anexe-a na ficha)")
+    return motivo, problemas
+
+
+def token_da_diferenca(item: dict) -> str:
+    """A caixa de UMA diferença: o campo e os dois valores. Se a ficha mudar
+    entre a conferência e o clique, a caixa marcada não serve mais."""
+    return _md5(f"{item['campo']}\x00{item.get('inclusao')}\x00{item.get('alteracao')}")[:16]
+
+
+def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
+             muda_dado: bool = False, cpf_do_ato: dict | None = None,
+             correcao_da_carga: str = "") -> dict:
     """Campo a campo. RECUSA campo a menos, campo a mais e valor diferente;
     só o bloco dos atos e o `nomeEspecial` ausente na inclusão passam.
 
-    Devolve `iguais` (a conta), `permitidas` e `recusas` (listas de
-    `{campo, inclusao, alteracao, porque}`)."""
-    saida: dict = {"iguais": 0, "permitidas": [], "recusas": []}
+    O `nomeConjugePosCasamento` que a inclusão não tinha (T062) vai SEMPRE para
+    `a_confirmar`: é diferença, e só vai com a caixa dela.
+
+    T063-C: o marcador de ignorado do cônjuge em `true` que a inclusão não
+    tinha passa (`permitidas`); o dado do cônjuge que ela não tinha (data de
+    nascimento, endereço) vai a `a_confirmar`, com a caixa.
+
+    Com `muda_dado` (há ato pendente que muda dado), o valor diferente em campo
+    que existe nos dois lados não recusa: vai para `a_confirmar`, com o
+    `token` da caixa que o ADMIN marca. Campo a menos e a mais recusam igual.
+
+    Com `cpf_do_ato` (`cpf_dos_atos`: há ato de CPF pendente), o CPF da pessoa
+    do ato que a inclusão não tinha e o marcador de ignorado que sai (ou vira
+    false) vão para `a_confirmar` — só se o número é o do teor do ato (só os
+    dígitos); senão recusam, dizendo por quê (`_cpf_averbado`).
+
+    A idade da filiação que a carga levou como ignorada (`_idade_ignorada_na_
+    carga`) e os marcadores que saem com ela vão para `a_confirmar`, com ou sem
+    ato.
+
+    Com `correcao_da_carga` (o motivo da declaração já conferida por
+    `conferir_correcao_da_carga`), o valor diferente em campo que existe nos
+    dois lados vai para `a_confirmar`, com o porquê da correção da carga e o
+    `token` — salvo o CPF e o nome depois do casamento, que seguem a régua
+    deles. Campo a menos e a mais recusam igual.
+
+    Devolve `iguais` (a conta), `permitidas`, `a_confirmar` e `recusas` (listas
+    de `{campo, inclusao, alteracao, porque}`)."""
+    saida: dict = {"iguais": 0, "permitidas": [], "a_confirmar": [], "recusas": []}
     blocos_vistos: set[str] = set()
+    do_cpf = {**_idade_ignorada_na_carga(inclusao, alteracao),
+              **_cpf_averbado(inclusao, alteracao, cpf_do_ato)}
     for c in list(alteracao) + [c for c in inclusao if c not in alteracao]:
         na_inc, na_alt = c in inclusao, c in alteracao
         item = {"campo": c, "inclusao": inclusao.get(c), "alteracao": alteracao.get(c)}
-        if na_inc and na_alt:
+        if c in do_cpf:
+            lista, porque = do_cpf[c]
+            saida[lista].append({**item, "porque": porque, **(
+                {"token": token_da_diferenca(item)} if lista == "a_confirmar" else {})})
+        elif na_inc and na_alt:
             if inclusao[c] == alteracao[c]:
                 saida["iguais"] += 1
+            elif muda_dado:
+                saida["a_confirmar"].append(
+                    {**item, "porque": "valor diferente, com ato que muda dado",
+                     "token": token_da_diferenca(item)})
+            elif correcao_da_carga and not _fora_da_correcao_da_carga(c):
+                saida["a_confirmar"].append(
+                    {**item, "porque": f"{PORQUE_CORRECAO_DA_CARGA}: {correcao_da_carga}",
+                     "token": token_da_diferenca(item)})
             else:
                 saida["recusas"].append({**item, "porque": "valor diferente"})
         elif na_alt:
@@ -638,12 +1033,109 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str]) -> dict:
                 saida["permitidas"].append(
                     {**item, "porque": "marca do nome especial (#770), que a "
                                        "inclusão não levava"})
+            elif c.split("/")[-1] == NOME_POS_CASAMENTO:
+                saida["a_confirmar"].append(
+                    {**item, "porque": PORQUE_NOME_POS_NOVO,
+                     "token": token_da_diferenca(item)})
+            elif c.split("/")[-1] == _MARCA_DO_NOME_POS:
+                saida["permitidas"].append(
+                    {**item, "porque": "marca do nome especial do nome depois do "
+                                       "casamento (T062), que a inclusão não levava"})
+            elif (_do_conjuge(c, _MARCADORES_DO_CONJUGE)
+                  and _texto(alteracao[c]).lower() == "true"):
+                saida["permitidas"].append(
+                    {**item, "porque": PORQUE_MARCADOR_DO_CONJUGE})
+            elif _do_conjuge(c, _DADOS_DO_CONJUGE):
+                saida["a_confirmar"].append(
+                    {**item, "porque": PORQUE_DADO_DO_CONJUGE_NOVO,
+                     "token": token_da_diferenca(item)})
             else:
                 saida["recusas"].append(
                     {**item, "porque": "campo a mais: a inclusão não tinha"})
+        elif _marcador_que_sai_com_o_dado(c, inclusao, alteracao):
+            saida["permitidas"].append(
+                {**item, "porque": PORQUE_MARCADOR_DO_CONJUGE_SAI})
         else:
             saida["recusas"].append(
                 {**item, "porque": "campo a menos: o SIRC o apagaria"})
+    return saida
+
+
+def _marcador_que_sai_com_o_dado(campo: str, inclusao: dict[str, str],
+                                 alteracao: dict[str, str]) -> bool:
+    """O marcador do cônjuge em `true` na inclusão que sai porque o dado dele
+    entra na alteração (e a inclusão não o tinha). Só calcula."""
+    m = _NIVEL_DO_CONJUGE.fullmatch(campo)
+    if not m or m.group(1) not in _DADO_DO_MARCADOR:
+        return False
+    dado = campo[: m.start(1)] + _DADO_DO_MARCADOR[m.group(1)]
+    return (_texto(inclusao.get(campo)).lower() == "true"
+            and dado in alteracao and dado not in inclusao)
+
+
+def _idade_ignorada_na_carga(inclusao: dict[str, str],
+                             alteracao: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """A idade da filiação que a carga levou como ignorada (ver o cabeçalho):
+    os campos, cada um com a lista (`a_confirmar`) e o porquê. Só calcula.
+
+    Vale por filiação (o prefixo de `.../idade`) só se: a inclusão diz
+    `idadeIgnorada` true e não tem idade nem data de nascimento; a alteração
+    leva a idade com 1 a 3 dígitos, sem data de nascimento e sem
+    `idadeIgnorada` true. Fora disso, nada: os campos ficam na régua de
+    sempre (e recusam)."""
+    saida: dict[str, tuple[str, str]] = {}
+    for campo in alteracao:
+        if not campo.endswith("/idade") or "filiac" not in campo.lower():
+            continue
+        pre = campo[: -len("idade")]
+        marca_idade, marca_data = f"{pre}idadeIgnorada", f"{pre}dataNascimentoIgnorada"
+        if (campo in inclusao
+                or _texto(inclusao.get(marca_idade)).lower() != "true"
+                or f"{pre}dataNascimento" in inclusao
+                or f"{pre}dataNascimento" in alteracao
+                or _texto(alteracao.get(marca_idade)).lower() == "true"
+                or not _IDADE_DE_NUMERO.fullmatch(_texto(alteracao[campo]))):
+            continue
+        saida[campo] = ("a_confirmar", PORQUE_IDADE_IGNORADA)
+        if marca_idade not in alteracao:
+            saida[marca_idade] = ("a_confirmar", PORQUE_MARCA_DA_IDADE)
+        if (_texto(inclusao.get(marca_data)).lower() == "true"
+                and marca_data not in alteracao):
+            saida[marca_data] = ("a_confirmar", PORQUE_MARCA_DA_DATA)
+    return saida
+
+
+def _cpf_averbado(inclusao: dict[str, str], alteracao: dict[str, str],
+                  cpf_do_ato: dict | None) -> dict[str, tuple[str, str]]:
+    """Os campos do CPF averbado, cada um com a lista (`a_confirmar`,
+    `permitidas` ou `recusas`) e o porquê. Só calcula.
+
+    Só o CPF da pessoa do ato que a inclusão NÃO tinha. Número que não é o do
+    teor (ou ato sem número que se leia) recusa o número, e os outros campos do
+    CPF dela ficam na régua de sempre."""
+    saida: dict[str, tuple[str, str]] = {}
+    for d in (cpf_do_ato or {}).values():
+        caminhos = d["caminhos"]
+        numero = caminhos["numero"]
+        if numero in inclusao or numero not in alteracao:
+            continue
+        if d["problema"]:
+            saida[numero] = ("recusas", f"CPF a mais, e {d['problema']}: não se "
+                                        "confirma")
+            continue
+        if _so_digitos(alteracao[numero]).zfill(11) != d["numero"].zfill(11):
+            saida[numero] = ("recusas", "o CPF que vai não é o que o teor do ato de "
+                                        "CPF pendente averba: corrija a ficha (ou o "
+                                        "ato) antes de enviar")
+            continue
+        saida[numero] = ("a_confirmar", PORQUE_CPF_AVERBADO)
+        for campo, valor in caminhos["junto"].items():
+            if campo not in inclusao and alteracao.get(campo) == valor:
+                saida[campo] = ("permitidas", PORQUE_DOC_DO_CPF)
+        for campo in caminhos["marcas"]:
+            if (_texto(inclusao.get(campo)).lower() == "true"
+                    and _texto(alteracao.get(campo, "false")).lower() == "false"):
+                saida[campo] = ("a_confirmar", PORQUE_MARCA_DO_CPF)
     return saida
 
 
@@ -654,18 +1146,37 @@ def _md5(texto: str) -> str:
     return hashlib.md5(texto.encode("utf-8")).hexdigest()
 
 
-def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dict:
+def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None,
+             correcao_da_carga: Any = None) -> dict:
     """Elegibilidade, montagem, régua e — com o `.mrc` — a comparação. Só lê.
+
+    `correcao_da_carga`: o motivo da correção da carga que o ADMIN declarou
+    (None: não declarou). Fica em `p["correcao_da_carga"]` (`{motivo,
+    problemas}`); com problema, não vale e não deixa enviar.
 
     `pode_enviar` só é verdade com tudo isso limpo e a comparação feita."""
     p = elegibilidade(con, assento_id)
     p.update({"xml": "", "xml_md5": "", "referencia": "", "blocos": [],
               "retidos": [], "comparacao": None, "erro_do_mrc": "",
-              "mrc_md5": "", "pode_enviar": False, "especie": ""})
+              "mrc_md5": "", "pode_enviar": False, "especie": "",
+              "mudam_dado": [], "incerto_md5": "", "cpf_do_ato": None,
+              "correcao_da_carga": None})
+    if p["incerto"]:
+        achado = _MD5_NA_MENSAGEM.search(_texto(p["incerto"].get("mensagem")))
+        p["incerto_md5"] = achado.group(1) if achado else ""
     a = p["assento"]
     if a is None:
         return p
     p["especie"] = _texto(a.get("especie")).upper()
+    # SÓ OS PENDENTES: o ato antigo que mudou dado já estava na ficha quando a
+    # carga subiu, e não explica diferença nenhuma de agora.
+    p["mudam_dado"] = [x for x in p["pendentes"] if muda_dado(x)]
+    p["cpf_do_ato"] = cpf_dos_atos(
+        p["especie"], p["pendentes"],
+        nubentes(con, a["id"]) if p["especie"].startswith("CASAMENTO") else None)
+    if correcao_da_carga is not None:
+        motivo, problemas = conferir_correcao_da_carga(a, correcao_da_carga)
+        p["correcao_da_carga"] = {"motivo": motivo, "problemas": problemas}
     if not p["atos"]:
         return p
     m = montar(con, a, p["atos"], cns=cns)
@@ -695,15 +1206,60 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
                 raise AlteracaoAcervoError(
                     f"O registro desta matrícula no arquivo é «{_nome(inclusao)}», "
                     "e não uma inclusão.")
-            p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]))
+            p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]),
+                                       muda_dado=bool(p["mudam_dado"]),
+                                       cpf_do_ato=p["cpf_do_ato"],
+                                       correcao_da_carga=_correcao_que_vale(p))
+            if p["mudam_dado"] and not _diferencas_do_ato(p):
+                p["retidos"].append(_ficha_como_antes(a, p["especie"], p["mudam_dado"]))
         except AlteracaoAcervoError as erro:
             p["erro_do_mrc"] = str(erro)
         except RCM.MatriculaError as erro:
             p["erro_do_mrc"] = f"A matrícula do assento não se lê: {erro}"
     p["pode_enviar"] = bool(
         not p["recusas"] and not p["retidos"] and p["xml"]
-        and p["comparacao"] is not None and not p["comparacao"]["recusas"])
+        and p["comparacao"] is not None and not p["comparacao"]["recusas"]
+        and not (p["correcao_da_carga"] or {}).get("problemas"))
     return p
+
+
+def _correcao_que_vale(p: dict) -> str:
+    """O motivo da correção da carga declarada e sem problema, ou ""."""
+    c = p.get("correcao_da_carga") or {}
+    return "" if c.get("problemas") else _texto(c.get("motivo"))
+
+
+def _diferencas_do_ato(p: dict) -> list[dict]:
+    """As diferenças que mostram a ficha corrigida pelo ato. O nome depois do
+    casamento que a inclusão não levava (T062) só conta quando o ato é sobre o
+    nome de casado(a): sem isso, ele não prova que a ficha foi atualizada. O
+    CPF averbado (e o marcador dele) é do ato de CPF, e não prova nada aqui;
+    nem o dado do cônjuge que a inclusão não levava (T063-C), que sai da ficha
+    com ou sem ato."""
+    dif = [x for x in p["comparacao"]["a_confirmar"]
+           if x["porque"] not in (PORQUE_CPF_AVERBADO, PORQUE_MARCA_DO_CPF,
+                                  PORQUE_DADO_DO_CONJUGE_NOVO)]
+    if _muda_nome_de_casado(p["especie"], p["mudam_dado"]):
+        return dif
+    return [x for x in dif if x["porque"] != PORQUE_NOME_POS_NOVO]
+
+
+def _ficha_como_antes(assento: dict, especie: str, atos: list[dict]) -> str:
+    """A régua (iii), dizendo a verdade sobre onde se corrige."""
+    onde = (f"em «Editar informações» do assento (/rcpn/{int(assento['id'])}/editar), "
+            "com o motivo da correção")
+    if _muda_nome_de_casado(especie, atos):
+        return (f"{FICHA_COMO_ANTES} — o ato muda o nome de casado(a): corrija o "
+                f"«nome após o casamento» do cônjuge {onde}. Desde o T062 ele vai "
+                "ao SIRC (nomeConjugePosCasamento)")
+    return f"{FICHA_COMO_ANTES} — {onde}"
+
+
+def diferencas_sem_confirmacao(p: dict, confirmados: Any) -> list[dict]:
+    """As diferenças de valor cuja caixa não veio marcada. Só calcula."""
+    marcados = {_texto(x) for x in (confirmados or ())}
+    return [x for x in ((p.get("comparacao") or {}).get("a_confirmar") or [])
+            if x["token"] not in marcados]
 
 
 def confirmacao_confere(p: dict, marcado: Any, digitado: Any) -> bool:
@@ -761,6 +1317,10 @@ def ler_desfecho(resultado: Any, *, matricula: Any, referencia: str) -> tuple[st
 
 def _gravar_inicio(con, p: dict, *, registrado_por: str, agora: datetime) -> int:
     agora_txt = agora.isoformat(timespec="seconds")
+    # A CORREÇÃO DA CARGA fica na linha do envio: o motivo e quem declarou.
+    correcao = _correcao_que_vale(p)
+    correcao = (f"; {PORQUE_CORRECAO_DA_CARGA}, declarada por {registrado_por}: "
+                f"{correcao}" if correcao else "")
     return int(banco(con).escrever(
         """INSERT INTO ge_envios (central, competencia, referencia, canal, situacao,
                protocolo, recibo_caminho, quantos, mensagem, enviado_em,
@@ -771,7 +1331,7 @@ def _gravar_inicio(con, p: dict, *, registrado_por: str, agora: datetime) -> int
          f"{INCERTO}: alteração mandada pela API, sem desfecho lido; confira no "
          "SIRC-Web antes de qualquer reenvio",
          f"Alteração do acervo, assento {p['assento']['id']}; xml md5 "
-         f"{p['xml_md5']}; mrc md5 {p['mrc_md5']}",
+         f"{p['xml_md5']}; mrc md5 {p['mrc_md5']}{correcao}",
          agora_txt, agora_txt, registrado_por, ORIGEM_DA_TELA))[0]["id"])
 
 
@@ -797,22 +1357,38 @@ def _gravar_desfecho(con, envio_id: int, desfecho: str, resumo: str,
 
 def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
            digitado: Any, registrado_por: str,
-           agora: datetime | None = None) -> dict:
+           agora: datetime | None = None, confirmados: Any = (),
+           correcao_da_carga: Any = None) -> dict:
     """Confere tudo de novo, grava o INCERTO, chama o SIRC e grava o desfecho.
 
+    `confirmados`: os `token` das diferenças de valor que o ADMIN marcou, uma a
+    uma. Faltando qualquer uma, não vai.
+
+    `correcao_da_carga`: o motivo da correção da carga, declarada de novo no
+    clique (None: não declarada). Vai para a linha do envio, com quem declarou.
+
     Recusa antes do envio com `AlteracaoAcervoError` (nada enviado, nada
-    gravado). Devolve `{desfecho, resumo, envio_id, referencia}`."""
+    gravado). Devolve `{desfecho, resumo, envio_id, referencia, xml_md5,
+    correcao_da_carga}`."""
     if not _texto(registrado_por):
         raise AlteracaoAcervoError("Diga quem envia.")
     with db.connect() as con:
-        p = preparar(con, assento_id, cns=cns, mrc=mrc)
+        p = preparar(con, assento_id, cns=cns, mrc=mrc,
+                     correcao_da_carga=correcao_da_carga)
     if not p["pode_enviar"]:
-        motivos = (p["recusas"] + p["retidos"] + ([p["erro_do_mrc"]] if
+        motivos = (p["recusas"] + p["retidos"]
+                   + (p["correcao_da_carga"] or {}).get("problemas", [])
+                   + ([p["erro_do_mrc"]] if
                    p["erro_do_mrc"] else []) + [
                    f"«{x['campo']}»: {x['porque']}"
                    for x in (p["comparacao"] or {}).get("recusas", [])])
         raise AlteracaoAcervoError(
             "Não enviado: " + ("; ".join(motivos[:5]) or "falta a conferência do .mrc"))
+    faltam_caixas = diferencas_sem_confirmacao(p, confirmados)
+    if faltam_caixas:
+        raise AlteracaoAcervoError(
+            "Não enviado: confirme, uma a uma, as diferenças de valor — falta "
+            + ", ".join(f"«{x['campo']}»" for x in faltam_caixas[:5]))
     if not confirmacao_confere(p, marcado, digitado):
         raise AlteracaoAcervoError(
             "Não enviado: marque a caixa e digite a matrícula (ou o id) do assento.")
@@ -851,16 +1427,22 @@ def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
     with db.transaction() as con:
         _gravar_desfecho(con, envio_id, desfecho, resumo, matricula)
     return {"desfecho": desfecho, "resumo": resumo, "envio_id": envio_id,
-            "referencia": p["referencia"], "xml_md5": p["xml_md5"]}
+            "referencia": p["referencia"], "xml_md5": p["xml_md5"],
+            "correcao_da_carga": _correcao_que_vale(p)}
 
 
 def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,
                      registrado_por: str, digitado: Any,
-                     agora: datetime | None = None) -> str:
+                     agora: datetime | None = None, recusado: bool = False) -> str:
     """O ADMIN conferiu no SIRC-Web a tentativa sem desfecho. GRAVA.
 
     Consta: a linha vira ENVIADO e a pendência fecha. Não consta: fica
-    REJEITADO como NÃO CONSTA, e a tela volta a deixar mandar."""
+    REJEITADO como NÃO CONSTA, e a tela volta a deixar mandar. Recusado
+    (`recusado`, o «Relatório de Movimentos com Erro» achou o código de
+    identificação = MD5 do XML): fica RECUSADO, com o motivo copiado em `nota`,
+    e o reenvio só com OUTRO XML — como o RECUSADO lido da resposta."""
+    if recusado and consta:
+        raise AlteracaoAcervoError("Ou consta, ou foi recusada — não as duas.")
     nota = " ".join(_texto(nota).split())
     if len(nota) < MINIMO_DA_NOTA:
         raise AlteracaoAcervoError("Escreva o que o SIRC-Web mostrou (ao menos uma frase).")
@@ -876,6 +1458,16 @@ def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,
     if not confirmacao_confere({"assento": a}, True, digitado):
         raise AlteracaoAcervoError("Digite a matrícula (ou o id) do assento.")
     dia = (agora or datetime.now()).strftime("%d/%m/%Y")
+    if recusado:
+        bd.escrever(
+            "UPDATE ge_envios SET situacao = %s, protocolo = %s, mensagem = %s "
+            "WHERE id = %s AND origem = %s",
+            (REJEITADO,
+             f"{RECUSADO}: o SIRC recusou a alteração (Relatório de Movimentos com "
+             f"Erro, conferido {dia} por {registrado_por}): {nota}"[:500],
+             f"{_texto(e.get('mensagem'))}. Relatório: {nota}"[:1000],
+             int(envio_id), ORIGEM_DA_TELA))
+        return RECUSADO
     if consta:
         situacao = GENV.ENVIADO
         protocolo = (f"SIRC-Web conferido {dia} por {registrado_por}: a alteração "
@@ -890,6 +1482,59 @@ def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,
          f"{_texto(e.get('mensagem'))}. Conferência: {nota}"[:1000],
          int(envio_id), ORIGEM_DA_TELA))
     return ACEITO if consta else NAO_CONSTA
+
+
+# ------------------------------------------------ a data do motivo
+
+
+def averbacoes_e_motivo(con, assento_id: int) -> list[dict]:
+    """As averbações do assento, cada uma com a natureza do motivo, a data que
+    vai ao SIRC e o que falta. Só lê."""
+    saida = []
+    for ato in atos_do_assento(con, assento_id):
+        if _texto(ato.get("tipo")).upper() != "AVERBACAO":
+            continue
+        saida.append({**ato, "natureza_do_motivo": SIRC.natureza_do_motivo(ato),
+                      "vai": SIRC.data_do_motivo(ato)[:10],
+                      "falta": SIRC.falta_da_data_do_motivo(ato)})
+    return saida
+
+
+def gravar_data_do_motivo(con, assento_id: int, ato_id: int, data: Any, *,
+                          hoje: date | None = None) -> dict:
+    """Grava a data da sentença na averbação judicial. GRAVA; devolve `{de, para}`.
+
+    Só na judicial (a administrativa vai com a data do ato); a data é um dia
+    que existe, não depois da averbação (manual, 4.8) nem depois de hoje."""
+    bd = banco(con)
+    if not bd.tem_coluna("rc_atos", "data_motivo"):
+        raise AlteracaoAcervoError("O banco ainda não tem a coluna da data do motivo; "
+                                   "reinicie o sistema para a atualização rodar.")
+    ato = next((x for x in atos_do_assento(con, assento_id)
+                if int(x["id"]) == int(ato_id)), None)
+    if ato is None or _texto(ato.get("tipo")).upper() != "AVERBACAO":
+        raise AlteracaoAcervoError("Essa averbação não é deste assento.")
+    if SIRC.natureza_do_motivo(ato) != SIRC.JUDICIAL:
+        raise AlteracaoAcervoError("Esta averbação é administrativa: vai ao SIRC com "
+                                   "a data do próprio ato, e não há data a informar.")
+    bruto = _texto(data)
+    try:
+        dia = date.fromisoformat(bruto[:10]) if len(bruto) == 10 else None
+    except ValueError:
+        dia = None
+    if dia is None:
+        raise AlteracaoAcervoError("Informe a data da sentença (dia, mês e ano).")
+    do_ato = _texto(ato.get("data_ato"))[:10]
+    if dia.isoformat() > do_ato:
+        raise AlteracaoAcervoError(
+            f"A data da sentença ({dia:%d/%m/%Y}) não pode ser depois da averbação "
+            f"({do_ato}).")
+    if dia > (hoje or date.today()):
+        raise AlteracaoAcervoError("A data da sentença não pode ser depois de hoje.")
+    antes = _texto(ato.get("data_motivo")) or None
+    bd.escrever("UPDATE rc_atos SET data_motivo = %s WHERE id = %s AND assento_id = %s",
+                (dia.isoformat(), int(ato_id), int(assento_id)))
+    return {"de": antes, "para": dia.isoformat()}
 
 
 def pendentes(con) -> list[dict]:

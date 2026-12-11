@@ -1340,6 +1340,10 @@ def quitar_itens_com_o_deposito(con, deposito_id: int, itens: list[dict],
     débito de cada item passa por `debitar`, que confere de novo. Devolve os
     débitos feitos, um por item, com o item dentro; `valor_centavos` é o que
     saiu DESTE depósito, e `outras_partes` o que saiu dos outros.
+
+    E O ITEM DE R$ 0,00 SAI JUNTO (T068): quitados os itens com valor, os de
+    R$ 0,00 do protocolo vêm no fim da lista, com `sem_valor` e
+    `valor_centavos` 0 — sem débito (`quitar_os_itens_sem_valor`).
     """
     from caixa_schema import centavos
     bd = banco(con)
@@ -1377,4 +1381,72 @@ def quitar_itens_com_o_deposito(con, deposito_id: int, itens: list[dict],
         quitar_o_item(bd, item, _juntar([deste] + outras), agora=agora)
         feitos.append(deste | {"item": item, "outras_partes": outras})
         resta = 0
+    if feitos:
+        feitos += quitar_os_itens_sem_valor(bd, deposito_id, itens, agora=agora)
+    return feitos
+
+
+# ------------------------------- o item de R$ 0,00 não trava o depósito (T068)
+#
+# O CABEÇALHO DA TABELA VALE R$ 0,00 E É LANÇADO DE PROPÓSITO. No registro com
+# valor declarado, o dinheiro está na faixa (16.3.x) e a operadora lança também
+# o título do item («16.3», R$ 0,00), para o selo achar o item do código do
+# envelope. O cabeçalho trancava o depósito: a cobrança paga não o aplicava
+# (nenhum item podia valer zero) e o «usar» quitava a faixa e pulava o
+# cabeçalho — o protocolo ficava A_PAGAR com o dinheiro todo no depósito, e a
+# escrevente quitava o zero à mão, em lote.
+#
+#   O ZERO SAI JUNTO, E SÓ JUNTO. Quando o depósito acaba de quitar itens e
+#   nenhum item com valor do protocolo continua aberto, os de R$ 0,00 levam a
+#   mesma marca («DEPÓSITO PRÉVIO DPx»), sem débito: não há uso de R$ 0,00 em
+#   `cx_deposito_usos` (`debitar` recusa zero). Faltando item com valor, o
+#   zero continua aberto, como antes. O item GRATUITO não é cabeçalho: a
+#   gratuidade tem a sua própria quitação, e ele fica como está.
+
+
+def item_sem_valor(item) -> bool:
+    """O item vale R$ 0,00 e não é gratuito — o cabeçalho da tabela? Só calcula."""
+    import caixa_protocolo as CXP
+    from caixa_schema import centavos
+    return (centavos(item.get("valor_total")) == 0
+            and not CXP._sim(item.get("gratuito")))
+
+
+def quitar_os_itens_sem_valor(con, deposito_id: int, itens: list[dict], *,
+                              agora: str) -> list[dict]:
+    """Quita JUNTO os itens de R$ 0,00 de `itens` cujo protocolo não tem mais
+    item com valor aberto. ESCREVE, sem débito.
+
+    `itens` são os já presos por quem chama (`prender_itens_a_pagar`): só eles
+    se marcam, e nenhuma linha nova se prende depois do depósito. Devolve uma
+    entrada por item quitado, no formato de `debitar`, com `valor_centavos` 0,
+    `sem_valor` e o item dentro.
+    """
+    import caixa_protocolo as CXP
+    from caixa_schema import centavos
+    bd = banco(con)
+    zerados = [i for i in itens
+               if item_sem_valor(i) and not CXP._sim(i.get("quitado"))]
+    if not zerados:
+        return []
+    d = bd.um("SELECT numero, saldo FROM cx_depositos WHERE id = %s",
+              (int(deposito_id),))
+    marca = {"deposito_id": int(deposito_id), "numero": (d or {}).get("numero")}
+    feitos = []
+    for protocolo_id in sorted({int(i["protocolo_id"]) for i in zerados}):
+        abertos = bd.ler(
+            """SELECT id, valor_total FROM cx_protocolo_atos
+                WHERE protocolo_id = %s AND coalesce(quitado, 0) = 0""",
+            (protocolo_id,))
+        if any(centavos(a["valor_total"]) != 0 for a in abertos):
+            continue
+        ainda_abertos = {int(a["id"]) for a in abertos}
+        for item in zerados:
+            if (int(item["protocolo_id"]) != protocolo_id
+                    or int(item["id"]) not in ainda_abertos):
+                continue
+            quitar_o_item(bd, item, marca, agora=agora)
+            feitos.append(marca | {"valor_centavos": 0, "sem_valor": True,
+                                   "saldo_centavos": centavos((d or {}).get("saldo")),
+                                   "item": item})
     return feitos

@@ -1062,11 +1062,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     audit("DEPOSITO_PREVIO_USADO", "DEPOSITO", did,
                           {"usado": reais(resto), "saldo": reais(novo),
                            "protocolo": numero})
+                # O cabeçalho de R$ 0,00 sai junto, sem débito (T068): conta à parte.
+                com_valor = [f for f in quitados if not f.get("sem_valor")]
+                sem_valor = len(quitados) - len(com_valor)
                 quais = ", ".join(str(f["item"]["codigo_ato"] or f["item"]["id"])
-                                  for f in quitados)
+                                  for f in com_valor)
                 flash(f"R$ {reais(usar)} consumidos. Saldo do depósito: R$ {reais(novo)}."
                       + (f" Quitado(s) com o depósito no protocolo {numero}: {quais}"
-                         f" — R$ {reais(pelos_itens)}." if quitados else "")
+                         f" — R$ {reais(pelos_itens)}." if com_valor else "")
+                      + (f" {sem_valor} item(ns) de R$ 0,00 quitado(s) junto."
+                         if sem_valor else "")
                       + (" Depósito encerrado." if novo == 0 else ""), "success")
                 # O ITEM QUE O VALOR NÃO COBRE CONTINUA A PAGAR, e a tela diz:
                 # é o item que o balcão cobraria de novo sem saber que parte do

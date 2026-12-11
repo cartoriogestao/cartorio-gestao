@@ -977,15 +977,22 @@ def _aplicar_no_protocolo(bd, c: Mapping[str, Any], feito: Mapping[str, Any],
     Aí os depósitos se somam no item, um uso por depósito. Fora delas o valor
     fica como saldo do depósito; e, quando falta, o rastro e a ficha dizem
     quanto («parcial: falta R$ X»), em vez de deixar só saldo a conferir.
+
+    O ITEM DE R$ 0,00 NÃO ENTRA NA CONTA (T068): é o cabeçalho da tabela
+    («16.3»), lançado para o selo achar o código, e o dinheiro está na faixa.
+    Ele trancava o depósito inteiro. Fechada a conta dos itens com valor, ele
+    sai quitado junto, sem débito (`caixa_depositos.quitar_os_itens_sem_valor`);
+    não fechando, continua aberto. O item gratuito segue a regra de antes.
     """
     import caixa_depositos as DEP
     from caixa_schema import centavos
     usos: dict[int, int] = {}
-    if not itens or not all(centavos(i.get("valor_total")) > 0 for i in itens):
+    com_valor = [i for i in itens if not DEP.item_sem_valor(i)]
+    if not com_valor or not all(centavos(i.get("valor_total")) > 0 for i in com_valor):
         return usos
-    pagos = DEP.pago_dos_itens(bd, [i["id"] for i in itens])
+    pagos = DEP.pago_dos_itens(bd, [i["id"] for i in com_valor])
     devido = sum(max(0, centavos(i.get("valor_total")) - pagos.get(int(i["id"]), 0))
-                 for i in itens)
+                 for i in com_valor)
     outros = sum(centavos(d["saldo"]) for d in DEP.do_protocolo(bd, c["protocolo_id"])
                  if int(d["id"]) != int(feito["id"]))
     if devido == valor:
@@ -1003,6 +1010,9 @@ def _aplicar_no_protocolo(bd, c: Mapping[str, Any], feito: Mapping[str, Any],
         for item in DEP.prender_itens_a_pagar(bd, c["protocolo_id"]):
             _somar_os_usos(usos, [DEP.pagar_item(bd, int(item["id"]), agora=_carimbo(agora),
                                                  quem=por, motivo=motivo)])
+        # O cabeçalho de R$ 0,00 que a passada deste depósito não levou (havia
+        # item com valor para os outros depósitos fecharem) sai agora, junto.
+        DEP.quitar_os_itens_sem_valor(bd, int(feito["id"]), itens, agora=_carimbo(agora))
         _evento(bd, int(c["id"]), "APLICAR_NO_PROTOCOLO", "OK",
                 f"Recebimento somado a R$ {reais(outros)} de depósito prévio do "
                 f"protocolo: itens quitados, sem nova entrada.", por, _carimbo(agora))

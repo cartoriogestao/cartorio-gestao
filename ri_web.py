@@ -99,6 +99,7 @@ from ri_odt import (MIOLO_DA_CERTIDAO,
 import ri_cnib as CNIB
 import ri_requisitos_ir as RIREQ  # o que a matricula nova precisa para o Indicador Real (RI018)
 import ri_georref as GEO  # a conferencia do georreferenciamento no ato (RI011, art. 343-F, II)
+import ri_geo_mapa as RMAPA  # o mapa no topo da ficha (RI025): planta do poligono conferido + QR do Mapa
 import nome_humano as NOMEHUM
 import cpf_cnpj as CPFCNPJ
 # O VOCABULARIO DAS LEITURAS MORA NO ATUALIZADOR, e se le de la em vez de
@@ -6175,6 +6176,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                   + ("" if codigo else " O código não foi reconhecido no texto "
                      "colado, então ele não entrou no razão dos selos — "
                      "confira a etiqueta."), "success")
+            _mapa_da_abertura(matricula_id)
             return voltar
 
         versao = AS.versao_da_tabela_de_custas(
@@ -6224,7 +6226,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         else:
             flash(f"Abertura da matrícula {m['numero']} selada: "
                   f"{r['numero']}.", "success")
+            _mapa_da_abertura(matricula_id)
         return voltar
+
+    def _mapa_da_abertura(matricula_id) -> None:
+        """Depois do selo da abertura: o mapa do topo da ficha (RI025).
+
+        Roda DEPOIS do selo, na sua propria transacao, e nunca levanta: o
+        selo ja saiu, e mapa que nao sai nao desfaz nada. Sem poligono
+        conferido, avisa que a ficha sai sem o mapa e diz o que falta.
+        """
+        try:
+            with db.transaction() as con:
+                r = RMAPA.depois_da_abertura(
+                    con, matricula_id, quem=app.extensions["usuario_nome"](),
+                    quem_id=app.extensions["usuario_id"](), agora=db.now())
+        except Exception as erro:                       # noqa: BLE001
+            r = {"gerado": False, "nivel": "warning",
+                 "mensagem": f"O mapa da ficha não foi gerado: {erro}"}
+        if r.get("gerado"):
+            audit("RI_GEO_MAPA_GERADO", "RI_MATRICULA", matricula_id,
+                  {"ocasiao": RMAPA.OCASIAO_ABERTURA})
+        if r.get("mensagem"):
+            flash(r["mensagem"], r.get("nivel") or "info")
 
 
     @app.route("/registro-imoveis/protocolo/<int:protocolo_id>/selar", methods=["POST"])
@@ -9485,6 +9509,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             **_janela_da_vintenaria(_ctx["atos"],
                                     RIDOM.ANOS_PADRAO_VINTENARIA),
         })
+        # O MAPA NO TOPO DA FICHA (RI025, pedido do titular em 10/12/2026):
+        # a planta do poligono conferido, guardada em `ri_geo_mapas`. So no
+        # papel da FICHA (decisao D2): a certidao nao o leva. O modelo pode
+        # pô-lo onde quiser com `{{ mapa_odf }}`; o que nao o cita recebe o
+        # mapa no alto (`ri_ficha_odt`), sem que a casa edite o seu modelo.
+        _ctx["mapa_odf"] = ""
+        if para_odt:
+            try:
+                with db.connect() as _c_mapa:
+                    _mapa = RMAPA.ultimo(_c_mapa, matricula_id, com_png=True)
+                if _mapa:
+                    _ctx["mapa_odf"] = odf(RMAPA.odf_do_mapa(
+                        _mapa, imagens_selo, bytes(_mapa["png"])))
+            except Exception as _erro_mapa:            # noqa: BLE001
+                # Ficha sem mapa e melhor que ficha que nao sai.
+                app.logger.warning("mapa da ficha %s: %s", matricula_id, _erro_mapa)
         return _ctx
 
     def _janela_da_vintenaria(atos_do_papel, anos) -> dict:
@@ -9637,6 +9677,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             flash(f"O modelo da ficha tem um erro: {SEGWEB.erro_do_modelo(erro, 'ri_ficha')}",
                   "danger")
             return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+        # O MAPA VAI NO ALTO quando o modelo nao o pos em lugar nenhum (RI025).
+        _mapa_odf = contexto.get("mapa_odf") or ""
+        if _mapa_odf and _mapa_odf not in html:
+            html = f"<p>{_mapa_odf}</p>\n" + html
 
         # O teor ja vem convertido para ODF no contexto; o resto do modelo e HTML.
         corpo_odf = html_para_odf(html, fragmentos=contexto.get("_fragmentos"))

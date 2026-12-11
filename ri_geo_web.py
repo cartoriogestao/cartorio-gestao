@@ -33,6 +33,7 @@ from typing import Any
 import geo_formatos as FORM
 import geo_geodesia as GEO
 import ri_geo as RG
+import ri_geo_mapa as RMAPA
 
 QUEM_LE = ("ADMIN", "MANAGER", "USER", "AUDITOR")
 QUEM_GRAVA = ("ADMIN", "MANAGER", "USER")
@@ -272,6 +273,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit) -> None:
             vizinhas = banco(con).ler("SELECT id, geom_wkb_hex FROM ri_geometrias WHERE id = ANY(%s)",
                                       ([s["id"] for s in sobrepostas] or [0],))
             historico = RG.da_matricula(con, geo["matricula_id"])["historico"] if geo["matricula_id"] else []
+            # O MAPA NO TOPO DA FICHA (RI025): o último gerado e, se não pode haver, por quê.
+            mapa = RMAPA.ultimo(con, geo["matricula_id"]) \
+                if geo["matricula_id"] and geo["situacao"] == RG.VIGENTE else None
+            mapa_situacao = RMAPA.situacao(con, geo["matricula_id"]) \
+                if geo["matricula_id"] and geo["situacao"] == RG.VIGENTE else None
         atributos = json.loads(geo["origem_atributos"] or "{}")
         memorial = None
         if geo["origem"] == "MEMORIAL":      # o texto-fonte e os vértices têm tela própria, não a lista de atributos
@@ -285,7 +291,45 @@ def registrar_rotas(app, db, login_required, roles_required, audit) -> None:
                 geo, cfg["divergencia_area_pct"]), sobrepostas=sobrepostas, desenho=svg_do_mosaico(itens),
             atributos=atributos, memorial=memorial, historico=historico, RG=RG, cfg=cfg,
             pode_gravar=_papel_grava(), rotulo_da_origem=RG.ROTULO_DA_ORIGEM,
-            biblioteca=GEO.biblioteca_disponivel())
+            biblioteca=GEO.biblioteca_disponivel(), mapa=mapa, mapa_situacao=mapa_situacao)
+
+    @app.route("/registro-imoveis/mapa/matricula/<int:matricula_id>/gerar-mapa", methods=["POST"])
+    @login_required
+    @roles_required(*QUEM_GRAVA)
+    def ri_geo_gerar_mapa(matricula_id):
+        """Desenha e guarda o mapa do topo da ficha (RI025). Sem polígono conferido, recusa e diz por quê."""
+        nome, nome_id = quem()
+        try:
+            with db.transaction() as con:
+                feito = RMAPA.gerar(con, matricula_id, ocasiao=RMAPA.OCASIAO_AVULSA,
+                                    numero_poligono=request.form.get("numero_poligono"),
+                                    categoria=request.form.get("categoria"), link=request.form.get("link"),
+                                    quem=nome, quem_id=nome_id, agora=db.now())
+        except RMAPA.MapaError as erro:
+            flash(str(erro), "danger")
+            with db.connect() as con:
+                vigente = RG.da_matricula(con, matricula_id)["vigente"]
+            return redirect(url_for("ri_geo_ver", geometria_id=vigente["id"]) if vigente else url_for("ri_geo"))
+        audit("RI_GEO_MAPA_GERADO", "RI_MATRICULA", matricula_id,
+              {"matricula": feito["matricula"], "mapa": feito["id"], "poligono": feito["geometria_id"],
+               "sha256": feito["png_sha256"], "numero_no_mapa": feito["numero_poligono_mapa"],
+               "com_qr": bool(feito["link_mapa_onr"])})
+        flash(f"Mapa da matrícula {feito['matricula']} gerado e guardado: ele sai no topo da ficha.", "success")
+        for aviso in feito["avisos"]:
+            flash(aviso, "warning")
+        return redirect(url_for("ri_geo_ver", geometria_id=feito["geometria_id"]) + "#mapa-da-ficha")
+
+    @app.route("/registro-imoveis/mapa/imagem/<int:mapa_id>.png")
+    @login_required
+    @roles_required(*QUEM_LE)
+    def ri_geo_mapa_png(mapa_id):
+        """O PNG guardado, como foi gerado."""
+        with db.connect() as con:
+            achado = RMAPA.png_do_mapa(con, mapa_id)
+        if not achado:
+            abort(404)
+        return Response(achado["png"], mimetype="image/png",
+                        headers={"Cache-Control": "private, max-age=3600", "ETag": achado["png_sha256"]})
 
     @app.route("/registro-imoveis/mapa/<int:geometria_id>/adotar", methods=["POST"])
     @login_required

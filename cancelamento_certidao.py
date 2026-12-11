@@ -75,6 +75,12 @@ def espelhar_selos(con: Any, *, tabela: str, ato_id: int,
     Devolve os números que ESTE update marcou (`RETURNING`), e não os que uma
     leitura anterior viu: no clique duplo, a segunda transação recebe lista
     vazia e não regrava declaração nem auditoria.
+
+    E O PAGAMENTO VOLTA AO CAIXA (F016, 09/12/2026): o que cobria cada selo
+    marcado aqui — a unidade do item, o débito do depósito — volta como
+    crédito do protocolo, para a certidão refeita usar
+    (`selo_credito.devolver_ao_caixa`). A certidão está cancelada: volta também
+    a unidade que a tela dela gastou.
     """
     try:
         linhas = banco(con).escrever(
@@ -90,7 +96,12 @@ def espelhar_selos(con: Any, *, tabela: str, ato_id: int,
         if not _sem_tabela(erro):
             raise
         return []
-    return sorted(str(r["numero"]) for r in (linhas or []))
+    numeros = sorted(str(r["numero"]) for r in (linhas or []))
+    import selo_credito as SCR
+    for numero in numeros:
+        SCR.devolver_ao_caixa(con, numero=numero, agora=agora, usuario=usuario,
+                              motivo=motivo, ato_cancelado=True)
+    return numeros
 
 
 def concluir(con: Any, *, tabela: str, ato_id: int,
@@ -117,4 +128,20 @@ def concluir(con: Any, *, tabela: str, ato_id: int,
     return {
         "selos_cancelados_localmente": selos,
         "folhas_recuperadas": folhas,
+        # O crédito no caixa de cada selo (F016): o id e o valor, para a
+        # auditoria da rota e o recado da tela.
+        "creditos_no_caixa": creditos_dos_selos(con, selos),
     }
+
+
+def creditos_dos_selos(con: Any, numeros: list[str]) -> list[dict]:
+    """O crédito que cada selo cancelado deixou no caixa. Só LÊ."""
+    bd = banco(con)
+    if not numeros or not bd.tem_tabela("cx_selo_creditos"):
+        return []
+    return [{"credito_id": int(r["id"]), "selo": r["selo_numero"],
+             "valor_centavos": r["valor_centavos"], "protocolo_id": r["protocolo_id"]}
+            for r in bd.ler(
+                """SELECT id, selo_numero, valor_centavos, protocolo_id
+                     FROM cx_selo_creditos WHERE selo_numero = ANY(%s) ORDER BY id""",
+                (list(numeros),))]

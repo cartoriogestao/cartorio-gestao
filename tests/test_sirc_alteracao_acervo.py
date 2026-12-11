@@ -301,6 +301,18 @@ def test_a_regua_e_a_do_gestor(casa):
            situacao=ALTA.DISPENSADO)
     _envio(casa, f"rc_atos:{caso['rejeitado']}:2026-10-20", "SIRC API, recusado",
            situacao="REJEITADO", origem="SISTEMA")
+    # O GESTOR SÓ COBRA A ALTERAÇÃO DO ASSENTO QUE O SIRC TEM (RC017-B): todos
+    # foram na carga do acervo. Sem a inclusão, a tela lista e o gestor espera.
+    sem_inclusao = _nascimento(casa, numero=61)
+    con = _con(casa)
+    assert sem_inclusao in {x["assento_id"] for x in ALTA.pendentes(con)}
+    assert sem_inclusao not in {int(x["chave"].split(":")[2]) for x in
+                                GC.regra_sirc_alteracao_do_acervo(con, date(2026, 12, 9))}
+    con.execute("DELETE FROM rc_atos WHERE assento_id = ?", (sem_inclusao,))
+    con.commit()
+    for aid in caso.values():
+        _envio(casa, f"rc_assentos:{aid}:1980-05-10",
+               "SIRC-Web 04/12/2026, carga-acervo-001 (arquivo 0123abcd)")
 
     con = _con(casa)
     gestor = {int(x["chave"].split(":")[2]): x

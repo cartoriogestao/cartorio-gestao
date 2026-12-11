@@ -77,6 +77,13 @@ def _ato(con, assento_id, *, tipo="AVERBACAO", data_ato="2026-11-20T10:00:00",
     return int(cur.lastrowid)
 
 
+def _incluido(con, assento_id, *, enviado_em="2026-10-01") -> None:
+    """A inclusão do assento no SIRC registrada (RC017-B): sem ela, a alteração
+    espera a carga do acervo e não é cobrada."""
+    GE.registrar(con, "SIRC", protocolo="SIRC-INCLUSAO-1", registrado_por="mario",
+                 referencias=[f"rc_assentos:{assento_id}"], enviado_em=enviado_em)
+
+
 def _aberto(con, chave) -> dict | None:
     r = con.execute("SELECT * FROM ge_achados WHERE chave = ? AND resolvido_em IS NULL",
                     (chave,)).fetchone()
@@ -94,6 +101,7 @@ def test_alteracao_sobre_assento_do_acervo_nasce_e_vence(casa):
     con = casa["con"]
     velho = _assento(con, numero=1234, nome="DO LIVRO ANTIGO", data_ato="1985-03-04",
                      origem="ARQUIVO")
+    _incluido(con, velho)
     _ato(con, velho, data_ato="2026-11-20T10:00:00")
     _ato(con, velho, tipo="ANOTACAO", data_ato="2026-11-25T10:00:00")
     achados = GC.regra_sirc_alteracao_do_acervo(con, HOJE)
@@ -113,6 +121,8 @@ def test_alteracao_do_acervo_antes_do_corte_ou_do_proprio_acervo_nao_nasce(casa)
     _ato(con, velho, data_ato="1995-05-05", origem="IMPORTACAO")  # veio do livro
     cancelado = _assento(con, numero=2, origem="ARQUIVO", data_ato="1990-01-01",
                          situacao="CANCELADO")
+    _incluido(con, velho)
+    _incluido(con, cancelado)
     _ato(con, cancelado, data_ato="2026-11-20T10:00:00")
     assert GC.regra_sirc_alteracao_do_acervo(con, HOJE) == []
 
@@ -120,6 +130,7 @@ def test_alteracao_do_acervo_antes_do_corte_ou_do_proprio_acervo_nao_nasce(casa)
 def test_alteracao_do_acervo_so_sai_com_envio_ou_dispensa(casa):
     con = casa["con"]
     velho = _assento(con, numero=1234, origem="ARQUIVO", data_ato="1985-03-04")
+    _incluido(con, velho)
     _ato(con, velho, data_ato="2026-11-20T10:00:00")
     chave = f"SIRC:rc_atos:{velho}:2026-11-20"
     _gravar(con, GC.regra_sirc_alteracao_do_acervo(con, HOJE))
@@ -146,6 +157,7 @@ def test_alteracao_do_acervo_so_sai_com_envio_ou_dispensa(casa):
 def test_averbacao_nova_depois_do_envio_cobra_de_novo(casa):
     con = casa["con"]
     velho = _assento(con, numero=1234, origem="ARQUIVO", data_ato="1985-03-04")
+    _incluido(con, velho)
     _ato(con, velho, data_ato="2026-11-20T10:00:00")
     GE.registrar(con, "SIRC", protocolo="SIRC-123", registrado_por="mario",
                  referencias=[f"rc_atos:{velho}:2026-11-20"], enviado_em="2026-11-21")
@@ -381,6 +393,7 @@ def test_as_regras_novas_vao_ao_despacho_e_a_checklist_sem_tarefa():
 def test_o_despacho_conta_a_alteracao_do_acervo(casa):
     con = casa["con"]
     velho = _assento(con, numero=1234, origem="ARQUIVO", data_ato="1985-03-04")
+    _incluido(con, velho)
     _ato(con, velho, data_ato="2026-11-20T10:00:00")
     _gravar(con, GC.regra_sirc_alteracao_do_acervo(con, HOJE))
     texto = GR.despacho_do_oficial(con, HOJE, {}, None)

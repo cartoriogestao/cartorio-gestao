@@ -13,8 +13,8 @@ ficha nem refletia a averbação. Decisões do titular, que estes testes guardam
     · com ato pendente que MUDA DADO, a diferença de valor contra a inclusão
       vai para confirmação, uma a uma, no clique; sem a caixa de cada uma, não
       vai. Campo a menos e a mais recusam sempre. E a ficha igual à inclusão
-      fica retida («atualize a ficha»), dizendo a verdade quando o campo nem
-      vai ao SIRC (o nome de casado);
+      fica retida («atualize a ficha»), dizendo onde corrigir — também o nome
+      de casado, que vai ao SIRC desde o T062;
     · o INCERTO ganha a terceira resposta, «Recusado pelo SIRC (relatório)»:
       vira RECUSADO, e o reenvio só com outro XML.
 
@@ -280,11 +280,13 @@ def test_a_ficha_igual_a_inclusao_com_art_110_fica_retida(casa):
     assert "Como corrigir a ficha" in html and f"/rcpn/{aid}/editar" in html
 
 
-def test_o_nome_de_casado_diz_que_corrigir_a_ficha_nao_adianta():
+def test_o_nome_de_casado_diz_onde_corrigir_a_ficha():
+    """Até o T062 a frase dizia que corrigir a ficha não adiantava, porque o
+    campo não ia ao SIRC. Agora vai, e a frase manda corrigir."""
     ato = _ato("Retificação do nome de casada da contraente, art. 110 da LRP")
     casamento = ALTA._ficha_como_antes({"id": 7}, "CASAMENTO", [ato])
     assert ALTA.FICHA_COMO_ANTES in casamento
-    assert "nomeConjugePosCasamento" in casamento and "/editar" not in casamento
+    assert "nomeConjugePosCasamento" in casamento and "/rcpn/7/editar" in casamento
     nascimento = ALTA._ficha_como_antes({"id": 7}, "NASCIMENTO", [ato])
     assert "/rcpn/7/editar" in nascimento and "nomeConjugePosCasamento" not in nascimento
 

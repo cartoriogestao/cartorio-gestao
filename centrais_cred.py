@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -470,8 +471,24 @@ class CredencialError(ValueError):
 
 
 def pasta_de_dados() -> Path:
-    """Onde o backup não alcança. A mesma de `selador.cred`."""
-    return Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "CartorioGestao"
+    """Onde o backup não alcança. A mesma de `selador.cred`.
+
+    FORA DO WINDOWS, SEM `PROGRAMDATA`, VALE O `CARTORIO_GESTAO_DATA` (11/12/2026).
+    Na contingência do servidor reserva (macOS) não há `PROGRAMDATA`, e a
+    pasta virava «C:\\ProgramData/CartorioGestao», que não existe no Mac: as
+    credenciais de TODAS as centrais, guardadas na pasta de dados do reserva
+    (`CARTORIO_GESTAO_DATA`, a mesma do cofre), sumiam, e o envio ao SIRC
+    parava em «sem credencial». O `PROGRAMDATA`, quando existe, continua
+    mandando: no Windows nada muda, e o ambiente isolado dos testes (que o
+    aponta para uma pasta de mentira) não passa a ler credencial de verdade.
+    """
+    programdata = (os.environ.get("PROGRAMDATA") or "").strip()
+    if programdata:
+        return Path(programdata) / "CartorioGestao"
+    fixa = (os.environ.get("CARTORIO_GESTAO_DATA") or "").strip()
+    if fixa and sys.platform != "win32":
+        return Path(fixa)
+    return Path(r"C:\ProgramData") / "CartorioGestao"
 
 
 def _central(qual: Any) -> str:

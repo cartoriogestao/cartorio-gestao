@@ -133,25 +133,43 @@ def _conjuge(xml, n):
 def test_sem_nome_pos_o_xml_e_valido_e_nao_leva_o_campo(casa):
     con = _con(casa)
     xml = _lote_valido(con, _casamento(con, numero=1))
-    assert "nomeConjugePosCasamento" not in xml
+    # T063-C: sem troca, só o marcador — nem o campo nem a marca do especial.
+    assert "<nomeConjugePosCasamento>" not in xml
+    assert "nomeConjugePosCasamentoEspecial" not in xml
+    assert xml.count("<nomeConjugePosCasamentoIgnorado>true</nomeConjugePosCasamentoIgnorado>") == 2
 
 
-def test_o_mesmo_nome_nao_leva_o_campo_nem_o_marcador(casa):
+def test_o_mesmo_nome_vai_repetido_no_campo(casa):
     con = _con(casa)
     xml = _lote_valido(con, _casamento(con, numero=2, nome_pos1="O MESMO",
                                        nome_pos2=NUBENTE2))
-    assert "nomeConjugePosCasamento" not in xml
+    # T063-C (11/12/2026): quem não mudou leva o próprio nome, sem marcador.
+    assert (f"<nome>{NUBENTE1}</nome><nomeEspecial>false</nomeEspecial>"
+            f"<nomeConjugePosCasamento>{NUBENTE1}</nomeConjugePosCasamento>"
+            "<nomeConjugePosCasamentoEspecial>false</nomeConjugePosCasamentoEspecial>"
+            ) in _conjuge(xml, 1)
+    assert (f"<nome>{NUBENTE2}</nome><nomeEspecial>false</nomeEspecial>"
+            f"<nomeConjugePosCasamento>{NUBENTE2}</nomeConjugePosCasamento>"
+            "<nomeConjugePosCasamentoEspecial>false</nomeConjugePosCasamentoEspecial>"
+            ) in _conjuge(xml, 2)
+    assert "MESMO" not in xml
+    assert "nomeConjugePosCasamentoIgnorado" not in xml
 
 
 def test_com_nome_pos_sai_logo_depois_de_nome_especial(casa):
     con = _con(casa)
     xml = _lote_valido(con, _casamento(con, numero=3, nome_pos2=CASADA))
-    assert "nomeConjugePosCasamento" not in _conjuge(xml, 1)
+    # T063-C: o primeiro não mudou de nome — só o marcador.
+    assert "<nomeConjugePosCasamento>" not in _conjuge(xml, 1)
+    assert "nomeConjugePosCasamentoEspecial" not in _conjuge(xml, 1)
+    assert "<nomeConjugePosCasamentoIgnorado>true</nomeConjugePosCasamentoIgnorado>" in _conjuge(xml, 1)
+    # T063-C: entre a marca e o sexo vem `numeroLogradouroConjuge(Ignorado)`.
     assert (f"<nome>{NUBENTE2}</nome><nomeEspecial>false</nomeEspecial>"
             f"<nomeConjugePosCasamento>{CASADA}</nomeConjugePosCasamento>"
             "<nomeConjugePosCasamentoEspecial>false</nomeConjugePosCasamentoEspecial>"
+            "<numeroLogradouroConjugeIgnorado>true</numeroLogradouroConjugeIgnorado>"
             "<sexo>FEMININO</sexo>") in _conjuge(xml, 2)
-    assert "nomeConjugePosCasamentoIgnorado" not in xml
+    assert "nomeConjugePosCasamentoIgnorado" not in _conjuge(xml, 2)
 
 
 def test_os_dois_mudaram_e_a_marca_segue_a_regua_do_nome_especial(casa):
@@ -213,8 +231,11 @@ def _do_acervo(casa, numero, *, ato, nome_pos2=None):
                 (aid, "AVERBACAO", "2026-10-20", ato, "MANUAL", AGORA))
     con.commit()
     mrc = _subiu(casa, aid)
-    assert "nomeConjugePosCasamento" not in SIRC.montar(
-        con, [_registro(con, aid)], cns=CNS)["lotes"][0]["xml"]
+    # T063-C: a inclusão sobe sem o campo, só com o marcador.
+    xml = SIRC.montar(con, [_registro(con, aid)], cns=CNS)["lotes"][0]["xml"]
+    assert "<nomeConjugePosCasamento>" not in xml
+    assert "nomeConjugePosCasamentoEspecial" not in xml
+    assert xml.count("<nomeConjugePosCasamentoIgnorado>true</nomeConjugePosCasamentoIgnorado>") == 2
     con.execute("UPDATE rc_pessoas SET nome_pos=? WHERE assento_id=? AND papel='NUBENTE2'",
                 (nome_pos2, aid))
     con.commit()

@@ -10037,6 +10037,46 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         return redirect(url_for("rcpn_sirc", carga="montar",
                                 _anchor="sirc-carga"))
 
+    @app.route("/rcpn/sirc/carga/arquivo/<int:lote>/registrar-pelo-relatorio",
+               methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_registrar_pelo_relatorio(lote: int):
+        """O lote que voltou do SIRC-Web COM ERRO, registrado pelo relatório de
+        transmissão (T063-B). NÃO MANDA NADA ao SIRC. Os inseridos ficam
+        ENVIADO com o protocolo da carga (o mesmo da rota acima), os que já
+        estavam lá ficam JA_NO_SIRC, e os outros não se registram e voltam na
+        próxima montagem. A regra e as travas moram em `sirc_carga_relatorio`."""
+        import sirc_carga_relatorio as SCREL
+        voltar = redirect(url_for("rcpn_sirc", carga="montar",
+                                  _anchor="sirc-carga"))
+        alvo = _lote_da_carga(lote)
+        if alvo is None:
+            return voltar
+        md5 = SIRC.md5_do_mrc(alvo["xml"], cns=_cns_rcpn())
+        try:
+            with db.transaction() as con:
+                r = SCREL.gravar(
+                    con, alvo, md5=md5, texto=request.form.get("relatorio"),
+                    identificacao_do_sirc=request.form.get("identificacao"),
+                    registrado_por=usuario_nome() or "sistema",
+                    dia=date.today(), numero_na_tela=lote)
+        except (SCREL.RelatorioError, GENV.EnvioError, sqlite3.Error) as erro:
+            flash(f"O lote {lote} não foi registrado pelo relatório: {erro}",
+                  "danger")
+            return voltar
+        contagens = r["contagens"]
+        audit("SIRC_CARGA_LOTE_REGISTRADO_PELO_RELATORIO", "ge_envios", None,
+              {"lote": lote, "protocolo": r["protocolo"],
+               "identificacao": r["identificacao"], "especie": alvo["especie"],
+               "quantos": alvo["quantos"], "assinatura": alvo["assinatura"],
+               **contagens})
+        flash(f"Lote {lote} registrado pelo relatório ({r['protocolo']}): "
+              f"{contagens['enviado']} ENVIADO, {contagens['ja_no_sirc']} "
+              f"JA_NO_SIRC (já estavam no SIRC) e {contagens['nao_registrados']} "
+              "não registrado(s), que voltam na próxima montagem.", "success")
+        return render_template("rcpn_sirc_carga_relatorio.html", lote=lote,
+                               r=r, especie=alvo["especie"])
+
     @app.route("/rcpn/sirc/carga/conferir.csv", methods=["POST"])
     @roles_required("ADMIN")
     def rcpn_sirc_carga_conferir():

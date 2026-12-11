@@ -17,6 +17,8 @@ Nomes, matrículas, CPFs e DNVs daqui são inventados.
 """
 from __future__ import annotations
 
+import csv
+import io
 import re
 import sqlite3
 import sys
@@ -332,12 +334,13 @@ def test_a_lista_para_conferir_nao_tem_nome_nem_cpf(cg_casa):
     _acervo(con, termo=3, mae="MAE [?] INVENTADA")
     c = _carga(con)
     texto = SIRC.lista_para_conferir(c)
-    linhas = texto.strip().split("\r\n")
-    assert linhas[0] == ";".join(SIRC.COLUNAS_DA_LISTA)
-    assert [ln.split(";")[0] for ln in linhas[1:]] == [str(ob), str(nasc)]
+    # Sai pelo `csv_seguro` (tudo entre aspas): lê-se como a planilha lê.
+    linhas = list(csv.reader(io.StringIO(texto), delimiter=";"))
+    assert linhas[0] == list(SIRC.COLUNAS_DA_LISTA)
+    assert [ln[0] for ln in linhas[1:]] == [str(ob), str(nasc)]
     assert "NOME" not in texto and CPF_BOM not in texto
     assert "óbito a conferir" in linhas[1] and "pronto" in linhas[2]
-    campos = dict(zip(SIRC.COLUNAS_DA_LISTA, linhas[2].split(";")))
+    campos = dict(zip(SIRC.COLUNAS_DA_LISTA, linhas[2]))
     assert campos["livro"] == "3" and campos["termo"] == "2"
     assert campos["data_registro"] == "02/05/1980"
     assert re.fullmatch(r"\d{10}-\d{4}-\d-\d{5}-\d{3}-\d{7}-\d{2}",
@@ -414,7 +417,7 @@ def test_a_lista_para_conferir_e_do_admin_e_deixa_auditoria(cg_casa_logada):
                                        "especie": "NASCIMENTO"})
     assert r.status_code == 200 and r.mimetype == "text/csv"
     texto = r.data.decode("utf-8-sig")
-    assert texto.startswith("assento_id;") and "NOME" not in texto
+    assert texto.startswith('"assento_id";') and "NOME" not in texto
     con = _con(cg_casa_logada)
     linha = con.execute(
         "SELECT details FROM audit_logs WHERE action=? ORDER BY id DESC",

@@ -1889,11 +1889,11 @@ def obitos_liberados(valor: Any) -> set[int]:
 
 
 def com_o_obito_liberado(valor: Any, assento_id: int,
-                         liberar: bool = True) -> str:
+                         pode_mandar: bool = True) -> str:
     """O novo valor da configuração com o óbito marcado (ou desmarcado). Só
     calcula; quem grava é a rota, com a auditoria."""
     ids = obitos_liberados(valor)
-    if liberar:
+    if pode_mandar:
         ids.add(int(assento_id))
     else:
         ids.discard(int(assento_id))
@@ -2019,11 +2019,11 @@ def _data_br(valor: Any) -> str:
 def lista_para_conferir(carga: dict, especie: str = "") -> str:
     """O CSV da «Lista para conferir»: os prontos e os óbitos seguros para a
     conferência, na ordem da carga. Só calcula; nome e CPF não entram."""
-    import csv
     import io
+    import csv_seguro as CSVS
     alvo = _texto(especie).upper()
     saida = io.StringIO()
-    escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
+    escritor = CSVS.escritor(saida, delimiter=";", lineterminator="\r\n")
     escritor.writerow(COLUNAS_DA_LISTA)
     linhas = ([(r, "pronto") for r in carga.get("prontos") or []]
               + [(r, "óbito a conferir")

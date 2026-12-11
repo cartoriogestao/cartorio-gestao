@@ -9995,7 +9995,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     def rcpn_sirc_carga_obito_conferido(assento_id: int):
         """«Não está no SIRC — pode mandar» (`acao=liberar`) ou «desmarcar»
         (`acao=desmarcar`). Grava só a marca na configuração e a auditoria."""
-        liberar = request.form.get("acao") != "desmarcar"
+        pode_mandar = request.form.get("acao") != "desmarcar"
         with db.connect() as con:
             obito = SIRC.obito_da_carga(con, assento_id)
         if obito is None:
@@ -10004,13 +10004,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return _volta_para_a_carga()
         antes = db.get_setting(SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, "")
         db.set_settings({SIRC.CHAVE_DOS_OBITOS_CONFERIDOS:
-                         SIRC.com_o_obito_liberado(antes, assento_id, liberar)})
-        audit("SIRC_CARGA_OBITO_CONFERIDO" if liberar
+                         SIRC.com_o_obito_liberado(antes, assento_id, pode_mandar)})
+        audit("SIRC_CARGA_OBITO_CONFERIDO" if pode_mandar
               else "SIRC_CARGA_OBITO_DESMARCADO", "rc_assentos", assento_id,
-              {"acao": "nao esta no SIRC, pode mandar" if liberar
+              {"acao": "nao esta no SIRC, pode mandar" if pode_mandar
                else "desmarcado", "referencia": SIRC.referencia_do_envio(obito)})
         flash(("Marcado: não está no SIRC. Ele entra no lote de óbito na "
-               "próxima montagem.") if liberar else
+               "próxima montagem.") if pode_mandar else
               "Desmarcado: o óbito volta a esperar a conferência.", "success")
         return _volta_para_a_carga()
 

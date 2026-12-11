@@ -275,6 +275,72 @@ ESPECIES_DE_CASAMENTO: frozenset[str] = frozenset(
     {"CASAMENTO", "CASAMENTO_RELIGIOSO"})
 
 
+# O REGIME DO ACERVO NA TELA DE CORRIGIR (T061, 11/12/2026). O acervo gravou o
+# regime em texto livre («COMUNHÃO PARCIAL DE BENS», «Separação de Bens»), e o
+# <select> da tela só marcava o código de `hc_schema.REGIMES`: nada ficava
+# marcado, o formulário mandava vazio e salvar outra correção apagava o regime.
+# A régua é a da carga da CRC (`crc_carga.REGIME_CASAMENTO`), sem caixa e sem
+# acento: o que ela já resolve vira o código da casa; o resto — «COMUNHÃO DE
+# BENS», que não diz se é parcial ou universal, e «OUTROS» — não se adivinha.
+_REGIME_DA_CRC_PARA_A_CASA: dict[str, str] = {
+    "COMUNHAO_PARCIAL": "COMUNHAO_PARCIAL",
+    "COMUNHAO_UNIVERSAL": "COMUNHAO_UNIVERSAL",
+    "SEPARACAO_BENS": "SEPARACAO_TOTAL",
+    "SEPARACAO_LEGAL_BENS": "SEPARACAO_OBRIGATORIA",
+    "PARTICIPACAO_FINAL_AQUESTOS": "PARTICIPACAO_FINAL",
+}
+
+
+def codigo_do_regime(valor: Any) -> str | None:
+    """O código de `hc_schema.REGIMES` que o regime gravado quer dizer, ou None
+    quando não dá para saber. Só calcula."""
+    import crc_carga as CRC
+    t = unicodedata.normalize("NFD", " ".join(str(valor or "").upper().split()))
+    chave = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    for k in (chave, chave + " DE BENS") if chave else ():
+        codigo = _REGIME_DA_CRC_PARA_A_CASA.get(CRC.REGIME_CASAMENTO.get(k, ""))
+        if codigo:
+            return codigo
+    return None
+
+
+def mesmo_regime(novo: Any, antigo: Any) -> bool:
+    """Se o regime que a tela mandou é o que está gravado. Só calcula.
+
+    O texto igual (sem espaço nas pontas) é o mesmo, e o código que a tela
+    marcou para o texto do acervo também: salvar sem tocar no regime não troca
+    «COMUNHÃO PARCIAL DE BENS» por «COMUNHAO_PARCIAL» — isso seria mudança que
+    ninguém pediu."""
+    a = str(novo or "").strip()
+    b = str(antigo or "").strip()
+    if a == b:
+        return True
+    return bool(a and b) and codigo_do_regime(a) is not None \
+        and codigo_do_regime(a) == codigo_do_regime(b)
+
+
+def regime_na_tela(valor: Any, regimes: dict[str, str],
+                   gravado: Any = None) -> tuple[dict[str, str], str]:
+    """As opções do <select> do regime e o valor que vem marcado. Só calcula.
+
+    O código da lista marca ele mesmo; o texto que a régua resolve marca o
+    código; o que ela não resolve entra como opção própria, com o valor como
+    está («COMUNHÃO DE BENS — como está no acervo»), e marcado. Assim salvar
+    sem tocar manda o que já estava, e `corrigir_informacoes` não grava nada.
+    `gravado` é o regime do banco: a opção dele fica mesmo depois de a pessoa
+    escolher outra e a tela voltar com erro."""
+    opcoes = dict(regimes)
+    legados: dict[str, str] = {}
+    for v in (gravado, valor):
+        t = str(v or "")
+        if t.strip() and t not in opcoes and codigo_do_regime(t) not in opcoes:
+            legados.setdefault(t, f"{t.strip()} — como está no acervo")
+    t = str(valor or "")
+    marcado = t if (not t.strip() or t in opcoes or t in legados) \
+        else codigo_do_regime(t) or t
+    return {**legados, **opcoes}, marcado
+
+
 # ------------------------------------------ o que a remessa do IBGE pede
 #
 # POR QUE ESTES CAMPOS SAO DO ASSENTO, E NAO DERIVADOS
@@ -2557,7 +2623,9 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
         esp = (linha["especie"] or "").strip().upper()
         if novo_reg and esp not in ESPECIES_DE_CASAMENTO | {"UNIAO_ESTAVEL"}:
             raise RcError("Só o casamento e a união estável têm regime de bens.")
-        if (novo_reg or None) != (linha["regime_bens"] or None):
+        # O REGIME DO ACERVO QUE NINGUÉM TOCOU NÃO SE GRAVA (T061, 11/12/2026):
+        # nem o texto igual, nem o código que a tela marcou para ele.
+        if not mesmo_regime(novo_reg, linha["regime_bens"]):
             sets["regime_bens"] = novo_reg
             mudancas["regime_bens"] = {"de": linha["regime_bens"], "para": novo_reg}
 

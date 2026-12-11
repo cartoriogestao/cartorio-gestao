@@ -4,7 +4,8 @@
 <h1>SIRC — alteração do acervo pela API</h1>
 <p><a href="{{ url_for('rcpn_assento', assento_id=assento.id) }}">{{ assento.nome or 'assento' }}</a>
    <span class="small muted">{{ p.especie|title }} · nº {{ assento.numero or '—' }} · matrícula {{ assento.matricula or '—' }} · origem {{ assento.origem or '—' }}</span>
-   · <a class="small" href="{{ url_for('rcpn_sirc_alteracao_acervo_lista') }}">outros assentos</a></p>
+   · <a class="small" href="{{ url_for('rcpn_sirc_alteracao_acervo_lista') }}">outros assentos</a>
+   · <a class="small" href="{{ url_for('rcpn_sirc_fundamento_do_ato', assento_id=assento.id) }}">SIRC: fundamento do ato</a></p>
 
 <div class="alerta danger">
   <p><strong>O campo que não vai na alteração é apagado no SIRC</strong> (manual, seção 6).
@@ -70,7 +71,9 @@
     <tbody>
     {% for b in p.blocos %}
       <tr><td class="small">{{ b.bloco }}</td><td class="small">{{ b.data }}</td><td class="small">{{ b.motivo or '—' }}</td>
-          <td class="small">{% if b.complemento is none %}<span class="muted">(sem complemento)</span>{% else %}{{ b.complemento }} <span class="muted">({{ b.complemento|length }} caracteres)</span>{% endif %}</td></tr>
+          <td class="small">{% if b.complemento is none %}<span class="muted">(sem complemento)</span>{% else %}{{ b.complemento }} <span class="muted">({{ b.complemento|length }} caracteres)</span>{% endif %}
+            {% if b.cortado %}<br><span class="muted">cortado do complemento: {{ b.cortado|join(' · ') }}</span>{% endif %}
+            {% if b.data_do_registro %}<br><span class="muted">a data deste ato é a do registro, não a da nota; a data do motivo vai com ela</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>

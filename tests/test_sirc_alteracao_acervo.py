@@ -446,7 +446,11 @@ def test_a_regua_do_complemento_retem(casa, tipo, texto, trecho):
     p = _preparar(casa, aid)
     assert any(trecho in x for x in p["retidos"]), p["retidos"]
     assert not p["pode_enviar"]
-    if texto:                       # não cortou: o texto inteiro está no XML
+    # T061, autorizado pelo titular em 10/12/2026: o curto (menos de 10) fica
+    # retido já na remessa (`o_que_falta`), e o XML nem se monta.
+    if texto and len(texto) < 10:
+        assert p["xml"] == ""
+    elif texto:                     # não cortou: o texto inteiro está no XML
         assert texto in p["xml"]
 
 
@@ -467,15 +471,20 @@ def test_a_averbacao_do_cpf_vai_sem_complemento(casa):
 
 
 def test_a_referencia_interna_no_complemento_so_avisa(casa):
+    # T061, autorizado pelo titular em 10/12/2026: «(assento N)» e «; pendência
+    # rc_anotacoes N» saem na montagem (tests/test_sirc_complemento_t061.py);
+    # o resto do texto vai ao XML, e o que sobra com cara de referência
+    # interna continua só avisando.
     texto = ("Anotação de óbito, art. 106 da Lei 6.015/1973, termo 99 do livro C-1 "
-             "(assento 9999); pendência rc_anotacoes 7")
+             "(assento 9999); pendência rc_averbacoes 7")
     aid = _nascimento(casa, ato=None)
     con = _con(casa)
     _ato(con, aid, tipo="ANOTACAO", fundamento=texto)
     con.commit()
     _subiu(casa, aid)
     p = _preparar(casa, aid)
-    assert p["retidos"] == [] and texto in p["xml"]           # não tira do teor
+    sobra = texto.replace(" (assento 9999)", "")
+    assert p["retidos"] == [] and sobra in p["xml"]           # não tira mais nada
     assert any("referência interna" in x for x in p["avisos"])
 
 

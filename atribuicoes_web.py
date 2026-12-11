@@ -2494,6 +2494,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             recado += f" ({len(faltou)} item(ns) sem selo: {faltou[0]})"
         return recado
 
+    def _de_para_da_auditoria(mudancas: dict) -> dict:
+        """O de/para de `corrigir_informacoes` para a auditoria. Só calcula.
+
+        CPF E CNPJ VÃO MASCARADOS PELA REGRA DE `database.log`
+        (`centrais_log.mascarar_documentos`), que mascara pelo NOME do campo: o
+        de/para fica um nível abaixo do nome (`documento_numero: {de, para}`),
+        e por isso cada valor passa pela regra com o nome do campo dele.
+        """
+        import centrais_log as CLOG
+
+        def _andar(valor):
+            if not isinstance(valor, dict):
+                return valor
+            saida = {}
+            for chave, v in valor.items():
+                if isinstance(v, dict) and ("de" in v or "para" in v):
+                    saida[chave] = {
+                        k: (CLOG.mascarar_documentos({chave: x})[chave]
+                            if k in ("de", "para") else x)
+                        for k, x in v.items()}
+                else:
+                    saida[chave] = _andar(v)
+            return saida
+
+        return _andar(dict(mudancas or {}))
+
     def _pessoas_do_formulario(especie: str) -> list[dict]:
         """As pessoas digitadas, no papel que a espécie manda. Só LÊ o pedido.
 
@@ -7374,13 +7400,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             "campos": r["campos"],
             "usuario": r["usuario"],
         }
-        if ibge_do_obito:
-            detalhe_audit["de_para"] = {
-                coluna: {"de": antes, "para": valor}
-                for valor, coluna, _, antes in ibge_do_obito.values()}
         # Retirada de pessoa: guardar o nome antigo na auditoria (pedido
         # 24/11/2026 — pai lançado por engano no óbito).
         mudancas = r.get("mudancas") or {}
+        # O DE/PARA DE CADA CAMPO QUE MUDOU (T061, 10/12/2026): só o nome do
+        # campo não dizia o que a ficha tinha antes — a cor apagada pela tela
+        # não deixou rastro do valor. O teor vai truncado, como em `mudancas`.
+        de_para = _de_para_da_auditoria(mudancas)
+        if ibge_do_obito:
+            de_para.update({
+                coluna: {"de": antes, "para": valor}
+                for valor, coluna, _, antes in ibge_do_obito.values()})
+        if de_para:
+            detalhe_audit["de_para"] = de_para
         retiradas = {
             k: v for k, v in mudancas.items()
             if isinstance(v, dict) and v.get("removido")

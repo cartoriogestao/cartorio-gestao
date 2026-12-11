@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}SIRC — fundamento do ato{% endblock %}
+{% block content %}
+<h1>SIRC — fundamento do ato</h1>
+<p><a href="{{ url_for('rcpn_assento', assento_id=assento.id) }}">{{ assento.nome or 'assento' }}</a>
+   <span class="small muted">{{ (assento.especie or '')|title }} · nº {{ assento.numero or '—' }} · matrícula {{ assento.matricula or '—' }}</span></p>
+
+<div class="card">
+  <p>O SIRC recebe o fundamento do ato como complemento, de {{ minimo }} a {{ maximo }} caracteres. O ato
+     <strong>sem fundamento</strong> (vazio, curto ou só «Transcrito do livro de papel (acervo), lote …») vai pela
+     natureza quando ela tem motivo próprio no SIRC; senão, fica <strong>retido</strong> até o fundamento ser escrito aqui.</p>
+  <p class="small muted">Esta tela só escreve o fundamento que falta. Corrigir um fundamento que já existe é
+     correção de ofício, pela fila.</p>
+</div>
+
+{% if atos %}
+<div class="table-wrap"><table class="tabela">
+  <thead><tr><th>Ato</th><th>Fundamento gravado</th><th>Vai ao SIRC</th><th>Escrever o fundamento</th></tr></thead>
+  <tbody>
+  {% for x in atos %}
+    <tr><td class="small">{{ (x.tipo or '')|lower }} de {{ (x.data_ato or '')[:10] or 'sem data' }}{% if x.natureza %} · {{ x.natureza }}{% endif %}</td>
+        <td class="small">{{ x.fundamento or '—' }}</td>
+        <td class="small">{% if x.falta %}<span class="danger">retido</span>{% elif x.motivo %}{{ x.motivo }}{% if not x.valido %} <span class="muted">(pela natureza, sem complemento)</span>{% endif %}{% else %}com o fundamento{% endif %}</td>
+        <td class="small">
+          {% if x.pode_escrever %}
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="ato_id" value="{{ x.id }}">
+            <textarea name="fundamento" rows="2" cols="40" minlength="{{ minimo }}" maxlength="{{ maximo }}"></textarea>
+            <button class="button">Gravar</button>
+          </form>
+          {% else %}<span class="muted">já tem fundamento</span>{% endif %}
+        </td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p class="muted">Este assento não tem averbação, anotação nem retificação.</p>
+{% endif %}
+{% endblock %}

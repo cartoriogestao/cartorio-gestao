@@ -1434,6 +1434,33 @@ def _tag_nome_especial(nome: Any, tag: str = "nomeEspecial") -> str:
     return _tag(tag, "true" if nome_especial(nome) else "false")
 
 
+# **O NOME DEPOIS DO CASAMENTO (T062, 12/2026).** `nomeConjugePosCasamento` não
+# saía: o cônjuge que passou a assinar outro nome continuava no SIRC só com o
+# de solteiro(a), e a alteração do acervo não tinha como corrigir isso.
+#
+# SÓ SAI DE QUEM MUDOU DE NOME. O XSD declara o campo `minOccurs="0"`, e a
+# carga do acervo inteira foi aceita sem ele; o marcador
+# `nomeConjugePosCasamentoIgnorado` diria «não se sabe», que é falso para quem
+# simplesmente manteve o nome. Por isso, sem troca, nem o campo nem o marcador.
+#
+# «Não mudou» é: `nome_pos` vazio; a frase «O MESMO» com que esta casa escreve
+# que o nome não mudou (a mesma leitura de `crc_carga._SEM_TROCA`, e «MESMO» é
+# palavra especial do SIRC, que marcaria o nome como especial); a ausência
+# declarada (`nome_ausente`); ou o mesmo nome, sem contar caixa, acento e
+# pontuação.
+_SEM_TROCA_DE_NOME = frozenset({"O MESMO", "A MESMA", "MESMO", "MESMA"})
+
+
+def nome_pos_casamento(pessoa: dict) -> str:
+    """O nome que o cônjuge passou a usar, quando MUDOU — e vazio quando não."""
+    nome_pos = _texto((pessoa or {}).get("nome_pos"))
+    letras = _letras(nome_pos)
+    if (not letras or letras in _SEM_TROCA_DE_NOME or nome_ausente(nome_pos)
+            or letras == _letras((pessoa or {}).get("nome"))):
+        return ""
+    return nome_pos
+
+
 def _conferir_um_pedaco(xml: str) -> list[str]:
     achados: list[str] = []
     for nome, marcador in MARCADOR_IGNORADO.items():
@@ -2209,7 +2236,8 @@ def _filiacoes_casamento(con, assento_id: Any,
 
 def _conjuge(con, assento_id: Any,
             indice: int, cpf: str | None = None) -> str:
-    """Um `<conjuge1>` ou `<conjuge2>` inteiro — nome, sexo, CPF e as duas
+    """Um `<conjuge1>` ou `<conjuge2>` inteiro — nome, nome depois do
+    casamento (só se mudou: `nome_pos_casamento`), sexo, CPF e as duas
     filiações.
 
     **O CPF VAI DENTRO DE `documentosConjuge`, e não como campo direto** —
@@ -2227,6 +2255,7 @@ def _conjuge(con, assento_id: Any,
                                          (f"NUBENTE{indice}",))
         pessoa = dict(achados[0]) if achados else {}
     nome = pessoa.get("nome", "")
+    nome_pos = nome_pos_casamento(pessoa)
     sexo_bruto = _texto(pessoa.get("sexo")).upper()
     # O CPF vem de `_registro_casamento`, que olha também a habilitação; a
     # chamada solta fica com o da ficha.
@@ -2252,6 +2281,10 @@ def _conjuge(con, assento_id: Any,
         # `nomeEspecial` do CÔNJUGE, logo depois de `nome` em `conjugeAbstrato`
         # (T057, 12/2026) — a mesma régua das filiações.
         _tag_nome_especial(nome),
+        # T062: o nome depois do casamento e a marca dele, logo depois de
+        # `nomeEspecial` em `conjugeAbstrato` — e nada de quem não mudou.
+        _tag("nomeConjugePosCasamento", nome_pos) if nome_pos else "",
+        _tag_nome_especial(nome_pos, "nomeConjugePosCasamentoEspecial"),
         campo("sexo", SEXO.get(sexo_bruto, "")),
     ]
     return f"<conjuge{indice}>" + "".join(partes) + f"</conjuge{indice}>"

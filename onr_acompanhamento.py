@@ -1366,6 +1366,45 @@ def previa_da_prova(con, protocolo_id: int, *, amb: str) -> dict:
             "anulados": anulados, "texto_curto": curto}
 
 
+def ler_titulos_no_onr(sessao, *, de: str, ate: str, protocolo: str = "") -> dict:
+    """SÓ LÊ NO ONR (`ListTitulosAT`): os títulos que o Acompanhamento tem
+    desta serventia entre `de` e `ate` (AAAA-MM-DD), ou só o do `protocolo`.
+
+    É O DIAGNÓSTICO DA PROVA RECUSADA (09/12/2026). A segunda prova voltou
+    com «código 0 — Não foi possível prosseguir», que o manual chama de «Erro
+    de sistema» e não diz o campo. Uma leitura que também devolva erro aponta
+    para o serviço (habilitação da serventia no ONR, acesso), e não para os
+    dados do título; uma leitura que responda mostra se algo do título ficou
+    lá. Nada se grava aqui, nem no ONR nem no banco.
+
+    Devolve {ok, codigo, descricao, qtde, titulos: [{IDTitulo, Protocolo,
+    DataUltimoStatus, IDTipoStatus, status}]}. A recusa do ONR vem como
+    `ok=False` com o código; a falha de rede ou de login sobe (`WSOficioError`)."""
+    try:
+        r = sessao.titulos_no_acompanhamento(de=de, ate=ate, protocolo=_digitos(protocolo),
+                                             por_pagina=50)
+    except WS.WSOficioRecusou as e:
+        return {"ok": False, "codigo": str(e.codigo), "descricao": str(e.descricao or ""),
+                "qtde": 0, "titulos": []}
+    brutos = r.get("Titulos")
+    if isinstance(brutos, dict):
+        brutos = [brutos]
+    titulos = []
+    for t in brutos if isinstance(brutos, list) else []:
+        if not isinstance(t, dict):
+            continue
+        titulos.append({"IDTitulo": str(t.get("IDTitulo") or ""),
+                        "Protocolo": str(t.get("Protocolo") or ""),
+                        "DataUltimoStatus": str(t.get("DataUltimoStatus") or ""),
+                        "IDTipoStatus": str(t.get("IDTipoStatus") or ""),
+                        "status": rotulo_do_status(t.get("IDTipoStatus"))})
+    try:
+        qtde = int(str(r.get("QtdeRegistros") or len(titulos)))
+    except ValueError:
+        qtde = len(titulos)
+    return {"ok": True, "codigo": "", "descricao": "", "qtde": qtde, "titulos": titulos}
+
+
 #: O que a prévia mostra no lugar da senha de consulta.
 MASCARA_DA_SENHA = "•" * TAMANHO_DA_SENHA
 

@@ -119,7 +119,7 @@ def test_a_hipoteca_cancelada_deixa_de_ser_onus(casa):  # noqa: F811
     sem_alvo = _ato(casa, m, "AV-CANCELAMENTO-HIPOTECA", interessado=F.BANCO)
     assert not sem_alvo["ato"], "o cancelamento sem «qual ato se cancela» foi ao livro"
     assert "Qual ato se cancela" in _avisos(sem_alvo["recado"]), _avisos(sem_alvo["recado"])
-    cancela = _ato(casa, m, "AV-CANCELAMENTO-HIPOTECA", interessado=F.BANCO, cancela_ato_id=str(r2["id"]),
+    cancela = _ato(casa, m, "AV-CANCELAMENTO-HIPOTECA", interessado=F.BANCO, cancela_ato_id=str(r2["id"]), confirmo_cancelamento="1",
                    de_novo=sem_alvo)
     assert cancela["ato"] and cancela["ato"]["selo_texto"], _avisos(cancela["recado"])
     marcado = F._um(casa, "SELECT cancelado, cancelado_por_ato_id FROM ri_atos WHERE id=%s", (r2["id"],))
@@ -212,7 +212,7 @@ def test_o_usufruto_e_onus_e_extinto_deixa_de_ser(casa):  # noqa: F811
     assert usufruto["ato"]["id"] in _onus_oferecidos(casa, m)
     extinto = _ato(casa, m, "AV-EXTINCAO-USUFRUTO", interessado=F.COMPRADORA,
                    valores={"ATO DO USUFRUTO": f"R-{usufruto['ato']['numero']:02d}"},
-                   cancela_ato_id=str(usufruto["ato"]["id"]))
+                   cancela_ato_id=str(usufruto["ato"]["id"]), confirmo_cancelamento="1")
     assert extinto["ato"] and extinto["ato"]["selo_texto"], extinto["recado"][:1200]
     oferecidos = _onus_oferecidos(casa, m)
     assert usufruto["ato"]["id"] not in oferecidos and extinto["ato"]["id"] not in oferecidos, oferecidos
@@ -449,7 +449,7 @@ def test_a_lista_das_averbacoes_antigas_acha_o_cancelamento_sem_marca(casa):  # 
     m, r2 = f["matricula"], f["r2"]
     with casa["db"].connect() as con:
         assert LISTA.listar(con) == []
-    cancela = _ato(casa, m, "AV-CANCELAMENTO-HIPOTECA", interessado=F.BANCO, cancela_ato_id=str(r2["id"]),
+    cancela = _ato(casa, m, "AV-CANCELAMENTO-HIPOTECA", interessado=F.BANCO, cancela_ato_id=str(r2["id"]), confirmo_cancelamento="1",
                    valores={"ATO CANCELADO": "R-02"})
     with casa["db"].transaction() as con:
         # COMO ERA ANTES DO CONSERTO: a averbação no livro, e o R-02 sem a marca.

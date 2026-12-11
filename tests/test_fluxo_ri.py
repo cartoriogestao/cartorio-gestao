@@ -918,6 +918,7 @@ def test_cada_modelo_de_ato_da_casa_lavra_sela_e_sai_igual_no_termo_e_na_certida
                    (m["id"],))
         assert alvo, "o R-1 a cancelar não lavrou"
         extra["cancela_ato_id"] = str(alvo["id"])
+        extra["confirmo_cancelamento"] = "1"  # T059: o cancelamento se confirma
     r = casa["balcao"].get(f"/registro-imoveis/{m['id']}/modelo/{codigo}")
     teor, digitados = _como_o_balcao_preenche(json.loads(r.get_data(as_text=True))["teor"])
     partes = ([(VENDEDOR, "transmitente"), (COMPRADORA, "adquirente")]

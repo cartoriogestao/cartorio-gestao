@@ -10149,15 +10149,130 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         falta.
         """
         try:
-            xml = SIRC.declaracao_de_inexistencia(
-                competencia=request.form.get("competencia", ""))
+            competencia = _mes_sem_movimento_do_formulario()
+            xml = SIRC.declaracao_de_inexistencia(competencia=competencia)
         except ValueError as erro:
             flash(str(erro), "danger")
-            return redirect(url_for("rcpn_sirc"))
+            return _volta_ao_mes_sem_movimento()
         return Response(
             xml.encode("utf-8"), mimetype="application/xml",
             headers={"Content-Disposition":
                      'attachment; filename="sirc-sem-movimento.xml"'})
+
+    # ------------------------------- o mês sem movimento fica registrado (T069)
+    #
+    # **11/12/2026, PRJ-06 fase 5.** A declaração do § 3º fica em Envios às
+    # Centrais (central `SIRC_SEM_MOVIMENTO`, pela competência) — a mandada pela
+    # API e a subida à mão no SIRC-Web —, e é esse registro que fecha a cobrança
+    # da conferência (`gestor_conferencia.regra_sirc_mes_sem_movimento`). Só o
+    # mês inteiro sem registro nenhum (decisão do titular, 11/12/2026): o mês
+    # com registro e o que ainda não acabou são recusados nos três botões.
+
+    def _volta_ao_mes_sem_movimento():
+        return redirect(url_for("rcpn_sirc", _anchor="sirc-mes"))
+
+    def _mes_sem_movimento_do_formulario() -> str:
+        """A competência do formulário, conferida (`SIRC.mes_para_declarar`):
+        `AAAA-MM`, ou `SircError` com a frase do balcão."""
+        with db.connect() as con:
+            return SIRC.mes_para_declarar(
+                con, request.form.get("competencia", ""),
+                hoje=date.fromisoformat(db.now()[:10]))
+
+    def _declaracao_ja_registrada(competencia: str) -> str:
+        """A frase de quando a declaração daquele mês já está registrada, ou
+        vazio. Duas declarações do mesmo mês não se mandam nem se registram."""
+        with db.connect() as con:
+            feita = SIRC.declaracoes_registradas(con).get(competencia)
+        if not feita:
+            return ""
+        return (f"A declaração de {competencia[5:]}/{competencia[:4]} já está "
+                f"registrada em Envios às Centrais ({feita['protocolo'] or feita['situacao']}, "
+                f"{str(feita['registrado_em'] or '')[:10]}, por "
+                f"{feita['registrado_por']}). Confira lá antes de mandar de novo.")
+
+    @app.route("/rcpn/sirc/inexistencia/registrar", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_sirc_inexistencia_registrar():
+        """«Registrar a declaração subida no SIRC-Web»: grava em Envios às
+        Centrais a declaração de mês sem movimento que o escrevente mandou à mão,
+        com o protocolo (o recibo) que o SIRC-Web devolveu, a data e quem
+        registrou. NÃO MANDA NADA ao SIRC."""
+        try:
+            competencia = _mes_sem_movimento_do_formulario()
+        except ValueError as erro:
+            flash(str(erro), "danger")
+            return _volta_ao_mes_sem_movimento()
+        ja = _declaracao_ja_registrada(competencia)
+        if ja:
+            flash(ja, "warning")
+            return _volta_ao_mes_sem_movimento()
+        protocolo = " ".join((request.form.get("protocolo") or "").split())
+        chave = f"{SIRC.CENTRAL_DO_MES_SEM_MOVIMENTO}:{competencia}"
+        try:
+            with db.transaction() as con:
+                GENV.registrar_pelas_chaves(
+                    con, [chave], protocolo=protocolo,
+                    registrado_por=usuario_nome() or "sistema", canal="PORTAL",
+                    enviado_em=request.form.get("enviado_em") or "",
+                    mensagem=("Declaração de mês sem movimento (art. 225, § 3º) "
+                              "subida à mão no SIRC-Web; registrada na tela do "
+                              "SIRC."))
+        except (GENV.EnvioError, sqlite3.Error) as erro:
+            flash(f"A declaração não foi registrada ({erro}).", "danger")
+            return _volta_ao_mes_sem_movimento()
+        audit("SIRC_MES_SEM_MOVIMENTO_REGISTRADO", "ge_envios", None,
+              {"competencia": competencia, "protocolo": protocolo,
+               "canal": "PORTAL"})
+        flash(f"Registrada em Envios às Centrais a declaração de mês sem "
+              f"movimento de {competencia[5:]}/{competencia[:4]} "
+              f"(protocolo {protocolo}). A cobrança fecha na próxima "
+              "conferência.", "success")
+        return _volta_ao_mes_sem_movimento()
+
+    def _anotar_declaracao_ao_sirc(competencia: str, resultado) -> None:
+        """Grava em Envios às Centrais a declaração que a API mandou, com a
+        resposta inteira do SIRC em `mensagem`.
+
+        A FORMA DA RESPOSTA À DECLARAÇÃO AINDA NÃO FOI MEDIDA (ver o cabeçalho
+        de `sirc_cliente`). A falha SOAP já parou antes, em `ler_resposta`; aqui,
+        se a resposta trouxer um relatório, só se registra quando nenhum item
+        dele for recusa (`false`) nem dúvida (sem `operacaoSucesso`). Se não
+        der para anotar, a declaração NÃO se desfaz (já está lá): a tela diz
+        onde registrar à mão."""
+        mes_ano = f"{competencia[5:]}/{competencia[:4]}"
+        relatorio = SC.ler_relatorio(resultado)
+        recusas = [i for i in relatorio if i["sucesso"] is False]
+        if recusas:
+            flash(f"O SIRC recusou a declaração de {mes_ano}: "
+                  f"{recusas[0]['mensagem'] or 'sem motivo'}. Ela NÃO ficou "
+                  "registrada e segue cobrada.", "danger")
+            return
+        if any(i["sucesso"] is None for i in relatorio):
+            flash(f"Não deu para saber se o SIRC aceitou a declaração de "
+                  f"{mes_ano}: ela NÃO ficou registrada. Confira no SIRC-Web e, "
+                  "se entrou, registre-a no quadro «Mês sem movimento» com o "
+                  f"protocolo. Resposta: {str(resultado or '')[:300]}", "warning")
+            return
+        protocolo = f"SIRC API: declaração de mês sem movimento {mes_ano}"
+        try:
+            with db.transaction() as con:
+                GENV.registrar(
+                    con, SIRC.CENTRAL_DO_MES_SEM_MOVIMENTO, competencia=competencia,
+                    protocolo=protocolo,
+                    registrado_por=usuario_nome() or "sistema", canal="API",
+                    mensagem=f"Resposta do SIRC: {resultado}"[:1000],
+                    origem="SISTEMA")
+        except (GENV.EnvioError, sqlite3.Error) as erro:
+            flash(f"O SIRC respondeu à declaração de {mes_ano}, mas ela não "
+                  f"ficou registrada aqui ({erro}). Registre-a no quadro «Mês "
+                  "sem movimento» com o protocolo, senão ela segue cobrada.",
+                  "warning")
+            return
+        audit("SIRC_MES_SEM_MOVIMENTO_REGISTRADO", "ge_envios", None,
+              {"competencia": competencia, "protocolo": protocolo, "canal": "API"})
+        flash(f"Registrada em Envios às Centrais a declaração de {mes_ano} "
+              "mandada pela API.", "success")
 
     # ------------------------------------------ o envio pela API, sem A3
     #
@@ -10223,16 +10338,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_sirc_inexistencia_enviar():
         """Manda a declaração de mês sem movimento direto pela API, em vez
-        de baixar o arquivo para subir no SIRC-Web."""
+        de baixar o arquivo para subir no SIRC-Web, e a registra em Envios às
+        Centrais (T069) quando o SIRC não a recusou."""
         try:
-            xml = SIRC.declaracao_de_inexistencia(
-                competencia=request.form.get("competencia", ""))
+            competencia = _mes_sem_movimento_do_formulario()
+        except ValueError as erro:
+            flash(str(erro), "danger")
+            return _volta_ao_mes_sem_movimento()
+        ja = _declaracao_ja_registrada(competencia)
+        if ja:
+            flash(ja, "warning")
+            return _volta_ao_mes_sem_movimento()
+        try:
+            xml = SIRC.declaracao_de_inexistencia(competencia=competencia)
             resultado = SC.declarar_inexistencia(xml, cns=_cns_rcpn())
         except (ValueError, *RECUSAS_DO_SIRC) as erro:
             flash(str(erro), "danger")
-            return redirect(url_for("rcpn_sirc"))
+            return _volta_ao_mes_sem_movimento()
         flash(f"O SIRC respondeu à declaração: {resultado}", "success")
-        return redirect(url_for("rcpn_sirc"))
+        _anotar_declaracao_ao_sirc(competencia, resultado)
+        return _volta_ao_mes_sem_movimento()
 
     # ------------------------------------------ o cancelamento de termo
     #
@@ -10340,13 +10465,30 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # entra em `devendo`/`montado`.
             cancelamentos = _sirc_cancelamentos(con)
             montado_cancelamento = SIRC.montar_cancelamento(cancelamentos)
+            # O MÊS SEM MOVIMENTO (T069): os meses que devem a declaração, pela
+            # mesma regra da conferência, e as já registradas. Não engole erro:
+            # o motivo vai ao quadro, e nunca «nada devido».
+            import gestor_conferencia as GC
+            try:
+                meses_sem_movimento = GC.regra_sirc_mes_sem_movimento(
+                    con, date.fromisoformat(db.now()[:10]))
+                declaracoes = sorted(
+                    SIRC.declaracoes_registradas(con).values(),
+                    key=lambda x: str(x["competencia"]), reverse=True)[:12]
+                erro_sem_movimento = ""
+            except Exception as erro:        # noqa: BLE001 — o motivo vai à tela
+                meses_sem_movimento, declaracoes = None, []
+                erro_sem_movimento = f"não deu para medir: {erro}"
         return render_template("rcpn_sirc.html", devendo=devendo,
                                montado=montado, norma=SIRC,
                                cancelamentos=cancelamentos,
                                montado_cancelamento=montado_cancelamento,
                                do_acervo=do_acervo, carga=carga,
                                montado_carga=montado_carga,
-                               carga_resumo=carga_resumo)
+                               carga_resumo=carga_resumo,
+                               meses_sem_movimento=meses_sem_movimento,
+                               declaracoes_sem_movimento=declaracoes,
+                               erro_sem_movimento=erro_sem_movimento)
 
     # ------------------------------------------ a remessa do IBGE
     #

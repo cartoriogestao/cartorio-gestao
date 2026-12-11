@@ -137,6 +137,7 @@ def distribuicao_configurada(con) -> tuple:
 ROTULOS = {
     "SIRC": "SIRC — registros não enviados",
     "SIRC_CANCELAMENTO": "SIRC — cancelamentos de termo",
+    "SIRC_SEM_MOVIMENTO": "SIRC — declaração de mês sem movimento",
     "FUNAI": "FUNAI — nascimentos indígenas não comunicados",
     "CRC": "CRC — assentos fora da carga",
     "OBITO_MENSAL": "Comunicação mensal de óbitos",
@@ -288,6 +289,8 @@ REGRAS_DAS_CENTRAIS = frozenset({
     # RC017 (06/12/2026): comunicações do RCPN a órgão — aviso no despacho e na
     # checklist, sem tarefa («quero baixar tarefas, não criar», 04/12/2026)
     "SIRC_ALTERACAO_ACERVO", "RCPN_AVERIGUACAO_REMESSA", "RCPN_ALTERACAO_PRENOME",
+    # T069 (11/12/2026): a declaração de mês sem movimento (art. 225, § 3º)
+    "SIRC_SEM_MOVIMENTO",
 }) | frozenset(GCR.ROTULOS) | frozenset(GCRC.ROTULOS)
 REGRAS_SEM_TAREFA |= REGRAS_DAS_CENTRAIS
 

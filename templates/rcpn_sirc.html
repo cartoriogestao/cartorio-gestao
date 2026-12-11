@@ -478,6 +478,25 @@
   <p class="small muted">É a obrigação que mais se esquece, e justamente porque
      não há trabalho que a lembre: não houve registro, não houve remessa, e
      ninguém repara na falta.</p>
+  {# T069 (11/12/2026): o que a conferência cobra, e o registro da declaração.
+     Só o mês inteiro sem registro nenhum — decisão do titular. #}
+  {% if erro_sem_movimento %}
+  <p class="danger"><strong>Não deu para medir os meses sem movimento</strong> —
+     {{ erro_sem_movimento }}</p>
+  {% elif meses_sem_movimento %}
+  <p><strong class="danger">{{ meses_sem_movimento|length }} mês(es) sem registro
+     esperando a declaração:</strong></p>
+  <ul>
+    {% for m in meses_sem_movimento %}
+    <li>{{ m.chave.split(':', 1)[1] }} — até {{ m.prazo }}{% if m.gravidade == 'VENCIDO' %} <strong class="danger">vencida</strong>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="small muted">Nenhum mês sem registro esperando a declaração.</p>
+  {% endif %}
+  <p class="small muted">Só o mês inteiro sem registro de nascimento, natimorto,
+     casamento (também o religioso) ou óbito: o mês com registro e o mês que
+     ainda não acabou são recusados.</p>
   <form method="post" action="{{ url_for('rcpn_sirc_inexistencia') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>De que mês
@@ -486,6 +505,32 @@
     <button class="button" formaction="{{ url_for('rcpn_sirc_inexistencia') }}">Gerar a declaração</button>
     <button class="button secondary" formaction="{{ url_for('rcpn_sirc_inexistencia_enviar') }}">Enviar agora pela API</button>
   </form>
+  <p class="small muted">A mandada pela API fica registrada em Envios às
+     Centrais sozinha. <strong>Subiu à mão no SIRC-Web?</strong> Registre aqui o
+     protocolo (o recibo) que ele devolveu — é esse registro que fecha a
+     cobrança.</p>
+  <form method="post" action="{{ url_for('rcpn_sirc_inexistencia_registrar') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>De que mês
+      <input type="text" name="competencia" placeholder="2026-07" size="8" required>
+    </label>
+    <label>Protocolo do SIRC-Web
+      <input type="text" name="protocolo" size="24" required>
+    </label>
+    <label>Enviada em
+      <input type="date" name="enviado_em">
+    </label>
+    <button class="button secondary">Registrar a declaração subida no SIRC-Web</button>
+  </form>
+  {% if declaracoes_sem_movimento %}
+  <p class="small"><strong>Já registradas:</strong></p>
+  <ul class="small">
+    {% for d in declaracoes_sem_movimento %}
+    <li>{{ d.competencia }} — {{ d.protocolo or d.situacao }} ({{ d.canal }},
+        {{ (d.enviado_em or '')[:10] }}, por {{ d.registrado_por }})</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
 {% endset %}
 
 {# **O CANCELAMENTO DE TERMO NÃO É UM DOS SETE DO ART. 225** — seção 5.7
@@ -575,7 +620,7 @@
 {% endset %}
 
 {{ abre('sirc-cancelamento', 'Cancelamento de termo', (cancelamentos | length) ~ ' pendente(s)', aberto=cancelamentos | length > 0) }}<div class="cg-quadro-corpo">{{ cancelamento_de_termo }}</div></details>
-{{ abre('sirc-mes', 'Mês sem movimento', 'mês sem registro nenhum também se comunica') }}<div class="cg-quadro-corpo">{{ mes_sem_movimento }}</div></details>
+{{ abre('sirc-mes', 'Mês sem movimento', ('não deu para medir · ' if erro_sem_movimento else ((meses_sem_movimento | length) ~ ' esperando a declaração · ' if meses_sem_movimento else '')) ~ 'mês sem registro nenhum também se comunica', aberto=(meses_sem_movimento or erro_sem_movimento) and true or false) }}<div class="cg-quadro-corpo">{{ mes_sem_movimento }}</div></details>
 {% if carga or (carga_resumo and carga_resumo.escopo) %}{{ abre('sirc-carga', 'Carga do acervo em .docx', ((carga_resumo.faltam ~ ' faltam no SIRC, uma vez só') if carga_resumo else ((carga | length) ~ ' registro(s), uma vez só')) ~ ((' · ' ~ (montado_carga.lotes | length) ~ ' arquivo(s)' ~ ((' · ' ~ (montado_carga.retidos | length) ~ ' retido(s)') if montado_carga.retidos else '')) if montado_carga else ''), aberto=(montado_carga and carga_resumo) and true or false) }}<div class="cg-quadro-corpo">{{ a_carga }}</div></details>{% endif %}
 {{ abre('sirc-como', 'O que o SIRC recebe, e a credencial', 'as sete coisas e onde informar a senha') }}<div class="cg-quadro-corpo">{{ sete_coisas }}{{ a_credencial }}</div></details>
 {{ ferramentas() }}

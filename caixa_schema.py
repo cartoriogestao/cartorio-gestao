@@ -1076,6 +1076,24 @@ def cobrar_item_do_protocolo(con, item_id: int, *,
             f"Receba o que falta (R$ {reais(max(0, centavos(item['valor_total']) - ja_pago))})"
             f" como depósito prévio do protocolo ou numa cobrança: o item quita quando "
             f"a soma fechar.")
+    # A BAIXA «DEPÓSITO PRÉVIO» COM O DEPÓSITO AINDA CHEIO (T068, 11/12/2026).
+    # Quitar o item à mão com essa forma lança a receita, mas não tira nada do
+    # depósito: o saldo fica inteiro, sem uso em `cx_deposito_usos`, e o mesmo
+    # dinheiro ainda pode ser usado em outro item ou devolvido ao cliente. Com
+    # depósito do protocolo com saldo, o caminho é o «Usar» do depósito, que
+    # quita os itens e debita o saldo juntos — o espírito da G020
+    # (`cobranca.baixa_manual_da_cobranca`). Sem depósito com saldo, a forma
+    # segue como antes.
+    if str(forma_pagamento or "").strip().upper() == "DEPOSITO_PREVIO":
+        com_saldo = DEP.do_protocolo(bd, item["protocolo_id"])
+        if com_saldo:
+            d = com_saldo[0]
+            raise CaixaError(
+                f"O protocolo tem o depósito prévio {d['numero'] or d['id']} com saldo de "
+                f"R$ {reais(centavos(d['saldo']))}. Quite os itens pelo «Usar» do depósito "
+                f"(Caixa → Depósito prévio): a baixa com a forma «Depósito prévio» "
+                f"lançaria a receita e deixaria o saldo do depósito cheio, e o mesmo "
+                f"dinheiro poderia sair de novo.")
     # A BAIXA À MÃO DO QUE A COBRANÇA PAGA (G020, tarefa 846, 03/12/2026, e o
     # ajuste do titular do mesmo dia). Em novembro/2026 três protocolos com
     # boleto da Parcela tiveram os itens quitados à mão como «Boleto», e o

@@ -86,6 +86,7 @@ from ri_intimacao_fiduciaria import init_ri_intimacao_schema
 from ri_mapa_onr import init_mapa_onr_schema
 from ri_geo import init_geo_schema
 from ri_georref import init_georref_schema
+from ri_geo_mapa import init_mapa_schema as init_geo_mapa_schema
 from apostila import init_apostila_schema
 from livro_diario import init_livro_diario_schema
 from despesas import init_despesas_schema
@@ -874,6 +875,9 @@ class Database:
         # A CONFERENCIA DO GEORREFERENCIAMENTO NO ATO (RI011, art. 343-F, II do CNN): quem conferiu o mosaico,
         # quando e o que declarou. Depois do RI — aponta para `ri_matriculas`.
         init_georref_schema(con)
+        # O MAPA NO TOPO DA FICHA (RI025): o PNG desenhado do polígono conferido, com data, fonte e quem gerou.
+        # Depois dos polígonos (chave em `ri_geometrias`).
+        init_geo_mapa_schema(con)
         # A APOSTILA DE HAIA (LG03, 19/10/2026) — o pedido, o documento e o
         # controle numerado. As duas tabelas só apontam uma para a outra; a
         # cobrança é pelo item do protocolo geral, sem chave estrangeira.

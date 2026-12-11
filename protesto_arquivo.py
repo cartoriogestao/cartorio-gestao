@@ -796,6 +796,7 @@ MARCA_POR_APRESENTANTE: dict[str, str] = {
     "1LV": "P",   # 31x — EQUATORIAL MARANHÃO DISTRIBUIDORA
     "1MF": "A",   #  7x — CRF-MA CONSELHO REGIONAL DE FARMÁCIA
     "1PE": "A",   #  5x — FINCH BRASIL SOLUÇÕES INTEGRADAS
+    "1PJ": "P",   # decisão da oficial em 10/12/2026
     "1QY": "A",   #  2x
     "1VK": "P",   #  1x — WIP SOCIEDADE DE CRÉDITO DIRETO
     "237": "P",   # 11x — BRADESCO SA
@@ -804,6 +805,7 @@ MARCA_POR_APRESENTANTE: dict[str, str] = {
     "341": "P",   #  6x — BANCO ITAU S/A
     "3HU": "A",   #  4x — FINCH BRASIL SOLUÇÕES INTEGRADAS
     "3SR": "A",   #  1x — CRM/MA CONSELHO REGIONAL DE MEDICINA
+    "3US": "A",   # decisão da oficial em 10/12/2026
     "748": "P",   #  1x — BANCO SICREDI
     "901": "A",   #  6x — PGFN, Procuradoria-Geral da Fazenda Nacional
     "911": "A",   #  5x — PORTAL DE DOCUMENTOS

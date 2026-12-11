@@ -73,7 +73,8 @@
      correção. Os dados de cada pessoa (nome, nome após o casamento, naturalidade) ficam no bloco do papel dela.
      No nascimento, a naturalidade do registrado vai como município de naturalidade e, se o endereço do local do
      nascimento estiver vazio, também como município do nascimento: escreva a cidade do parto no fim desse
-     endereço («…, Cidade/UF») para ela não mudar junto. O nome após o casamento não vai ao SIRC.</p>
+     endereço («…, Cidade/UF») para ela não mudar junto. O nome após o casamento vai ao SIRC
+     (<code>nomeConjugePosCasamento</code>, T062), só de quem mudou de nome.</p>
 </div>
 {% endif %}
 
@@ -142,7 +143,8 @@
     <thead><tr><th>Campo</th><th>Na inclusão (o SIRC tem)</th><th>Vai agora (a ficha)</th></tr></thead>
     <tbody>
     {% for x in p.comparacao.a_confirmar %}
-      <tr><td class="small">{{ x.campo }}</td><td class="small">{{ x.inclusao }}</td><td class="small">{{ x.alteracao }}</td></tr>
+      <tr><td class="small">{{ x.campo }}<br><span class="muted">{{ x.porque }}</span></td>
+          <td class="small">{{ x.inclusao if x.inclusao is not none else '(não tem)' }}</td><td class="small">{{ x.alteracao }}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
@@ -172,7 +174,7 @@
     <input type="file" name="mrc" accept=".mrc">
     {% for x in p.comparacao.a_confirmar %}
     <p class="small"><label><input type="checkbox" name="confirmo_campo" value="{{ x.token }}">
-      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao }}» para «{{ x.alteracao }}», como o ato determina</label></p>
+      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao if x.inclusao is not none else '(não tem)' }}» para «{{ x.alteracao }}», como o ato determina</label></p>
     {% endfor %}
     <p><label><input type="checkbox" name="confirmo" value="1">
       Conferi a comparação acima e mando ESTA alteração ao SIRC</label></p>

@@ -274,8 +274,9 @@ NATUREZAS_QUE_MUDAM_DADO = frozenset({
     "retificacao", "alteracao_nome", "prenome_art56", "prenome_genero",
     "reconhecimento_filiacao"})
 _ARTIGO_QUE_MUDA_DADO = re.compile(r"\bart(igo|\.)?\s*(109|110)\b")
-# O nome depois do casamento: o montador não o manda (`nomeConjugePosCasamento`
-# fica de fora do `_conjuge`), e por isso corrigi-lo na ficha não muda o XML.
+# O nome depois do casamento. Desde o T062 o montador o manda
+# (`nomeConjugePosCasamento`, em `sirc_remessa._conjuge`), e corrigi-lo na ficha
+# muda o XML como qualquer outro campo.
 _NOME_DE_CASADO = re.compile(r"\bnome\b[^.;]{0,60}\bcasad[ao]\b|\bnome de casad[ao]\b"
                              r"|\b(apos|pos)[ -]?(o )?casamento\b")
 
@@ -300,8 +301,8 @@ def muda_dado(ato: dict) -> bool:
     return bool(_ARTIGO_QUE_MUDA_DADO.search(_texto_do_ato(ato)))
 
 
-def _muda_campo_que_nao_vai(especie: str, atos: list[dict]) -> bool:
-    """O ato muda o nome de casado(a) — que o montador não manda? Só calcula."""
+def _muda_nome_de_casado(especie: str, atos: list[dict]) -> bool:
+    """O ato muda o nome de casado(a)? Só calcula."""
     return especie in ("CASAMENTO", "CASAMENTO_RELIGIOSO") and any(
         _NOME_DE_CASADO.search(_texto_do_ato(a)) for a in atos)
 
@@ -316,6 +317,16 @@ FICHA_COMO_ANTES = ("a averbação muda dado do registro e a ficha está como an
 DISPENSADO = "DISPENSADO"
 
 _TIPOS_DOS_ATOS = ("AVERBACAO", "ANOTACAO", "RETIFICACAO")
+
+# O NOME DEPOIS DO CASAMENTO QUE A INCLUSÃO NÃO LEVAVA (T062). A carga do acervo
+# subiu sem `nomeConjugePosCasamento`; a alteração montada hoje o leva para quem
+# mudou de nome. Não é «campo a mais» que recusa: é dado novo para o SIRC, e por
+# isso vai a confirmar, com a caixa dele, como a diferença de valor. A marca de
+# nome especial dele passa como as outras marcas.
+NOME_POS_CASAMENTO = "nomeConjugePosCasamento"
+_MARCA_DO_NOME_POS = "nomeConjugePosCasamentoEspecial"
+PORQUE_NOME_POS_NOVO = ("nome depois do casamento, que a inclusão não levava "
+                        "(T062): o SIRC passa a tê-lo")
 
 
 def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int):
@@ -773,6 +784,9 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     """Campo a campo. RECUSA campo a menos, campo a mais e valor diferente;
     só o bloco dos atos e o `nomeEspecial` ausente na inclusão passam.
 
+    O `nomeConjugePosCasamento` que a inclusão não tinha (T062) vai SEMPRE para
+    `a_confirmar`: é diferença, e só vai com a caixa dela.
+
     Com `muda_dado` (há ato pendente que muda dado), o valor diferente em campo
     que existe nos dois lados não recusa: vai para `a_confirmar`, com o
     `token` da caixa que o ADMIN marca. Campo a menos e a mais recusam igual.
@@ -805,6 +819,14 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
                 saida["permitidas"].append(
                     {**item, "porque": "marca do nome especial (#770), que a "
                                        "inclusão não levava"})
+            elif c.split("/")[-1] == NOME_POS_CASAMENTO:
+                saida["a_confirmar"].append(
+                    {**item, "porque": PORQUE_NOME_POS_NOVO,
+                     "token": token_da_diferenca(item)})
+            elif c.split("/")[-1] == _MARCA_DO_NOME_POS:
+                saida["permitidas"].append(
+                    {**item, "porque": "marca do nome especial do nome depois do "
+                                       "casamento (T062), que a inclusão não levava"})
             else:
                 saida["recusas"].append(
                     {**item, "porque": "campo a mais: a inclusão não tinha"})
@@ -871,7 +893,7 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
                     "e não uma inclusão.")
             p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]),
                                        muda_dado=bool(p["mudam_dado"]))
-            if p["mudam_dado"] and not p["comparacao"]["a_confirmar"]:
+            if p["mudam_dado"] and not _diferencas_do_ato(p):
                 p["retidos"].append(_ficha_como_antes(a, p["especie"], p["mudam_dado"]))
         except AlteracaoAcervoError as erro:
             p["erro_do_mrc"] = str(erro)
@@ -883,15 +905,25 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
     return p
 
 
+def _diferencas_do_ato(p: dict) -> list[dict]:
+    """As diferenças que mostram a ficha corrigida pelo ato. O nome depois do
+    casamento que a inclusão não levava (T062) só conta quando o ato é sobre o
+    nome de casado(a): sem isso, ele não prova que a ficha foi atualizada."""
+    dif = p["comparacao"]["a_confirmar"]
+    if _muda_nome_de_casado(p["especie"], p["mudam_dado"]):
+        return dif
+    return [x for x in dif if x["porque"] != PORQUE_NOME_POS_NOVO]
+
+
 def _ficha_como_antes(assento: dict, especie: str, atos: list[dict]) -> str:
     """A régua (iii), dizendo a verdade sobre onde se corrige."""
-    if _muda_campo_que_nao_vai(especie, atos):
-        return (f"{FICHA_COMO_ANTES} — mas o ato muda o nome de casado(a), e esse "
-                "campo (nomeConjugePosCasamento) NÃO vai ao SIRC pelo montador da "
-                "remessa: corrigir a ficha não muda o XML. Por ora não há envio "
-                "por esta tela; a decisão é do titular")
-    return (f"{FICHA_COMO_ANTES} — em «Editar informações» do assento "
-            f"(/rcpn/{int(assento['id'])}/editar), com o motivo da correção")
+    onde = (f"em «Editar informações» do assento (/rcpn/{int(assento['id'])}/editar), "
+            "com o motivo da correção")
+    if _muda_nome_de_casado(especie, atos):
+        return (f"{FICHA_COMO_ANTES} — o ato muda o nome de casado(a): corrija o "
+                f"«nome após o casamento» do cônjuge {onde}. Desde o T062 ele vai "
+                "ao SIRC (nomeConjugePosCasamento)")
+    return f"{FICHA_COMO_ANTES} — {onde}"
 
 
 def diferencas_sem_confirmacao(p: dict, confirmados: Any) -> list[dict]:

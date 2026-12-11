@@ -427,6 +427,19 @@
   (Caixa → Cobrança): o item quita sozinho quando a soma das formas fechar.</span>
 </div>
 {% endif %}
+{# O ITEM SEM VALOR (protocolo 2026.11.59, 09/12/2026). Item aberto de R$ 0,00
+   não entra na conta do pagamento, mas segura o «pago» do protocolo: pode ser
+   o preço que ainda não foi calculado. A ficha diz qual é. #}
+{% set sem_valor = atos|rejectattr('quitado')|rejectattr('gratuito')|selectattr('valor_total', 'in', ['0,00', '0', '', None])|list %}
+{% if sem_valor %}
+<div class="flash warning" data-fase="itens" id="cg-item-sem-valor">
+  <strong>{{ sem_valor|length }} item(ns) sem valor</strong>
+  ({% for a in sem_valor %}{{ a.codigo_ato or a.descricao }}{% if not loop.last %}, {% endif %}{% endfor %}):
+  calcule o valor ou remova o item.
+  <br><span class="small">Os itens com valor quitam quando o pagamento completo entrar; o protocolo
+  só fica pago depois que o item sem valor for resolvido.</span>
+</div>
+{% endif %}
 
 <section class="panel cg-lado-largo" data-fase="itens">
   <div class="panel-head"><span>Itens e quitação</span>

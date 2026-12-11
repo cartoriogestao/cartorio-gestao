@@ -195,7 +195,7 @@
     {% endif %}
     {% for x in p.comparacao.a_confirmar %}
     <p class="small"><label><input type="checkbox" name="confirmo_campo" value="{{ x.token }}">
-      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao if x.inclusao is not none else '(não tem)' }}» para «{{ x.alteracao if x.alteracao is not none else '(não tem)' }}», {{ 'como está no livro (correção da carga)' if x.porque.startswith('correção da carga') else 'como o ato determina' }}</label></p>
+      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao if x.inclusao is not none else '(não tem)' }}» para «{{ x.alteracao if x.alteracao is not none else '(não tem)' }}», {{ 'como está no livro (correção da carga)' if x.porque.startswith('correção da carga') else 'como está na ficha (a carga a levou como ignorada)' if x.porque.startswith('idade que a carga') else 'como o ato determina' }}</label></p>
     {% endfor %}
     <p><label><input type="checkbox" name="confirmo" value="1">
       Conferi a comparação acima e mando ESTA alteração ao SIRC</label></p>

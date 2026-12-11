@@ -6487,6 +6487,42 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             as_attachment=True,
             download_name=nome)
 
+    @app.route("/rcpn/ato/<int:ato_id>/fundamento", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def rcpn_ato_corrigir_fundamento(ato_id: int):
+        """Corrige o resumo (`fundamento`) de averbação ou retificação já
+        lavrada. ESCREVE.
+
+        T067-D (11/12/2026): o resumo é o que vai ao SIRC como complemento do
+        ato, e nenhuma tela o corrigia depois de lavrado. Com motivo; não mexe
+        no teor, no selo nem na data. A auditoria leva o texto de antes e o de
+        depois. As regras moram em `rc_corrigir_fundamento`.
+        """
+        import rc_corrigir_fundamento as RCFUND
+        with db.connect() as con:
+            ato = banco(con).um("SELECT id, assento_id, tipo FROM rc_atos "
+                                "WHERE id=%s", (int(ato_id),))
+        if not ato:
+            abort(404)
+        aba = ("#retificacoes" if str(ato["tipo"] or "").upper() == "RETIFICACAO"
+               else "#averbacoes")
+        volta = url_for("rcpn_assento", assento_id=ato["assento_id"]) + aba
+        try:
+            with db.transaction() as con:
+                r = RCFUND.corrigir_fundamento(
+                    con, ato_id, fundamento=request.form.get("fundamento"),
+                    motivo=_campo("motivo"), usuario=usuario_nome())
+        except RC.RcError as erro:
+            flash(str(erro), "danger")
+            return redirect(volta)
+        # `audit` abre transação própria: FORA do `with`, como no resto da casa.
+        audit("RCPN_FUNDAMENTO_CORRIGIDO", "rc_atos", ato_id,
+              {"assento_id": r["assento_id"], "tipo": r["tipo"],
+               "motivo": r["motivo"], "de": r["de"], "para": r["para"],
+               "usuario": r["usuario"]})
+        flash(f"Resumo do ato corrigido. Motivo: {r['motivo']}", "success")
+        return redirect(volta)
+
     @app.route("/rcpn/etiqueta-averbacao/ajuste", methods=["GET", "POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_etiqueta_averbacao_ajuste():

@@ -74,6 +74,25 @@ A AVERBAÇÃO QUE MUDA DADO, E A FICHA (decisão do titular, 09/12/2026)
         como antes, e a tela diz onde corrigi-la.
     Sem ato que muda dado, qualquer diferença recusa, como antes.
 
+A CORREÇÃO DA CARGA (T067-B, 11/12/2026)
+    A carga subiu um valor errado (erro de leitura da transcrição), e a ficha
+    está certa pelo livro — sem ato nenhum que mude dado. O manual do SIRC,
+    seção 5.9: «para a simples correção de erro de digitação no SIRC basta
+    alterar o campo correspondente». Por isso o ADMIN pode DECLARAR, na tela, a
+    correção da carga (`conferir_correcao_da_carga`):
+      · com o motivo, que diz onde se conferiu (livro, folha, termo ou a
+        digitalização), de `MINIMO_DO_MOTIVO_DA_CORRECAO` a
+        `MAXIMO_DO_MOTIVO_DA_CORRECAO` caracteres;
+      · e só no assento com a digitalização do termo anexada
+        (`rc_assentos.digi_sha256`, a mesma régua da fila RC_DADOS_DO_ASSENTO).
+    Declarada e de pé, a diferença de VALOR em campo que existe nos dois lados
+    vai a confirmar, uma a uma, como a do ato que muda dado, com o porquê
+    `PORQUE_CORRECAO_DA_CARGA` e o motivo. Campo a menos e campo a mais
+    continuam recusando; o CPF e o nome depois do casamento seguem a régua
+    deles (`_fora_da_correcao_da_carga`). A declaração vai de novo no clique
+    do envio (nada do primeiro clique é guardado), e o motivo e quem declarou
+    ficam na linha do envio em `ge_envios` e na auditoria.
+
 A DATA DO MOTIVO
     `sirc_remessa.data_do_motivo` (09/12/2026): a averbação judicial sem a data
     da sentença fica retida pelo montador, e a data se informa na tela «SIRC:
@@ -349,6 +368,12 @@ PORQUE_CPF_AVERBADO = ("CPF averbado depois da inclusão (ato de CPF pendente, o
 PORQUE_MARCA_DO_CPF = ("o marcador de CPF ignorado sai porque o CPF averbado "
                        "passa a ir (ato de CPF pendente)")
 PORQUE_DOC_DO_CPF = "dono e tipo do documento do CPF averbado (ato de CPF pendente)"
+
+# A CORREÇÃO DA CARGA (T067-B): ver o cabeçalho. O porquê leva o motivo.
+PORQUE_CORRECAO_DA_CARGA = "correção da carga (manual 5.9)"
+MINIMO_DO_MOTIVO_DA_CORRECAO = 20
+MAXIMO_DO_MOTIVO_DA_CORRECAO = 300
+_ONDE_SE_CONFERIU = re.compile(r"\b(livro|folha|fls?|termo|digitaliza\w*|imagem)\b")
 
 
 def _doc_do_cpf(bloco: str, dono: str) -> dict:
@@ -831,6 +856,45 @@ def _do_bloco_de_ato(caminho: str) -> str:
     return primeiro if primeiro.split("[")[0].startswith(_BLOCOS_DOS_ATOS) else ""
 
 
+#: Os caminhos do CPF (número, documento e marcadores), de todas as espécies.
+_CAMINHOS_DO_CPF = frozenset(
+    c for pessoas in CAMINHOS_DO_CPF.values() for d in pessoas.values()
+    for c in (d["numero"], *d["junto"], *d["marcas"]))
+
+
+def _fora_da_correcao_da_carga(campo: str) -> bool:
+    """O CPF e o nome depois do casamento seguem a régua deles: a correção da
+    carga não os alcança. Só calcula."""
+    return (campo in _CAMINHOS_DO_CPF or "cpf" in campo.lower()
+            or campo.split("/")[-1] in (NOME_POS_CASAMENTO, _MARCA_DO_NOME_POS))
+
+
+def conferir_correcao_da_carga(assento: dict | None, motivo: Any) -> tuple[str, list[str]]:
+    """A declaração de correção da carga (ver o cabeçalho). Só calcula.
+
+    Devolve `(motivo, problemas)`: o motivo com os espaços arrumados e o que a
+    impede — motivo curto, longo ou que não diz onde se conferiu, e o assento
+    sem a digitalização do termo anexada. Com problema, a declaração não vale."""
+    motivo = " ".join(_texto(motivo).split())
+    problemas = []
+    if len(motivo) < MINIMO_DO_MOTIVO_DA_CORRECAO:
+        problemas.append(
+            "correção da carga sem motivo: escreva onde se conferiu o valor certo "
+            f"(livro, folha, termo ou a digitalização), com ao menos "
+            f"{MINIMO_DO_MOTIVO_DA_CORRECAO} caracteres")
+    elif len(motivo) > MAXIMO_DO_MOTIVO_DA_CORRECAO:
+        problemas.append(f"o motivo da correção da carga passa de "
+                         f"{MAXIMO_DO_MOTIVO_DA_CORRECAO} caracteres")
+    elif not _ONDE_SE_CONFERIU.search(SIRC._sem_acento_minusculo(motivo)):
+        problemas.append("o motivo da correção da carga não diz onde se conferiu "
+                         "(livro, folha, termo ou a digitalização)")
+    if not _texto((assento or {}).get("digi_sha256")):
+        problemas.append(
+            "o assento não tem a digitalização do termo anexada: a correção da "
+            "carga só vale conferida com a imagem do livro (anexe-a na ficha)")
+    return motivo, problemas
+
+
 def token_da_diferenca(item: dict) -> str:
     """A caixa de UMA diferença: o campo e os dois valores. Se a ficha mudar
     entre a conferência e o clique, a caixa marcada não serve mais."""
@@ -838,7 +902,8 @@ def token_da_diferenca(item: dict) -> str:
 
 
 def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
-             muda_dado: bool = False, cpf_do_ato: dict | None = None) -> dict:
+             muda_dado: bool = False, cpf_do_ato: dict | None = None,
+             correcao_da_carga: str = "") -> dict:
     """Campo a campo. RECUSA campo a menos, campo a mais e valor diferente;
     só o bloco dos atos e o `nomeEspecial` ausente na inclusão passam.
 
@@ -853,6 +918,12 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     do ato que a inclusão não tinha e o marcador de ignorado que sai (ou vira
     false) vão para `a_confirmar` — só se o número é o do teor do ato (só os
     dígitos); senão recusam, dizendo por quê (`_cpf_averbado`).
+
+    Com `correcao_da_carga` (o motivo da declaração já conferida por
+    `conferir_correcao_da_carga`), o valor diferente em campo que existe nos
+    dois lados vai para `a_confirmar`, com o porquê da correção da carga e o
+    `token` — salvo o CPF e o nome depois do casamento, que seguem a régua
+    deles. Campo a menos e a mais recusam igual.
 
     Devolve `iguais` (a conta), `permitidas`, `a_confirmar` e `recusas` (listas
     de `{campo, inclusao, alteracao, porque}`)."""
@@ -872,6 +943,10 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
             elif muda_dado:
                 saida["a_confirmar"].append(
                     {**item, "porque": "valor diferente, com ato que muda dado",
+                     "token": token_da_diferenca(item)})
+            elif correcao_da_carga and not _fora_da_correcao_da_carga(c):
+                saida["a_confirmar"].append(
+                    {**item, "porque": f"{PORQUE_CORRECAO_DA_CARGA}: {correcao_da_carga}",
                      "token": token_da_diferenca(item)})
             else:
                 saida["recusas"].append({**item, "porque": "valor diferente"})
@@ -945,15 +1020,21 @@ def _md5(texto: str) -> str:
     return hashlib.md5(texto.encode("utf-8")).hexdigest()
 
 
-def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dict:
+def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None,
+             correcao_da_carga: Any = None) -> dict:
     """Elegibilidade, montagem, régua e — com o `.mrc` — a comparação. Só lê.
+
+    `correcao_da_carga`: o motivo da correção da carga que o ADMIN declarou
+    (None: não declarou). Fica em `p["correcao_da_carga"]` (`{motivo,
+    problemas}`); com problema, não vale e não deixa enviar.
 
     `pode_enviar` só é verdade com tudo isso limpo e a comparação feita."""
     p = elegibilidade(con, assento_id)
     p.update({"xml": "", "xml_md5": "", "referencia": "", "blocos": [],
               "retidos": [], "comparacao": None, "erro_do_mrc": "",
               "mrc_md5": "", "pode_enviar": False, "especie": "",
-              "mudam_dado": [], "incerto_md5": "", "cpf_do_ato": None})
+              "mudam_dado": [], "incerto_md5": "", "cpf_do_ato": None,
+              "correcao_da_carga": None})
     if p["incerto"]:
         achado = _MD5_NA_MENSAGEM.search(_texto(p["incerto"].get("mensagem")))
         p["incerto_md5"] = achado.group(1) if achado else ""
@@ -967,6 +1048,9 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
     p["cpf_do_ato"] = cpf_dos_atos(
         p["especie"], p["pendentes"],
         nubentes(con, a["id"]) if p["especie"].startswith("CASAMENTO") else None)
+    if correcao_da_carga is not None:
+        motivo, problemas = conferir_correcao_da_carga(a, correcao_da_carga)
+        p["correcao_da_carga"] = {"motivo": motivo, "problemas": problemas}
     if not p["atos"]:
         return p
     m = montar(con, a, p["atos"], cns=cns)
@@ -998,7 +1082,8 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
                     "e não uma inclusão.")
             p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]),
                                        muda_dado=bool(p["mudam_dado"]),
-                                       cpf_do_ato=p["cpf_do_ato"])
+                                       cpf_do_ato=p["cpf_do_ato"],
+                                       correcao_da_carga=_correcao_que_vale(p))
             if p["mudam_dado"] and not _diferencas_do_ato(p):
                 p["retidos"].append(_ficha_como_antes(a, p["especie"], p["mudam_dado"]))
         except AlteracaoAcervoError as erro:
@@ -1007,8 +1092,15 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
             p["erro_do_mrc"] = f"A matrícula do assento não se lê: {erro}"
     p["pode_enviar"] = bool(
         not p["recusas"] and not p["retidos"] and p["xml"]
-        and p["comparacao"] is not None and not p["comparacao"]["recusas"])
+        and p["comparacao"] is not None and not p["comparacao"]["recusas"]
+        and not (p["correcao_da_carga"] or {}).get("problemas"))
     return p
+
+
+def _correcao_que_vale(p: dict) -> str:
+    """O motivo da correção da carga declarada e sem problema, ou ""."""
+    c = p.get("correcao_da_carga") or {}
+    return "" if c.get("problemas") else _texto(c.get("motivo"))
 
 
 def _diferencas_do_ato(p: dict) -> list[dict]:
@@ -1096,6 +1188,10 @@ def ler_desfecho(resultado: Any, *, matricula: Any, referencia: str) -> tuple[st
 
 def _gravar_inicio(con, p: dict, *, registrado_por: str, agora: datetime) -> int:
     agora_txt = agora.isoformat(timespec="seconds")
+    # A CORREÇÃO DA CARGA fica na linha do envio: o motivo e quem declarou.
+    correcao = _correcao_que_vale(p)
+    correcao = (f"; {PORQUE_CORRECAO_DA_CARGA}, declarada por {registrado_por}: "
+                f"{correcao}" if correcao else "")
     return int(banco(con).escrever(
         """INSERT INTO ge_envios (central, competencia, referencia, canal, situacao,
                protocolo, recibo_caminho, quantos, mensagem, enviado_em,
@@ -1106,7 +1202,7 @@ def _gravar_inicio(con, p: dict, *, registrado_por: str, agora: datetime) -> int
          f"{INCERTO}: alteração mandada pela API, sem desfecho lido; confira no "
          "SIRC-Web antes de qualquer reenvio",
          f"Alteração do acervo, assento {p['assento']['id']}; xml md5 "
-         f"{p['xml_md5']}; mrc md5 {p['mrc_md5']}",
+         f"{p['xml_md5']}; mrc md5 {p['mrc_md5']}{correcao}",
          agora_txt, agora_txt, registrado_por, ORIGEM_DA_TELA))[0]["id"])
 
 
@@ -1132,20 +1228,28 @@ def _gravar_desfecho(con, envio_id: int, desfecho: str, resumo: str,
 
 def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
            digitado: Any, registrado_por: str,
-           agora: datetime | None = None, confirmados: Any = ()) -> dict:
+           agora: datetime | None = None, confirmados: Any = (),
+           correcao_da_carga: Any = None) -> dict:
     """Confere tudo de novo, grava o INCERTO, chama o SIRC e grava o desfecho.
 
     `confirmados`: os `token` das diferenças de valor que o ADMIN marcou, uma a
     uma. Faltando qualquer uma, não vai.
 
+    `correcao_da_carga`: o motivo da correção da carga, declarada de novo no
+    clique (None: não declarada). Vai para a linha do envio, com quem declarou.
+
     Recusa antes do envio com `AlteracaoAcervoError` (nada enviado, nada
-    gravado). Devolve `{desfecho, resumo, envio_id, referencia}`."""
+    gravado). Devolve `{desfecho, resumo, envio_id, referencia, xml_md5,
+    correcao_da_carga}`."""
     if not _texto(registrado_por):
         raise AlteracaoAcervoError("Diga quem envia.")
     with db.connect() as con:
-        p = preparar(con, assento_id, cns=cns, mrc=mrc)
+        p = preparar(con, assento_id, cns=cns, mrc=mrc,
+                     correcao_da_carga=correcao_da_carga)
     if not p["pode_enviar"]:
-        motivos = (p["recusas"] + p["retidos"] + ([p["erro_do_mrc"]] if
+        motivos = (p["recusas"] + p["retidos"]
+                   + (p["correcao_da_carga"] or {}).get("problemas", [])
+                   + ([p["erro_do_mrc"]] if
                    p["erro_do_mrc"] else []) + [
                    f"«{x['campo']}»: {x['porque']}"
                    for x in (p["comparacao"] or {}).get("recusas", [])])
@@ -1194,7 +1298,8 @@ def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
     with db.transaction() as con:
         _gravar_desfecho(con, envio_id, desfecho, resumo, matricula)
     return {"desfecho": desfecho, "resumo": resumo, "envio_id": envio_id,
-            "referencia": p["referencia"], "xml_md5": p["xml_md5"]}
+            "referencia": p["referencia"], "xml_md5": p["xml_md5"],
+            "correcao_da_carga": _correcao_que_vale(p)}
 
 
 def resolver_incerto(con, envio_id: int, *, consta: bool, nota: Any,

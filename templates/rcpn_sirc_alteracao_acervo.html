@@ -116,9 +116,25 @@
   <form method="post" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="file" name="mrc" accept=".mrc">
+    <details{% if p.correcao_da_carga %} open{% endif %}><summary class="small"><strong>Correção da carga</strong> — a inclusão subiu um valor errado, e a ficha está certa pelo livro</summary>
+      <p class="small">Manual do SIRC, seção 5.9: «para a simples correção de erro de digitação no SIRC basta alterar o
+         campo correspondente». Declarada, a diferença de valor vai a confirmar, uma a uma; campo a menos e a mais
+         continuam recusando, e o CPF e o nome depois do casamento seguem a regra deles. Só com a digitalização do
+         termo anexada ({{ 'há' if assento.digi_sha256 else 'este assento NÃO tem' }}). O motivo e quem declarou ficam no
+         registro do envio.</p>
+      <p class="small"><label><input type="checkbox" name="correcao_da_carga" value="1"{% if p.correcao_da_carga %} checked{% endif %}>
+        Declaro que a inclusão subiu valor errado e que a ficha está certa pelo livro</label></p>
+      <label class="small">Motivo — onde se conferiu (livro, folha, termo ou a digitalização)
+        <input name="motivo_da_correcao" autocomplete="off" maxlength="300" value="{{ p.correcao_da_carga.motivo if p.correcao_da_carga else '' }}"></label>
+    </details>
     <button class="button">Conferir</button>
   </form>
 </div>
+{% endif %}
+
+{% if p.correcao_da_carga and p.correcao_da_carga.problemas %}
+<div class="card"><p class="danger"><strong>A correção da carga não vale:</strong></p>
+  <ul>{% for x in p.correcao_da_carga.problemas %}<li class="small">{{ x }}</li>{% endfor %}</ul></div>
 {% endif %}
 
 {% if conferiu and p.erro_do_mrc %}
@@ -169,9 +185,14 @@
   <form method="post" enctype="multipart/form-data" action="{{ url_for('rcpn_sirc_alteracao_acervo_enviar', assento_id=assento.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="file" name="mrc" accept=".mrc">
+    {% if p.correcao_da_carga %}
+    <input type="hidden" name="correcao_da_carga" value="1">
+    <input type="hidden" name="motivo_da_correcao" value="{{ p.correcao_da_carga.motivo }}">
+    <p class="small">Vai com a <strong>correção da carga</strong> declarada (manual 5.9): «{{ p.correcao_da_carga.motivo }}».</p>
+    {% endif %}
     {% for x in p.comparacao.a_confirmar %}
     <p class="small"><label><input type="checkbox" name="confirmo_campo" value="{{ x.token }}">
-      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao if x.inclusao is not none else '(não tem)' }}» para «{{ x.alteracao if x.alteracao is not none else '(não tem)' }}», como o ato determina</label></p>
+      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao if x.inclusao is not none else '(não tem)' }}» para «{{ x.alteracao if x.alteracao is not none else '(não tem)' }}», {{ 'como está no livro (correção da carga)' if x.porque.startswith('correção da carga') else 'como o ato determina' }}</label></p>
     {% endfor %}
     <p><label><input type="checkbox" name="confirmo" value="1">
       Conferi a comparação acima e mando ESTA alteração ao SIRC</label></p>

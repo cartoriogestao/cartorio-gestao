@@ -4,6 +4,7 @@ Só o ADMIN. Um assento por vez: a página mostra o que impede, o que vai nos
 blocos dos atos e — com o `.mrc` da inclusão enviado — a comparação campo a
 campo, e só então o botão. O envio confere tudo de novo, com o arquivo enviado
 outra vez: nada do primeiro clique é guardado (nem o `.mrc`, nem o XML aberto).
+A correção da carga (T067-B), declarada no conferir, vai de novo no envio.
 
 E a tela «SIRC: data do motivo» (09/12/2026): a data da sentença da averbação
 judicial, que o SIRC exige (`sirc_remessa.data_do_motivo`). Essa é aberta também
@@ -42,6 +43,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # Lido para a memória e só: o arquivo não se grava em lugar nenhum.
         return arquivo.read(ALTA.MAXIMO_DO_MRC + 1)
 
+    def _correcao_da_carga() -> str | None:
+        # A correção da carga (T067-B): só vale marcada; o motivo vem junto.
+        if not request.form.get("correcao_da_carga"):
+            return None
+        return str(request.form.get("motivo_da_correcao") or "")
+
     def _voltar(assento_id: int):
         return redirect(url_for("rcpn_sirc_alteracao_acervo", assento_id=assento_id))
 
@@ -60,10 +67,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     def rcpn_sirc_alteracao_acervo(assento_id: int):
         """O que impede, o que vai, e — com o `.mrc` — a comparação. Só LÊ."""
         mrc = _mrc() if request.method == "POST" else None
+        correcao = _correcao_da_carga() if request.method == "POST" else None
         if request.method == "POST" and mrc is None:
             flash("Escolha o arquivo .mrc da inclusão.", "warning")
         with db.connect() as con:
-            p = ALTA.preparar(con, assento_id, cns=_cns(), mrc=mrc)
+            p = ALTA.preparar(con, assento_id, cns=_cns(), mrc=mrc,
+                              correcao_da_carga=correcao)
         if p["assento"] is None:
             flash("O assento não existe.", "danger")
             return redirect(url_for("rcpn_sirc_alteracao_acervo_lista"))
@@ -86,7 +95,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                             marcado=request.form.get("confirmo"),
                             digitado=request.form.get("matricula_digitada"),
                             registrado_por=_quem(),
-                            confirmados=request.form.getlist("confirmo_campo"))
+                            confirmados=request.form.getlist("confirmo_campo"),
+                            correcao_da_carga=_correcao_da_carga())
         except ALTA.AlteracaoAcervoError as erro:
             flash(str(erro), "danger")
             return _voltar(assento_id)
@@ -97,7 +107,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return _voltar(assento_id)
         audit("RCPN_SIRC_ALTERACAO_ACERVO_ENVIO", "ge_envios", r["envio_id"],
               {"assento_id": assento_id, "desfecho": r["desfecho"],
-               "referencia": r["referencia"], "xml_md5": r["xml_md5"]})
+               "referencia": r["referencia"], "xml_md5": r["xml_md5"],
+               **({"correcao_da_carga": r["correcao_da_carga"],
+                   "correcao_declarada_por": _quem()}
+                  if r["correcao_da_carga"] else {})})
         if r["desfecho"] == ALTA.ACEITO:
             flash(f"O SIRC aceitou a alteração. Ficou registrada em Envios às "
                   f"Centrais ({r['referencia']}). Lido: {r['resumo']}", "success")

@@ -70,6 +70,14 @@
         {% if x.erro_alteracoes_do_acervo %}
           <br><span class="small danger">alterações do acervo: {{ x.erro_alteracoes_do_acervo }}</span>
         {% endif %}
+        {% if x.meses_sem_movimento %}
+          <br><span class="small danger">+ {{ x.meses_sem_movimento }} mês(es) sem movimento
+          sem a declaração (art. 225, § 3º){% if x.meses_sem_movimento_vencidos %},
+          {{ x.meses_sem_movimento_vencidos }} vencida(s){% endif %}:
+          {% for m in x.meses_sem_movimento_lista %}{{ m.competencia }} (até {{ m.prazo }}){% if not loop.last %}, {% endif %}{% endfor %}</span>
+        {% elif x.erro_meses_sem_movimento %}
+          <br><span class="small danger">mês sem movimento: {{ x.erro_meses_sem_movimento }}</span>
+        {% endif %}
         {% if x.sem_protocolo %}
           <br><span class="small danger">{{ x.sem_protocolo }} baixa(s) sem protocolo</span>
         {% elif x.erro_sem_protocolo %}

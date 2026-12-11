@@ -305,6 +305,47 @@ def regra_sirc_cancelamentos(con, hoje: date) -> list[dict]:
     return saida
 
 
+def regra_sirc_mes_sem_movimento(con, hoje: date) -> list[dict]:
+    """O mês sem registro nenhum cuja declaração ao SIRC não foi registrada.
+
+    Art. 225, § 3º: o mês sem registro de nascimento, natimorto, casamento
+    (também o religioso) ou óbito se declara ao SIRC até o 5º dia útil do mês
+    seguinte (`sirc_remessa.PRAZO_DA_INEXISTENCIA_DIAS_UTEIS`). **É a obrigação
+    que mais se esquece**, porque não há trabalho que a lembre (T069,
+    11/12/2026).
+
+    Só o mês já acabado, e desde o mês do corte, como os óbitos do mês. Até o
+    prazo o achado é PRAZO; depois, VENCIDO. Fecha com a declaração registrada
+    em Envios às Centrais (pela API, à mão na tela do SIRC, ou lá) ou dispensada
+    com o motivo; o mês que teve registro não cobra nada. Quem mede o
+    movimento é `sirc_remessa.registros_do_mes`, a mesma régua que recusa a
+    declaração do mês com registro.
+    """
+    import sirc_remessa as SIRC
+    # Sem `ge_envios` (o gestor nunca rodou nesta base) nada foi registrado — e
+    # isso é medida, não erro: os meses vazios ficam todos cobrados.
+    declaradas = (_competencias_enviadas(con, SIRC.CENTRAL_DO_MES_SEM_MOVIMENTO)
+                  if banco(con).tem_tabela("ge_envios") else set())
+    saida = []
+    for ano, mes in _meses(IMPLANTACAO[:7], hoje):
+        if (ano, mes) >= (hoje.year, hoje.month):
+            continue
+        comp = f"{ano:04d}-{mes:02d}"
+        if comp in declaradas or SIRC.registros_do_mes(con, comp):
+            continue
+        prazo = SIRC.prazo_da_declaracao(comp)
+        saida.append(_achado(
+            f"SIRC_SEM_MOVIMENTO:{comp}", "SIRC_SEM_MOVIMENTO",
+            "VENCIDO" if hoje > prazo else "PRAZO", "RCPN",
+            f"SIRC: declaração de mês sem movimento de {mes:02d}/{ano} não "
+            "registrada",
+            f"Nenhum registro de nascimento, natimorto, casamento ou óbito "
+            f"lavrado em {mes:02d}/{ano}. Mande a declaração pela tela do SIRC "
+            "(pela API, ou suba no SIRC-Web e registre o protocolo ali).",
+            prazo, "art. 225, § 3º, do Código de Normas do TJMA"))
+    return saida
+
+
 #: A chave do achado de um assento. `NAO_MEDIU:FUNAI` tem a mesma regra e outra
 #: chave: esse fecha quando a medição volta.
 PREFIXO_ACHADO_FUNAI = "FUNAI:rc_assentos:"
@@ -726,6 +767,7 @@ def regra_alteracao_prenome(con, hoje: date) -> list[dict]:
 REGRAS_QUE_SO_FECHAM_COM_BAIXA = frozenset({
     "SIRC", "SIRC_ALTERACAO_ACERVO", "SIRC_CANCELAMENTO", "CRC", "OBITO_MENSAL",
     "IBGE", "RCPN_ANOTACAO", "RCPN_AVERIGUACAO_REMESSA", "RCPN_ALTERACAO_PRENOME",
+    "SIRC_SEM_MOVIMENTO",
 })
 
 NOTA_SEM_BAIXA = ("Saiu da conferência sem baixa registrada: registre o envio "
@@ -798,6 +840,12 @@ def _segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
         central, comp = partes
         return not (comp in _competencias_enviadas(con, central)
                     or comp in gestor_cargas_rcpn.competencias_comunicadas(con, central))
+    if regra == "SIRC_SEM_MOVIMENTO" and len(partes) == 2:
+        import sirc_remessa as SIRC
+        comp = partes[1]
+        if comp in _competencias_enviadas(con, SIRC.CENTRAL_DO_MES_SEM_MOVIMENTO):
+            return False
+        return not SIRC.registros_do_mes(con, comp)   # mês com registro não deve
     if regra == "IBGE" and len(partes) == 2 and "-T" in partes[1]:
         ano, tri = int(partes[1][:4]), int(partes[1][-1])
         if partes[1] in _competencias_enviadas(con, "IBGE"):
@@ -2628,6 +2676,8 @@ def regra_identidade_dos_robos(con, hoje: date) -> list[dict]:
 REGRAS: tuple[tuple[str, Callable], ...] = (
     ("SIRC", regra_sirc),
     ("SIRC_CANCELAMENTO", regra_sirc_cancelamentos),
+    # T069 (11/12/2026): o mês sem movimento, art. 225, § 3º
+    ("SIRC_SEM_MOVIMENTO", regra_sirc_mes_sem_movimento),
     ("FUNAI", regra_funai),
     ("CRC", regra_crc),
     ("OBITO_MENSAL", regra_obitos_do_mes),

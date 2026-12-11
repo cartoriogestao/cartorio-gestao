@@ -32,6 +32,9 @@ CENTRAIS = {
     "SIRC": ("referencia", _REF_ASSENTO, "rc_assentos:8266:2026-09-15"),
     "SIRC_CANCELAMENTO": ("referencia", re.compile(r"^rc_assentos:\d+$"),
                           "rc_assentos:1231"),
+    # T069 (11/12/2026): a declaração de mês sem movimento do art. 225, § 3º —
+    # uma por mês sem registro nenhum (`sirc_remessa.registros_do_mes`).
+    "SIRC_SEM_MOVIMENTO": ("competencia", _MES, "2026-11"),
     "FUNAI": ("referencia", re.compile(r"^rc_assentos:\d+$"), "rc_assentos:8273"),
     "OBITO_TRE": ("competencia", _MES, "2026-09"),
     "OBITO_ME": ("competencia", _MES, "2026-09"),
@@ -133,6 +136,7 @@ def registrar(con: sqlite3.Connection, central: str, *, protocolo: str,
 #: o começo da chave do achado -> a Central em que se registra
 CENTRAL_DA_CHAVE = {
     "SIRC": "SIRC", "SIRC_CANC": "SIRC_CANCELAMENTO", "FUNAI": "FUNAI",
+    "SIRC_SEM_MOVIMENTO": "SIRC_SEM_MOVIMENTO",
     "OBITO_TRE": "OBITO_TRE", "OBITO_ME": "OBITO_ME", "OBITO_RFB": "OBITO_RFB",
     "OBITO_IIMA": "OBITO_IIMA", "JUNTA_MILITAR": "JUNTA_MILITAR",
     "IBGE": "IBGE", "CENSEC": "CENSEC", "DOI": "DOI", "RCDUV": "RCDUV", "CRC": "CRC",
@@ -140,6 +144,7 @@ CENTRAL_DA_CHAVE = {
 
 NOME_DA_CENTRAL = {
     "SIRC": "SIRC (INSS)", "SIRC_CANCELAMENTO": "SIRC — cancelamento de termo",
+    "SIRC_SEM_MOVIMENTO": "SIRC — declaração de mês sem movimento",
     "FUNAI": "FUNAI", "OBITO_TRE": "Óbitos — Justiça Eleitoral",
     "OBITO_ME": "Óbitos — Ministério da Economia", "OBITO_RFB": "Óbitos — Receita Federal",
     "OBITO_IIMA": "Óbitos — Instituto de Identificação do MA",

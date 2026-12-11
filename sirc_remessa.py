@@ -93,7 +93,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -105,6 +105,7 @@ import ibge_geracao as IBG
 import rc_assento as RCA
 import rc_cpf_das_cargas as CPFS
 import rc_matricula as RCM
+from ri_schema import soma_dias_uteis
 from ri_schema import valida_cpf_cnpj as _cpf_valido
 
 
@@ -3447,13 +3448,8 @@ def declaracao_de_inexistencia(*, competencia: str,
     houve nada», que é o caso do § 3º na letra («nenhum... nascimento,
     natimorto, casamento OU óbito»), e por isso o padrão é as quatro.
     """
-    bruto = _texto(competencia)
-    if len(bruto) != 7 or bruto[4] != "-":
-        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
-    ano, mes = bruto[:4], bruto[5:7]
-    if not (ano.isdigit() and mes.isdigit() and 1 <= int(mes) <= 12):
-        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
-    competencia_sirc = f"{int(mes)}/{ano}"
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    competencia_sirc = f"{mes}/{ano:04d}"
 
     marcados = set(especies)
     booleanos = "".join(
@@ -3464,6 +3460,130 @@ def declaracao_de_inexistencia(*, competencia: str,
             f"{_tag('competencia', competencia_sirc)}"
             f"{booleanos}"
             "</declaracaoInexistenciaMovimentoServicoTO>")
+
+
+def _ano_mes_da_declaracao(competencia: Any) -> tuple[int, int]:
+    """(ano, mês) de uma competência `AAAA-MM`, ou a frase do balcão. Só lê."""
+    bruto = _texto(competencia)
+    if len(bruto) != 7 or bruto[4] != "-":
+        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
+    ano, mes = bruto[:4], bruto[5:7]
+    if not (ano.isdigit() and mes.isdigit() and 1 <= int(mes) <= 12):
+        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
+    return int(ano), int(mes)
+
+
+# ------------------------------------------- o mês sem movimento, medido
+#
+# **T069 (PRJ-06 fase 5), 11/12/2026.** A declaração existia — o XML, o botão
+# de baixar, o envio pela API —, mas nada dizia QUAL mês a devia, nem se ela
+# tinha ido: a obrigação que mais se esquece continuava sem quem a lembrasse.
+# Agora a conferência a cobra (`gestor_conferencia.
+# regra_sirc_mes_sem_movimento`, que aparece também no painel das comunicações
+# do Registro Civil) e a declaração fica registrada em Envios às Centrais
+# (`ge_envios`, central `SIRC_SEM_MOVIMENTO`, pela competência), tanto a mandada
+# pela API quanto a subida à mão no SIRC-Web.
+#
+# **SÓ O MÊS INTEIRO** — decisão do titular em 11/12/2026: cobra-se e
+# registra-se só a declaração do mês sem NENHUM registro das espécies do § 3º.
+# A declaração parcial por espécie (`especies=` acima) não se oferece; mês com
+# registro não deve declaração nenhuma, e declarar vazio um mês que teve
+# registro seria informação inexata (§ 4º).
+
+#: A central em que a declaração se registra (`gestor_envios.CENTRAIS`).
+CENTRAL_DO_MES_SEM_MOVIMENTO = "SIRC_SEM_MOVIMENTO"
+
+#: As espécies que dão movimento ao mês: as quatro do § 3º (nascimento,
+#: natimorto, casamento e óbito), com o casamento religioso, que vai ao SIRC no
+#: mesmo envelope do civil (`ENVELOPE_DA_ESPECIE`, em `montar`).
+ESPECIES_DO_MOVIMENTO: tuple[str, ...] = (
+    "NASCIMENTO", "NATIMORTO", "CASAMENTO", "CASAMENTO_RELIGIOSO", "OBITO")
+
+#: A única origem cuja data NÃO é a da lavratura: o lançamento direto do livro
+#: de papel grava em `data_ato` o dia da DIGITAÇÃO (ver
+#: `gestor_conferencia.ORIGENS_DO_ACERVO`, RC006). As outras origens do acervo
+#: (E-Ofício, arquivo, importação) trazem a data do ato, e um registro lavrado
+#: no mês, por qualquer sistema, é movimento do mês.
+ORIGEM_COM_A_DATA_DA_DIGITACAO = "ACERVO"
+
+
+def registros_do_mes(con: sqlite3.Connection, competencia: str) -> int:
+    """Quantos registros do § 3º foram lavrados no mês `AAAA-MM`. Só lê.
+
+    **NA DÚVIDA, O MÊS TEM MOVIMENTO**, porque o erro caro é declarar vazio o
+    mês que não foi (informação inexata, § 4º); o contrário só atrasa uma
+    cobrança, e a decisão sobre o assento duvidoso tem cobrança própria:
+
+    - o assento ativo, mesmo sem número de termo, conta (quem cobra a decisão
+      sobre ele é o `RCPN_INACABADO` do agente do RCPN);
+    - o cancelado COM número conta: o termo chegou a ser usado no livro;
+    - o cancelado SEM número não conta: não chegou a ser lavrado (as cópias
+      refeitas no balcão, medidas em 06/10/2026);
+    - o lançado do livro de papel (`ORIGEM_COM_A_DATA_DA_DIGITACAO`) não conta,
+      porque a data dele é a da digitação, e não a do registro.
+    """
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    marcas = ",".join(["%s"] * len(ESPECIES_DO_MOVIMENTO))
+    return int(banco(con).valor(
+        f"""SELECT COUNT(*) FROM rc_assentos
+             WHERE especie IN ({marcas})
+               AND data_ato LIKE %s
+               AND COALESCE(origem,'') <> %s
+               AND (COALESCE(situacao,'ATIVO') = 'ATIVO' OR numero IS NOT NULL)""",
+        (*ESPECIES_DO_MOVIMENTO, f"{ano:04d}-{mes:02d}%",
+         ORIGEM_COM_A_DATA_DA_DIGITACAO)) or 0)
+
+
+def prazo_da_declaracao(competencia: str) -> date:
+    """O último dia da declaração do mês: o `PRAZO_DA_INEXISTENCIA_DIAS_UTEIS`º
+    dia útil do mês seguinte (art. 225, § 3º), pelo calendário da casa
+    (`ri_schema.soma_dias_uteis`, com os feriados que ele já conhece). Só
+    calcula."""
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    seguinte = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
+    return soma_dias_uteis(seguinte - timedelta(days=1),
+                           PRAZO_DA_INEXISTENCIA_DIAS_UTEIS)
+
+
+def mes_para_declarar(con: sqlite3.Connection, competencia: str, *,
+                      hoje: date) -> str:
+    """A competência `AAAA-MM` que pode ser declarada sem movimento, ou a frase
+    do balcão. Só lê.
+
+    Recusa o mês que ainda não acabou e o mês que teve registro — a declaração
+    é só do mês inteiro sem registro nenhum (decisão do titular, 11/12/2026)."""
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    if (ano, mes) >= (hoje.year, hoje.month):
+        raise SircError(
+            f"O mês {mes:02d}/{ano} ainda não acabou: a declaração de mês sem "
+            "movimento se faz depois dele, até o "
+            f"{PRAZO_DA_INEXISTENCIA_DIAS_UTEIS}º dia útil do mês seguinte.")
+    comp = f"{ano:04d}-{mes:02d}"
+    quantos = registros_do_mes(con, comp)
+    if quantos:
+        raise SircError(
+            f"{mes:02d}/{ano} teve {quantos} registro(s) de nascimento, "
+            "natimorto, casamento ou óbito: não há declaração de mês sem "
+            "movimento a fazer. Ela é só do mês sem registro nenhum.")
+    return comp
+
+
+def declaracoes_registradas(con: sqlite3.Connection) -> dict[str, dict]:
+    """`{competência: o registro mais recente}` das declarações de mês sem
+    movimento em Envios às Centrais (o que não foi REJEITADO). Só lê."""
+    bd = banco(con)
+    if not bd.tem_tabela("ge_envios"):
+        return {}
+    saida: dict[str, dict] = {}
+    for r in bd.ler(
+            """SELECT competencia, canal, situacao, protocolo, enviado_em,
+                      registrado_em, registrado_por
+                 FROM ge_envios
+                WHERE central = %s AND COALESCE(situacao,'') <> 'REJEITADO'
+                  AND competencia IS NOT NULL
+             ORDER BY id""", (CENTRAL_DO_MES_SEM_MOVIMENTO,)):
+        saida[str(r["competencia"])] = dict(r)
+    return saida
 
 
 # ------------------------------------------------- o CANCELAMENTO DE TERMO

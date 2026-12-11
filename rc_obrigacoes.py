@@ -258,7 +258,7 @@ def _partes(modulo: str, con: sqlite3.Connection) -> dict:
 #: chave da linha -> (tabela, condição da baixa sem protocolo)
 BAIXA_SEM_PROTOCOLO: dict[str, tuple[str, str]] = {
     "SIRC": ("ge_envios",
-             "central IN ('SIRC','SIRC_CANCELAMENTO') "
+             "central IN ('SIRC','SIRC_CANCELAMENTO','SIRC_SEM_MOVIMENTO') "
              "AND COALESCE(situacao,'') NOT IN ('DISPENSADO','REJEITADO') "
              "AND COALESCE(TRIM(protocolo),'') = ''"),
     "FUNAI": ("rc_funai",
@@ -297,6 +297,27 @@ def _alteracoes_do_acervo(con: sqlite3.Connection, hoje: str) -> dict:
                 "erro_alteracoes_do_acervo": f"não deu para medir: {erro}"}
 
 
+def _meses_sem_movimento(con: sqlite3.Connection, hoje: str) -> dict:
+    """Os meses sem registro nenhum cuja declaração ao SIRC (art. 225, § 3º)
+    não foi registrada — a mesma conta da conferência (T069, 11/12/2026), com o
+    prazo mais próximo e quantos já venceram. Não engole erro: o motivo vai à
+    linha, e nunca zero."""
+    from datetime import date
+    import gestor_conferencia as GC
+    try:
+        dia = date.fromisoformat(_texto(hoje)[:10])
+        achados = GC.regra_sirc_mes_sem_movimento(con, dia)
+    except Exception as erro:                # noqa: BLE001 — o motivo vai à tela
+        return {"meses_sem_movimento": None,
+                "erro_meses_sem_movimento": f"não deu para medir: {erro}"}
+    return {"meses_sem_movimento": len(achados),
+            "meses_sem_movimento_vencidos": sum(
+                1 for a in achados if a["gravidade"] == "VENCIDO"),
+            "meses_sem_movimento_lista": [
+                {"competencia": a["chave"].split(":", 1)[1], "prazo": a["prazo"],
+                 "gravidade": a["gravidade"]} for a in achados]}
+
+
 def baixas_sem_protocolo(con: sqlite3.Connection, chave: str) -> int:
     """Quantas comunicações daquela linha foram dadas por feitas sem protocolo.
 
@@ -332,6 +353,9 @@ def painel(con: sqlite3.Connection, *, hoje: str = "") -> list[dict]:
         linha["fora_do_codigo"] = o["chave"] in FORA_DO_CODIGO_DE_NORMAS
         if o["chave"] == "SIRC" and hoje:
             linha.update(_alteracoes_do_acervo(con, hoje))
+            # O MÊS SEM MOVIMENTO (art. 225, § 3º) mora na linha do SIRC: o
+            # destino é o mesmo, e uma linha nova contaria um destino a mais.
+            linha.update(_meses_sem_movimento(con, hoje))
         try:
             linha["sem_protocolo"] = baixas_sem_protocolo(con, o["chave"])
         except Exception as erro:            # noqa: BLE001 — o motivo vai à tela

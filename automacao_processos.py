@@ -1953,7 +1953,11 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          "protesto_instrumento_automacao",
                          # o arquivo de emolumentos à CENPROT pela API, sem o
                          # clique: o primeiro envio da fase 4 (PR012, 09/12/2026)
-                         "protesto_emolumentos_automacao")
+                         "protesto_emolumentos_automacao",
+                         # o retorno que a automação gerou, enviado à CRA antes
+                         # das 11h30; falha incerta não se repete (PR012, fase 4,
+                         # 09/12/2026)
+                         "protesto_retorno_envio_automacao")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

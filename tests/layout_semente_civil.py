@@ -686,7 +686,7 @@ def _enderecos(casa) -> None:
                          "rcpn_assento_editar", "rcpn_folha", "rcpn_termo", "rcpn_termo_odt",
                          "rcpn_modelos_do_assento", "rcpn_certidao_eletronica_nova",
                          "rcpn_certidao_eletronica_json", "rcpn_sirc_alteracao",
-                         "rcpn_sirc_alteracao_acervo"):
+                         "rcpn_sirc_alteracao_acervo", "rcpn_sirc_data_do_motivo"):
             casa.pagina(endpoint, assento_id=a)
         # O PDF pede o LibreOffice, que a trava barra: o `.odt` é o mesmo papel.
         casa.pagina("rcpn_folha_papel", {"formato": "odt"}, assento_id=a)

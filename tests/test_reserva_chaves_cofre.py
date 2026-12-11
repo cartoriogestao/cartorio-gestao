@@ -4,6 +4,10 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
+from pathlib import Path
+
+import pytest
 
 import reserva_chaves as RCH
 
@@ -75,3 +79,59 @@ def test_o_cofre_fora_do_lugar_pela_variavel(tmp_path, monkeypatch):
 def test_outro_caminho_com_pasta_continua_recusado(tmp_path):
     assert not RCH.e_segredo("cofre_automacao/outra.json")
     assert RCH.gravar(tmp_path, {"../fora.key": b"x", "a/b.cred": b"y"}) == []
+
+
+# --- `reserva.py chaves` (receber_chaves, #758): quem assumiu fica com o cofre dele ----------
+COFRE_DO_MAC = json.dumps({"versao": 1, "kdf": {"n": 2}, "verificador": "y",
+                           "itens": {"do_mac": {"bloco": "cifrado"}}}).encode()
+
+
+class _BancoDoPacote:
+    """`with _abrir(dsn) as pg, pg.cursor() as c`: a tabela existe e o pacote está nela."""
+
+    def __init__(self, impressao, pacote):
+        self._respostas = [("reserva_pacote",), (impressao, pacote)]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, params=None):
+        self._linha = self._respostas.pop(0)
+        return self
+
+    def fetchone(self):
+        return self._linha
+
+
+@pytest.mark.parametrize("modo, grava_o_cofre", [("0", False), (" 0 ", False),
+                                                 ("1", True), ("", True), (None, True)])
+def test_receber_chaves_so_troca_o_cofre_de_quem_nao_assumiu(tmp_path, monkeypatch, modo,
+                                                             grava_o_cofre):
+    ferramentas = str(Path(__file__).resolve().parent.parent / "tools")
+    if ferramentas not in sys.path:
+        sys.path.insert(0, ferramentas)
+    import reserva as R
+    monkeypatch.delenv("CG_COFRE_AUTOMACAO", raising=False)
+    if modo is None:
+        monkeypatch.delenv("CG_MODO_RESERVA", raising=False)
+    else:
+        monkeypatch.setenv("CG_MODO_RESERVA", modo)
+    privada = tmp_path / "reserva-chave.privada"
+    publica = RCH.gerar_par(privada)
+    arquivos = RCH.juntar(_pasta_do_principal(tmp_path))          # cofre fictício + secret.key
+    pacote = RCH.cifrar(arquivos, publica)
+    monkeypatch.setattr(R, "_abrir",
+                        lambda dsn: _BancoDoPacote(RCH.impressao(arquivos, publica), pacote))
+    mac = tmp_path / "mac"
+    (mac / "cofre_automacao").mkdir(parents=True)
+    (mac / "cofre_automacao" / "cofre.json").write_bytes(COFRE_DO_MAC)
+    assert R.receber_chaves("dsn", "producao", privada, mac) == 0
+    assert (mac / "secret.key").read_bytes() == b"s"
+    esperado = COFRE if grava_o_cofre else COFRE_DO_MAC
+    assert (mac / "cofre_automacao" / "cofre.json").read_bytes() == esperado

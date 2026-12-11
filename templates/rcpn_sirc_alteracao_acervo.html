@@ -137,14 +137,14 @@
   <p><strong>Diferenças permitidas ({{ p.comparacao.permitidas|length }})</strong></p>
   <ul>{% for x in p.comparacao.permitidas %}<li class="small">{{ x.campo }}: {{ x.porque }}{% if x.alteracao and x.alteracao != '(bloco)' %} — vai «{{ x.alteracao }}»{% endif %}</li>{% endfor %}</ul>
   {% if p.comparacao.a_confirmar %}
-  <p><strong>Diferenças de valor a confirmar, uma a uma ({{ p.comparacao.a_confirmar|length }})</strong> — o ato que muda
-     dado está no quadro acima; cada uma só vai com a caixa dela marcada no envio.</p>
+  <p><strong>Diferenças de valor a confirmar, uma a uma ({{ p.comparacao.a_confirmar|length }})</strong> — o porquê de cada
+     uma está sob o nome do campo; cada uma só vai com a caixa dela marcada no envio.</p>
   <div class="table-wrap"><table class="tabela">
     <thead><tr><th>Campo</th><th>Na inclusão (o SIRC tem)</th><th>Vai agora (a ficha)</th></tr></thead>
     <tbody>
     {% for x in p.comparacao.a_confirmar %}
       <tr><td class="small">{{ x.campo }}<br><span class="muted">{{ x.porque }}</span></td>
-          <td class="small">{{ x.inclusao if x.inclusao is not none else '(não tem)' }}</td><td class="small">{{ x.alteracao }}</td></tr>
+          <td class="small">{{ x.inclusao if x.inclusao is not none else '(não tem)' }}</td><td class="small">{{ x.alteracao if x.alteracao is not none else '(não tem)' }}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
@@ -174,7 +174,7 @@
     <input type="file" name="mrc" accept=".mrc">
     {% for x in p.comparacao.a_confirmar %}
     <p class="small"><label><input type="checkbox" name="confirmo_campo" value="{{ x.token }}">
-      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao if x.inclusao is not none else '(não tem)' }}» para «{{ x.alteracao }}», como o ato determina</label></p>
+      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao if x.inclusao is not none else '(não tem)' }}» para «{{ x.alteracao if x.alteracao is not none else '(não tem)' }}», como o ato determina</label></p>
     {% endfor %}
     <p><label><input type="checkbox" name="confirmo" value="1">
       Conferi a comparação acima e mando ESTA alteração ao SIRC</label></p>

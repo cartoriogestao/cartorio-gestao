@@ -71,7 +71,10 @@ A AVERBAÇÃO QUE MUDA DADO, E A FICHA (decisão do titular, 09/12/2026)
       · a diferença de VALOR, em campo que existe nos dois lados, deixa de
         recusar: vai listada ao lado do texto do ato, e o ADMIN a confirma UMA
         A UMA no formulário do envio (conferida de novo no clique). Campo a
-        menos e campo a mais continuam recusando sempre;
+        menos e campo a mais continuam recusando sempre — salvo o CPF
+        averbado depois da inclusão (11/12/2026, `cpf_dos_atos`): com ato de
+        CPF pendente da pessoa e o mesmo número do teor, o número a mais e o
+        marcador de ignorado que sai também vão a confirmar;
       · e se NÃO houver diferença de valor nenhuma, fica RETIDA: a ficha está
         como antes, e a tela diz onde corrigi-la.
     Sem ato que muda dado, qualquer diferença recusa, como antes.
@@ -106,6 +109,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 import centrais_cred as CRED
 import gestor_conferencia as GC
 import gestor_envios as GENV
+import rc_cpf as RCPF
 import rc_matricula as RCM
 import sirc_cliente as SC
 import sirc_remessa as SIRC
@@ -327,6 +331,139 @@ NOME_POS_CASAMENTO = "nomeConjugePosCasamento"
 _MARCA_DO_NOME_POS = "nomeConjugePosCasamentoEspecial"
 PORQUE_NOME_POS_NOVO = ("nome depois do casamento, que a inclusão não levava "
                         "(T062): o SIRC passa a tê-lo")
+
+# O CPF AVERBADO DEPOIS DA INCLUSÃO (11/12/2026). A carga subiu com o CPF
+# «ignorado»; averbado o CPF, a alteração leva o número e o marcador sai (ou
+# vira false) — o par que o montador escreve (o valor OU o marcador; o XSD deixa
+# os dois opcionais, e a regra «nunca os dois» é do manual). Era «campo a mais» e
+# «campo a menos», e toda averbação de CPF posterior à inclusão ficava sem
+# caminho. Com ato de CPF PENDENTE daquela pessoa, o número e o marcador vão a
+# confirmar, com a caixa, SE o número que vai é o que o teor do ato averba (só
+# os dígitos); outro número recusa. Só a pessoa A QUEM O ATO SE REFERE, pelos
+# caminhos do XSD (`schemas/sirc`), como `achatar` os lê:
+#   · NASCIMENTO — o registrado: `cpf` e `cpfIgnorado`, na raiz do registro;
+#   · ÓBITO — o falecido: `documentosFalecido[CPF]` (dono, número e tipo) e os
+#     marcadores `cpfFalecidoIgnorado` e `documentosFalecidoIgnorado`;
+#   · CASAMENTO — o cônjuge do «primeiro/segundo nubente» do teor (ou, sem o
+#     rótulo, do nome do teor, se for de um nubente só): `conjugeN[1]/
+#     documentosConjuge[CPF]` e `conjugeN[1]/cpfConjugeIgnorado`.
+# A filiação, o declarante e o resto seguem a régua de sempre. O dono e o tipo do
+# documento (valores fixos, conferidos) vão como diferença permitida.
+PORQUE_CPF_AVERBADO = ("CPF averbado depois da inclusão (ato de CPF pendente, o "
+                       "mesmo número do teor): o SIRC passa a tê-lo")
+PORQUE_MARCA_DO_CPF = ("o marcador de CPF ignorado sai porque o CPF averbado "
+                       "passa a ir (ato de CPF pendente)")
+PORQUE_DOC_DO_CPF = "dono e tipo do documento do CPF averbado (ato de CPF pendente)"
+
+
+def _doc_do_cpf(bloco: str, dono: str) -> dict:
+    return {"numero": f"{bloco}[CPF]/numero",
+            "junto": {f"{bloco}[CPF]/dono": dono, f"{bloco}[CPF]/tipo": "CPF"}}
+
+
+#: De quem é o CPF, por espécie, e os caminhos dele no registro achatado:
+#: `numero`; `junto` (os outros campos do documento, com o valor fixo);
+#: `marcas` (os marcadores de ignorado que eram true e saem ou viram false).
+CAMINHOS_DO_CPF: dict[str, dict[str, dict]] = {
+    "NASCIMENTO": {"REGISTRADO": {"numero": "cpf", "junto": {},
+                                  "marcas": ("cpfIgnorado",)}},
+    "OBITO": {"FALECIDO": {**_doc_do_cpf("documentosFalecido", "FALECIDO"),
+                           "marcas": ("cpfFalecidoIgnorado",
+                                      "documentosFalecidoIgnorado")}},
+    **{especie: {f"NUBENTE{n}": {
+        **_doc_do_cpf(f"conjuge{n}[1]/documentosConjuge", f"CONJUGE{n}"),
+        "marcas": (f"conjuge{n}[1]/cpfConjugeIgnorado",)} for n in (1, 2)}
+       for especie in ("CASAMENTO", "CASAMENTO_RELIGIOSO")},
+}
+_NUBENTE_DO_TEOR = re.compile(r"referente\s+ao?\s+(primeiro|segundo)\s+nubente\b")
+_NOME_DO_TEOR = re.compile(r"referente\s+a[oa]?\s+([^,.]+?)\s*(?:,\s*([^.]+?))?\s*\.",
+                           re.I)
+
+
+def eh_ato_de_cpf(ato: dict) -> bool:
+    """Averbação ou anotação de CPF: natureza `cpf_347`, teor de CPF
+    (`rc_cpf.eh_teor_cpf`) ou motivo ANOTACAO_CPF pelo fundamento. Só calcula."""
+    if _texto(ato.get("tipo")).upper() not in ("AVERBACAO", "ANOTACAO"):
+        return False
+    return (_texto(ato.get("natureza")).lower() == SIRC.NATUREZA_DO_CPF
+            or RCPF.eh_teor_cpf(ato.get("teor"))
+            or SIRC._motivo_averbacao(ato.get("fundamento")) == "ANOTACAO_CPF")
+
+
+def _so_digitos(valor: Any) -> str:
+    return re.sub(r"\D", "", _texto(valor))
+
+
+def _de_quem(especie: str, ato: dict, nubentes: dict[str, list[str]]) -> str:
+    """A pessoa do ato de CPF, ou "" quando o teor não diz. Só calcula.
+
+    Nascimento e óbito têm um principal só. No casamento vale o rótulo que o
+    sistema escreve no teor («referente ao primeiro/segundo nubente»); sem ele,
+    o nome do teor, se for o (nome ou nome depois do casamento) de UM nubente."""
+    pessoas = list(CAMINHOS_DO_CPF.get(especie, {}))
+    if len(pessoas) == 1:
+        return pessoas[0]
+    teor = _texto(ato.get("teor"))
+    rotulo = _NUBENTE_DO_TEOR.search(SIRC._sem_acento_minusculo(teor))
+    if rotulo:
+        return "NUBENTE1" if rotulo.group(1) == "primeiro" else "NUBENTE2"
+    achado = _NOME_DO_TEOR.search(teor)
+    if not achado:
+        return ""
+    nome = SIRC._letras(achado.group(2) or achado.group(1))
+    donos = [papel for papel, nomes in nubentes.items() if nome and nome in nomes]
+    return donos[0] if len(donos) == 1 else ""
+
+
+def nubentes(con, assento_id: int) -> dict[str, list[str]]:
+    """Os nomes (e o nome depois do casamento) de cada nubente. Só lê."""
+    saida: dict[str, list[str]] = {}
+    for r in banco(con).ler(
+            "SELECT * FROM rc_pessoas WHERE assento_id = %s "
+            "AND papel IN ('NUBENTE1','NUBENTE2')", (int(assento_id),)):
+        saida.setdefault(_texto(r.get("papel")).upper(), []).extend(
+            SIRC._letras(r.get(c)) for c in ("nome", "nome_pos") if _texto(r.get(c)))
+    return saida
+
+
+def cpf_dos_atos(especie: str, pendentes: list[dict],
+                 nomes: dict[str, list[str]] | None = None) -> dict | None:
+    """O CPF que os atos de CPF pendentes averbam, por pessoa. Só calcula.
+
+    None sem ato de CPF pendente (ou em espécie sem CPF: o natimorto): nada
+    muda. Senão `{pessoa: {numero, problema, caminhos}}` — `numero` só com
+    dígitos, lido do teor (`rc_cpf.extrair_cpf_do_teor`, que confere o dígito);
+    `problema` diz por que não há um número só. O ato de casamento que não diz
+    de qual nubente é põe problema nos dois: na dúvida, nenhum se confirma."""
+    especie = _texto(especie).upper()
+    caminhos = CAMINHOS_DO_CPF.get(especie)
+    atos = [a for a in pendentes if eh_ato_de_cpf(a)]
+    if not caminhos or not atos:
+        return None
+    por_pessoa: dict[str, list[dict]] = {}
+    for a in atos:
+        por_pessoa.setdefault(_de_quem(especie, a, nomes or {}), []).append(a)
+    saida = {}
+    for pessoa, seus in por_pessoa.items():
+        if not pessoa:
+            continue
+        numeros = {_so_digitos(n) for n in (RCPF.extrair_cpf_do_teor(a.get("teor"))
+                                            for a in seus) if n}
+        um = len(numeros) == 1
+        saida[pessoa] = {
+            "numero": next(iter(numeros)) if um else "",
+            "caminhos": caminhos[pessoa],
+            "problema": "" if um else (
+                "os atos de CPF pendentes desta pessoa averbam números diferentes"
+                if numeros else
+                "o teor do ato de CPF pendente não traz um CPF que se leia (com o "
+                "dígito que fecha)")}
+    if "" in por_pessoa:
+        for pessoa in caminhos:
+            saida[pessoa] = {"numero": "", "caminhos": caminhos[pessoa],
+                             "problema": "há ato de CPF pendente que não diz de qual "
+                                         "nubente é (nem pelo rótulo, nem pelo nome)"}
+    return saida
 
 
 def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int):
@@ -780,7 +917,7 @@ def token_da_diferenca(item: dict) -> str:
 
 
 def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
-             muda_dado: bool = False) -> dict:
+             muda_dado: bool = False, cpf_do_ato: dict | None = None) -> dict:
     """Campo a campo. RECUSA campo a menos, campo a mais e valor diferente;
     só o bloco dos atos e o `nomeEspecial` ausente na inclusão passam.
 
@@ -791,14 +928,24 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     que existe nos dois lados não recusa: vai para `a_confirmar`, com o
     `token` da caixa que o ADMIN marca. Campo a menos e a mais recusam igual.
 
+    Com `cpf_do_ato` (`cpf_dos_atos`: há ato de CPF pendente), o CPF da pessoa
+    do ato que a inclusão não tinha e o marcador de ignorado que sai (ou vira
+    false) vão para `a_confirmar` — só se o número é o do teor do ato (só os
+    dígitos); senão recusam, dizendo por quê (`_cpf_averbado`).
+
     Devolve `iguais` (a conta), `permitidas`, `a_confirmar` e `recusas` (listas
     de `{campo, inclusao, alteracao, porque}`)."""
     saida: dict = {"iguais": 0, "permitidas": [], "a_confirmar": [], "recusas": []}
     blocos_vistos: set[str] = set()
+    do_cpf = _cpf_averbado(inclusao, alteracao, cpf_do_ato)
     for c in list(alteracao) + [c for c in inclusao if c not in alteracao]:
         na_inc, na_alt = c in inclusao, c in alteracao
         item = {"campo": c, "inclusao": inclusao.get(c), "alteracao": alteracao.get(c)}
-        if na_inc and na_alt:
+        if c in do_cpf:
+            lista, porque = do_cpf[c]
+            saida[lista].append({**item, "porque": porque, **(
+                {"token": token_da_diferenca(item)} if lista == "a_confirmar" else {})})
+        elif na_inc and na_alt:
             if inclusao[c] == alteracao[c]:
                 saida["iguais"] += 1
             elif muda_dado:
@@ -836,6 +983,40 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     return saida
 
 
+def _cpf_averbado(inclusao: dict[str, str], alteracao: dict[str, str],
+                  cpf_do_ato: dict | None) -> dict[str, tuple[str, str]]:
+    """Os campos do CPF averbado, cada um com a lista (`a_confirmar`,
+    `permitidas` ou `recusas`) e o porquê. Só calcula.
+
+    Só o CPF da pessoa do ato que a inclusão NÃO tinha. Número que não é o do
+    teor (ou ato sem número que se leia) recusa o número, e os outros campos do
+    CPF dela ficam na régua de sempre."""
+    saida: dict[str, tuple[str, str]] = {}
+    for d in (cpf_do_ato or {}).values():
+        caminhos = d["caminhos"]
+        numero = caminhos["numero"]
+        if numero in inclusao or numero not in alteracao:
+            continue
+        if d["problema"]:
+            saida[numero] = ("recusas", f"CPF a mais, e {d['problema']}: não se "
+                                        "confirma")
+            continue
+        if _so_digitos(alteracao[numero]).zfill(11) != d["numero"].zfill(11):
+            saida[numero] = ("recusas", "o CPF que vai não é o que o teor do ato de "
+                                        "CPF pendente averba: corrija a ficha (ou o "
+                                        "ato) antes de enviar")
+            continue
+        saida[numero] = ("a_confirmar", PORQUE_CPF_AVERBADO)
+        for campo, valor in caminhos["junto"].items():
+            if campo not in inclusao and alteracao.get(campo) == valor:
+                saida[campo] = ("permitidas", PORQUE_DOC_DO_CPF)
+        for campo in caminhos["marcas"]:
+            if (_texto(inclusao.get(campo)).lower() == "true"
+                    and _texto(alteracao.get(campo, "false")).lower() == "false"):
+                saida[campo] = ("a_confirmar", PORQUE_MARCA_DO_CPF)
+    return saida
+
+
 # ------------------------------------------------ tudo junto, para a tela
 
 
@@ -851,7 +1032,7 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
     p.update({"xml": "", "xml_md5": "", "referencia": "", "blocos": [],
               "retidos": [], "comparacao": None, "erro_do_mrc": "",
               "mrc_md5": "", "pode_enviar": False, "especie": "",
-              "mudam_dado": [], "incerto_md5": ""})
+              "mudam_dado": [], "incerto_md5": "", "cpf_do_ato": None})
     if p["incerto"]:
         achado = _MD5_NA_MENSAGEM.search(_texto(p["incerto"].get("mensagem")))
         p["incerto_md5"] = achado.group(1) if achado else ""
@@ -862,6 +1043,9 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
     # SÓ OS PENDENTES: o ato antigo que mudou dado já estava na ficha quando a
     # carga subiu, e não explica diferença nenhuma de agora.
     p["mudam_dado"] = [x for x in p["pendentes"] if muda_dado(x)]
+    p["cpf_do_ato"] = cpf_dos_atos(
+        p["especie"], p["pendentes"],
+        nubentes(con, a["id"]) if p["especie"].startswith("CASAMENTO") else None)
     if not p["atos"]:
         return p
     m = montar(con, a, p["atos"], cns=cns)
@@ -892,7 +1076,8 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
                     f"O registro desta matrícula no arquivo é «{_nome(inclusao)}», "
                     "e não uma inclusão.")
             p["comparacao"] = comparar(achatar(inclusao), achatar(m["registro"]),
-                                       muda_dado=bool(p["mudam_dado"]))
+                                       muda_dado=bool(p["mudam_dado"]),
+                                       cpf_do_ato=p["cpf_do_ato"])
             if p["mudam_dado"] and not _diferencas_do_ato(p):
                 p["retidos"].append(_ficha_como_antes(a, p["especie"], p["mudam_dado"]))
         except AlteracaoAcervoError as erro:
@@ -908,8 +1093,10 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None) -> dic
 def _diferencas_do_ato(p: dict) -> list[dict]:
     """As diferenças que mostram a ficha corrigida pelo ato. O nome depois do
     casamento que a inclusão não levava (T062) só conta quando o ato é sobre o
-    nome de casado(a): sem isso, ele não prova que a ficha foi atualizada."""
-    dif = p["comparacao"]["a_confirmar"]
+    nome de casado(a): sem isso, ele não prova que a ficha foi atualizada. O
+    CPF averbado (e o marcador dele) é do ato de CPF, e não prova nada aqui."""
+    dif = [x for x in p["comparacao"]["a_confirmar"]
+           if x["porque"] not in (PORQUE_CPF_AVERBADO, PORQUE_MARCA_DO_CPF)]
     if _muda_nome_de_casado(p["especie"], p["mudam_dado"]):
         return dif
     return [x for x in dif if x["porque"] != PORQUE_NOME_POS_NOVO]

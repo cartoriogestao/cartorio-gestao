@@ -25,6 +25,11 @@ O COMPLEMENTO NÃO SE CONSERTA AQUI
     OUTROS nunca sem ele. O que não passa fica RETIDO, com o motivo: não se corta,
     não se completa e não se tira nada do teor (a escolha é do titular). A régua
     é desta tela; a remessa do dia segue como está.
+    A ÚNICA EXCEÇÃO (T061, decisão do titular de 10/12/2026): a referência
+    interna do sistema — «(assento N)», «; pendência rc_anotacoes N» e o
+    «(alvo …)» colado a ela — sai na montagem, em
+    `sirc_remessa.complemento_para_o_sirc`, para a remessa e para esta tela; a
+    régua mede o que sobra, e a tela mostra o trecho cortado.
 
 O DESFECHO, E POR QUE O INCERTO NASCE ANTES DA CHAMADA
     A linha em `ge_envios` (central SIRC, referência `rc_atos:<id>:<data do ato
@@ -517,7 +522,8 @@ def regua_do_complemento(atos: list[dict], blocos: list[dict]) -> list[str]:
     for n, (ato, bloco) in enumerate(zip(_na_ordem_do_bloco(atos), blocos), 1):
         rotulo = (f"{bloco['tipo'].lower()} de "
                   f"{_texto(ato.get('data_ato'))[:10] or 'sem data'} (bloco {n})")
-        texto_do_ato = _texto(ato.get("fundamento"))
+        # O texto do ato como vai ao SIRC: sem a referência interna (T061).
+        texto_do_ato = SIRC.complemento_para_o_sirc(ato.get("fundamento"))[0]
         complemento = bloco["complemento"]
         if bloco["tipo"] in ("ANOTACAO", "RETIFICACAO") and not texto_do_ato:
             retidos.append(f"{rotulo}: o ato não tem texto, e a remessa poria "
@@ -527,6 +533,15 @@ def regua_do_complemento(atos: list[dict], blocos: list[dict]) -> list[str]:
                 and not _texto(complemento)):
             retidos.append(f"{rotulo}: motivo OUTROS sem complemento; o SIRC exige "
                            "o texto, e o ato não o tem")
+            continue
+        # O ATO SEM FUNDAMENTO (T061): a régua é a da remessa
+        # (`sirc_remessa.fundamento_valido`); com motivo estruturado, vai sem
+        # complemento e não retém.
+        if (not SIRC.fundamento_valido(ato.get("fundamento"))
+                and (bloco["tipo"] != "AVERBACAO" or bloco["motivo"] == "OUTROS")):
+            retidos.append(f"{rotulo}: o ato não tem fundamento para o SIRC (vazio, "
+                           "curto ou só a marca da importação do acervo); escreva-o "
+                           "em «SIRC: fundamento do ato»")
             continue
         if complemento is not None:
             tamanho = len(complemento)
@@ -574,6 +589,13 @@ def montar(con, assento: dict, atos: list[dict], *, cns: str) -> dict:
         return saida
     saida["registro"] = registros[0]
     saida["blocos"] = blocos_dos_atos(registros[0])
+    # O QUE FOI CORTADO DO COMPLEMENTO (T061): o ADMIN vê, por bloco, o trecho
+    # do fundamento que não vai ao SIRC.
+    # E A DATA QUE É A DO REGISTRO (T061): lida do fundamento ORIGINAL. Só avisa.
+    if len(atos) == len(saida["blocos"]):
+        for ato, bloco in zip(_na_ordem_do_bloco(atos), saida["blocos"]):
+            bloco["cortado"] = SIRC.complemento_para_o_sirc(ato.get("fundamento"))[1]
+            bloco["data_do_registro"] = SIRC.data_e_a_do_registro(ato.get("fundamento"))
     saida["retidos"].extend(regua_do_complemento(atos, saida["blocos"]))
     saida["avisos"].extend(
         f"o complemento do bloco {n} ({b['bloco']}) cita referência interna do "
@@ -582,6 +604,59 @@ def montar(con, assento: dict, atos: list[dict], *, cns: str) -> dict:
         if b["complemento"] and _REFERENCIA_INTERNA.search(b["complemento"]))
     saida["xml"] = xml
     return saida
+
+
+# ------------------------------------------------ o fundamento do ato (T061)
+
+
+def atos_e_fundamento(con, assento_id: int) -> list[dict]:
+    """Os atos do assento, cada um com o que vai ao SIRC, se fica retido e se o
+    fundamento pode ser escrito na tela. Só lê."""
+    assento = _assento(con, assento_id) or {}
+    especie = _texto(assento.get("especie")).upper()
+    saida = []
+    for ato in atos_do_assento(con, assento_id):
+        valido = SIRC.fundamento_valido(ato.get("fundamento"))
+        saida.append({**ato, "valido": valido, "pode_escrever": not valido,
+                      "motivo": (SIRC.motivo_da_averbacao(especie, ato)
+                                 if _texto(ato.get("tipo")).upper() == "AVERBACAO"
+                                 else ""),
+                      "falta": SIRC.falta_do_fundamento(especie, ato)})
+    return saida
+
+
+def gravar_fundamento_do_ato(con, assento_id: int, ato_id: int, texto: Any) -> dict:
+    """Escreve o fundamento do ato SEM fundamento. GRAVA; devolve `{de, para}`.
+
+    Só onde ele está vazio, curto ou é só a marca da importação do acervo
+    (`sirc_remessa.fundamento_valido`). O fundamento válido não se sobrescreve
+    aqui: corrigi-lo é correção de ofício, pela fila."""
+    novo = _texto(texto)
+    if not MINIMO_DO_COMPLEMENTO <= len(novo) <= MAXIMO_DO_COMPLEMENTO:
+        raise AlteracaoAcervoError(
+            f"O fundamento tem de ter de {MINIMO_DO_COMPLEMENTO} a "
+            f"{MAXIMO_DO_COMPLEMENTO} caracteres (tem {len(novo)}).")
+    if not SIRC.fundamento_valido(novo):
+        raise AlteracaoAcervoError(
+            "O texto não serve de fundamento: sem a referência interna do sistema, "
+            "ou sendo só a marca da importação do acervo, não sobra o que dizer.")
+    ato = next((x for x in atos_do_assento(con, assento_id)
+                if int(x["id"]) == int(ato_id)), None)
+    if ato is None:
+        raise AlteracaoAcervoError("Esse ato não é deste assento.")
+    if SIRC.fundamento_valido(ato.get("fundamento")):
+        raise AlteracaoAcervoError(
+            "O ato já tem fundamento. Corrigir fundamento válido é correção de "
+            "ofício, pela fila; esta tela só escreve o que falta.")
+    antes = ato.get("fundamento")
+    feito = banco(con).escrever(
+        "UPDATE rc_atos SET fundamento = %s WHERE id = %s AND assento_id = %s "
+        "AND COALESCE(fundamento, '') = %s RETURNING id",
+        (novo, int(ato_id), int(assento_id), antes or ""))
+    if not feito:
+        raise AlteracaoAcervoError("O fundamento mudou enquanto a tela estava aberta; "
+                                   "abra de novo.")
+    return {"de": antes, "para": novo}
 
 
 # ------------------------------------------------ o .mrc da inclusão

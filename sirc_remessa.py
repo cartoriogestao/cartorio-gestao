@@ -1140,6 +1140,10 @@ def o_que_falta(con, registro: dict) -> list[str]:
         falta = falta_da_data_do_motivo(ato, registro.get("assento_id"))
         if falta:
             faltas.append(falta)
+        # O ATO SEM FUNDAMENTO (T061): ver `falta_do_fundamento`.
+        falta = falta_do_fundamento(tipo, ato, registro.get("assento_id"))
+        if falta:
+            faltas.append(falta)
 
     if tipo and tipo not in ESPECIES_PRONTAS_PARA_O_SIRC:
         faltas.append(
@@ -1754,6 +1758,179 @@ _MOTIVO_AVERBACAO_POR_PALAVRA: tuple[tuple[str, str], ...] = (
 )
 
 
+# A REFERÊNCIA INTERNA NÃO VAI AO SIRC — decisão do titular, 10/12/2026 (T061).
+#
+#   O fundamento da anotação lançada pela pendência de `rc_anotacoes` termina
+#   com o rastro do sistema: «(assento N)», «; pendência rc_anotacoes N» e, na
+#   compartilhada, «(alvo NASCIMENTO, …)» logo depois. Isso é do banco, e não do
+#   registro: no SIRC vira texto que ninguém lá entende. O corte é SÓ no que se
+#   monta para o XML — `rc_atos.fundamento` não muda — e é estreito de
+#   propósito («cuidado para não cortar nada indevidamente»): o parêntese de lei,
+#   a palavra «assento» no texto jurídico e o «(alvo …)» que não vem colado à
+#   pendência ficam. Medido na réplica: só seis atos mudam.
+#   Os espaços têm teto ({0,8}): o `[ \t]*` aberto no começo das alternativas
+#   ficava quadrático com uma fileira de espaços (CodeQL, «polynomial regular
+#   expression»). Nos textos reais é um espaço só.
+_REFERENCIA_DO_SISTEMA = re.compile(
+    r"[ \t]{0,8}\(assento \d+\)"
+    r"|[ \t]{0,8};[ \t]{0,8}pend[eê]ncia rc_anotacoes \d+(?: {0,8}\(alvo [^()]*\))?")
+#: O que sobra solto nas pontas depois do corte.
+_SOLTO_NAS_PONTAS = " \t;,"
+
+
+def complemento_para_o_sirc(fundamento: Any) -> tuple[str, list[str]]:
+    """O texto do ato como vai ao SIRC, e os trechos cortados. Só calcula.
+
+    Usado por `_bloco_dos_atos` (a remessa e a alteração do acervo montam por
+    ele) e pela tela da alteração, que mostra o que não vai.
+    """
+    texto = _texto(fundamento)
+    cortados = [m.group(0).strip() for m in _REFERENCIA_DO_SISTEMA.finditer(texto)]
+    if not cortados:
+        return texto, []
+    return _REFERENCIA_DO_SISTEMA.sub("", texto).strip(_SOLTO_NAS_PONTAS), cortados
+
+
+# O FUNDAMENTO QUE NÃO É FUNDAMENTO — decisões do titular de 10/12/2026 (T061).
+#
+#   «Sem fundamento» é o texto que, já sem a referência interna, fica com menos
+#   de 10 caracteres (o mínimo do SIRC), ou que é SÓ a marca da importação do
+#   acervo gravada por `rc_acervo_lote`: «Transcrito do livro de papel
+#   (acervo), lote <12 hex>.», com ou sem « A nota não traz data; vale a do
+#   registro.». O texto inteiro tem de ser a marca: com qualquer coisa a mais,
+#   é fundamento. As outras formas de «Transcrito do livro de papel (acervo),
+#   …» (importação de / lançamento de / lançado em) continuam valendo, por ora;
+#   uma forma nova entra com uma linha em `_SO_A_MARCA_DA_IMPORTACAO`.
+_SO_A_MARCA_DA_IMPORTACAO: tuple[re.Pattern, ...] = (
+    re.compile(r"Transcrito do livro de papel \(acervo\), lote [0-9a-f]{12}\."),
+    re.compile(r"Transcrito do livro de papel \(acervo\), lote [0-9a-f]{12}\."
+               r" A nota não traz data; vale a do registro\."),
+)
+#: O complemento que o SIRC aceita: de 10 a 1.000 caracteres.
+MINIMO_DO_COMPLEMENTO = 10
+MAXIMO_DO_COMPLEMENTO = 1000
+
+
+def fundamento_valido(fundamento: Any) -> bool:
+    """Se o texto do ato é fundamento para o SIRC. Só calcula.
+
+    A régua ÚNICA: a remessa (`o_que_falta`, `_bloco_dos_atos`), a régua da
+    alteração do acervo e a tela «SIRC: fundamento do ato» usam esta."""
+    texto = complemento_para_o_sirc(fundamento)[0].strip()
+    return (len(texto) >= MINIMO_DO_COMPLEMENTO
+            and not any(p.fullmatch(texto) for p in _SO_A_MARCA_DA_IMPORTACAO))
+
+
+# AS OUTRAS FORMAS DA MARCA DE LANÇAMENTO DO ACERVO — SÓ PARA O CPF (titular,
+# 10/12/2026, «CPF sempre pela natureza»): nunca vão como complemento do
+# ANOTACAO_CPF. Para as outras naturezas continuam valendo como fundamento.
+_OUTRAS_MARCAS_DO_ACERVO: tuple[re.Pattern, ...] = (
+    re.compile(r"Transcrito do livro de papel \(acervo\), "
+               r"(importação de|lançamento de|lançado em) \d{2}/\d{2}/\d{4}\."
+               r"( \[Data não legível na transcrição do livro: o ato está com a "
+               r"data do registro\.\])?"),
+)
+
+
+def _so_a_marca_do_acervo(texto: str) -> bool:
+    """Se o texto (já cortado) é só uma marca de lançamento do acervo, em
+    qualquer forma conhecida. Só para o complemento do CPF."""
+    return any(p.fullmatch(texto.strip()) for p in
+               _SO_A_MARCA_DA_IMPORTACAO + _OUTRAS_MARCAS_DO_ACERVO)
+
+
+#: O sinal, no fundamento ORIGINAL, de que a data do ato é a do registro, e não
+#: a da nota (`rc_acervo_lote` e as transcrições com data ilegível). Só avisa.
+_DATA_E_A_DO_REGISTRO = (
+    "A nota não traz data; vale a do registro.",
+    "[Data não legível na transcrição do livro: o ato está com a data do registro.]",
+)
+
+
+def data_e_a_do_registro(fundamento: Any) -> bool:
+    """Se o fundamento diz que a data do ato é a do registro. Só calcula."""
+    texto = _texto(fundamento)
+    return any(sinal in texto for sinal in _DATA_E_A_DO_REGISTRO)
+
+
+# O MOTIVO PELA NATUREZA, SÓ NO ATO SEM FUNDAMENTO — titular, 10/12/2026
+# («C só nos sem fundamento, por enquanto»). Com fundamento válido, nada muda:
+# o motivo sai do texto e, se for OUTROS, o fundamento vai como complemento.
+# Sem ele, a natureza da tela da averbação diz o motivo — só onde o enum
+# `motivoAverbacao{Especie}` do XSD tem o valor — e não vai complemento. A
+# averbação que continua OUTROS sem fundamento, e a anotação e a retificação
+# sem fundamento, ficam RETIDAS (`falta_do_fundamento`): não se inventa texto.
+_MOTIVO_PELA_NATUREZA: dict[str, dict[str, str]] = {
+    "cpf_347": {"NASCIMENTO": "ANOTACAO_CPF", "CASAMENTO": "ANOTACAO_CPF",
+                "OBITO": "ANOTACAO_CPF", "NATIMORTO": "ANOTACAO_CPF"},
+    "alteracao_nome": {"NASCIMENTO": "ALTERACAO_NOME"},
+    "reconhecimento_filiacao": {"NASCIMENTO": "RECONHECIMENTO_FILIACAO"},
+}
+
+
+def _e_do_cpf(especie: Any, ato: dict) -> bool:
+    return (_texto(ato.get("natureza")).lower() == "cpf_347"
+            and _texto(especie).upper() in _MOTIVO_PELA_NATUREZA["cpf_347"])
+
+
+def motivo_da_averbacao(especie: Any, ato: dict) -> str:
+    """O `motivoAverbacao` da averbação. Só calcula (ver acima).
+
+    O CPF VAI SEMPRE PELA NATUREZA (titular, 10/12/2026): `cpf_347` é
+    ANOTACAO_CPF qualquer que seja o fundamento."""
+    texto = complemento_para_o_sirc(ato.get("fundamento"))[0]
+    if _e_do_cpf(especie, ato):
+        return _MOTIVO_PELA_NATUREZA["cpf_347"][_texto(especie).upper()]
+    if not fundamento_valido(ato.get("fundamento")):
+        pela_natureza = _MOTIVO_PELA_NATUREZA.get(
+            _texto(ato.get("natureza")).lower(), {}).get(_texto(especie).upper())
+        if pela_natureza:
+            return pela_natureza
+    return _motivo_averbacao(texto)
+
+
+def complemento_do_cpf(ato: dict) -> str | None:
+    """O complemento da averbação do CPF (natureza `cpf_347`), ou None: só o
+    fundamento válido, de 10 a 1.000 caracteres, já cortado, e nunca a marca de
+    lançamento do acervo, em forma nenhuma. Só calcula."""
+    texto = complemento_para_o_sirc(ato.get("fundamento"))[0]
+    if (not fundamento_valido(ato.get("fundamento"))
+            or len(texto) > MAXIMO_DO_COMPLEMENTO or _so_a_marca_do_acervo(texto)):
+        return None
+    return texto
+
+
+_ROTULO_DO_ATO = {"AVERBACAO": "a averbação", "ANOTACAO": "a anotação",
+                  "RETIFICACAO": "a retificação"}
+
+
+def falta_do_fundamento(especie: Any, ato: dict, assento_id: Any = None) -> str:
+    """O motivo de reter o ato sem fundamento, ou "". Só calcula.
+
+    Diz onde se escreve — o retido sem caminho ninguém conserta."""
+    tipo_ato = _texto(ato.get("tipo")).upper()
+    if tipo_ato not in _ROTULO_DO_ATO or fundamento_valido(ato.get("fundamento")):
+        return ""
+    if tipo_ato == "AVERBACAO" and motivo_da_averbacao(especie, ato) != "OUTROS":
+        return ""
+    texto = complemento_para_o_sirc(ato.get("fundamento"))[0]
+    if not texto:
+        porque = ("motivo OUTROS sem complemento" if tipo_ato == "AVERBACAO"
+                  else "o ato não tem texto, e não se inventa o complemento")
+    elif len(texto) < MINIMO_DO_COMPLEMENTO:
+        porque = (f"o complemento tem {len(texto)} caractere(s), e o mínimo é "
+                  f"{MINIMO_DO_COMPLEMENTO}")
+    else:
+        porque = ("o texto é só a marca da importação do acervo, que não é o "
+                  "fundamento do ato")
+    dia = _texto(ato.get("data_ato"))[:10] or "sem data"
+    onde = (f" (/rcpn/{int(assento_id)}/sirc-fundamento-do-ato)"
+            if _texto(assento_id).isdigit() else "")
+    return (f"{_ROTULO_DO_ATO[tipo_ato]} de {dia}: {porque}; o SIRC exige o "
+            "texto: escreva o fundamento em «SIRC: fundamento do ato» na ficha "
+            f"do assento{onde}")
+
+
 def _motivo_averbacao(fundamento: Any) -> str:
     """O `motivoAverbacao` medido, ou `OUTROS` — nunca inventado. Só calcula."""
     bruto = _texto(fundamento).upper()
@@ -1893,15 +2070,18 @@ def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
     for ato in sorted(atos, key=lambda a: _texto(a.get("data_ato"))):
         tipo_ato = _texto(ato.get("tipo")).upper()
         data = data_hora_sirc(ato.get("data_ato"))
-        fundamento = _texto(ato.get("fundamento"))
+        fundamento, _cortado = complemento_para_o_sirc(ato.get("fundamento"))
         if tipo_ato == "AVERBACAO":
-            motivo = _motivo_averbacao(fundamento)
+            motivo = motivo_da_averbacao(especie, ato)
             complementares = (_tag("dadosComplementares", fundamento)
                              if motivo == "OUTROS" else "")
             # A DATA DO MOTIVO (09/12/2026), na ordem do `xs:sequence`: logo
             # depois do motivo. Vazia só na judicial sem a data da sentença,
             # que `o_que_falta` já reteve — não chega aqui pela remessa.
             dia_do_motivo = data_do_motivo(ato)
+            if _e_do_cpf(especie, ato):              # T061: «CPF sempre pela natureza»
+                do_cpf = complemento_do_cpf(ato)
+                complementares = _tag("dadosComplementares", do_cpf) if do_cpf else ""
             por_tipo["AVERBACAO"].append(
                 f"<{tag_averbacao}>"
                 f"{_tag('dataAverbacao', data)}"
@@ -1914,13 +2094,13 @@ def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
                 f"<{tag_anotacao}>"
                 f"{_tag('dataAnotacao', data)}"
                 f"{_tag('motivoAnotacao', 'OUTROS')}"
-                f"{_tag('dadosComplementares', fundamento or 'Anotação')}"
+                f"{_tag('dadosComplementares', fundamento) if fundamento else ''}"
                 f"</{tag_anotacao}>")
         elif tipo_ato == "RETIFICACAO":
             por_tipo["RETIFICACAO"].append(
                 f"<{tag_retificacao}>"
                 f"{_tag('dataRetificacao', data)}"
-                f"{_tag('dadosComplementares', fundamento or 'Retificação')}"
+                f"{_tag('dadosComplementares', fundamento) if fundamento else ''}"
                 f"</{tag_retificacao}>")
     return "".join(por_tipo["AVERBACAO"] + por_tipo["ANOTACAO"]
                    + por_tipo["RETIFICACAO"])

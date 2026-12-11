@@ -107,12 +107,20 @@
       <small>o que a certidão imprime</small></div>
     <div class="grid2" style="padding:14px">
       {% if 'cor_raca' in campos_termo %}
+      {# A COR DO ACERVO APARECE COMO ESTÁ (T061, 10/12/2026): «branca» marca a
+         Branca da lista, e «morena» ou «—», fora dela, entram como opção própria.
+         Sem isto nada ficava marcado, o form mandava vazio e salvar apagava a cor. #}
+      {% set cor_gravada = (form.get('cor_raca') or '')|string %}
+      {% set cor_na_lista = cor_gravada|trim|upper in cores %}
       <label>Cor ou raça
         <select name="cor_raca">
-          <option value="">— não informado —</option>
+          <option value="" {% if not cor_gravada|trim %}selected{% endif %}>— não informado —</option>
+          {% if cor_gravada|trim and not cor_na_lista %}
+          <option value="{{ cor_gravada }}" selected>{{ cor_gravada }} (como está no acervo)</option>
+          {% endif %}
           {% for codigo, rotulo in cores.items() %}
           <option value="{{ codigo }}"
-            {% if form.get('cor_raca') == codigo %}selected{% endif %}>{{ rotulo }}</option>
+            {% if cor_na_lista and cor_gravada|trim|upper == codigo %}selected{% endif %}>{{ rotulo }}</option>
           {% endfor %}
         </select></label>
       {% endif %}

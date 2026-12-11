@@ -1360,10 +1360,50 @@ details.panel.tasks-nova-tarefa{margin-left:auto;margin-right:auto;max-width:960
 .wa-cartao-aviso span{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .wa-cartao-fechar{position:absolute;top:4px;right:6px;background:none;border:0;font-size:18px;line-height:1;cursor:pointer;color:var(--muted);padding:2px 6px}
 @media print{.wa-cartao-aviso{display:none!important}}
+/* A TELA CHEIA (09/12/2026, o oficial: «experiência de tela grande, quero ver toda a
+   conversa, assim como seria num aplicativo de mensagem»): a lista e a conversa cobrem
+   a janela, como o WhatsApp no computador. A lista fica estreita e de linhas baixas; a
+   conversa leva o resto, com as mensagens em toda a altura. Os botões flutuantes do
+   sistema (atalho, produtividade, ajuda) saem: cobririam o Enviar. */
+.wa-chat.wa-tela-cheia{position:fixed;inset:0;z-index:800;height:100vh;height:100dvh;min-height:0;
+  grid-template-columns:clamp(290px,24vw,380px) minmax(0,1fr);gap:0;background:var(--bg)}
+.wa-tela-cheia .wa-painel{border:0;border-radius:0;box-shadow:none}
+.wa-tela-cheia .wa-coluna-lista{border-right:1px solid var(--border)}
+.wa-sair-do-whatsapp{display:none;text-decoration:none}
+.wa-tela-cheia .wa-sair-do-whatsapp{display:inline-grid}
+.wa-tela-cheia .wa-lista-topo{padding:8px 10px 4px;gap:6px}
+.wa-tela-cheia .wa-lista-topo h1{flex:1;font-size:17px}
+.wa-tela-cheia .wa-abas{margin:2px 10px}
+.wa-tela-cheia .wa-ferramentas{padding:6px 10px 6px}
+.wa-tela-cheia .wa-lista{padding:0;background:var(--panel)}
+.wa-tela-cheia .wa-item{margin:0;padding:8px 12px;align-items:center;border:0;border-radius:0;box-shadow:none;
+  border-bottom:1px solid var(--hairline,var(--border))}
+.wa-tela-cheia .wa-item:first-child{margin-top:0}
+.wa-tela-cheia .wa-item:hover{box-shadow:none;background:var(--bg)}
+.wa-tela-cheia .wa-item[aria-current="true"]{box-shadow:inset 3px 0 0 var(--cor-setor)}
+.wa-tela-cheia .wa-item-corpo{gap:1px}
+.wa-tela-cheia .wa-etiquetas{flex-wrap:nowrap;margin-top:2px;max-height:20px}
+.wa-tela-cheia .wa-cabecalho{padding:6px 14px}
+.wa-tela-cheia .wa-avatar-grande{width:40px;height:40px}
+.wa-tela-cheia .wa-mensagens{padding:12px clamp(16px,6%,96px);gap:4px}
+.wa-tela-cheia .wa-balao{max-width:min(65%,760px);font-size:14.5px;padding:6px 10px 5px}
+.wa-tela-cheia .wa-hora{margin-top:1px}
+.wa-tela-cheia .wa-rodape{padding:8px clamp(12px,6%,96px) 8px}
+/* A linha de ajuda da caixa só fica quando avisa de algo (falta o token). */
+.wa-tela-cheia .wa-nota-de-ajuda{display:none}
+html.wa-em-tela-cheia{overflow:hidden}
+html.wa-em-tela-cheia .wa-atalho,html.wa-em-tela-cheia .prod-rapida,
+html.wa-em-tela-cheia .ajuda-caixa{display:none!important}
 @media(max-width:768px){
   /* No celular a página rola até a conversa, e a conversa tem a altura da tela, menos
      a barra de baixo; a medida do JS não vale aqui. */
   .wa-chat{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 96px);min-height:420px}
+  .wa-chat.wa-tela-cheia{grid-template-columns:minmax(0,1fr);height:100dvh}
+  .wa-tela-cheia .wa-balao{max-width:88%}
+  .wa-tela-cheia .wa-mensagens,.wa-tela-cheia .wa-rodape{padding-left:10px;padding-right:10px}
+  /* «guardar rascunho» vira só o ícone: o texto apertava a caixa de escrever. */
+  .wa-tela-cheia .wa-guardar{font-size:0;padding:6px 10px}
+  .wa-tela-cheia .wa-guardar::before{content:"💾";font-size:16px}
   .wa-cabecalho{flex-wrap:wrap;row-gap:6px}
   .wa-quem{flex:1 1 170px}
   .wa-acoes{margin-left:auto}

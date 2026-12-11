@@ -118,7 +118,8 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "fica nesta lista.",
         ["Suba pelo SIRC-Web como «Alteração» do registro, com o registro inteiro.",
          "Registre o envio, com o protocolo, em Administrativo → Envios às Centrais.",
-         "Se o ato não é devido ao SIRC, dispense ali mesmo, com o motivo escrito."]),
+         "Se o ato não é devido ao SIRC, o ADMIN o dispensa ali mesmo, com o "
+         "motivo escrito."]),
     "RCPN_AVERIGUACAO_REMESSA": (
         "O termo de alegação de paternidade vai ao juiz (Lei 8.560/1992, art. 2º); "
         "a casa tem 30 dias.",
@@ -181,6 +182,15 @@ GUIA: dict[str, tuple[str, list[str]]] = {
          "item que pagou o selo paga o retificador, sem cobrança nova.",
          "Retifique o selo antigo no Portal do Selo com o número do retificador e "
          "confirme na ficha."]),
+    "CREDITO_SELO_CANCELADO": (
+        "O selo foi cancelado e o pagamento dele voltou ao caixa como crédito do "
+        "protocolo. O próximo selo do mesmo ato, ou do mesmo item, usa o crédito "
+        "sozinho; este aviso fica enquanto ninguém o usou.",
+        ["Se o ato vai ser refeito, refaça-o pelo mesmo protocolo: o selo novo usa "
+         "o crédito.",
+         "Se o serviço mudou, ajuste o item no caixa antes de selar.",
+         "Se o cliente não volta, devolva o valor pelo caixa (estorno ou saída, com "
+         "recibo) e feche o crédito na ficha do protocolo, com o motivo."]),
     "SELO_RETIFICADOR_PENDENTE": (
         "O selo retificador já foi emitido, mas a retificação no Portal do Selo "
         "ainda não foi confirmada: o selo antigo continua nas contas.",

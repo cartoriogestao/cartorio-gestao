@@ -49,6 +49,9 @@ SEM_SEMENTE: dict[str, str] = {
     "ri_matriculas_doc_divergente": ("só abre com uma matrícula DIVERGENTE do lote de Word (`ri_doc`), que nasce "
                                      "da leitura de um .doc/.docx pelo conversor; a semente do RI não carrega Word. "
                                      "A lista `ri_matriculas_doc`, sem número, entra na varredura"),
+    "ri_geo_mapa_png": ("devolve o PNG guardado do mapa (image/png), não uma tela; o mapa só nasce de polígono "
+                        "CONFERIDO e a semente do RI só importa o polígono. A ficha `ri_geo_ver` entra na varredura, "
+                        "e a imagem é conferida em tests/test_ri_geo_mapa.py (#787)"),
 }
 
 CPF = "00000000191"

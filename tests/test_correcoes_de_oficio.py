@@ -254,6 +254,8 @@ def test_a_lista_fechada_do_cadastro_nao_tem_o_que_identifica_o_titulo():
     assert set(CDO.CATALOGO) == {"PT_ATO_SEM_EFEITO", "PT_SITUACAO_SUSTENTADA",
                                  "PT_CADASTRO_DO_TITULO", "PT_ATO_DE_CORRECAO",
                                  "PT_TITULO_DEVOLVIDO",
+                                 # o pagamento que a CRA registra (09/12/2026)
+                                 "PT_PAGAMENTO_CONFORME_A_CENTRAL",
                                  # o RTD/PJ (T021): a cópia repetida do acervo, e a volta
                                  "RG_REGISTRO_REPETIDO", "RG_REGISTRO_REPETIDO_DESFEITO",
                                  # o Registro Civil: o termo cancelado no livro, e a volta
@@ -261,7 +263,9 @@ def test_a_lista_fechada_do_cadastro_nao_tem_o_que_identifica_o_titulo():
                                  # a cópia repetida e a matrícula errada do acervo
                                  "RC_ASSENTO_REPETIDO", "RC_MATRICULA_DO_ACERVO",
                                  # e o dado de transcrição do assento do acervo
-                                 "RC_DADOS_DO_ASSENTO"}
+                                 "RC_DADOS_DO_ASSENTO",
+                                 # e a natureza da averbação do acervo (T061)
+                                 "RC_NATUREZA_DA_AVERBACAO"}
     assert CDO.TIPOS_QUE_SE_COPIAM == ("PAGAMENTO",)
 
 

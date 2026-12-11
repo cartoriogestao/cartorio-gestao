@@ -4,7 +4,9 @@
 <h1>SIRC — alteração do acervo pela API</h1>
 <p><a href="{{ url_for('rcpn_assento', assento_id=assento.id) }}">{{ assento.nome or 'assento' }}</a>
    <span class="small muted">{{ p.especie|title }} · nº {{ assento.numero or '—' }} · matrícula {{ assento.matricula or '—' }} · origem {{ assento.origem or '—' }}</span>
-   · <a class="small" href="{{ url_for('rcpn_sirc_alteracao_acervo_lista') }}">outros assentos</a></p>
+   · <a class="small" href="{{ url_for('rcpn_sirc_alteracao_acervo_lista') }}">outros assentos</a>
+   · <a class="small" href="{{ url_for('rcpn_sirc_data_do_motivo', assento_id=assento.id) }}">SIRC: data do motivo</a>
+   · <a class="small" href="{{ url_for('rcpn_sirc_fundamento_do_ato', assento_id=assento.id) }}">SIRC: fundamento do ato</a></p>
 
 <div class="alerta danger">
   <p><strong>O campo que não vai na alteração é apagado no SIRC</strong> (manual, seção 6).
@@ -16,15 +18,21 @@
 <div class="card">
   <h2 style="margin-top:0">Tentativa sem desfecho</h2>
   <p class="danger">Em {{ (p.incerto.registrado_em or '')[:16] }}, {{ p.incerto.registrado_por }} mandou a alteração
-     e não se sabe se o SIRC a recebeu. Ela <strong>não</strong> teve baixa. Confira no SIRC-Web
-     (o registro da matrícula, com as averbações/anotações) e diga o que achou.</p>
+     e não se sabe se o SIRC a recebeu. Ela <strong>não</strong> teve baixa. Confira no SIRC-Web, nesta ordem:</p>
+  <ol>
+    <li class="small">o <strong>«Relatório de Movimentos com Erro»</strong>, procurando o <strong>código de identificação</strong>
+        <code>{{ p.incerto_md5 or '(não anotado)' }}</code> — é o MD5 do XML desta alteração. Se estiver lá, o SIRC
+        recusou: copie o motivo;</li>
+    <li class="small">depois, a consulta do registro da matrícula, com as averbações/anotações.</li>
+  </ol>
   <p class="small muted">{{ p.incerto.protocolo }} — {{ p.incerto.mensagem }}</p>
   <form method="post" action="{{ url_for('rcpn_sirc_alteracao_acervo_resolver', assento_id=assento.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="envio_id" value="{{ p.incerto.id }}">
     <p><label><input type="radio" name="desfecho" value="CONSTA"> A alteração consta no SIRC-Web</label><br>
-       <label><input type="radio" name="desfecho" value="NAO_CONSTA"> A alteração não consta no SIRC-Web</label></p>
-    <label>O que o SIRC-Web mostrou <input name="nota" autocomplete="off"></label>
+       <label><input type="radio" name="desfecho" value="NAO_CONSTA"> A alteração não consta no SIRC-Web</label><br>
+       <label><input type="radio" name="desfecho" value="RECUSADO"> Recusado pelo SIRC (relatório)</label></p>
+    <label>O que o SIRC-Web mostrou — se recusado, o motivo copiado do relatório <input name="nota" autocomplete="off"></label>
     <label>Digite a matrícula (ou o id) do assento <input name="matricula_digitada" autocomplete="off"></label>
     <button class="button">Registrar a conferência</button>
   </form>
@@ -51,6 +59,24 @@
   <ul>{% for x in p.avisos %}<li class="small">{{ x }}</li>{% endfor %}</ul></div>
 {% endif %}
 
+{% if p.mudam_dado %}
+<div class="card">
+  <h2 style="margin-top:0">Ato que muda dado do registro ({{ p.mudam_dado|length }})</h2>
+  <p class="small">A ficha tem de estar como o ato a deixou: a alteração manda ao SIRC o que está na ficha.
+     A diferença de valor contra a inclusão é esperada, e cada uma se confirma no envio, uma a uma.
+     Ficha igual à inclusão fica retida.</p>
+  <ul>{% for x in p.mudam_dado %}<li class="small"><strong>{{ x.tipo|lower }} de {{ (x.data_ato or '')[:10] }}</strong>
+      {% if x.natureza %}({{ x.natureza }}){% endif %}: {{ x.fundamento or '' }}
+      {% if x.teor %}<details><summary class="small">O teor</summary><div class="small">{{ x.teor }}</div></details>{% endif %}</li>{% endfor %}</ul>
+  <p class="small"><strong>Como corrigir a ficha:</strong> em
+     <a href="{{ url_for('rcpn_assento_editar', assento_id=assento.id) }}">Editar informações</a>, com o motivo da
+     correção. Os dados de cada pessoa (nome, nome após o casamento, naturalidade) ficam no bloco do papel dela.
+     No nascimento, a naturalidade do registrado vai como município de naturalidade e, se o endereço do local do
+     nascimento estiver vazio, também como município do nascimento: escreva a cidade do parto no fim desse
+     endereço («…, Cidade/UF») para ela não mudar junto. O nome após o casamento não vai ao SIRC.</p>
+</div>
+{% endif %}
+
 <div class="card">
   <h2 style="margin-top:0">A inclusão que subiu</h2>
   {% if p.inclusao %}
@@ -70,7 +96,9 @@
     <tbody>
     {% for b in p.blocos %}
       <tr><td class="small">{{ b.bloco }}</td><td class="small">{{ b.data }}</td><td class="small">{{ b.motivo or '—' }}</td>
-          <td class="small">{% if b.complemento is none %}<span class="muted">(sem complemento)</span>{% else %}{{ b.complemento }} <span class="muted">({{ b.complemento|length }} caracteres)</span>{% endif %}</td></tr>
+          <td class="small">{% if b.complemento is none %}<span class="muted">(sem complemento)</span>{% else %}{{ b.complemento }} <span class="muted">({{ b.complemento|length }} caracteres)</span>{% endif %}
+            {% if b.cortado %}<br><span class="muted">cortado do complemento: {{ b.cortado|join(' · ') }}</span>{% endif %}
+            {% if b.data_do_registro %}<br><span class="muted">a data deste ato é a do registro, não a da nota; a data do motivo vai com ela</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
@@ -107,6 +135,18 @@
   <p><strong>{{ p.comparacao.iguais }}</strong> campo(s) iguais.</p>
   <p><strong>Diferenças permitidas ({{ p.comparacao.permitidas|length }})</strong></p>
   <ul>{% for x in p.comparacao.permitidas %}<li class="small">{{ x.campo }}: {{ x.porque }}{% if x.alteracao and x.alteracao != '(bloco)' %} — vai «{{ x.alteracao }}»{% endif %}</li>{% endfor %}</ul>
+  {% if p.comparacao.a_confirmar %}
+  <p><strong>Diferenças de valor a confirmar, uma a uma ({{ p.comparacao.a_confirmar|length }})</strong> — o ato que muda
+     dado está no quadro acima; cada uma só vai com a caixa dela marcada no envio.</p>
+  <div class="table-wrap"><table class="tabela">
+    <thead><tr><th>Campo</th><th>Na inclusão (o SIRC tem)</th><th>Vai agora (a ficha)</th></tr></thead>
+    <tbody>
+    {% for x in p.comparacao.a_confirmar %}
+      <tr><td class="small">{{ x.campo }}</td><td class="small">{{ x.inclusao }}</td><td class="small">{{ x.alteracao }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
   <p class="{{ 'danger' if p.comparacao.recusas else '' }}"><strong>Diferenças que recusam ({{ p.comparacao.recusas|length }})</strong></p>
   {% if p.comparacao.recusas %}
   <div class="table-wrap"><table class="tabela">
@@ -130,6 +170,10 @@
   <form method="post" enctype="multipart/form-data" action="{{ url_for('rcpn_sirc_alteracao_acervo_enviar', assento_id=assento.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="file" name="mrc" accept=".mrc">
+    {% for x in p.comparacao.a_confirmar %}
+    <p class="small"><label><input type="checkbox" name="confirmo_campo" value="{{ x.token }}">
+      Confirmo: <strong>{{ x.campo }}</strong> passa de «{{ x.inclusao }}» para «{{ x.alteracao }}», como o ato determina</label></p>
+    {% endfor %}
     <p><label><input type="checkbox" name="confirmo" value="1">
       Conferi a comparação acima e mando ESTA alteração ao SIRC</label></p>
     <label>Digite a matrícula (ou o id) do assento <input name="matricula_digitada" autocomplete="off"></label>

@@ -7223,19 +7223,26 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             import rc_centrais_na_lavratura as CENT
             with db.connect() as con_c:
                 faltas_centrais = CENT.o_que_falta(con_c, assento_id)
+            # O REGIME DO ACERVO APARECE MARCADO (T061, 11/12/2026): pelo
+            # código, quando a régua resolve o texto; como opção própria,
+            # quando não resolve. Sem isto salvar apagava o regime.
+            form = dict(form or _form_da_ficha())
+            regimes, form["regime_bens"] = RC.regime_na_tela(
+                form.get("regime_bens"), HC.REGIMES,
+                gravado=assento.get("regime_bens"))
             return render_template(
                 "atrib_rcpn_editar.html",
                 assento=assento,
                 faltas_centrais=faltas_centrais,
                 nome_da_central=CENT.NOME_DA_CENTRAL,
-                form=form or _form_da_ficha(),
+                form=form,
                 cores=RC.CORES_E_RACAS,
                 campos_termo=campos_termo,
                 locais=(IBGE.LOCAL_DO_NASCIMENTO
                         if especie == "NASCIMENTO" else {}),
                 naturezas=IBGE.NATUREZA_DO_OBITO,
                 locais_obito=IBGE.LOCAL_DO_OBITO,
-                regimes=HC.REGIMES,
+                regimes=regimes,
                 titulos_livro_e=RC.TITULOS_DO_LIVRO_E.get(especie, ()),
                 nomes_do_titulo=RC.NOME_DO_TITULO,
                 marcas_do_obito=(MARCA.MARCAS if especie == MARCA.ESPECIE

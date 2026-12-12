@@ -32,6 +32,9 @@ CENTRAIS = {
     "SIRC": ("referencia", _REF_ASSENTO, "rc_assentos:8266:2026-09-15"),
     "SIRC_CANCELAMENTO": ("referencia", re.compile(r"^rc_assentos:\d+$"),
                           "rc_assentos:1231"),
+    # T069 (11/12/2026): a declaração de mês sem movimento do art. 225, § 3º —
+    # uma por mês sem registro nenhum (`sirc_remessa.registros_do_mes`).
+    "SIRC_SEM_MOVIMENTO": ("competencia", _MES, "2026-11"),
     "FUNAI": ("referencia", re.compile(r"^rc_assentos:\d+$"), "rc_assentos:8273"),
     "OBITO_TRE": ("competencia", _MES, "2026-09"),
     "OBITO_ME": ("competencia", _MES, "2026-09"),
@@ -133,6 +136,7 @@ def registrar(con: sqlite3.Connection, central: str, *, protocolo: str,
 #: o começo da chave do achado -> a Central em que se registra
 CENTRAL_DA_CHAVE = {
     "SIRC": "SIRC", "SIRC_CANC": "SIRC_CANCELAMENTO", "FUNAI": "FUNAI",
+    "SIRC_SEM_MOVIMENTO": "SIRC_SEM_MOVIMENTO",
     "OBITO_TRE": "OBITO_TRE", "OBITO_ME": "OBITO_ME", "OBITO_RFB": "OBITO_RFB",
     "OBITO_IIMA": "OBITO_IIMA", "JUNTA_MILITAR": "JUNTA_MILITAR",
     "IBGE": "IBGE", "CENSEC": "CENSEC", "DOI": "DOI", "RCDUV": "RCDUV", "CRC": "CRC",
@@ -140,6 +144,7 @@ CENTRAL_DA_CHAVE = {
 
 NOME_DA_CENTRAL = {
     "SIRC": "SIRC (INSS)", "SIRC_CANCELAMENTO": "SIRC — cancelamento de termo",
+    "SIRC_SEM_MOVIMENTO": "SIRC — declaração de mês sem movimento",
     "FUNAI": "FUNAI", "OBITO_TRE": "Óbitos — Justiça Eleitoral",
     "OBITO_ME": "Óbitos — Ministério da Economia", "OBITO_RFB": "Óbitos — Receita Federal",
     "OBITO_IIMA": "Óbitos — Instituto de Identificação do MA",
@@ -304,3 +309,42 @@ def dispensar_pelas_chaves(con: sqlite3.Connection, chaves, *, motivo: str,
             gravadas += 1
     con.commit()
     return gravadas
+
+
+# ------------------------- a dispensa em lote do CPF que já foi na inclusão
+#
+# RC017-B (11/12/2026). A carga do acervo subiu o registro INTEIRO, com o CPF
+# que a ficha já tinha; a averbação do CPF lavrada antes disso não tem o que
+# alterar no SIRC. A régua é do gestor (`gestor_conferencia.
+# alteracoes_de_cpf_ja_na_inclusao`): todos os atos pendentes são de CPF e de
+# data até a inclusão pela carga. A tela só PROPÕE a lista; quem dispensa é o
+# ADMIN, com o motivo escrito, e a lista se confere de novo no clique.
+
+
+def cpf_ja_na_inclusao(con: sqlite3.Connection, itens: list[dict] | None = None) -> list[str]:
+    """As chaves abertas, ainda sem registro, que a dispensa em lote marcaria. Só lê."""
+    import gestor_conferencia as GC
+    propostas = set(GC.alteracoes_de_cpf_ja_na_inclusao(con))
+    if not propostas:
+        return []
+    itens = pendentes(con) if itens is None else itens
+    return [i["chave"] for i in itens
+            if i["chave"] in propostas and not i["ja_registrado"]]
+
+
+def dispensar_cpf_ja_na_inclusao(con: sqlite3.Connection, *, motivo: str,
+                                 registrado_por: str,
+                                 esperadas: int | None = None) -> list[str]:
+    """Dispensa, com o motivo, a lista que a tela mostrou. GRAVA.
+
+    `esperadas` é quantas a tela mostrou: se a lista mudou entre abrir a tela e
+    clicar (outra rodada, outro registro), nada se grava e a tela pede para
+    conferir de novo."""
+    chaves = cpf_ja_na_inclusao(con)
+    if not chaves:
+        raise EnvioError("Não há alteração de CPF já levada na inclusão para dispensar.")
+    if esperadas is not None and int(esperadas) != len(chaves):
+        raise EnvioError(f"A lista mudou desde que a tela abriu ({int(esperadas)} → "
+                         f"{len(chaves)}). Confira de novo antes de dispensar.")
+    dispensar_pelas_chaves(con, chaves, motivo=motivo, registrado_por=registrado_por)
+    return chaves

@@ -99,8 +99,9 @@ O CONTRATO, CONFERIDO EM 26/11/2026 (A008)
       dezoito: o décimo nono é o espaço que a extração do PDF comeu. Vai
       `AAAA-MM-DD HH:MM:SS` — e é a CHAMADA DE PROVA que confirma.
     - No WSDL, `ValorDeposito` e `ValorEmolumentos` são `decimal` com
-      minOccurs=1, embora o manual os diga opcionais; não vão (o .NET os lê
-      como zero). A prova confirma também isso.
+      minOccurs=1, embora o manual os diga opcionais. Desde 09/12/2026 vão
+      sempre (o depósito prévio da prenotação; emolumentos zerados), depois de
+      duas provas sem eles voltarem com «código 0».
 
 O CÓDIGO VERIFICADOR É OBRIGATÓRIO — A PROVA DE 27/11/2026
     A primeira chamada real (`InsertTituloAT` do título de prova) voltou com
@@ -292,10 +293,11 @@ def _alfabeto() -> str:
     return AC.ALFABETO
 
 
-def gerar_senha() -> str:
-    """Uma senha nova: `TAMANHO_DA_SENHA` caracteres sorteados por `secrets`."""
+def gerar_senha(*, numerica: bool = False) -> str:
+    """Uma senha nova: `TAMANHO_DA_SENHA` caracteres sorteados por `secrets`.
+    `numerica`: só os algarismos do alfabeto (2 a 9) — a variante da prova."""
     import secrets
-    alfabeto = _alfabeto()
+    alfabeto = "".join(c for c in _alfabeto() if c.isdigit()) if numerica else _alfabeto()
     return "".join(secrets.choice(alfabeto) for _ in range(TAMANHO_DA_SENHA))
 
 
@@ -381,18 +383,24 @@ def senha_ja_gravada(con, protocolo_id: int) -> str | None:
         return None
 
 
-def senha_do_titulo(con, protocolo_id: int, *, agora: str) -> str:
+def senha_do_titulo(con, protocolo_id: int, *, agora: str, numerica: bool = False) -> str:
     """A senha de consulta do título; cria e grava na primeira vez. ESCREVE.
 
     A cifra que não abre mais (o cofre perdeu a chave) é trocada por uma nova
     SÓ enquanto o título não subiu: depois, a do ONR é a antiga, e a troca
-    pediria `UpdateTituloAT`."""
+    pediria `UpdateTituloAT`.
+
+    `numerica` (a variante da prova, 09/12/2026): a senha que não é só de
+    algarismos é TROCADA por uma que é, enquanto o título não está no ONR —
+    a ficha e o comprovante passam a mostrar a nova, que é a que sobe."""
     init_schema(con)
     bd = banco(con)
     linha = bd.um("SELECT cifra FROM onr_at_senhas WHERE protocolo_id=%s", (int(protocolo_id),))
+    no_onr = bool(bd.valor("SELECT COUNT(*) FROM onr_at_titulos WHERE protocolo_id=%s",
+                           (int(protocolo_id),)))
     if linha:
         guardada = _decifrar(con, int(protocolo_id), linha["cifra"])
-        if guardada:
+        if guardada and (not numerica or guardada.isdigit() or no_onr):
             return guardada
         if bd.valor("SELECT COUNT(*) FROM onr_at_titulos WHERE protocolo_id=%s",
                     (int(protocolo_id),)):
@@ -401,7 +409,7 @@ def senha_do_titulo(con, protocolo_id: int, *, agora: str) -> str:
                                       "UpdateTituloAT, que o sistema ainda não faz.")
         LOG.warning("protocolo %s: a senha de consulta do ONR não abriu e foi trocada",
                     protocolo_id)
-    senha = gerar_senha()
+    senha = gerar_senha(numerica=numerica)
     bd.escrever("""INSERT INTO onr_at_senhas (protocolo_id, cifra, criada_em) VALUES (%s,%s,%s)
                    ON CONFLICT (protocolo_id) DO UPDATE SET cifra=excluded.cifra,
                        criada_em=excluded.criada_em""",
@@ -727,7 +735,34 @@ def telefone_do_onr(telefone: Any) -> tuple[str, str] | None:
     return d[:2], d[2:]
 
 
-def campos_do_titulo(p: dict, ev: dict, senha: str | None = None) -> dict:
+def valor_do_onr(centavos: int) -> str:
+    """`decimal` do contrato: ponto decimal, duas casas, sem milhar."""
+    c = max(0, int(centavos or 0))
+    return f"{c // 100}.{c % 100:02d}"
+
+
+def deposito_do_titulo(bd, protocolo_id: int) -> int:
+    """O depósito prévio ligado à prenotação (`cx_depositos.ri_protocolo_id`),
+    em centavos. Sem a tabela ou sem depósito, zero."""
+    if not (bd.tem_tabela("cx_depositos") and bd.tem_coluna("cx_depositos", "ri_protocolo_id")):
+        return 0
+    from caixa_schema import centavos
+    return sum(centavos(d["valor"]) for d in bd.ler(
+        "SELECT valor FROM cx_depositos WHERE ri_protocolo_id=%s", (int(protocolo_id),)))
+
+
+#: A HORA DA PREVISÃO DE ENTREGA (09/12/2026). O formulário «Cadastrar pedido»
+#: do Acompanhamento no Portal do Ofício Eletrônico só deixa escolher horas de
+#: 07 a 19 (minutos de 00 a 59) na data do protocolo, na previsão de entrega e
+#: na data do status. Até aqui ia 23:59:59, uma hora que o próprio portal não
+#: produz. As sete provas recusadas com «código 0 — Erro de sistema» levavam
+#: essa hora, e nenhuma variante a mudou. Vai às 19:00 do último dia do prazo,
+#: o fim do expediente que o portal aceita.
+HORA_DA_PREVISAO = "19:00:00"
+
+
+def campos_do_titulo(p: dict, ev: dict, senha: str | None = None,
+                     deposito_centavos: int = 0) -> dict:
     """Os campos do `InsertTituloAT` — o título como está NESTE banco, e o
     evento da fila como status inicial. Recusa (`AcompanhamentoError`) o que
     o manual exige e a prenotação não tem: melhor a fila esperar com a frase
@@ -737,10 +772,12 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None) -> dict:
       - `InteressadoNome` é o APRESENTANTE: a prenotação não guarda
         interessado à parte, e o protocolo geral desta casa faz o mesmo
         (`caixa_protocolo.abrir(interessado=apresentante)`).
-      - `DataPrevisaoEntrega` é o fim do prazo da prenotação (`data_limite`).
+      - `DataPrevisaoEntrega` é o último dia do prazo da prenotação
+        (`data_limite`), às `HORA_DA_PREVISAO` (ver a constante).
       - `ModoNotificacaoStatus` é «E» quando há e-mail e «S» quando só há
         telefone: **o ONR avisa o apresentante a cada status** por esse meio.
-      - Valores de depósito e de emolumentos não vão (são opcionais)."""
+      - Os valores vão sempre (09/12/2026): o depósito prévio da prenotação
+        e os emolumentos zerados — ver o comentário no dicionário abaixo."""
     numero = _digitos(p.get("numero"))
     if not numero or len(numero) > 11:
         raise AcompanhamentoError(f"O número do protocolo «{p.get('numero')}» não cabe no ONR "
@@ -775,8 +812,15 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None) -> dict:
         "ApresentanteDDDTelefone": fone[0] if (fone and modo == "S") else None,
         "ApresentanteNumeroTelefone": fone[1] if (fone and modo == "S") else None,
         "ApresentanteCPFCNPJ": doc or None,
+        # OS VALORES VÃO SEMPRE (09/12/2026). O WSDL os declara `decimal` com
+        # minOccurs=1, embora o manual os diga opcionais, e duas provas sem eles
+        # voltaram com «código 0 — Erro de sistema». O depósito é o prévio da
+        # prenotação; os emolumentos do título só se conhecem no registro, e
+        # vão zerados.
+        "ValorDeposito": valor_do_onr(deposito_centavos),
+        "ValorEmolumentos": valor_do_onr(0),
         "DataProtocolo": data_protocolo,
-        "DataPrevisaoEntrega": data_do_onr(p["data_limite"], "23:59:59"),
+        "DataPrevisaoEntrega": data_do_onr(str(p["data_limite"])[:10], HORA_DA_PREVISAO),
         "ModoNotificacaoStatus": modo,
         "InteressadoNome": apresentante,
         "InteressadoCPFCNPJ": doc or None,
@@ -1007,7 +1051,8 @@ def avaliar(bd, ev: dict, *, titulo: dict | None, p: dict | None = None,
     campos = None
     if titulo is None:
         try:
-            campos = campos_do_titulo(p, dict(ev, descricao=texto))
+            campos = campos_do_titulo(p, dict(ev, descricao=texto),
+                                      deposito_centavos=deposito_do_titulo(bd, pid))
         except AcompanhamentoError as erro:
             return espera("DADO", f"Esperando dado: {erro}")
     return {"acao": "SOBE", "espera": "", "frase": "", "texto": texto, "campos": campos}
@@ -1023,7 +1068,8 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                      agora: Callable[[], str], limite: int = 100,
                      criado_ate: str | None = None, prazo_s: float | None = None,
                      so_protocolo: int | None = None, forcar: bool = False,
-                     relogio: Callable[[], float] = time.monotonic) -> dict:
+                     relogio: Callable[[], float] = time.monotonic,
+                     variantes: frozenset = frozenset()) -> dict:
     """Manda a fila ao ONR, um evento por chamada, NA ORDEM de cada título.
 
     A REDE NUNCA DENTRO DE TRANSAÇÃO: lê a fila, chama o ONR, e só então abre
@@ -1095,7 +1141,8 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                 # e a gravação de depois falhar, a próxima rodada manda a mesma.
                 try:
                     with db.transaction() as con:
-                        senha = senha_do_titulo(con, pid, agora=agora())
+                        senha = senha_do_titulo(con, pid, agora=agora(),
+                                                numerica="SENHA_NUMERICA" in variantes)
                 except Exception as e:                  # noqa: BLE001 — cofre, disco
                     erro = f"não deu para gerar a senha de consulta do ONR ({type(e).__name__})"
                     _anotar_erro(db, ev, erro, agora(), conta=False, espera=None)
@@ -1103,7 +1150,8 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                     break
                 try:
                     r = sessao.cadastrar_titulo_no_acompanhamento(
-                        dict(v["campos"], CodigoVerificador=senha))
+                        _aplicar_variantes(dict(v["campos"], CodigoVerificador=senha),
+                                           variantes))
                     id_titulo, como = _id_do_onr(r, "IDTitulo"), "CADASTRADO"
                     id_status = _id_do_onr(r, "IDStatus")
                 except WS.WSOficioRecusou as e:
@@ -1124,9 +1172,11 @@ def enviar_pendentes(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
                         (amb, pid, str(p["numero"]), id_titulo, como, agora(), quem))
                 feito["titulos_novos"] += 1
                 if como == "JA_EXISTIA":
-                    id_status = _mandar_status(sessao, id_titulo, ev, v["texto"])
+                    id_status = _mandar_status(sessao, id_titulo, ev, _aplicar_variantes(
+                        {"t": v["texto"]}, variantes)["t"])
             else:
-                id_status = _mandar_status(sessao, int(titulo["id_titulo_onr"]), ev, v["texto"])
+                id_status = _mandar_status(sessao, int(titulo["id_titulo_onr"]), ev,
+                                           _aplicar_variantes({"t": v["texto"]}, variantes)["t"])
         except WS.WSOficioRecusou as e:
             _anotar_erro(db, ev, str(e), agora(), conta=True, espera="RECUSA")
             feito["recusados"] += 1
@@ -1366,12 +1416,81 @@ def previa_da_prova(con, protocolo_id: int, *, amb: str) -> dict:
             "anulados": anulados, "texto_curto": curto}
 
 
+def ler_titulos_no_onr(sessao, *, de: str, ate: str, protocolo: str = "") -> dict:
+    """SÓ LÊ NO ONR (`ListTitulosAT`): os títulos que o Acompanhamento tem
+    desta serventia entre `de` e `ate` (AAAA-MM-DD), ou só o do `protocolo`.
+
+    É O DIAGNÓSTICO DA PROVA RECUSADA (09/12/2026). A segunda prova voltou
+    com «código 0 — Não foi possível prosseguir», que o manual chama de «Erro
+    de sistema» e não diz o campo. Uma leitura que também devolva erro aponta
+    para o serviço (habilitação da serventia no ONR, acesso), e não para os
+    dados do título; uma leitura que responda mostra se algo do título ficou
+    lá. Nada se grava aqui, nem no ONR nem no banco.
+
+    Devolve {ok, codigo, descricao, qtde, titulos: [{IDTitulo, Protocolo,
+    DataUltimoStatus, IDTipoStatus, status}]}. A recusa do ONR vem como
+    `ok=False` com o código; a falha de rede ou de login sobe (`WSOficioError`)."""
+    try:
+        r = sessao.titulos_no_acompanhamento(de=de, ate=ate, protocolo=_digitos(protocolo),
+                                             por_pagina=50)
+    except WS.WSOficioRecusou as e:
+        return {"ok": False, "codigo": str(e.codigo), "descricao": str(e.descricao or ""),
+                "qtde": 0, "titulos": []}
+    brutos = r.get("Titulos")
+    if isinstance(brutos, dict):
+        brutos = [brutos]
+    titulos = []
+    for t in brutos if isinstance(brutos, list) else []:
+        if not isinstance(t, dict):
+            continue
+        titulos.append({"IDTitulo": str(t.get("IDTitulo") or ""),
+                        "Protocolo": str(t.get("Protocolo") or ""),
+                        "DataUltimoStatus": str(t.get("DataUltimoStatus") or ""),
+                        "IDTipoStatus": str(t.get("IDTipoStatus") or ""),
+                        "status": rotulo_do_status(t.get("IDTipoStatus"))})
+    try:
+        qtde = int(str(r.get("QtdeRegistros") or len(titulos)))
+    except ValueError:
+        qtde = len(titulos)
+    return {"ok": True, "codigo": "", "descricao": "", "qtde": qtde, "titulos": titulos}
+
+
+#: AS VARIANTES DA PROVA (09/12/2026). Quatro provas do título de prova voltaram
+#: com «código 0 — Erro de sistema», com e sem os campos de valor, enquanto a
+#: leitura do serviço responde. Para testar uma hipótese por vez sem um hotfix
+#: a cada tentativa, o ADMIN marca na tela da prova o que muda NESTE envio.
+VARIANTES = {
+    "SENHA_NUMERICA": "senha de consulta só com algarismos",
+    "TEXTO_SEM_ACENTO": "nomes, natureza e descrição sem acento nem símbolo",
+}
+
+
+def sem_acento_ascii(texto: Any) -> str:
+    """O texto só com ASCII: tira o acento, troca «º»/«ª» por «o»/«a» e os
+    traços e aspas tipográficos pelos simples; o que sobrar fora do ASCII sai."""
+    troca = {"º": "o", "ª": "a", "–": "-", "—": "-", "«": '"', "»": '"', "“": '"',
+             "”": '"', "‘": "'", "’": "'", "…": "...", "•": "*"}
+    t = "".join(troca.get(c, c) for c in str(texto or ""))
+    t = unicodedata.normalize("NFKD", t)
+    return "".join(c for c in t if not unicodedata.combining(c)).encode(
+        "ascii", "ignore").decode("ascii")
+
+
+def _aplicar_variantes(campos: dict, variantes) -> dict:
+    """Os campos do envio com a variante de texto aplicada. A da senha se
+    resolve antes, em `senha_do_titulo`."""
+    if "TEXTO_SEM_ACENTO" not in variantes:
+        return campos
+    return {k: (sem_acento_ascii(v) if isinstance(v, str) else v) for k, v in campos.items()}
+
+
 #: O que a prévia mostra no lugar da senha de consulta.
 MASCARA_DA_SENHA = "•" * TAMANHO_DA_SENHA
 
 
 def enviar_prova(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
-                 agora: Callable[[], str], protocolo_id: int, evento_id: int) -> dict:
+                 agora: Callable[[], str], protocolo_id: int, evento_id: int,
+                 variantes=()) -> dict:
     """Manda a chamada de prova: UM evento, o que a prévia mostrou. Se a fila
     mudou entre a prévia e o clique (outro evento seria o primeiro), recusa."""
     with db.connect() as con:
@@ -1382,9 +1501,14 @@ def enviar_prova(db, sessao_de: Callable[[], Any], *, amb: str, quem: str,
     if int(previa["vai"]["evento"]["id"]) != int(evento_id):
         raise AcompanhamentoError("A fila deste título mudou desde a prévia: confira de novo o "
                                   "que vai subir antes de confirmar. Nada foi enviado.")
+    estranhas = set(variantes) - set(VARIANTES)
+    if estranhas:
+        raise AcompanhamentoError(f"Variante de prova desconhecida: {sorted(estranhas)}.")
     feito = enviar_pendentes(db, sessao_de, amb=amb, quem=quem, agora=agora, limite=1,
-                             so_protocolo=int(protocolo_id), forcar=True)
+                             so_protocolo=int(protocolo_id), forcar=True,
+                             variantes=frozenset(variantes))
     feito["evento_id"] = int(evento_id)
+    feito["variantes"] = sorted(variantes)
     return feito
 
 

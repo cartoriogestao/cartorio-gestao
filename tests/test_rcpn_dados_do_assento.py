@@ -131,7 +131,8 @@ def test_a_segunda_pessoa_do_mesmo_papel_muda_sem_tocar_a_primeira(cg_casa):
     ({"selo": "x"}, "lista fechada"),
     ({"campos": {"data_fato": "01/03/2005"}}, "AAAA-MM-DD"),
     ({"campos": {"sexo": "z"}}, "M ou F"),
-    ({"pessoas": [{"pessoa_id": 1, "campos": {"documento_numero": "1"}}]}, "lista fechada"),
+    # o documento entrou na lista em 10/12/2026 (T061); o endereço continua fora
+    ({"pessoas": [{"pessoa_id": 1, "campos": {"endereco": "1"}}]}, "lista fechada"),
     ({"pessoas": [{"pessoa_id": 1, "campos": {"nome": " "}}]}, "valor certo"),
     ({}, "nenhum campo"),
 ])

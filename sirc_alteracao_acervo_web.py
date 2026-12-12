@@ -4,6 +4,11 @@ Só o ADMIN. Um assento por vez: a página mostra o que impede, o que vai nos
 blocos dos atos e — com o `.mrc` da inclusão enviado — a comparação campo a
 campo, e só então o botão. O envio confere tudo de novo, com o arquivo enviado
 outra vez: nada do primeiro clique é guardado (nem o `.mrc`, nem o XML aberto).
+A correção da carga (T067-B), declarada no conferir, vai de novo no envio.
+
+E a tela «SIRC: data do motivo» (09/12/2026): a data da sentença da averbação
+judicial, que o SIRC exige (`sirc_remessa.data_do_motivo`). Essa é aberta também
+à escrevente, porque a remessa do dia retém por ela e manda informar ali.
 """
 from __future__ import annotations
 
@@ -38,6 +43,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # Lido para a memória e só: o arquivo não se grava em lugar nenhum.
         return arquivo.read(ALTA.MAXIMO_DO_MRC + 1)
 
+    def _correcao_da_carga() -> str | None:
+        # A correção da carga (T067-B): só vale marcada; o motivo vem junto.
+        if not request.form.get("correcao_da_carga"):
+            return None
+        return str(request.form.get("motivo_da_correcao") or "")
+
     def _voltar(assento_id: int):
         return redirect(url_for("rcpn_sirc_alteracao_acervo", assento_id=assento_id))
 
@@ -56,10 +67,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     def rcpn_sirc_alteracao_acervo(assento_id: int):
         """O que impede, o que vai, e — com o `.mrc` — a comparação. Só LÊ."""
         mrc = _mrc() if request.method == "POST" else None
+        correcao = _correcao_da_carga() if request.method == "POST" else None
         if request.method == "POST" and mrc is None:
             flash("Escolha o arquivo .mrc da inclusão.", "warning")
         with db.connect() as con:
-            p = ALTA.preparar(con, assento_id, cns=_cns(), mrc=mrc)
+            p = ALTA.preparar(con, assento_id, cns=_cns(), mrc=mrc,
+                              correcao_da_carga=correcao)
         if p["assento"] is None:
             flash("O assento não existe.", "danger")
             return redirect(url_for("rcpn_sirc_alteracao_acervo_lista"))
@@ -81,7 +94,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             r = ALTA.enviar(db, assento_id, mrc=mrc, cns=_cns(),
                             marcado=request.form.get("confirmo"),
                             digitado=request.form.get("matricula_digitada"),
-                            registrado_por=_quem())
+                            registrado_por=_quem(),
+                            confirmados=request.form.getlist("confirmo_campo"),
+                            correcao_da_carga=_correcao_da_carga())
         except ALTA.AlteracaoAcervoError as erro:
             flash(str(erro), "danger")
             return _voltar(assento_id)
@@ -92,7 +107,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return _voltar(assento_id)
         audit("RCPN_SIRC_ALTERACAO_ACERVO_ENVIO", "ge_envios", r["envio_id"],
               {"assento_id": assento_id, "desfecho": r["desfecho"],
-               "referencia": r["referencia"], "xml_md5": r["xml_md5"]})
+               "referencia": r["referencia"], "xml_md5": r["xml_md5"],
+               **({"correcao_da_carga": r["correcao_da_carga"],
+                   "correcao_declarada_por": _quem()}
+                  if r["correcao_da_carga"] else {})})
         if r["desfecho"] == ALTA.ACEITO:
             flash(f"O SIRC aceitou a alteração. Ficou registrada em Envios às "
                   f"Centrais ({r['referencia']}). Lido: {r['resumo']}", "success")
@@ -115,8 +133,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     def rcpn_sirc_alteracao_acervo_resolver(assento_id: int):
         """O ADMIN diz o que o SIRC-Web mostra da tentativa sem desfecho."""
         desfecho = request.form.get("desfecho")
-        if desfecho not in ("CONSTA", "NAO_CONSTA"):
-            flash("Diga se a alteração consta ou não no SIRC-Web.", "danger")
+        if desfecho not in ("CONSTA", "NAO_CONSTA", "RECUSADO"):
+            flash("Diga se a alteração consta, não consta ou foi recusada no "
+                  "SIRC-Web.", "danger")
             return _voltar(assento_id)
         try:
             envio_id = int(request.form.get("envio_id") or 0)
@@ -127,6 +146,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         "Essa tentativa não é a que está sem desfecho neste assento.")
                 feito = ALTA.resolver_incerto(
                     con, envio_id, consta=desfecho == "CONSTA",
+                    recusado=desfecho == "RECUSADO",
                     nota=request.form.get("nota"), registrado_por=_quem(),
                     digitado=request.form.get("matricula_digitada"))
         except (ALTA.AlteracaoAcervoError, ValueError) as erro:
@@ -136,6 +156,70 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               {"assento_id": assento_id, "desfecho": feito})
         flash("Registrado: a alteração consta no SIRC, e a cobrança fecha."
               if feito == ALTA.ACEITO else
+              "Registrado: o SIRC recusou a alteração (relatório). Ela segue "
+              "devida, e só volta por esta tela com o XML corrigido."
+              if feito == ALTA.RECUSADO else
               "Registrado: a alteração não consta no SIRC-Web. A tela volta a "
               "deixar mandar.", "success")
         return _voltar(assento_id)
+
+    @app.route("/rcpn/<int:assento_id>/sirc-data-do-motivo", methods=["GET", "POST"])
+    @login_required
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def rcpn_sirc_data_do_motivo(assento_id: int):
+        """A data da sentença de cada averbação judicial do assento (o SIRC exige
+        a data do motivo). Grava só `rc_atos.data_motivo`, com auditoria."""
+        if request.method == "POST":
+            try:
+                ato_id = int(request.form.get("ato_id") or 0)
+                with db.transaction() as con:
+                    feito = ALTA.gravar_data_do_motivo(
+                        con, assento_id, ato_id, request.form.get("data_motivo"))
+            except (ALTA.AlteracaoAcervoError, ValueError) as erro:
+                flash(str(erro), "danger")
+            else:
+                audit("RCPN_SIRC_DATA_DO_MOTIVO", "rc_atos", ato_id,
+                      {"assento_id": assento_id, **feito})
+                flash("Data da sentença gravada. Ela vai ao SIRC como a data do "
+                      "motivo da averbação.", "success")
+            return redirect(url_for("rcpn_sirc_data_do_motivo", assento_id=assento_id))
+        with db.connect() as con:
+            assento = ALTA._assento(con, assento_id)
+            if assento is None:
+                flash("O assento não existe.", "danger")
+                return redirect(url_for("rcpn_assentos"))
+            averbacoes = ALTA.averbacoes_e_motivo(con, assento_id)
+        return render_template("rcpn_sirc_data_do_motivo.html", assento=assento,
+                               averbacoes=averbacoes, JUDICIAL=ALTA.SIRC.JUDICIAL)
+
+    @app.route("/rcpn/<int:assento_id>/sirc-fundamento-do-ato", methods=["GET", "POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def rcpn_sirc_fundamento_do_ato(assento_id: int):
+        """O fundamento do ato que vai ao SIRC sem ele (T061): vazio, curto ou só a
+        marca da importação do acervo. Grava só `rc_atos.fundamento`, e só nesses
+        casos, com auditoria do antes e do depois; o fundamento válido não se
+        sobrescreve aqui (é correção de ofício, pela fila)."""
+        if request.method == "POST":
+            try:
+                ato_id = int(request.form.get("ato_id") or 0)
+                with db.transaction() as con:
+                    feito = ALTA.gravar_fundamento_do_ato(
+                        con, assento_id, ato_id, request.form.get("fundamento"))
+            except (ALTA.AlteracaoAcervoError, ValueError) as erro:
+                flash(str(erro), "danger")
+            else:
+                audit("RCPN_SIRC_FUNDAMENTO_DO_ATO", "rc_atos", ato_id,
+                      {"assento_id": assento_id, **feito})
+                flash("Fundamento gravado. Ele vai ao SIRC como o complemento do ato.",
+                      "success")
+            return redirect(url_for("rcpn_sirc_fundamento_do_ato", assento_id=assento_id))
+        with db.connect() as con:
+            assento = ALTA._assento(con, assento_id)
+            if assento is None:
+                flash("O assento não existe.", "danger")
+                return redirect(url_for("rcpn_assentos"))
+            atos = ALTA.atos_e_fundamento(con, assento_id)
+        return render_template("rcpn_sirc_fundamento_do_ato.html", assento=assento,
+                               atos=atos, minimo=ALTA.MINIMO_DO_COMPLEMENTO,
+                               maximo=ALTA.MAXIMO_DO_COMPLEMENTO)

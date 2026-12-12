@@ -51,8 +51,11 @@ pytestmark = pytest.mark.lento
 CNS = "000000"
 SENHA = "Senha#12345"
 AGORA = "2026-08-20T09:00"
-TEXTO_DO_ATO = ("Averbação de retificação administrativa do prenome, "
-                "art. 110 da Lei 6.015/1973, a requerimento do registrado")
+# O ATO PADRÃO NÃO MUDA DADO (09/12/2026): administrativo, motivo OUTROS, com o
+# complemento. O que muda dado (art. 110) tem régua própria — ver
+# `test_sirc_alteracao_acervo_muda_dado.py`.
+TEXTO_DO_ATO = ("Averbação de nota administrativa à margem do termo, a "
+                "requerimento do registrado, sem alteração dos dados do registro")
 
 
 @pytest.fixture()
@@ -301,6 +304,18 @@ def test_a_regua_e_a_do_gestor(casa):
            situacao=ALTA.DISPENSADO)
     _envio(casa, f"rc_atos:{caso['rejeitado']}:2026-10-20", "SIRC API, recusado",
            situacao="REJEITADO", origem="SISTEMA")
+    # O GESTOR SÓ COBRA A ALTERAÇÃO DO ASSENTO QUE O SIRC TEM (RC017-B): todos
+    # foram na carga do acervo. Sem a inclusão, a tela lista e o gestor espera.
+    sem_inclusao = _nascimento(casa, numero=61)
+    con = _con(casa)
+    assert sem_inclusao in {x["assento_id"] for x in ALTA.pendentes(con)}
+    assert sem_inclusao not in {int(x["chave"].split(":")[2]) for x in
+                                GC.regra_sirc_alteracao_do_acervo(con, date(2026, 12, 9))}
+    con.execute("DELETE FROM rc_atos WHERE assento_id = ?", (sem_inclusao,))
+    con.commit()
+    for aid in caso.values():
+        _envio(casa, f"rc_assentos:{aid}:1980-05-10",
+               "SIRC-Web 04/12/2026, carga-acervo-001 (arquivo 0123abcd)")
 
     con = _con(casa)
     gestor = {int(x["chave"].split(":")[2]): x
@@ -446,7 +461,11 @@ def test_a_regua_do_complemento_retem(casa, tipo, texto, trecho):
     p = _preparar(casa, aid)
     assert any(trecho in x for x in p["retidos"]), p["retidos"]
     assert not p["pode_enviar"]
-    if texto:                       # não cortou: o texto inteiro está no XML
+    # T061, autorizado pelo titular em 10/12/2026: o curto (menos de 10) fica
+    # retido já na remessa (`o_que_falta`), e o XML nem se monta.
+    if texto and len(texto) < 10:
+        assert p["xml"] == ""
+    elif texto:                     # não cortou: o texto inteiro está no XML
         assert texto in p["xml"]
 
 
@@ -467,15 +486,20 @@ def test_a_averbacao_do_cpf_vai_sem_complemento(casa):
 
 
 def test_a_referencia_interna_no_complemento_so_avisa(casa):
+    # T061, autorizado pelo titular em 10/12/2026: «(assento N)» e «; pendência
+    # rc_anotacoes N» saem na montagem (tests/test_sirc_complemento_t061.py);
+    # o resto do texto vai ao XML, e o que sobra com cara de referência
+    # interna continua só avisando.
     texto = ("Anotação de óbito, art. 106 da Lei 6.015/1973, termo 99 do livro C-1 "
-             "(assento 9999); pendência rc_anotacoes 7")
+             "(assento 9999); pendência rc_averbacoes 7")
     aid = _nascimento(casa, ato=None)
     con = _con(casa)
     _ato(con, aid, tipo="ANOTACAO", fundamento=texto)
     con.commit()
     _subiu(casa, aid)
     p = _preparar(casa, aid)
-    assert p["retidos"] == [] and texto in p["xml"]           # não tira do teor
+    sobra = texto.replace(" (assento 9999)", "")
+    assert p["retidos"] == [] and sobra in p["xml"]           # não tira mais nada
     assert any("referência interna" in x for x in p["avisos"])
 
 
@@ -623,7 +647,7 @@ def test_recusado_nao_fecha_e_so_volta_com_outro_xml(casa, monkeypatch):
     assert any("já recusou este mesmo XML" in x for x in _preparar(casa, aid, mrc)["recusas"])
     con = _con(casa)
     con.execute("UPDATE rc_atos SET fundamento=? WHERE assento_id=?",
-                (TEXTO_DO_ATO + ", conforme o processo", aid))
+                (TEXTO_DO_ATO + ", conforme o requerimento", aid))
     con.commit()
     assert _preparar(casa, aid, mrc)["pode_enviar"]
 

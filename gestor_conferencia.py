@@ -305,6 +305,47 @@ def regra_sirc_cancelamentos(con, hoje: date) -> list[dict]:
     return saida
 
 
+def regra_sirc_mes_sem_movimento(con, hoje: date) -> list[dict]:
+    """O mês sem registro nenhum cuja declaração ao SIRC não foi registrada.
+
+    Art. 225, § 3º: o mês sem registro de nascimento, natimorto, casamento
+    (também o religioso) ou óbito se declara ao SIRC até o 5º dia útil do mês
+    seguinte (`sirc_remessa.PRAZO_DA_INEXISTENCIA_DIAS_UTEIS`). **É a obrigação
+    que mais se esquece**, porque não há trabalho que a lembre (T069,
+    11/12/2026).
+
+    Só o mês já acabado, e desde o mês do corte, como os óbitos do mês. Até o
+    prazo o achado é PRAZO; depois, VENCIDO. Fecha com a declaração registrada
+    em Envios às Centrais (pela API, à mão na tela do SIRC, ou lá) ou dispensada
+    com o motivo; o mês que teve registro não cobra nada. Quem mede o
+    movimento é `sirc_remessa.registros_do_mes`, a mesma régua que recusa a
+    declaração do mês com registro.
+    """
+    import sirc_remessa as SIRC
+    # Sem `ge_envios` (o gestor nunca rodou nesta base) nada foi registrado — e
+    # isso é medida, não erro: os meses vazios ficam todos cobrados.
+    declaradas = (_competencias_enviadas(con, SIRC.CENTRAL_DO_MES_SEM_MOVIMENTO)
+                  if banco(con).tem_tabela("ge_envios") else set())
+    saida = []
+    for ano, mes in _meses(IMPLANTACAO[:7], hoje):
+        if (ano, mes) >= (hoje.year, hoje.month):
+            continue
+        comp = f"{ano:04d}-{mes:02d}"
+        if comp in declaradas or SIRC.registros_do_mes(con, comp):
+            continue
+        prazo = SIRC.prazo_da_declaracao(comp)
+        saida.append(_achado(
+            f"SIRC_SEM_MOVIMENTO:{comp}", "SIRC_SEM_MOVIMENTO",
+            "VENCIDO" if hoje > prazo else "PRAZO", "RCPN",
+            f"SIRC: declaração de mês sem movimento de {mes:02d}/{ano} não "
+            "registrada",
+            f"Nenhum registro de nascimento, natimorto, casamento ou óbito "
+            f"lavrado em {mes:02d}/{ano}. Mande a declaração pela tela do SIRC "
+            "(pela API, ou suba no SIRC-Web e registre o protocolo ali).",
+            prazo, "art. 225, § 3º, do Código de Normas do TJMA"))
+    return saida
+
+
 #: A chave do achado de um assento. `NAO_MEDIU:FUNAI` tem a mesma regra e outra
 #: chave: esse fecha quando a medição volta.
 PREFIXO_ACHADO_FUNAI = "FUNAI:rc_assentos:"
@@ -483,10 +524,110 @@ def regra_sirc_alteracao_do_acervo(con, hoje: date) -> list[dict]:
     do SIRC (`SIRC:rc_atos:<assento>:<data do ato mais novo>`), e por isso o
     registro do envio em «Envios às Centrais» — ou a dispensa com motivo — a
     fecha, e o conserto, quando vier, não muda a chave.
+
+    A ALTERAÇÃO ESPERA A INCLUSÃO (RC017-B, 11/12/2026): o assento que o SIRC
+    ainda não tem — nenhuma inclusão registrada — não recebe «Alteração»; ele vai
+    inteiro pela carga do acervo. Não vira achado aqui, e não some calado: o
+    painel do RCPN conta quantos esperam (`alteracoes_esperando_inclusao`).
+    Registrada a inclusão, os atos dele voltam a ser cobrados como alteração —
+    a carga não leva o bloco dos atos.
     """
+    saida = []
+    for g in _alteracoes_do_acervo(con):
+        if not g["incluido"]:
+            continue
+        pendentes = [a["data"] for a in g["pendentes"]]
+        prazo = soma_dias_uteis(min(pendentes), 1)
+        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
+        saida.append(_achado(
+            _chave_da_alteracao(g), "SIRC_ALTERACAO_ACERVO", gravidade, "RCPN",
+            f"SIRC: alteração de {str(g['especie'] or '').lower()} nº {g['numero']} "
+            f"({g['nome']}), do acervo, não enviada",
+            f"{len(pendentes)} ato(s) lavrado(s) aqui desde {min(pendentes):%d/%m/%Y} "
+            f"({', '.join(sorted(set(g['tipos'])))}). O arquivo do dia ainda não leva "
+            "alteração sobre assento do acervo: suba pelo SIRC-Web como «Alteração» "
+            "do registro e registre em Envios às Centrais; se não é devido, o ADMIN "
+            "o dispensa lá, com o motivo.", prazo,
+            "art. 225 do Código de Normas do TJMA; art. 68 da Lei 8.212/1991"))
+    return saida
+
+
+def _chave_da_alteracao(g: dict) -> str:
+    return f"SIRC:rc_atos:{g['assento_id']}:{g['ultima']}"
+
+
+#: As situações de `ge_envios` que põem o registro no SIRC (`gestor_envios.
+#: SITUACOES_DO_REGISTRO`, sem importar o módulo daqui).
+SITUACOES_DA_INCLUSAO = ("ENVIADO", "JA_NO_SIRC")
+
+#: A natureza da averbação de CPF (Provimento CNJ 63/2017, art. 6º, e o 347).
+NATUREZA_DO_CPF = "cpf_347"
+
+
+def _e_de_cpf(ato: dict) -> bool:
+    """O ato é a averbação de CPF: a natureza `cpf_347`, ou o teor no modelo da
+    casa («Averbo neste assento o CPF…», `rc_cpf.eh_teor_cpf`).
+
+    NÃO basta «CPF» em qualquer ponto do teor: a retificação que cita os
+    documentos da parte («… RG …; e CPF n.º …») também o tem, e ela é
+    alteração de verdade."""
+    if str(ato.get("natureza") or "").strip().lower() == NATUREZA_DO_CPF:
+        return True
+    import rc_cpf
+    return rc_cpf.eh_teor_cpf(ato.get("teor"))
+
+
+def _inclusoes_no_sirc(con) -> dict[int, dict]:
+    """assento -> {"carga": data da inclusão pela CARGA POR ARQUIVO, ou None}.
+
+    Inclusão é a linha do SIRC do próprio assento (`rc_assentos:<id>` ou
+    `rc_assentos:<id>:<data>`) ENVIADA ou «já estava no SIRC» (JA_NO_SIRC) — o
+    envio do dia, a carga, a resposta do SIRC. A REJEITADA e a DISPENSADA não
+    põem o registro no SIRC. A da carga por arquivo se reconhece pelo protocolo
+    (`sirc_alteracao_acervo.inclusao_da_carga`); sem o módulo, nenhuma é da
+    carga, e a dispensa em lote fica vazia. Só lê."""
+    try:
+        from sirc_alteracao_acervo import inclusao_da_carga
+    except ImportError:                      # instalação sem a tela do #778
+        def inclusao_da_carga(_protocolo):
+            return None
+    saida: dict[int, dict] = {}
+    for e in _envios(con, "SIRC"):
+        if str(e.get("situacao") or "").upper() not in SITUACOES_DA_INCLUSAO:
+            continue
+        partes = str(e["referencia"] or "").split(":")
+        if len(partes) < 2 or partes[0] != "rc_assentos" or not partes[1].isdigit():
+            continue
+        g = saida.setdefault(int(partes[1]), {"carga": None})
+        if inclusao_da_carga(e.get("protocolo")):
+            dia = _dia(e.get("enviado_em"))
+            if dia and (g["carga"] is None or dia > g["carga"]):
+                g["carga"] = dia
+    return saida
+
+
+def _tem_inclusao_no_sirc(con, assento_id: int) -> bool:
+    """A mesma régua de `_inclusoes_no_sirc`, para um assento só. Só lê."""
+    marcas = ",".join(["%s"] * len(SITUACOES_DA_INCLUSAO))
+    return banco(con).um(
+        f"""SELECT 1 AS um FROM ge_envios WHERE central = 'SIRC'
+              AND situacao IN ({marcas})
+              AND (referencia = %s OR referencia LIKE %s) LIMIT 1""",
+        (*SITUACOES_DA_INCLUSAO, f"rc_assentos:{int(assento_id)}",
+         f"rc_assentos:{int(assento_id)}:%")) is not None
+
+
+def _alteracoes_do_acervo(con) -> list[dict]:
+    """Os assentos do acervo com ato lavrado aqui ainda por mandar ao SIRC. Só lê.
+
+    Cada grupo traz os atos PENDENTES (mais novos que a última alteração
+    registrada), se o assento tem inclusão no SIRC e a data da inclusão pela
+    carga por arquivo. É a régua de `regra_sirc_alteracao_do_acervo`, da
+    dispensa em lote e do painel — uma só."""
     marcas = ",".join(["%s"] * len(ORIGENS_DO_ACERVO))
     linhas = banco(con).ler(
-        f"""SELECT a.assento_id, a.data_ato, a.tipo, s.especie, s.numero, s.nome
+        f"""SELECT a.assento_id, a.data_ato, a.tipo, a.natureza, a.teor,
+                   s.especie, s.numero, s.nome
               FROM rc_atos a JOIN rc_assentos s ON s.id = a.assento_id
              WHERE a.tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
                AND COALESCE(s.situacao,'ATIVO') = 'ATIVO'
@@ -497,33 +638,49 @@ def regra_sirc_alteracao_do_acervo(con, hoje: date) -> list[dict]:
         (*ORIGENS_DO_ACERVO, *ORIGENS_DO_ACERVO, IMPLANTACAO))
     grupos: dict[int, dict] = {}
     for r in linhas:
-        g = grupos.setdefault(int(r["assento_id"]), {**r, "datas": [], "tipos": []})
+        g = grupos.setdefault(int(r["assento_id"]), {
+            "assento_id": int(r["assento_id"]), "especie": r["especie"],
+            "numero": r["numero"], "nome": r["nome"], "atos": [], "tipos": []})
         d = _dia(r["data_ato"])
         if d:
-            g["datas"].append(d)
+            g["atos"].append({"data": d, "cpf": _e_de_cpf(r)})
             g["tipos"].append(str(r["tipo"] or "").lower())
     enviados = _referencias_enviadas(con, "SIRC")
+    inclusoes = _inclusoes_no_sirc(con)
     saida = []
     for aid, g in grupos.items():
-        if not g["datas"]:
+        if not g["atos"]:
             continue
-        ultima = max(g["datas"])
         ja = _ultimo_envio_da_alteracao(enviados, aid)
-        pendentes = [d for d in g["datas"] if ja is None or d > ja]
+        pendentes = [a for a in g["atos"] if ja is None or a["data"] > ja]
         if not pendentes:
             continue
-        prazo = soma_dias_uteis(min(pendentes), 1)
-        gravidade = _situacao_do_prazo(prazo, hoje) or "PRAZO"
-        saida.append(_achado(
-            f"SIRC:rc_atos:{aid}:{ultima}", "SIRC_ALTERACAO_ACERVO", gravidade, "RCPN",
-            f"SIRC: alteração de {str(g['especie'] or '').lower()} nº {g['numero']} "
-            f"({g['nome']}), do acervo, não enviada",
-            f"{len(pendentes)} ato(s) lavrado(s) aqui desde {min(pendentes):%d/%m/%Y} "
-            f"({', '.join(sorted(set(g['tipos'])))}). O arquivo do dia ainda não leva "
-            "alteração sobre assento do acervo: suba pelo SIRC-Web como «Alteração» "
-            "do registro e registre em Envios às Centrais, ou dispense lá com o "
-            "motivo.", prazo,
-            "art. 225 do Código de Normas do TJMA; art. 68 da Lei 8.212/1991"))
+        inclusao = inclusoes.get(aid)
+        saida.append({**g, "ultima": max(a["data"] for a in g["atos"]),
+                      "pendentes": pendentes, "incluido": inclusao is not None,
+                      "carga": (inclusao or {}).get("carga")})
+    return saida
+
+
+def alteracoes_esperando_inclusao(con) -> dict:
+    """Quantas alterações do acervo esperam a inclusão do assento pela carga (e
+    por isso não são cobradas como alteração). Só lê."""
+    sem = [g for g in _alteracoes_do_acervo(con) if not g["incluido"]]
+    return {"assentos": len(sem), "atos": sum(len(g["pendentes"]) for g in sem)}
+
+
+def alteracoes_de_cpf_ja_na_inclusao(con) -> list[str]:
+    """As chaves das alterações do acervo que a inclusão pela carga já levou.
+
+    TODOS os atos pendentes são de CPF (`_e_de_cpf`) e de data até a da inclusão
+    do assento pela carga por arquivo: o CPF estava na ficha quando o registro
+    subiu inteiro. É o que a dispensa em lote de «Envios às Centrais» marca —
+    ela não decide, só propõe; quem dispensa é o ADMIN, com o motivo. Só lê."""
+    saida = []
+    for g in _alteracoes_do_acervo(con):
+        if (g["incluido"] and g["carga"]
+                and all(a["cpf"] and a["data"] <= g["carga"] for a in g["pendentes"])):
+            saida.append(_chave_da_alteracao(g))
     return saida
 
 
@@ -610,6 +767,7 @@ def regra_alteracao_prenome(con, hoje: date) -> list[dict]:
 REGRAS_QUE_SO_FECHAM_COM_BAIXA = frozenset({
     "SIRC", "SIRC_ALTERACAO_ACERVO", "SIRC_CANCELAMENTO", "CRC", "OBITO_MENSAL",
     "IBGE", "RCPN_ANOTACAO", "RCPN_AVERIGUACAO_REMESSA", "RCPN_ALTERACAO_PRENOME",
+    "SIRC_SEM_MOVIMENTO",
 })
 
 NOTA_SEM_BAIXA = ("Saiu da conferência sem baixa registrada: registre o envio "
@@ -646,7 +804,11 @@ def _segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
         onde, aid = partes[1], int(partes[2])
         refs = _referencias_enviadas(con, "SIRC")
         alvo = ":".join(partes[1:])
-        if alvo in refs or f"rc_assentos:{aid}" in refs:
+        if alvo in refs:
+            return False
+        # A INCLUSÃO NÃO DÁ BAIXA NA ALTERAÇÃO DO ACERVO (RC017-B): ela só é
+        # cobrada depois da inclusão, e a carga não leva o bloco dos atos.
+        if regra == "SIRC" and f"rc_assentos:{aid}" in refs:
             return False
         if onde == "rc_assentos" and any(r.startswith(f"rc_assentos:{aid}:") for r in refs):
             return False            # o registro subiu (a data do ato foi corrigida depois)
@@ -656,6 +818,8 @@ def _segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
                 return False
         if _cancelado_ou_sumiu(con, aid):
             return False
+        if regra == "SIRC_ALTERACAO_ACERVO" and not _tem_inclusao_no_sirc(con, aid):
+            return False            # espera a inclusão pela carga do acervo (RC017-B)
         if regra == "SIRC" and aid in assentos_fora_da_cobranca(con):
             return False            # reclassificado: acervo ou sem termo (RCPN_INACABADO)
         # A MESMA OBRIGAÇÃO COM OUTRA CHAVE: averbação nova muda a data da chave.
@@ -676,6 +840,12 @@ def _segue_devida(con, regra: str, chave: str, vistos: set[str]) -> bool:
         central, comp = partes
         return not (comp in _competencias_enviadas(con, central)
                     or comp in gestor_cargas_rcpn.competencias_comunicadas(con, central))
+    if regra == "SIRC_SEM_MOVIMENTO" and len(partes) == 2:
+        import sirc_remessa as SIRC
+        comp = partes[1]
+        if comp in _competencias_enviadas(con, SIRC.CENTRAL_DO_MES_SEM_MOVIMENTO):
+            return False
+        return not SIRC.registros_do_mes(con, comp)   # mês com registro não deve
     if regra == "IBGE" and len(partes) == 2 and "-T" in partes[1]:
         ano, tri = int(partes[1][:4]), int(partes[1][-1])
         if partes[1] in _competencias_enviadas(con, "IBGE"):
@@ -1105,6 +1275,53 @@ def regra_selo_retificador_pendente(con, hoje: date) -> list[dict]:
             f"{r['ato_id']}). Retifique no Portal do Selo e confirme na ficha do ato "
             f"(«Retificação confirmada no portal»); até lá o selo antigo continua nas "
             f"contas.", prazo, "Lei 9.109/2009, art. 28-A — restituição do selo"))
+    return saida
+
+
+def regra_credito_de_selo_cancelado(con, hoje: date) -> list[dict]:
+    """O pagamento de selo cancelado que voltou ao caixa e ainda não foi usado.
+
+    F016 (09/12/2026): o selo cancelado devolve ao protocolo o que o cobria —
+    a unidade do item ou o débito do depósito (`selo_credito`). O próximo selo
+    do mesmo ato, ou do mesmo item, o usa sozinho. Aqui fica o que sobrou:
+    ato que não foi refeito, refeito com outro serviço, ou cliente que não
+    voltou. Usar no próximo selo do protocolo, ou devolver ao cliente pelo
+    caixa e fechar o crédito na ficha do protocolo.
+    """
+    import selo_credito as SCR
+    from caixa_schema import reais
+    saida = []
+    for c in SCR.abertos(con):
+        onde = (f"protocolo {c['protocolo_numero']}" if c.get("protocolo_numero")
+                else "sem protocolo")
+        de_que = (f"item {c['codigo_ato']}" if c.get("codigo_ato")
+                  else f"depósito {c['deposito_numero']}" if c.get("deposito_numero")
+                  else str(c.get("forma") or "").lower())
+        valor = (f"R$ {reais(c['valor_centavos'])}"
+                 if c.get("valor_centavos") is not None else "valor a conferir")
+        saida.append(_achado(
+            f"CREDITO_SELO:{c['selo_numero']}", "CREDITO_SELO_CANCELADO", "ATENCAO",
+            setor_da_tabela(c.get("tabela")),
+            f"Crédito de {valor} do selo cancelado {c['selo_numero']} ({onde})",
+            f"Cancelado em {_d(c['criado_em'])}: {c['motivo']}. O pagamento ({de_que}) "
+            f"voltou ao caixa e paga o próximo selo do mesmo serviço. Se o ato não "
+            f"vai ser refeito, devolva ao cliente pelo caixa e feche o crédito na "
+            f"ficha do protocolo.", None, "Selo cancelado — crédito do protocolo"))
+    # O PAGAMENTO PRESO de selo cancelado antes do F016 (ou pela carga do
+    # acervo): não virou crédito. Só se mostra; quem decide é o caixa.
+    for c in SCR.coberturas_presas(con):
+        onde = (f"protocolo {c['protocolo_numero']}" if c.get("protocolo_numero")
+                else "sem protocolo")
+        saida.append(_achado(
+            f"CREDITO_SELO_PRESO:{c['referencia']}", "CREDITO_SELO_CANCELADO", "ATENCAO",
+            setor_da_tabela(c.get("tabela")),
+            f"Pagamento preso ao selo cancelado {c['selo_numero']} ({onde})",
+            f"O selo foi cancelado antes da devolução automática, e o pagamento "
+            f"({str(c.get('forma') or '').lower()}) continua ligado a ele "
+            f"({c.get('tabela')} {c.get('ato_id')}). Se o ato pedir selo de novo, o "
+            f"pagamento volta sozinho; se o ato foi refeito noutro, ligue o "
+            f"pagamento ao ato novo pelo caixa ou devolva ao cliente.", None,
+            "Selo cancelado — crédito do protocolo"))
     return saida
 
 
@@ -2459,6 +2676,8 @@ def regra_identidade_dos_robos(con, hoje: date) -> list[dict]:
 REGRAS: tuple[tuple[str, Callable], ...] = (
     ("SIRC", regra_sirc),
     ("SIRC_CANCELAMENTO", regra_sirc_cancelamentos),
+    # T069 (11/12/2026): o mês sem movimento, art. 225, § 3º
+    ("SIRC_SEM_MOVIMENTO", regra_sirc_mes_sem_movimento),
     ("FUNAI", regra_funai),
     ("CRC", regra_crc),
     ("OBITO_MENSAL", regra_obitos_do_mes),
@@ -2476,6 +2695,7 @@ REGRAS: tuple[tuple[str, Callable], ...] = (
     ("SELO_CANCELADO_LOCAL", regra_selo_cancelado_so_no_sistema),
     ("SELO_TOTAL_DIVERGE_DO_COBRADO", regra_selo_total_diverge_do_cobrado),
     ("SELO_RETIFICADOR_PENDENTE", regra_selo_retificador_pendente),
+    ("CREDITO_SELO_CANCELADO", regra_credito_de_selo_cancelado),
     ("PRENOTACAO_VENCIDA", regra_prenotacao_vencida),
     ("PRENOTACAO_A_VENCER", regra_prenotacao_a_vencer),
     ("DIGITALIZACAO_DA_FICHA", regra_digitalizacao_da_ficha),

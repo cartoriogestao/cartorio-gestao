@@ -1938,6 +1938,17 @@ _FAIXA_DO_ITEM_DO_RI = (("16.3", 5), ("16.9", 6), ("16.11", 7), ("16.16", 8),
                         ("16.45", 9))
 
 
+# O 16.36 (USUCAPIÃO, T073 de 14/12/2026): «50% do valor previsto na tabela
+# para o registro (item 16.3)». O envelope vai com a base CHEIA (ele não está
+# em `CODIGOS_TJ_BASE_METADE`), e o Portal do Selo declarou a metade do Total
+# da faixa 16.3 dessa base — não a faixa da metade da base. A lista é a do
+# caixa (`emolumentos.SERVICOS_TJ_METADE_DO_VALOR_NA_16_3`), e a conta também
+# (`emolumentos.metade_da_faixa`).
+def _metade_do_valor_da_16_3(codigo: Any) -> bool:
+    import emolumentos as EMOL
+    return str(codigo or "").strip() in EMOL.SERVICOS_TJ_METADE_DO_VALOR_NA_16_3
+
+
 def tabela_da_faixa_do_selo_ri(codigo: Any) -> int | None:
     """O número da tabela de faixas do item do envelope do RI, ou None. Só calcula."""
     cod = str(codigo or "").strip()
@@ -1945,6 +1956,8 @@ def tabela_da_faixa_do_selo_ri(codigo: Any) -> int | None:
         return None
     if cod in CODIGOS_TJ_BASE_METADE:
         return 6
+    if _metade_do_valor_da_16_3(cod):
+        return 5
     for pai, tabela in _FAIXA_DO_ITEM_DO_RI:
         if cod == pai or cod.startswith(pai + "."):
             return tabela
@@ -2043,6 +2056,10 @@ def total_previsto_do_selo(con, *, caminho: Any, dados: Any) -> dict | None:
     (`tabela_da_faixa_do_selo_ri`), na vigência em vigor. None quando o
     envelope não é do RI com valor, o item não tem tabela de faixa conhecida
     ou a casa não tem as faixas importadas.
+
+    No 16.36 o Total é a METADE do valor da faixa 16.3 da base cheia
+    (`emolumentos.metade_da_faixa`): `metade_do_valor` vem True e
+    `total_da_faixa` guarda o Total inteiro da faixa.
     """
     import emolumentos as EMOL
     from caixa_schema import centavos
@@ -2063,6 +2080,12 @@ def total_previsto_do_selo(con, *, caminho: Any, dados: Any) -> dict | None:
     faixa = EMOL.faixa_por_valor(bd, reais(base), tabela)
     if not faixa:
         return None
+    if _metade_do_valor_da_16_3(codigo):
+        return {"total": centavos(EMOL.metade_da_faixa(faixa).get("total")),
+                "faixa": faixa.get("codigo_tj"), "tabela": tabela, "base": base,
+                "codigo": codigo, "vigencia": faixa.get("vigencia"),
+                "metade_do_valor": True,
+                "total_da_faixa": centavos(faixa.get("total"))}
     return {"total": centavos(faixa.get("total")), "faixa": faixa.get("codigo_tj"),
             "tabela": tabela, "base": base, "codigo": codigo,
             "vigencia": faixa.get("vigencia")}
@@ -2089,6 +2112,9 @@ def totais_da_base_em_outras_vigencias(con, previsto: dict) -> list[int]:
         faixa = EMOL.faixa_por_valor(bd, reais(previsto["base"]), previsto["tabela"],
                                      vigencia=v["vigencia"])
         if faixa and str(faixa.get("total") or "").strip():
+            # O 16.36 é a metade do valor da faixa, em qualquer vigência.
+            if previsto.get("metade_do_valor"):
+                faixa = EMOL.metade_da_faixa(faixa)
             saida.append(centavos(faixa.get("total")))
     return saida
 
@@ -2127,19 +2153,60 @@ def valores_que_pagam_o_selo(con, item: Any) -> list[tuple[dict, int]]:
     return saida
 
 
-def total_do_selo_contra_o_item(con, texto: Any, item: Any) -> dict | None:
+def selo_do_16_36_bate_com_a_faixa(con, *, declarado: Any, codigo: Any,
+                                   base_centavos: Any) -> dict | None:
+    """O selo do 16.36 declarou 50% do valor da faixa 16.3 da base do ato? Só LÊ.
+
+    O CASO DE 14/12/2026 (T073): o selo do usucapião saiu certo — Total de
+    R$ 4.368,13, a metade da faixa 16.3.21 — e o item do caixa era o 16.36 de
+    R$ 0,00 da busca. O alarme é verdadeiro (o caixa não cobrou), mas o que se
+    corrige é o item, e não o selo. Devolve o previsto
+    (`total_previsto_do_selo`) quando o Total declarado bate com ele, na
+    tolerância, em alguma vigência importada; senão None. Só o 16.36.
+    """
+    if not _metade_do_valor_da_16_3(codigo):
+        return None
+    try:
+        base = int(base_centavos or 0)
+        declarado = int(declarado)
+    except (TypeError, ValueError):
+        return None
+    if base <= 0:
+        return None
+    previsto = total_previsto_do_selo(
+        con, caminho=CAMINHO_DO_ATO_DO_RI_COM_VALOR,
+        dados={"baseCalculo": base / 100.0,
+               "dadosSelo": {"codigoTipoAto": str(codigo).strip()}})
+    if not previsto:
+        return None
+    totais = [previsto["total"], *totais_da_base_em_outras_vigencias(con, previsto)]
+    if any(abs(declarado - t) <= TOLERANCIA_DO_TOTAL for t in totais):
+        return previsto
+    return None
+
+
+def total_do_selo_contra_o_item(con, texto: Any, item: Any, *,
+                                codigo_tj: Any = None,
+                                base_centavos: Any = None) -> dict | None:
     """O Total que o selo declarou contra o item que o cobriu. Só LÊ.
 
     None quando bate (ou não há o que comparar). Senão, {declarado, pago,
-    trocado}: `trocado` é OUTRO item do mesmo protocolo cujo valor bate com o
-    Total — a ligação do pagamento é que está trocada (atos 4815/4817), e o
-    retificador não resolve. Usado pelo alarme da conferência
+    trocado, selo_certo}: `trocado` é OUTRO item do mesmo protocolo cujo valor
+    bate com o Total — a ligação do pagamento é que está trocada (atos
+    4815/4817), e o retificador não resolve. Usado pelo alarme da conferência
     (`gestor_conferencia.regra_selo_total_diverge_do_cobrado`) e pela ficha.
+
+    `selo_certo` (T073, só o 16.36): o Total do selo é os 50% do valor da
+    faixa 16.3 da base do ato (`base_centavos`; sem ela, a base do item) — o
+    selo está certo e o item do caixa é que está errado. O item do selo sai do
+    texto («Ato: 16.36»); sem ele, de `codigo_tj`.
     """
     import selo as SELO
+    from caixa_schema import centavos
     if not item or not str(texto or "").strip():
         return None
-    total = SELO.ler_texto(texto).get("total")
+    lido = SELO.ler_texto(texto)
+    total = lido.get("total")
     if total is None or str(item.get("valor_total") or "").strip() == "":
         return None
     declarado = int(round(float(total) * 100))
@@ -2156,7 +2223,11 @@ def total_do_selo_contra_o_item(con, texto: Any, item: Any) -> dict | None:
             if abs(declarado - valor_do_item_por_selo(outro)) <= TOLERANCIA_DO_TOTAL:
                 trocado = dict(outro)
                 break
-    return {"declarado": declarado, "pago": valores[0][1], "trocado": trocado}
+    selo_certo = selo_do_16_36_bate_com_a_faixa(
+        con, declarado=declarado, codigo=lido.get("ato") or codigo_tj,
+        base_centavos=base_centavos or centavos(item.get("base_calculo")))
+    return {"declarado": declarado, "pago": valores[0][1], "trocado": trocado,
+            "selo_certo": selo_certo}
 
 
 def total_diverge_do_item(con, *, caminho: Any, dados: Any, item_id: Any) -> str:
@@ -2183,6 +2254,17 @@ def total_diverge_do_item(con, *, caminho: Any, dados: Any, item_id: Any) -> str
     proto = f" do protocolo {item['protocolo_numero']}" if item.get("protocolo_numero") else ""
     pagos = " ou ".join(f"{it.get('codigo_ato') or ''} de R$ {reais(v)}"
                         for it, v in valores)
+    # O 16.36 (T073): o Total é a metade do valor da faixa 16.3, e o item certo
+    # entra pela caixa «Tabela» do protocolo, com o valor do imóvel.
+    if previsto.get("metade_do_valor"):
+        return (f"O selo NÃO foi pedido: o {previsto['codigo']} (usucapião) é 50% "
+                f"do valor do registro — com a base de R$ {reais(previsto['base'])}, "
+                f"a faixa {previsto['faixa'] or '?'} da tabela 16.3 é de R$ "
+                f"{reais(previsto.get('total_da_faixa') or 0)}, e o selo vai "
+                f"declarar Total de R$ {reais(previsto['total'])}; o item{proto} que "
+                f"paga este selo é {pagos}. Confira a base digitada (vírgula só nos "
+                f"centavos) ou acerte o item no caixa: o {previsto['codigo']} entra "
+                f"pela caixa «Tabela» com o valor do imóvel. Nada foi debitado.")
     return (f"O selo NÃO foi pedido: com a base de R$ {reais(previsto['base'])}, "
             f"a faixa {previsto['faixa'] or '?'} dá Total de R$ "
             f"{reais(previsto['total'])}, e o item{proto} que paga este selo é "

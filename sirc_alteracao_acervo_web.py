@@ -200,12 +200,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 if feito["ja_estava"]:
                     flash(f"«{nome}»: o arquivo da {carga} já estava guardado.", "info")
                     continue
+                mudadas = [x["assento"] for x in feito["matricula_mudada"]]
                 audit("SIRC_CARGA_ARQUIVO_IMPORTADO", "sirc_carga_arquivos", None,
                       {"carga": carga, "md5": feito["md5"], "especie": feito["especie"],
-                       "quantos": feito["quantos"], "conferidos": feito["conferidos"]})
+                       "quantos": feito["quantos"], "conferidos": feito["conferidos"],
+                       **({"matricula_mudada": mudadas} if mudadas else {})})
                 flash(f"«{nome}» guardado como o arquivo da {carga}: "
                       f"{feito['quantos']} registro(s), os {feito['conferidos']} "
                       "assento(s) do lote conferidos dentro dele.", "success")
+                # T075-B: aceitos pela matrícula de antes, e marcados.
+                if mudadas:
+                    flash(f"«{nome}»: {len(mudadas)} assento(s) do lote estão no arquivo "
+                          "pela matrícula de antes (refeita depois do envio, com a "
+                          "correção na auditoria) e ficaram marcados: a alteração "
+                          "deles não vai por esta tela (assento "
+                          + ", ".join(str(x) for x in mudadas[:10])
+                          + ("…" if len(mudadas) > 10 else "") + ").", "warning")
             return redirect(url_for("rcpn_sirc_carga_arquivos"))
         with db.connect() as con:
             lotes = ALTA.lotes_da_carga(con)

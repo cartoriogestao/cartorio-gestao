@@ -26,6 +26,14 @@ A CIFRA É A DA CASA, E NÃO UMA NOVA
     associado — a cifra copiada para outra linha não abre. Nada vai a disco além
     da chave (uma vez só), e nem o arquivo nem o XML aberto vão para log.
 
+A MATRÍCULA REFEITA DEPOIS DO ENVIO (T075-B, decisão do titular de 14/12/2026)
+    O arquivo importado que tem um assento do lote pela matrícula de ANTES (o
+    termo corrigido no livro, e a matrícula refeita depois que o lote subiu) é
+    aceito e marcado: a coluna `matricula_mudada` guarda, em JSON, a lista
+    `{assento, auditoria, em}` desses assentos (a prova é a auditoria da
+    correção). Coluna nova, criada como a tabela (`init_schema`); nas linhas de
+    antes, vazia.
+
 PERDER A CHAVE NÃO TRAVA NADA
     Sem o `cofre.key` ou o `sirc_carga.cred` (máquina nova, restauração sem a
     pasta de dados), o arquivo guardado não abre: `ler` devolve None, e a tela da
@@ -38,6 +46,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 from datetime import datetime
 from typing import Any
@@ -65,6 +74,10 @@ CREATE INDEX IF NOT EXISTS ix_sirc_carga_arquivos_carga
     ON sirc_carga_arquivos(carga);
 """
 
+#: Os assentos aceitos pela matrícula de antes (T075-B): JSON, lista de
+#: `{assento, auditoria, em}`. Vazia (NULL) quando não há nenhum.
+MATRICULA_MUDADA = "matricula_mudada"
+
 #: De onde o arquivo veio: o registro do lote na tela da carga (D1) ou a
 #: importação do ADMIN (D2).
 REGISTRO = "REGISTRO DO LOTE"
@@ -90,7 +103,21 @@ def _texto(v: Any) -> str:
 
 
 def init_schema(con) -> None:
-    banco(con).escrever(SCHEMA)
+    bd = banco(con)
+    bd.escrever(SCHEMA)
+    # A coluna do T075-B, na tabela que o #809 já criou. Só quando falta: o
+    # ALTER trava a tabela até o fim da transação, mesmo sem mudar nada.
+    if not bd.tem_coluna(TABELA, MATRICULA_MUDADA):
+        bd.escrever(f"ALTER TABLE {TABELA} ADD COLUMN IF NOT EXISTS "
+                    f"{MATRICULA_MUDADA} TEXT")
+
+
+def _matricula_mudada(texto: Any) -> list[dict]:
+    try:
+        lista = json.loads(_texto(texto) or "[]")
+    except ValueError:
+        return []
+    return [x for x in lista if isinstance(x, dict)] if isinstance(lista, list) else []
 
 
 # ------------------------------------------------ a cifra
@@ -160,12 +187,16 @@ def _decifrar(con, md5: str, texto: Any) -> bytes | None:
 
 def guardar(con, conteudo: bytes, *, carga: str, hash_anotado: str, especie: Any,
             quantos: Any, origem: str, registrado_por: str,
-            agora: datetime | None = None) -> dict:
+            agora: datetime | None = None,
+            matricula_mudada: list[dict] | None = None) -> dict:
     """Guarda o `.mrc` do lote, cifrado. GRAVA, na transação de `con`.
 
     Confere antes: o tamanho, e que o MD5 do arquivo começa pelo hash anotado no
     protocolo do lote. O mesmo arquivo de novo não grava (devolve o que já está,
     com `ja_estava`); outro arquivo para a mesma carga recusa.
+
+    `matricula_mudada`: os assentos aceitos pela matrícula de antes (T075-B),
+    que ficam marcados na linha. O mesmo arquivo de novo não muda a marca.
 
     Devolve `{md5, carga, ja_estava}` — nunca o conteúdo."""
     if not conteudo:
@@ -202,11 +233,14 @@ def guardar(con, conteudo: bytes, *, carga: str, hash_anotado: str, especie: Any
         quantos = None
     bd.escrever(
         f"""INSERT INTO {TABELA} (md5, carga, hash_anotado, especie, quantos,
-               tamanho, cifra, origem, registrado_por, registrado_em)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+               tamanho, cifra, origem, registrado_por, registrado_em,
+               {MATRICULA_MUDADA})
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (md5, carga, esperado, _texto(especie).upper() or None, quantos,
          len(conteudo), cifra, origem, _texto(registrado_por),
-         (agora or datetime.now()).isoformat(timespec="seconds")))
+         (agora or datetime.now()).isoformat(timespec="seconds"),
+         json.dumps(list(matricula_mudada), ensure_ascii=False)
+         if matricula_mudada else None))
     return {"md5": md5, "carga": carga, "ja_estava": False}
 
 
@@ -238,11 +272,17 @@ def ler(con, carga: Any, hash_anotado: Any) -> bytes | None:
 
 
 def guardados(con) -> dict[str, dict]:
-    """Os arquivos guardados, pelo nome da carga (sem a cifra). Só lê."""
+    """Os arquivos guardados, pelo nome da carga (sem a cifra). Só lê.
+
+    `matricula_mudada` vem aberta: a lista dos assentos aceitos pela matrícula
+    de antes (T075-B), vazia na tabela de antes da coluna."""
     bd = banco(con)
     if not bd.tem_tabela(TABELA):
         return {}
-    return {r["carga"]: dict(r) for r in bd.ler(
+    mudada = (MATRICULA_MUDADA if bd.tem_coluna(TABELA, MATRICULA_MUDADA)
+              else f"NULL AS {MATRICULA_MUDADA}")
+    return {r["carga"]: {**dict(r), MATRICULA_MUDADA: _matricula_mudada(r[MATRICULA_MUDADA])}
+            for r in bd.ler(
         f"""SELECT md5, carga, hash_anotado, especie, quantos, tamanho, origem,
-                   registrado_por, registrado_em
+                   registrado_por, registrado_em, {mudada}
               FROM {TABELA} ORDER BY carga""")}

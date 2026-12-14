@@ -129,6 +129,21 @@ O ARQUIVO DA INCLUSÃO GUARDADO (T075, decisões do titular de 14/12/2026)
     guardado: o protocolo dela foi escrito à mão, e é o arquivo conferido que
     prova que ela é desta casa (`_inclusao_desta_casa`).
 
+A MATRÍCULA REFEITA DEPOIS DO ENVIO (T075-B, decisão do titular de 14/12/2026)
+    O termo corrigido no livro («digo» ou anotação) refaz a matrícula, e o SIRC
+    fica com a de ANTES até o titular excluir e incluir de novo no SIRC-Web. O
+    assento cuja matrícula mudou DEPOIS do envio do lote — a troca registrada na
+    auditoria (`RCPN_ASSENTO_CORRIGIDO`, «matricula» nos campos e o de/para) —
+    se procura no arquivo pela matrícula que tinha no envio, o «de» da primeira
+    troca (`matricula_no_envio`), e não pela de agora: a de agora pode ser a de
+    antes de OUTRO assento do mesmo lote (termos que andaram juntos), e o
+    registro achado por ela seria o do outro. A importação aceita o arquivo
+    assim, com esses assentos marcados no arquivo guardado; qualquer outra falta
+    recusa o arquivo inteiro, como antes. Na tela da alteração, esse assento não
+    compara nem envia (`MATRICULA_MUDADA`): a alteração com a matrícula de agora
+    não acharia o registro no SIRC, ou acharia o de outro. Os outros do lote
+    seguem com o mesmo arquivo.
+
 O QUE NÃO FAZ
     Não entra na rotina automática (`sirc_envio_auto`), não faz lote, não manda
     dois de uma vez (intervalo de 60 s medido pela última linha DESTA tela), não
@@ -140,6 +155,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import json
 import math
 import re
 import time
@@ -1011,12 +1027,12 @@ _ESPECIE_DO_REGISTRO = re.compile(r"^registro(Nascimento|Casamento|Obito)Inclusa
 def lotes_da_carga(con) -> list[dict]:
     """Os lotes da carga por arquivo registrados em Envios às Centrais, um por
     `{carga, hash}`, com os assentos que entraram (ENVIADO) e o arquivo guardado,
-    se há. Só lê."""
+    se há. `enviados`: o primeiro `enviado_em` de cada assento (T075-B). Só lê."""
     bd = banco(con)
     if not bd.tem_tabela("ge_envios"):
         return []
     linhas = bd.ler(
-        """SELECT referencia, protocolo, registrado_em FROM ge_envios
+        """SELECT referencia, protocolo, registrado_em, enviado_em FROM ge_envios
             WHERE central = %s AND situacao = %s AND COALESCE(origem, '') <> %s
               AND referencia LIKE %s AND protocolo LIKE %s
          ORDER BY id""",
@@ -1028,13 +1044,17 @@ def lotes_da_carga(con) -> list[dict]:
             continue
         g = lotes.setdefault((lote["carga"], lote["hash"]), {
             **lote, "protocolo": _texto(r["protocolo"]),
-            "registrado_em": _texto(r["registrado_em"]), "assentos": []})
+            "registrado_em": _texto(r["registrado_em"]), "assentos": [],
+            "enviados": {}})
         try:
             aid = int(_texto(r["referencia"]).split(":")[1])
         except (IndexError, ValueError):
             continue
         if aid not in g["assentos"]:
             g["assentos"].append(aid)
+        enviado = _texto(r["enviado_em"])
+        if enviado and (aid not in g["enviados"] or enviado < g["enviados"][aid]):
+            g["enviados"][aid] = enviado
     guardados = SCA.guardados(con)
     saida = []
     for g in sorted(lotes.values(), key=lambda x: (x["carga"], x["hash"])):
@@ -1042,6 +1062,75 @@ def lotes_da_carga(con) -> list[dict]:
         g["guardado"] = meta if meta and meta["md5"].startswith(g["hash"]) else None
         saida.append(g)
     return saida
+
+
+#: A ação da auditoria de «Editar informações» do assento, que traz o de/para
+#: da matrícula refeita (`atribuicoes_web`, T061).
+ACAO_DA_CORRECAO = "RCPN_ASSENTO_CORRIGIDO"
+
+#: A tela da alteração não compara nem envia o assento cuja matrícula mudou
+#: depois do envio (T075-B).
+MATRICULA_MUDADA = ("a matrícula mudou depois do envio (termo corrigido); o acerto "
+                    "é a exclusão e nova inclusão no SIRC-Web, ato do titular")
+
+
+def _chave_da_matricula_do_assento(matricula: Any) -> tuple | None:
+    try:
+        p = RCM.partes(_texto(matricula))
+        return _chave_da_matricula({campo: p[ch] for campo, ch in _DA_MATRICULA})
+    except (RCM.MatriculaError, KeyError, TypeError):
+        return None
+
+
+def _chaves_do_arquivo(registros) -> Counter:
+    return Counter(_chave_da_matricula({_nome(c): (c.text or "") for c in _filhos(r)})
+                   for r in registros)
+
+
+def matricula_no_envio(con, assento_id: int, *, desde: Any) -> dict | None:
+    """A matrícula que o assento tinha no envio do lote (`desde`), quando ela
+    mudou depois: o «de» da PRIMEIRA troca registrada na auditoria depois do
+    envio. Devolve `{assento, auditoria, em, chave}` (`chave` None: a troca está
+    lá, mas o «de» não se lê), ou None (sem troca depois do envio, ou sem
+    `desde`). Só lê.
+
+    A prova é a linha de «Editar informações» (`ACAO_DA_CORRECAO`): «matricula»
+    nos `campos` e o `de_para.matricula.de`."""
+    bd = banco(con)
+    desde = _texto(desde)[:19]
+    if not desde or not bd.tem_tabela("audit_logs"):
+        return None
+    for linha in bd.ler(
+            """SELECT id, ts, details FROM audit_logs
+                WHERE action = %s AND entity_type = 'rc_assentos'
+                  AND entity_id = %s AND ts > %s
+             ORDER BY id""", (ACAO_DA_CORRECAO, int(assento_id), desde)):
+        try:
+            detalhe = json.loads(_texto(linha["details"]) or "{}")
+        except ValueError:
+            continue
+        campos = detalhe.get("campos") if isinstance(detalhe, dict) else None
+        if not isinstance(campos, list) or "matricula" not in campos:
+            continue
+        # A correção de antes do T061 (10/12/2026) não tem o de/para: a troca
+        # está lá, e a matrícula do envio não se sabe (`chave` None).
+        de_para = detalhe.get("de_para")
+        troca = de_para.get("matricula") if isinstance(de_para, dict) else None
+        de = troca.get("de") if isinstance(troca, dict) else None
+        return {"assento": int(assento_id), "auditoria": int(linha["id"]),
+                "em": _texto(linha["ts"])[:19],
+                "chave": _chave_da_matricula_do_assento(de) if de else None}
+    return None
+
+
+def _matricula_mudada(con, assento: dict, desde: Any) -> dict | None:
+    """`matricula_no_envio` quando ela se lê e não é a de agora; senão None
+    (sem prova, vale a de agora, como antes). Só lê."""
+    antes = matricula_no_envio(con, assento["id"], desde=desde)
+    if (antes and antes["chave"] is not None
+            and antes["chave"] != _chave_da_matricula_do_assento(assento.get("matricula"))):
+        return antes
+    return None
 
 
 def conferir_arquivo_da_carga(con, conteudo: bytes, *, cns: str) -> dict:
@@ -1052,7 +1141,12 @@ def conferir_arquivo_da_carga(con, conteudo: bytes, *, cns: str) -> dict:
     inclusões; e (4) tem dentro, uma vez cada, a matrícula de TODOS os assentos
     que entraram com aquele lote. Recusa com `AlteracaoAcervoError`.
 
-    Devolve `{lote, md5, especie, quantos, conferidos}`."""
+    T075-B: o assento cuja matrícula mudou depois do envio se procura pela que
+    tinha no envio (`matricula_no_envio`), e fica em `matricula_mudada`; o
+    registro dele não pode ser também o de outro assento do lote. Sem troca
+    provada, vale a de agora, como antes.
+
+    Devolve `{lote, md5, especie, quantos, conferidos, matricula_mudada}`."""
     if not conteudo:
         raise AlteracaoAcervoError("O arquivo está vazio.")
     if len(conteudo) > MAXIMO_DO_MRC:
@@ -1082,18 +1176,23 @@ def conferir_arquivo_da_carga(con, conteudo: bytes, *, cns: str) -> dict:
             "O arquivo abriu, mas não é um lote só de inclusões.")
     if len(especies) > 1:
         raise AlteracaoAcervoError("O arquivo abriu, mas mistura espécies.")
-    chaves = Counter(_chave_da_matricula({_nome(c): (c.text or "") for c in _filhos(r)})
-                     for r in registros)
-    faltam = []
+    chaves = _chaves_do_arquivo(registros)
+    no_envio, mudadas = {}, []
     for aid in lote["assentos"]:
         a = _assento(con, aid) or {}
-        try:
-            p = RCM.partes(_texto(a.get("matricula")))
-            chave = _chave_da_matricula({campo: p[ch] for campo, ch in _DA_MATRICULA})
-        except (RCM.MatriculaError, KeyError, TypeError):
-            chave = None
-        if chave is None or chaves.get(chave) != 1:
-            faltam.append(aid)
+        antes = (_matricula_mudada(con, a, lote["enviados"].get(aid))
+                 if a.get("id") is not None else None)
+        if antes:
+            mudadas.append(antes)
+        no_envio[aid] = (antes["chave"] if antes
+                         else _chave_da_matricula_do_assento(a.get("matricula")))
+    # O registro de quem mudou não pode ser também o de outro assento do lote
+    # (a matrícula de agora de um pode ser a de antes do outro).
+    usadas = Counter(no_envio.values())
+    das_mudadas = {x["chave"] for x in mudadas}
+    faltam = [aid for aid, chave in no_envio.items()
+              if chave is None or chaves.get(chave) != 1
+              or (usadas[chave] > 1 and chave in das_mudadas)]
     if faltam:
         raise AlteracaoAcervoError(
             f"O arquivo abriu ({len(registros)} registro(s)), mas {len(faltam)} dos "
@@ -1102,7 +1201,9 @@ def conferir_arquivo_da_carga(con, conteudo: bytes, *, cns: str) -> dict:
             + ", ".join(str(x) for x in faltam[:5]) + "): não é o arquivo do lote.")
     especie = especies.pop().upper()
     return {"lote": lote, "md5": md5, "especie": especie, "quantos": len(registros),
-            "conferidos": len(lote["assentos"])}
+            "conferidos": len(lote["assentos"]),
+            "matricula_mudada": [{k: x[k] for k in ("assento", "auditoria", "em")}
+                                 for x in mudadas]}
 
 
 def importar_arquivo_da_carga(con, conteudo: bytes, *, cns: str,
@@ -1114,7 +1215,8 @@ def importar_arquivo_da_carga(con, conteudo: bytes, *, cns: str,
         g = SCA.guardar(con, conteudo, carga=c["lote"]["carga"],
                         hash_anotado=c["lote"]["hash"], especie=c["especie"],
                         quantos=c["quantos"], origem=SCA.IMPORTACAO,
-                        registrado_por=registrado_por)
+                        registrado_por=registrado_por,
+                        matricula_mudada=c["matricula_mudada"])
     except SCA.ArquivoDaCargaError as erro:
         raise AlteracaoAcervoError(str(erro)) from None
     return {**c, **g}
@@ -1401,6 +1503,10 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None,
     `p["mrc_de_onde"]` diz de onde veio o arquivo comparado («enviado»,
     «guardado» ou vazio).
 
+    T075-B: o assento cuja matrícula mudou depois do envio dele
+    (`matricula_no_envio`) não compara: vai a recusa `MATRICULA_MUDADA`, e
+    `p["matricula_mudada"]` diz a troca (`{assento, auditoria, em}`).
+
     `pode_enviar` só é verdade com tudo isso limpo e a comparação feita."""
     p = elegibilidade(con, assento_id)
     p.update({"xml": "", "xml_md5": "", "referencia": "", "blocos": [],
@@ -1408,7 +1514,8 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None,
               "mrc_md5": "", "pode_enviar": False, "especie": "",
               "mudam_dado": [], "incerto_md5": "", "cpf_do_ato": None,
               "correcao_da_carga": None, "mrc_guardado": None,
-              "mrc_de_onde": "enviado" if mrc is not None else ""})
+              "mrc_de_onde": "enviado" if mrc is not None else "",
+              "matricula_mudada": None})
     if p["incerto"]:
         achado = _MD5_NA_MENSAGEM.search(_texto(p["incerto"].get("mensagem")))
         p["incerto_md5"] = achado.group(1) if achado else ""
@@ -1454,6 +1561,15 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None,
                     "dados não tem a chave dele): envie o .mrc, ou importe-o de novo")
             else:
                 p["mrc_de_onde"] = "guardado"
+    # A MATRÍCULA REFEITA DEPOIS DO ENVIO (T075-B): o SIRC tem a de antes, e a
+    # alteração com a de agora não acharia o registro — ou acharia o de outro
+    # assento. Não compara nem envia.
+    antes = (_matricula_mudada(con, a, p["inclusao"].get("enviado_em"))
+             if p["inclusao"] else None)
+    if antes:
+        p["matricula_mudada"] = {k: antes[k] for k in ("assento", "auditoria", "em")}
+        p["recusas"].append(MATRICULA_MUDADA)
+        mrc = None
     if mrc is not None and not p["inclusao"]:
         p["erro_do_mrc"] = "Sem a inclusão por arquivo registrada, não há com que comparar."
     elif mrc is not None and m["registro"] is None:

@@ -1960,7 +1960,10 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          # o retorno que a automação gerou, enviado à CRA antes
                          # das 11h30; falha incerta não se repete (PR012, fase 4,
                          # 09/12/2026)
-                         "protesto_retorno_envio_automacao")
+                         "protesto_retorno_envio_automacao",
+                         # o envio contínuo do CNM ao PGV-CNM da ONR; a carga
+                         # inicial só por clique do titular (RI028, 14/12/2026)
+                         "ri_pgv_cnm_envios")
 
 #: A agenda sugerida por quem escreveu o processo, para quando o catálogo
 #: dele não trouxer uma. O processo nasce DESLIGADO do mesmo jeito.

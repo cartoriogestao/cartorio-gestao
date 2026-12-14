@@ -82,7 +82,8 @@ from typing import Any
 # BOM; `json.loads` em texto lido só com `utf-8` falha e `tem()` devolve falso.
 CODIFICACAO_DO_ARQUIVO = "utf-8-sig"
 
-# AS DEZ CENTRAIS, MAIS OS CORREIOS E O BANCO DO BOLETO — doze arquivos.
+# AS ONZE CENTRAIS, MAIS OS CORREIOS E O BANCO DO BOLETO — treze arquivos
+#   (o PGV-CNM entrou em 14/12/2026).
 #
 #   **Esta linha dizia «AS OITO» com nove na tabela** (a CENSEC entrou em
 #   09/10/2026 sem a conta ser refeita) — conferido ao acrescentar as duas do
@@ -118,6 +119,12 @@ CORREIOS, BANCO_BOLETO = "CORREIOS", "BANCO_BOLETO"
 # confundir com o token do IdRC da ON-RCPN: aquele o cumprimento pede à parte, e não
 # se guarda. Ver `eprotocolo_api`.
 EPROTOCOLO = "EPROTOCOLO"
+# O PGV-CNM DA ONR, 14/12/2026 (RI028) — o registro nacional do Código Nacional
+# de Matrícula. Central própria, e não um caminho a mais do `ONR`: o par é
+# outro (`clientId` + `hash`, gerados pelo titular no menu «Integrações» do
+# portal https://cnm.onr.org.br), vai em CABEÇALHO em toda chamada e não se
+# troca por token. Ver `ri_pgv_cnm`.
+PGVCNM = "PGVCNM"
 
 ARQUIVO_DA_CENTRAL: dict[str, str] = {
     CRA: "cra.cred",
@@ -132,6 +139,7 @@ ARQUIVO_DA_CENTRAL: dict[str, str] = {
     CORREIOS: "correios.cred",
     EPROTOCOLO: "eprotocolo.cred",
     BANCO_BOLETO: "boleto.cred",
+    PGVCNM: "pgvcnm.cred",
 }
 
 # O QUE CADA UMA GUARDA. **`PAR` é usuário e senha; `TOKEN` é um segredo só.**
@@ -211,6 +219,10 @@ FORMA_DA_CENTRAL: dict[str, str] = {
     # `client secret`. Se o contrato que chegar disser outra forma, muda-se
     # AQUI — o transporte de cada um ainda não foi escrito (LG06).
     EPROTOCOLO: PAR,
+    # O PGV-CNM É `PAR`: `clientId` e `hash`, os dois em cabeçalho de toda
+    # chamada (openapi público, https://cnm.onr.org.br/api/openapi.json). Não
+    # há troca por token — o par vai como está.
+    PGVCNM: PAR,
     CORREIOS: PAR,
     BANCO_BOLETO: PAR,
 }
@@ -234,6 +246,8 @@ ROTULOS_DO_PAR: dict[str, tuple[str, str]] = {
     # serventia) e o código de acesso às APIs — que NÃO é a senha do portal.
     CORREIOS: ("usuário do contrato", "código de acesso à API"),
     BANCO_BOLETO: ("client_id", "client secret"),
+    # OS NOMES DO PORTAL DO PGV-CNM, como o menu «Integrações» os mostra.
+    PGVCNM: ("clientId", "hash"),
 }
 PAR_PADRAO: tuple[str, str] = ("usuário", "senha")
 
@@ -355,6 +369,7 @@ NOME_DA_CENTRAL: dict[str, str] = {
     EPROTOCOLO: "e-Protocolo — Serviço de pendências (Unidade Interligada e e-Óbito)",
     CORREIOS: "Correios — AR digital da intimação do Protesto",
     BANCO_BOLETO: "Banco do boleto — cobrança do devedor do Protesto",
+    PGVCNM: "PGV-CNM — registro do Código Nacional de Matrícula (ONR)",
 }
 
 # OS AMBIENTES QUE CADA UMA TEM. A ONRTDPJ tem **um só**, e é o de verdade —
@@ -445,6 +460,9 @@ AMBIENTES_DA_CENTRAL: dict[str, tuple[str, ...]] = {
     # homologação em lugar nenhum do contrato. Igual à ONRTDPJ, e pelo mesmo
     # motivo: não se inventa endereço que o contrato não publica.
     SIRC: (PRODUCAO,),
+    # O PGV-CNM TAMBÉM: o openapi declara um `servers` só, «Ambiente Produção»
+    # (`https://cnm.onr.org.br`). Não se inventa homologação.
+    PGVCNM: (PRODUCAO,),
     # **O ONR FICOU FORA DESTA TABELA ATÉ 15/10/2026, E A RAZÃO SEGUE CERTA.**
     # Ele é a única das cinco cujo contrato declara **os dois** endereços em
     # `servers` — `api.` e `testes-api.` —, e os dois continuam no

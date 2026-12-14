@@ -782,3 +782,38 @@ def test_o_apontamento_pendente_ganha_andamento_sem_enviar():
         "SELECT tipo, cra_enviado_em FROM pt_retornos").fetchall()
     assert len(arquivos) == 1
     assert arquivos[0][0] == "SDTBFOAND" and arquivos[0][1] is None
+
+
+@pytest.mark.parametrize("codigo,letra", [("1PJ", "P"), ("3US", "A")])
+def test_retorno_1pj_e_3us_sem_marca_manual(codigo, letra):
+    con = banco()
+    for n in ("10/1", "10/2"):
+        tid = titulo(con, numero=n, apresentante=codigo, nome_apresentante="EXEMPLO")
+        ate_o_protesto(con, tid)
+    r = PR.montar(con, apresentante_codigo=codigo, dia=HOJE)
+    lido = PA.ler(r["conteudo"])
+    assert len(lido.titulos) == 2
+    assert [t["reservado_566"] for t in lido.titulos] == [letra, letra]
+
+
+def test_tela_retornos_nao_pede_letra_566_para_1pj_e_3us(cg_casa):
+    db = cg_casa["db"]
+    db.create_user("op_ret", "Operador Exemplo", "Senha#12345", "USER")
+    db.set_settings({"modulo_protesto_ligado": "1"})
+    with db.transaction() as con:
+        for codigo, numero in (("1PJ", "101/1"), ("3US", "102/1")):
+            tid = titulo(con, numero=numero, apresentante=codigo, nome_apresentante="EXEMPLO")
+            ate_o_protesto(con, tid)
+    import re
+    c = cg_casa["cliente"]
+    token = re.search(
+        r'name="csrf_token"[^>]*value="([^"]+)"',
+        c.get("/login").get_data(as_text=True),
+    ).group(1)
+    c.post("/login", data={"username": "op_ret", "password": "Senha#12345", "csrf_token": token})
+    resp = c.get("/protesto/retornos")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "1PJ" in html and "3US" in html
+    assert "Letra da 566" not in html
+

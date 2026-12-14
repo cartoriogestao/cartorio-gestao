@@ -78,6 +78,29 @@
   </div></section>
 {% endif %}
 
+{% if g.situacao == 'VIGENTE' and g.matricula_id %}
+<section class="panel" id="mapa-da-ficha"><div class="panel-head"><span>Mapa no topo da ficha</span><span class="small muted">planta desenhada pelo sistema a partir deste polígono, com o QR do Mapa do ONR (art. 343-E, X, e 343-I do CNN; dados da ITN 003)</span></div>
+  <div style="padding:12px">
+  {% if mapa %}
+  <p><img src="{{ url_for('ri_geo_mapa_png', mapa_id=mapa.id) }}" alt="Mapa da matrícula {{ g.rotulo }}" style="max-width:100%;border:1px solid #ccc"></p>
+  <p class="small muted">Mapa nº {{ mapa.id }} · gerado por {{ mapa.gerado_por or '—' }} em {{ (mapa.gerado_em or '')[:16].replace('T', ' ') }}{% if mapa.ocasiao == 'ABERTURA' %} · ao selar a abertura{% endif %} · SHA-256 <code>{{ mapa.png_sha256[:16] }}…</code>{% if mapa.geometria_id != g.id %} · <strong class="danger">feito com outro polígono (nº {{ mapa.geometria_id }}): gere de novo</strong>{% endif %}<br>
+  Polígono no Mapa do ONR: {{ ('nº ' ~ mapa.numero_poligono_mapa) if mapa.numero_poligono_mapa else 'não informado' }}{% if mapa.categoria_poligono %} · categoria {{ mapa.categoria_poligono }}{% endif %} · QR: {{ 'sim' if mapa.link_mapa_onr else 'não (sem link)' }}</p>
+  {% else %}<p class="muted">Esta matrícula ainda não tem mapa: a ficha sai sem ele.</p>{% endif %}
+  {% if not mapa_situacao.pode %}<p class="notice warning"><strong>Sem mapa:</strong> {{ mapa_situacao.motivo }}</p>
+  {% elif pode_gravar %}
+  {% for aviso in mapa_situacao.avisos %}<p class="notice warning">{{ aviso }}</p>{% endfor %}
+  <form method="post" action="{{ url_for('ri_geo_gerar_mapa', matricula_id=g.matricula_id) }}" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Nº do polígono no Mapa do ONR <input name="numero_poligono" inputmode="numeric" maxlength="10" value="{{ mapa.numero_poligono_mapa if mapa and mapa.numero_poligono_mapa else '' }}"></label>
+    <label>Categoria de precisão (ITN 003) <select name="categoria"><option value="">não informada</option>{% for c in (1, 2, 3) %}<option value="{{ c }}"{% if mapa and mapa.categoria_poligono == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+    <label class="span2">Link do QR do polígono no Mapa (https://…onr.org.br/…) <input name="link" maxlength="500" value="{{ mapa.link_mapa_onr if mapa and mapa.link_mapa_onr else '' }}"></label>
+    <div><button class="button primary">{{ 'Gerar de novo' if mapa else 'Gerar o mapa' }}</button>
+      <small class="muted">Nada se apaga: cada geração é guardada, e a ficha imprime a mais nova. O sistema não fala com o Mapa do ONR: número e link são os que você copiou de lá.</small></div>
+  </form>
+  {% endif %}
+  </div></section>
+{% endif %}
+
 {% if historico %}<section class="panel"><div class="panel-head"><span>Outros polígonos desta matrícula</span></div>
   <div style="padding:12px"><ul>{% for h in historico %}<li><a href="{{ url_for('ri_geo_ver', geometria_id=h.id) }}">#{{ h.id }}</a> — {{ h.situacao }} · {{ (h.criado_em or '')[:10] }}</li>{% endfor %}</ul></div></section>{% endif %}
 {% endblock %}

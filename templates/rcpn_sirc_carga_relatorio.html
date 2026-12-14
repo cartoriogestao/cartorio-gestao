@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}SIRC — lote {{ lote }} da carga registrado pelo relatório{% endblock %}
+{% block content %}
+<h1>SIRC — lote {{ lote }} da carga registrado pelo relatório</h1>
+<p>Registrado em Envios às Centrais, sem mandar nada ao SIRC. Identificação do Arquivo
+   <code>{{ r.identificacao }}</code>; protocolo <code>{{ r.protocolo }}</code>.</p>
+<ul>
+  <li><strong>{{ r.contagens.enviado }}</strong> ENVIADO (inseridos pelo SIRC-Web);</li>
+  <li><strong>{{ r.contagens.ja_no_sirc }}</strong> JA_NO_SIRC (o SIRC disse que o registro
+      já estava lá);</li>
+  <li><strong>{{ r.contagens.nao_registrados }}</strong> não registrado(s): voltam na próxima
+      montagem.</li>
+</ul>
+{% if r.nao_registrados %}
+<h2>Não registrados, com a mensagem do SIRC</h2>
+<p class="small">Corrija o dado na ficha do assento antes de mandar de novo.</p>
+<div class="table-wrap"><table class="tabela">
+  <thead><tr><th>Matrícula</th><th>Assento</th><th>Mensagem do SIRC</th></tr></thead>
+  <tbody>
+  {% for x in r.nao_registrados %}
+    <tr><td><code>{{ x.matricula_sirc }}</code></td>
+        <td><a href="{{ url_for('rcpn_assento', assento_id=x.referencia.split(':')[1]|int) }}">{{ x.referencia.split(':')[1] }}</a></td>
+        <td class="small">{{ x.mensagem }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+<p><a class="button" href="{{ url_for('rcpn_sirc', carga='montar') }}#sirc-carga">Voltar à carga do acervo</a></p>
+{% endblock %}

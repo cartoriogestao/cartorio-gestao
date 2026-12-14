@@ -1,6 +1,8 @@
 """Os caminhos do Windows no servidor reserva do macOS (caminhos_reserva.py)."""
 from __future__ import annotations
 
+import pytest
+
 import banco_pg
 import caminhos_reserva as C
 
@@ -57,3 +59,28 @@ def test_o_nativo_troca_linha_e_parametros(monkeypatch):
     assert C.parametros_para_o_banco((f"{MAC}/a.pdf", 3)) == (r"C:\ProgramData\CartorioGestao\arquivos\a.pdf", 3)
     assert C.parametros_para_o_banco({"p": f"{MAC}/a.pdf"}) == {"p": r"C:\ProgramData\CartorioGestao\arquivos\a.pdf"}
     assert C.parametros_para_o_banco(None) is None
+
+
+@pytest.mark.skipif(not banco_pg.ativo(), reason="grava e lê no PostgreSQL (CG_PG_DSN)")
+def test_o_nativo_grava_na_forma_do_windows_e_le_na_do_mac(monkeypatch):
+    """A camada nativa (`bd_nativo.Banco`, #757) no banco de verdade: o caminho do Mac entra
+    na forma do Windows, e o do Windows sai como o do Mac."""
+    import psycopg
+
+    import bd_nativo
+    monkeypatch.setenv(C.VARIAVEL, MAPA)
+    monkeypatch.delenv("CG_MODO_RESERVA", raising=False)
+    monkeypatch.setattr(C, "_CACHE", {})
+    mac = f"{MAC}/rc/a.pdf"
+    windows = r"C:\ProgramData\CartorioGestao\arquivos\rc\a.pdf"
+    with psycopg.connect(banco_pg.dsn(), autocommit=True) as pg:
+        pg.execute("CREATE TEMP TABLE caminhos_do_nativo (id int, digi_path text)")
+        bd = bd_nativo.Banco(pg)
+        bd.escrever("INSERT INTO caminhos_do_nativo VALUES (%s, %s)", (1, mac))
+        # o banco guarda a forma do Windows (lido cru, sem a camada)
+        assert pg.execute("SELECT digi_path FROM caminhos_do_nativo WHERE id = 1").fetchone()[0] == windows
+        # o que a réplica trouxe do Windows sai, pela camada, como o caminho do Mac
+        pg.execute("INSERT INTO caminhos_do_nativo VALUES (2, %s)", (windows,))
+        assert bd.ler("SELECT id, digi_path FROM caminhos_do_nativo ORDER BY id") == [
+            {"id": 1, "digi_path": mac}, {"id": 2, "digi_path": mac}]
+        assert bd.valor("SELECT digi_path FROM caminhos_do_nativo WHERE id = %s", (2,)) == mac

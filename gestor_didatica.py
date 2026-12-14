@@ -31,6 +31,7 @@ import gestor_erros as GER
 TELA = {
     "SIRC": ("Registro Civil → SIRC", "/rcpn/sirc"),
     "SIRC_CANCELAMENTO": ("Registro Civil → SIRC (cancelamentos)", "/rcpn/sirc"),
+    "SIRC_SEM_MOVIMENTO": ("Registro Civil → SIRC (mês sem movimento)", "/rcpn/sirc"),
     "FUNAI": ("Registro Civil → FUNAI", "/rcpn/funai"),
     "CRC": ("Registro Civil → CRC", "/rcpn/crc"),
     "OBITO_MENSAL": ("Registro Civil → Comunicações", "/rcpn/comunicacoes"),
@@ -111,6 +112,13 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "atraso tem multa de 1 a 5 salários mínimos (art. 224).",
         ["Abra Registro Civil → IBGE, gere o mapa do trimestre e entregue.",
          "Registre a entrega na mesma tela."]),
+    "SIRC_SEM_MOVIMENTO": (
+        "O mês sem nenhum registro de nascimento, natimorto, casamento ou óbito "
+        "também se comunica ao SIRC, com a declaração de mês sem movimento, até "
+        "o 5º dia útil do mês seguinte (art. 225, § 3º).",
+        ["Abra Registro Civil → SIRC, quadro «Mês sem movimento».",
+         "Mande a declaração do mês pela API, ou gere o arquivo, suba no "
+         "SIRC-Web e registre ali mesmo o protocolo que ele devolveu."]),
     "SIRC_ALTERACAO_ACERVO": (
         "A averbação, a anotação e a retificação lavradas aqui também vão ao SIRC "
         "em 1 dia útil (art. 225), mesmo quando o assento é do acervo. O arquivo "
@@ -118,7 +126,8 @@ GUIA: dict[str, tuple[str, list[str]]] = {
         "fica nesta lista.",
         ["Suba pelo SIRC-Web como «Alteração» do registro, com o registro inteiro.",
          "Registre o envio, com o protocolo, em Administrativo → Envios às Centrais.",
-         "Se o ato não é devido ao SIRC, dispense ali mesmo, com o motivo escrito."]),
+         "Se o ato não é devido ao SIRC, o ADMIN o dispensa ali mesmo, com o "
+         "motivo escrito."]),
     "RCPN_AVERIGUACAO_REMESSA": (
         "O termo de alegação de paternidade vai ao juiz (Lei 8.560/1992, art. 2º); "
         "a casa tem 30 dias.",
@@ -181,6 +190,15 @@ GUIA: dict[str, tuple[str, list[str]]] = {
          "item que pagou o selo paga o retificador, sem cobrança nova.",
          "Retifique o selo antigo no Portal do Selo com o número do retificador e "
          "confirme na ficha."]),
+    "CREDITO_SELO_CANCELADO": (
+        "O selo foi cancelado e o pagamento dele voltou ao caixa como crédito do "
+        "protocolo. O próximo selo do mesmo ato, ou do mesmo item, usa o crédito "
+        "sozinho; este aviso fica enquanto ninguém o usou.",
+        ["Se o ato vai ser refeito, refaça-o pelo mesmo protocolo: o selo novo usa "
+         "o crédito.",
+         "Se o serviço mudou, ajuste o item no caixa antes de selar.",
+         "Se o cliente não volta, devolva o valor pelo caixa (estorno ou saída, com "
+         "recibo) e feche o crédito na ficha do protocolo, com o motivo."]),
     "SELO_RETIFICADOR_PENDENTE": (
         "O selo retificador já foi emitido, mas a retificação no Portal do Selo "
         "ainda não foi confirmada: o selo antigo continua nas contas.",

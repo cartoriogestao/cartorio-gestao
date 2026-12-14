@@ -86,7 +86,9 @@ def test_a_resposta_leva_o_bom_e_o_nome(cg_app):
 #: quem tem de passar pelo helper.
 QUEM_MONTA = {"selo_portal_web.py": "selo_portal.py",
               "produtividade_web.py": "produtividade.py",
-              "onr_ir_lotes_web.py": "onr_ir_lotes.py"}
+              "onr_ir_lotes_web.py": "onr_ir_lotes.py",
+              # #789: a «Lista para conferir» da carga do SIRC.
+              "atribuicoes_web.py": "sirc_remessa.py"}
 
 
 def _fontes() -> list[Path]:

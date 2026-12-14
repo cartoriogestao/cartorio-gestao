@@ -30,6 +30,8 @@ COMANDOS
     desligar           o Mac, que assumiu, leva ao Windows o que SÓ ELE gravou (linha a linha,
                        desde o marco), confere e volta a ser reserva; sem --gravar, só a prévia
                        (tools/reserva_volta.py)
+    volta-automatica   o desligar sem botão, pela sincronia: com o Mac principal, quando o
+                       Windows responde há 10 minutos seguidos, o Mac devolve e volta a ser reserva
     voltar             devolve ao principal só as linhas novas e religa a réplica (o desligar
                        substitui: em horas de balcão o Mac também altera linhas)
     chave-da-reserva   sorteia o par de chaves da reserva (uma vez) e mostra a pública
@@ -44,6 +46,7 @@ AS CONEXÕES (nunca com senha na linha: a senha vai no `~/.pgpass`, como no prin
     CG_RESERVA_VOLTA_PSQL      o psql.exe do Windows
     CG_RESERVA_VOLTA_PGPASS    o arquivo de senha do serviço do sistema, no Windows (a senha fica lá)
     CG_RESERVA_VOLTA_PASTA     a pasta do Windows onde o SQL da volta fica enquanto roda
+    CG_RESERVA_VOLTA_AUTOMATICA  0 desliga a volta automática (padrão: ligada)
 """
 from __future__ import annotations
 
@@ -1109,6 +1112,15 @@ def _apagar_slot_velho(principal: str) -> None:
 
 # ------------------------------------------------------------------ desligar (o Mac devolve)
 
+def ficar_em_modo_reserva(env: Path) -> None:
+    """O reserva.env volta ao modo reserva, e ESTE processo também: a trava do `montar` lê o modo
+    do ambiente. Em 11/12/2026 só o arquivo mudou, e a réplica não foi refeita ao fim do desligar
+    («recuso apagar schema na porta 5434 da produção»): o processo ainda se via principal."""
+    import reserva_volta as V
+    env.write_text(V.env_de_reserva(env.read_text(encoding="utf-8")), encoding="utf-8")
+    os.environ["CG_MODO_RESERVA"] = "1"
+
+
 def desligar(local: str, principal: str, schema: str, confirmacao: str, *, gravar: bool,
              marco: Path, env: Path, dados: Path) -> int:
     """O Mac, que assumiu, leva ao Windows o que só ele gravou e volta a ser reserva
@@ -1171,7 +1183,7 @@ def desligar(local: str, principal: str, schema: str, confirmacao: str, *, grava
     def mac_so_le() -> None:
         em_andamento.write_text(carimbo + "\n", encoding="utf-8")
         shutil.copy2(env, env.with_name(env.name + f".antes-da-volta-{carimbo}"))
-        env.write_text(V.env_de_reserva(env.read_text(encoding="utf-8")), encoding="utf-8")
+        ficar_em_modo_reserva(env)
         prefixo = os.environ.get("CG_LAUNCHD_PREFIXO") or "br.com.cartoriogestao"
         subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{prefixo}.servidor"],
                        check=False)
@@ -1225,6 +1237,52 @@ def desligar(local: str, principal: str, schema: str, confirmacao: str, *, grava
         planejar=planejar, mostrar=mostrar, apagar_marco=apagar_marco, mac_so_le=mac_so_le,
         despejar_mac=despejar_mac, separar_arquivos=separar_arquivos, transmitir=transmitir,
         conferir_levadas=conferir_levadas, refazer_replica=refazer_replica, limpar=limpar)
+
+
+ARQUIVO_DE_CONFLITO = "volta-parada-por-conflito.txt"
+
+
+def volta_automatica(local: str, principal: str, schema: str, *, marco: Path, env: Path,
+                     dados: Path, agora: float | None = None, desligar_=None) -> int:
+    """Ordem do oficial, 11/12/2026: a volta ao Windows sem botão. Roda a cada 5 minutos (a
+    sincronia). Com o Mac principal (ou um desligar que parou no meio), quando o Windows responde
+    há ESPERA_DO_WINDOWS_S seguidos (o banco pela réplica e o psql de lá pelo ssh), faz o
+    desligar com gravação. Conflito nas tabelas dos atos para e fica para o oficial
+    (ARQUIVO_DE_CONFLITO): a sincronia não insiste até ele decidir.
+
+    Sai 0 sem nada a fazer ou pronto, 3 com conflito, 1 se a volta falhou (tenta de novo na
+    próxima rodada)."""
+    import time
+    import reserva_volta as V
+    if (os.environ.get("CG_RESERVA_VOLTA_AUTOMATICA") or "1").strip() == "0":
+        return 0
+    pasta = dados / "contingencia"
+    em_andamento = (pasta / "volta-em-andamento").exists()
+    principal_aqui = env.is_file() and V.modo_principal(env.read_text(encoding="utf-8"))
+    if not (principal_aqui or em_andamento) or not marco.is_file():
+        return 0
+    if (pasta / ARQUIVO_DE_CONFLITO).exists():
+        return 3
+    responde = _principal_responde(principal) and not V.testar_destino(V.Destino.do_ambiente())
+    agora = time.time() if agora is None else agora
+    estado = pasta / "windows-respondendo-desde.txt"
+    if not V.windows_de_volta(estado, responde, agora):
+        if responde:
+            falta = V.ESPERA_DO_WINDOWS_S - (agora - float(estado.read_text(encoding="utf-8")))
+            print(f"volta automática: o Windows responde; a volta começa em {max(0, int(falta // 60))} min "
+                  "se ele seguir no ar")
+        return 0
+    print("volta automática: o Windows responde há 10 minutos — o Mac devolve o que gravou")
+    codigo = (desligar_ or desligar)(local, principal, schema, V.FRASE, gravar=True,
+                                     marco=marco, env=env, dados=dados)
+    if codigo == 3:
+        (pasta / ARQUIVO_DE_CONFLITO).write_text(
+            "A volta automática parou: o Mac e o Windows mudaram as mesmas linhas (o plano está\n"
+            "em plano-da-volta-*.txt). O Mac está só lendo; o Windows segue lançando. Quem decide\n"
+            "é o oficial; depois de resolver, apague este arquivo.\n", encoding="utf-8")
+    if codigo == 0:
+        estado.unlink(missing_ok=True)
+    return codigo
 
 
 def _versao_no_banco(c, schema: str) -> str:
@@ -1291,6 +1349,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="grava no Windows (sem isto, só a prévia do que gravaria)")
     p.add_argument("--marco", help="a cópia do Mac de quando assumiu (padrão: contingencia/marco.txt)")
     p.add_argument("--env", help="o reserva.env (padrão: o da pasta de dados)")
+    sub.add_parser("volta-automatica", help="o desligar sem botão, quando o Windows volta (sincronia)")
     p = sub.add_parser("voltar")
     p.add_argument("--confirmo", default="")
     p.add_argument("--remontar", action="store_true",
@@ -1323,17 +1382,23 @@ def main(argv: list[str] | None = None) -> int:
         except TRAVA.ProducaoProtegida as erro:
             print(f"Recuso: {erro}", file=sys.stderr)
             return 2
-    if a.comando == "desligar":
+    if a.comando in ("desligar", "volta-automatica"):
         principal = _dsn("CG_RESERVA_PRINCIPAL_DSN", a.principal)
         dados = Path((os.environ.get("CARTORIO_GESTAO_DATA") or "").strip() or ".").expanduser()
         marcador = dados / "contingencia" / "marco.txt"
-        if a.marco:
+        if getattr(a, "marco", None):
             marco = Path(a.marco).expanduser()
         elif marcador.is_file():
             marco = Path(marcador.read_text(encoding="utf-8").strip())
         else:
             marco = dados / "contingencia" / "reserva.dump"
-        env = Path(a.env).expanduser() if a.env else dados / "reserva.env"
+        env = Path(a.env).expanduser() if getattr(a, "env", None) else dados / "reserva.env"
+        if a.comando == "volta-automatica":
+            try:
+                return volta_automatica(local, principal, a.schema, marco=marco, env=env, dados=dados)
+            except TRAVA.ProducaoProtegida as erro:
+                print(f"Recuso: {erro}", file=sys.stderr)
+                return 2
         try:
             return desligar(local, principal, a.schema, a.confirmo, gravar=a.gravar,
                             marco=marco, env=env, dados=dados)

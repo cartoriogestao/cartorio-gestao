@@ -621,6 +621,11 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     # escolhia o tipo do selo e se perdia. É ela que diz que o reconhecimento de filiação não se transcreve
     # na certidão em breve relato (Lei 8.560/1992, art. 6º).
     ("rc_atos", "natureza", "TEXT"),
+    # A DATA DO MOTIVO DA AVERBAÇÃO JUDICIAL (09/12/2026): a data da sentença, que o
+    # SIRC exige em `dataMotivoAverbacao` («Averbação 1 - Data do Motivo: Campo
+    # obrigatório»). Só a judicial a usa; a administrativa vai com a data do ato.
+    # Ver `sirc_remessa.data_do_motivo`; informa-se em «SIRC: data do motivo».
+    ("rc_atos", "data_motivo", "TEXT"),
     # O TESTAMENTO, A QUINTA PERGUNTA — decisão do oficial, 02/11/2026 (ensaio de atos, item 4): «se
     # faleceu com testamento conhecido» (LRP art. 80, 6º) é pergunta para toda morte, e o campo de texto
     # livre deixava o termo calar ou dizer «Deixou testamento conhecido: NAO».

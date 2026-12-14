@@ -31,6 +31,9 @@ AS EXCEÇÕES
       conflito: ela não muda.
     - NUNCA VÃO (`fora`): as configurações de pasta que o assumir apontou para o Mac
       (`archive_root` e as outras), porque o caminho é do Mac.
+    - AS TABELAS DA AUTOMAÇÃO QUE OS DOIS GRAVAM (`SO_DO_WINDOWS`, `CONFLITO_FICA_NO_WINDOWS`,
+      11/12/2026): o WhatsApp, a IA e os dois fatores ficam com o Windows; nas dispensas de aviso
+      e nas tarefas, o conflito fica com o Windows. Não param a volta automática.
     - A NUMERAÇÃO PRÓPRIA (`NUMERACAO` e os índices únicos do Windows): linha levada cujo número
       (selo, recibo, número do protocolo) já exista no Windows em OUTRA linha para a volta. Dois
       atos com o mesmo selo não se resolvem sozinhos.
@@ -91,6 +94,23 @@ ID_NOVO = {"audit_logs": ("id", "hash_anterior", "hash_linha", "hash_versao")}
 #: únicos de lá). Vazio não conta.
 NUMERACAO = ("selo", "recibo_id", "numero", "numero_selo", "codigo_selo")
 
+#: TABELAS DA AUTOMAÇÃO QUE OS DOIS SERVIDORES GRAVAM (regra do oficial, 11/12/2026: «a
+#: sincronização do que foi feito no reserva para o principal precisa ser automática»).
+#: Naquele dia o Windows voltou com o Mac ainda principal, e os dois puxaram as mesmas mensagens
+#: do WhatsApp, cada um com o seu número: todo o WhatsApp deu conflito e a volta parou.
+#:   - só do Windows: o que o Mac mexeu nelas não vai. O WhatsApp é puxado de novo pelo vigia de
+#:     lá, a contagem da IA é só contagem, o código de dois fatores vence em minutos;
+#:   - conflito fica com o Windows: o que só o Mac mexeu vai; a linha que os dois mexeram fica
+#:     como está no Windows (dispensa de aviso do dia, tarefa).
+#: Nas outras tabelas (os atos, o caixa, os envios), conflito continua parando a volta.
+SO_DO_WINDOWS = ("dois_fatores",)
+SO_DO_WINDOWS_PREFIXOS = ("wa_", "ia_")
+CONFLITO_FICA_NO_WINDOWS = ("nu_aviso_dispensa", "tasks")
+
+#: A volta automática (`reserva.py volta-automatica`, pela sincronia de 5 em 5 minutos): o
+#: Windows tem de responder sem falha por este tempo antes de o Mac devolver o lançamento.
+ESPERA_DO_WINDOWS_S = 10 * 60
+
 #: Quem grava no Windows, quando a variável não diz outro.
 USUARIO_DA_VOLTA = "cg_sistema"
 
@@ -116,6 +136,7 @@ class Plano:
     id_novo: list = field(default_factory=list)    # entram com id novo (ID_NOVO)
     iguais: list = field(default_factory=list)     # o Mac mexeu e o Windows já tem igual
     fora: list = field(default_factory=list)       # o Mac mexeu, mas não vai (o caminho do Mac)
+    do_windows: list = field(default_factory=list)  # o Mac mexeu, mas vale a do Windows (a regra)
     trocar_tudo: bool = False
     conflitos: list = field(default_factory=list)
     #: Os grupos de colunas de numeração própria da tabela (conferidos de novo na transação).
@@ -150,6 +171,39 @@ def decidir_por_chave(tabela: str, mac: dict, windows: dict, marco: dict, *,
         else:
             plano.conflitos.append(chave)
     return plano
+
+
+def so_do_windows(tabela: str) -> bool:
+    return tabela in SO_DO_WINDOWS or tabela.startswith(SO_DO_WINDOWS_PREFIXOS)
+
+
+def aplicar_regras(plano: Plano) -> Plano:
+    """As tabelas da automação que os dois gravam (SO_DO_WINDOWS, CONFLITO_FICA_NO_WINDOWS)."""
+    if so_do_windows(plano.tabela):
+        plano.do_windows.extend(plano.levar + plano.apagar + plano.id_novo + plano.conflitos)
+        if plano.trocar_tudo:
+            plano.do_windows.append("(a tabela inteira)")
+        plano.levar, plano.apagar, plano.id_novo, plano.conflitos = [], [], [], []
+        plano.trocar_tudo = False
+    elif plano.tabela in CONFLITO_FICA_NO_WINDOWS and plano.conflitos:
+        plano.do_windows.extend(plano.conflitos)
+        plano.conflitos = []
+    return plano
+
+
+def windows_de_volta(estado: Path, responde: bool, agora: float,
+                     espera: float = ESPERA_DO_WINDOWS_S) -> bool:
+    """O Windows voltou de vez? `estado` guarda desde quando ele responde sem falha; uma falha
+    zera a conta. Só depois de `espera` segundos seguidos a volta automática começa."""
+    if not responde:
+        estado.unlink(missing_ok=True)
+        return False
+    try:
+        desde = float(estado.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        desde = agora
+        estado.write_text(f"{agora}\n", encoding="utf-8")
+    return agora - desde >= espera
 
 
 def separar_ja_levadas(novas: dict, windows: Counter) -> tuple[list, list]:
@@ -223,6 +277,7 @@ def resumo_do_plano(planos: list[Plano]) -> list[str]:
         partes = []
         for rotulo, lista in (("levar", p.levar), ("apagar", p.apagar), ("com id novo", p.id_novo),
                               ("já iguais no Windows", p.iguais), ("fora (caminho do Mac)", p.fora),
+                              ("fica a do Windows (automação dos dois)", p.do_windows),
                               ("CONFLITO", p.conflitos)):
             if lista:
                 partes.append(f"{rotulo} {len(lista)}")
@@ -474,7 +529,7 @@ def planejar(cm, cw, cs, schema: str, *, fora: dict | None = None):
             continue                                    # o Mac não mexeu nesta tabela
         mac, marco = linhas(cm, schema, tab), linhas(cs, schema, tab)
         if not tab.chave:
-            plano = decidir_sem_chave(nome, mac, linhas(cw, schema, tab), marco)
+            plano = aplicar_regras(decidir_sem_chave(nome, mac, linhas(cw, schema, tab), marco))
             if plano.trocar_tudo and not tw[nome].apaga_sem_chave:
                 problemas.append(f"{nome}: sem chave primária e sem REPLICA IDENTITY FULL no Windows: "
                                  "não dá para apagar as linhas de lá")
@@ -482,8 +537,8 @@ def planejar(cm, cw, cs, schema: str, *, fora: dict | None = None):
             esperado[nome] = {"*": h, "#": n}
         else:
             refeitas = ID_NOVO.get(nome)
-            plano = decidir_por_chave(nome, mac, linhas(cw, schema, tab), marco,
-                                      id_novo=bool(refeitas), fora=fora.get(nome, ()))
+            plano = aplicar_regras(decidir_por_chave(nome, mac, linhas(cw, schema, tab), marco,
+                                                     id_novo=bool(refeitas), fora=fora.get(nome, ())))
             if refeitas and plano.id_novo:
                 novas = {k: h for k, h in linhas(cm, schema, tab, refeitas).items() if k in set(plano.id_novo)}
                 plano.id_novo, ja = separar_ja_levadas(novas, Counter(linhas(cw, schema, tab, refeitas).values()))
@@ -785,7 +840,10 @@ def powershell_da_volta(d: Destino, nome: str, *, so_testar: bool = False) -> st
     num arquivo ao lado, e os dois apagados ao fim. Nenhuma senha aparece aqui."""
     sql = d.pasta.rstrip("\\/") + "\\" + nome
     saida = sql + ".saida.txt"
-    base = (f"$env:PGPASSFILE = {_ps(d.arquivo_de_senha)}; $env:PGCLIENTENCODING = 'UTF8'; "
+    # UTF-8 na volta pelo ssh (o console do Windows fala cp850: «prévia» chegava quebrada) e sem a
+    # barra de progresso, que sai em CLIXML pelo canal de erro
+    base = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; "
+            f"$env:PGPASSFILE = {_ps(d.arquivo_de_senha)}; $env:PGCLIENTENCODING = 'UTF8'; "
             f"$p = {_ps(d.psql)}; ")
     if so_testar:
         return base + (f"if (-not (Test-Path $p)) {{ 'FALTA psql' }}; "
@@ -804,10 +862,24 @@ def codificado(roteiro: str) -> str:
     return base64.b64encode(roteiro.encode("utf-16-le")).decode("ascii")
 
 
+def _texto(dado) -> str:
+    """A resposta do Windows: UTF-8; se não for (a mensagem que o PowerShell solta antes de o
+    roteiro trocar a codificação vem em cp850), lê como cp850 em vez de quebrar."""
+    if isinstance(dado, str):
+        return dado
+    try:
+        return (dado or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return dado.decode("cp850", "replace")
+
+
 def _ssh(d: Destino, roteiro: str, rodar=subprocess.run):
-    return rodar(["ssh", "-o", "BatchMode=yes", d.ssh,
-                  f"powershell -NoProfile -NonInteractive -EncodedCommand {codificado(roteiro)}"],
-                 capture_output=True, text=True, check=False)
+    # o tempo-limite: a volta automática testa o Windows a cada 5 minutos, e com ele fora do ar o
+    # ssh esperaria o tempo do TCP
+    feito = rodar(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", d.ssh,
+                   f"powershell -NoProfile -NonInteractive -EncodedCommand {codificado(roteiro)}"],
+                  capture_output=True, check=False)
+    return subprocess.CompletedProcess(feito.args, feito.returncode, _texto(feito.stdout), _texto(feito.stderr))
 
 
 def _limpo(texto: str) -> str:

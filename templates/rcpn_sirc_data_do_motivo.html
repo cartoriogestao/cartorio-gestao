@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}SIRC — data do motivo das averbações{% endblock %}
+{% block content %}
+<h1>SIRC — data do motivo das averbações</h1>
+<p><a href="{{ url_for('rcpn_assento', assento_id=assento.id) }}">{{ assento.nome or 'assento' }}</a>
+   <span class="small muted">{{ (assento.especie or '')|title }} · nº {{ assento.numero or '—' }} · matrícula {{ assento.matricula or '—' }}</span></p>
+
+<div class="card">
+  <p>O SIRC exige, em toda averbação, a <strong>data do motivo</strong>, menor ou igual à data da averbação.
+     A averbação <strong>administrativa</strong> (art. 110, CPF, outros sem ordem de juiz) vai com a data do próprio ato.
+     A <strong>judicial</strong> vai com a data da <strong>sentença</strong>, informada aqui; sem ela, a averbação fica retida.</p>
+</div>
+
+{% if averbacoes %}
+<div class="table-wrap"><table class="tabela">
+  <thead><tr><th>Averbação</th><th>Fundamento</th><th>Natureza do motivo</th><th>Vai ao SIRC</th><th>Data da sentença</th></tr></thead>
+  <tbody>
+  {% for x in averbacoes %}
+    <tr><td class="small">{{ (x.data_ato or '')[:10] }}{% if x.natureza %} · {{ x.natureza }}{% endif %}</td>
+        <td class="small">{{ x.fundamento or '—' }}</td>
+        <td class="small">{{ x.natureza_do_motivo|lower }}</td>
+        <td class="small">{% if x.vai %}{{ x.vai }}{% else %}<span class="danger">retida: falta a data</span>{% endif %}</td>
+        <td class="small">
+          {% if x.natureza_do_motivo == JUDICIAL %}
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="ato_id" value="{{ x.id }}">
+            <input type="date" name="data_motivo" value="{{ (x.data_motivo or '')[:10] }}">
+            <button class="button">Gravar</button>
+          </form>
+          {% else %}<span class="muted">a do ato</span>{% endif %}
+        </td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p class="muted">Este assento não tem averbação.</p>
+{% endif %}
+{% endblock %}

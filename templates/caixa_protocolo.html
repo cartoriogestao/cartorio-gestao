@@ -209,6 +209,40 @@
 </section>
 {% endif %}
 
+{# O CRÉDITO DO SELO CANCELADO — F016, 09/12/2026: «selos cancelados no
+   sistema precisam voltar automaticamente para o valor no caixa para usar no
+   próximo selo». O pagamento do selo cancelado volta ao protocolo (a unidade
+   do item ou o débito do depósito) e o selo seguinte do mesmo serviço o usa.
+   Aqui o rastro, e o «devolvido ao cliente» para o que não vai ser usado. #}
+{% if creditos_de_selo %}
+<section class="panel" id="creditos-de-selo" data-fase="itens">
+  <div class="panel-head"><span>Crédito de selo cancelado</span>
+    <span class="small muted">{{ creditos_de_selo|selectattr('situacao', 'equalto', 'ABERTO')|list|length }} em aberto</span></div>
+  <table class="small">
+    <thead><tr><th>Selo cancelado</th><th>Item</th><th>Valor</th><th>Cancelado em</th><th>Situação</th><th></th></tr></thead>
+    <tbody>
+    {% for c in creditos_de_selo %}
+    <tr>
+      <td>{{ c.selo_numero }}</td>
+      <td>{{ c.codigo_ato or c.forma }}{% if c.unidades %} ({{ c.unidades }} un.){% endif %}</td>
+      <td>{% if c.valor_centavos is not none %}R$ {{ c.valor_centavos|centavos_reais }}{% else %}—{% endif %}</td>
+      <td>{{ fmt_date(c.criado_em) }}</td>
+      <td>{% if c.situacao == 'ABERTO' %}<strong>em aberto</strong> — paga o próximo selo do mesmo serviço
+          {% elif c.situacao == 'USADO' %}usado em {{ fmt_date(c.usado_em) }}{% if c.usado_por_tabela %} ({{ c.usado_por_tabela }} {{ c.usado_por_ato_id }}){% endif %}
+          {% else %}devolvido ao cliente em {{ fmt_date(c.encerrado_em) }}: {{ c.nota_encerramento }}{% endif %}</td>
+      <td>{% if c.situacao == 'ABERTO' and user.role in ['ADMIN','MANAGER'] %}
+        <form method="post" action="{{ url_for('caixa_credito_de_selo_devolvido', protocolo_id=p.id, credito_id=c.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input name="motivo" placeholder="Como foi devolvido (estorno, recibo…)" minlength="10" required>
+          <button class="button">Devolvido ao cliente</button>
+        </form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 {# AS EXIGÊNCIAS DESTE ATENDIMENTO — 26/10/2026, «precisamos que todas as
    atribuições tenham nota de exigência». A lista é a da leitura única
    (`caixa_exigencia.exigencias_abertas_do_protocolo`), a mesma do portal do
@@ -391,6 +425,19 @@
   e R$ {{ parcial.pago_nos_itens }} já pagos em parte dos itens{% endif %}.
   <br><span class="small">Receba o resto como depósito prévio do protocolo ou numa cobrança
   (Caixa → Cobrança): o item quita sozinho quando a soma das formas fechar.</span>
+</div>
+{% endif %}
+{# O ITEM SEM VALOR (protocolo 2026.11.59, 09/12/2026). Item aberto de R$ 0,00
+   não entra na conta do pagamento, mas segura o «pago» do protocolo: pode ser
+   o preço que ainda não foi calculado. A ficha diz qual é. #}
+{% set sem_valor = atos|rejectattr('quitado')|rejectattr('gratuito')|selectattr('valor_total', 'in', ['0,00', '0', '', None])|list %}
+{% if sem_valor %}
+<div class="flash warning" data-fase="itens" id="cg-item-sem-valor">
+  <strong>{{ sem_valor|length }} item(ns) sem valor</strong>
+  ({% for a in sem_valor %}{{ a.codigo_ato or a.descricao }}{% if not loop.last %}, {% endif %}{% endfor %}):
+  calcule o valor ou remova o item.
+  <br><span class="small">Os itens com valor quitam quando o pagamento completo entrar; o protocolo
+  só fica pago depois que o item sem valor for resolvido.</span>
 </div>
 {% endif %}
 

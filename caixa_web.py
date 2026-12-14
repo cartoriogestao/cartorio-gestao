@@ -2074,8 +2074,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # A cobrança que paga o protocolo sozinha (G020): a tela avisa ao
             # lado do «quitar», e a rota recusa a baixa à mão como Boleto.
             cobrancas_do_protocolo = CB.cobrancas_que_pagam(con, protocolo_id)
+            # O pagamento de selo cancelado que voltou ao protocolo (F016).
+            import selo_credito as SCR
+            creditos_de_selo = SCR.do_protocolo(con, protocolo_id)
         return render_template("caixa_protocolo.html", p=p, atos=atos,
                                cobrancas_do_protocolo=cobrancas_do_protocolo,
+                               creditos_de_selo=creditos_de_selo,
                                terceiros_do_protocolo=terceiros_do_protocolo,
                                terceiros_sem_recibo=[t for t in terceiros_do_protocolo
                                                      if t["lancamento_vivo"]
@@ -2115,6 +2119,44 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                acompanhamento=acompanhamento,
                                parcial=parcial,
                                pagamento_integrado=_pagamento_integrado())
+
+    # ---------------------------------------- o crédito do selo cancelado (F016)
+
+    @app.route("/caixa/protocolos/<int:protocolo_id>/creditos-de-selo/<int:credito_id>/devolvido",
+               methods=["POST"])
+    @roles_required("ADMIN", "MANAGER")
+    def caixa_credito_de_selo_devolvido(protocolo_id, credito_id):
+        """O crédito do selo cancelado foi devolvido ao cliente: fecha. ESCREVE.
+
+        Só REGISTRA o que o caixa fez (o estorno ou a saída, com recibo): o
+        dinheiro não se move aqui. A unidade devolvida sai do saldo do item,
+        para o próximo selo não usar um pagamento que já voltou ao cliente
+        (`selo_credito.devolver_ao_cliente`). Só ADMIN e gerente.
+        """
+        import selo_credito as SCR
+        volta = redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id)
+                         + "#creditos-de-selo")
+        with db.connect() as con:
+            c = banco(con).um("SELECT protocolo_id FROM cx_selo_creditos WHERE id = %s",
+                              (int(credito_id),)) \
+                if banco(con).tem_tabela("cx_selo_creditos") else None
+        if not c or int(c["protocolo_id"] or 0) != int(protocolo_id):
+            abort(404)
+        try:
+            with db.transaction() as con:
+                feito = SCR.devolver_ao_cliente(con, credito_id,
+                                                motivo=request.form.get("motivo"),
+                                                usuario=usuario_nome(), agora=db.now())
+        except SCR.CreditoError as e:
+            flash(str(e), "danger")
+            return volta
+        audit("SELO_CREDITO_DEVOLVIDO_AO_CLIENTE", "PROTOCOLO", protocolo_id,
+              {"credito_id": feito["id"], "selo": feito["selo_numero"],
+               "valor_centavos": feito["valor_centavos"],
+               "motivo": feito["nota_encerramento"]})
+        flash(f"Crédito do selo {feito['selo_numero']} fechado como devolvido ao cliente.",
+              "success")
+        return volta
 
     # ---------------------------------------- o cálculo que vira serviço
 

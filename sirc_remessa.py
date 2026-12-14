@@ -89,10 +89,11 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import re
 import sqlite3
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -104,6 +105,7 @@ import ibge_geracao as IBG
 import rc_assento as RCA
 import rc_cpf_das_cargas as CPFS
 import rc_matricula as RCM
+from ri_schema import soma_dias_uteis
 from ri_schema import valida_cpf_cnpj as _cpf_valido
 
 
@@ -523,7 +525,28 @@ MARCADOR_IGNORADO: dict[str, str] = {
     "codigoIBGEUFLogradouro": "codigoIBGEUFLogradouroIgnorado",
     "codigoIBGEUFLogradouroObito": "codigoIBGEUFLogradouroObitoIgnorado",
     "numeroLogradouroObito": "numeroLogradouroObitoIgnorado",
+    # **OS QUATRO DO ENDEREÇO DO CÔNJUGE (T063-C, 11/12/2026)**, lidos em
+    # `conjugeAbstrato` (MovimentoCasamentoTO.xsd): o SIRC-Web recusou seis
+    # casamentos de 2016 a 2022 da carga pedindo «informado ou ignorado» para o
+    # logradouro, o número, o município e a UF de cada cônjuge. No cônjuge o
+    # nome leva o sufixo `Conjuge`, e o marcador também.
+    "logradouroConjuge": "logradouroConjugeIgnorado",
+    "numeroLogradouroConjuge": "numeroLogradouroConjugeIgnorado",
+    "codigoIBGEMunicipioLogradouroConjuge":
+        "codigoIBGEMunicipioLogradouroConjugeIgnorado",
+    "codigoIBGEUFLogradouroConjuge": "codigoIBGEUFLogradouroConjugeIgnorado",
 }
+
+# OS CAMPOS DO CÔNJUGE QUE A T063-C PASSOU A MANDAR (o dado OU o marcador), em
+# `_conjuge`. A alteração do acervo os lê (`sirc_alteracao_acervo.comparar`):
+# a inclusão anterior não levava nem um nem outro.
+DADOS_DO_CONJUGE: tuple[str, ...] = (
+    "codigoIBGEMunicipioLogradouroConjuge", "codigoIBGEUFLogradouroConjuge",
+    "codigoOcupacaoSDC", "dataNascimento", "logradouroConjuge",
+    "numeroLogradouroConjuge")
+MARCADORES_DO_CONJUGE: tuple[str, ...] = tuple(
+    MARCADOR_IGNORADO[c] for c in DADOS_DO_CONJUGE) + (
+    "documentosConjugeIgnorado", "nomeConjugePosCasamentoIgnorado")
 
 
 def _texto(v: Any) -> str:
@@ -742,10 +765,19 @@ def pendentes_de_remessa(con,
     # que nunca valeu afirmaria ao INSS um registro que não existe, e o
     # § 4º do art. 225 pune a informação inexata. O caminho de um termo
     # cancelado é `pendentes_de_cancelamento`, e só ele.
+    # A NATUREZA, O TEOR E A DATA DO MOTIVO vão junto desde 09/12/2026: é
+    # deles que `natureza_do_motivo` tira se a averbação é judicial (ver
+    # «a DATA DO MOTIVO», mais abaixo). `data_motivo` é coluna nova
+    # (`rc_schema.MIGRACOES`); onde ela ainda não existe, sai vazia — e a
+    # averbação judicial fica retida, que é o lado seguro.
+    data_motivo = ("a.data_motivo" if bd.tem_coluna("rc_atos", "data_motivo")
+                   else "NULL")
     try:
         linhas = bd.ler(
                 f"""SELECT s.*, a.id AS ato_id, a.tipo AS ato_tipo,
-                          a.data_ato AS ato_data, a.fundamento AS ato_fundamento
+                          a.data_ato AS ato_data, a.fundamento AS ato_fundamento,
+                          a.natureza AS ato_natureza, a.teor AS ato_teor,
+                          {data_motivo} AS ato_data_motivo
                      FROM rc_atos a
                      JOIN rc_assentos s ON s.id = a.assento_id
                     WHERE a.tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
@@ -768,8 +800,9 @@ def pendentes_de_remessa(con,
                             "assento_id": aid, "onde": "rc_atos", "atos": []}
                 agrupados[aid] = candidato
             candidato["atos"].append({
-                "tipo": d["ato_tipo"], "data_ato": d["ato_data"],
-                "fundamento": d["ato_fundamento"]})
+                "id": d["ato_id"], "tipo": d["ato_tipo"], "data_ato": d["ato_data"],
+                "fundamento": d["ato_fundamento"], "natureza": d["ato_natureza"],
+                "teor": d["ato_teor"], "data_motivo": d["ato_data_motivo"]})
         achados.extend(agrupados.values())
     except sqlite3.OperationalError:
         # Instalacao sem a coluna ainda. Nao derruba a lista dos assentos —
@@ -793,7 +826,7 @@ def pendentes_de_remessa(con,
 
 
 def pendentes_de_carga_do_acervo(con,
-                                 limite: int = 20_000) -> list[dict]:
+                                 limite: int | None = None) -> list[dict]:
     """O acervo em .docx que o SIRC nunca recebeu — não é a remessa do dia.
 
     **DECISÃO DO OFICIAL EM 14/09/2026**: o lote de 6.757 assentos
@@ -806,6 +839,11 @@ def pendentes_de_carga_do_acervo(con,
     da transcrição do livro de papel (`PREFIXO_DO_ACERVO_TRANSCRITO`,
     decisão de 17/11/2026). O E-Ofício e o resto do `ARQUIVO` ficam de fora
     até se confirmar se já cumpriram a obrigação sozinhos.
+
+    **SEM TETO DESDE 10/12/2026 (PRJ-06, fase 7).** O de 20.000 era o da
+    remessa, copiado: o acervo passou dele, a lista parou em 04/06/2013 e
+    1.887 assentos ficaram de fora sem a tela dizer. `limite` só corta quando
+    quem chama pede.
     """
     bd = banco(con)
     achados: list[dict] = []
@@ -822,10 +860,12 @@ def pendentes_de_carga_do_acervo(con,
                   AND (COALESCE(origem,'') IN ({marcadores})
                        OR (origem = %s AND (origem_chave LIKE %s
                                             OR dados_json LIKE %s)))
-             ORDER BY data_ato NULLS FIRST, id LIMIT %s""",
+             ORDER BY data_ato NULLS FIRST, id
+             {"" if limite is None else "LIMIT %s"}""",
             (*ORIGENS_DA_CARGA_DO_ACERVO, ORIGEM_DO_ACERVO_TRANSCRITO,
              PREFIXO_DO_ACERVO_TRANSCRITO + "%",
-             "%" + MARCA_DO_PACOTE_TRANSCRITO + "%", limite)):
+             "%" + MARCA_DO_PACOTE_TRANSCRITO + "%",
+             *(() if limite is None else (limite,)))):
         achados.append({**r, "onde": "rc_assentos"})
 
     achados.sort(key=lambda x: (_texto(x.get("data_ato")), x.get("id") or 0))
@@ -1125,6 +1165,15 @@ def o_que_falta(con, registro: dict) -> list[str]:
         tipo_ato = _texto(ato.get("tipo")).upper()
         if tipo_ato in ATOS_COM_DATA and not _texto(ato.get("data_ato")):
             faltas.append(ATOS_COM_DATA[tipo_ato]["regra"])
+        # A DATA DO MOTIVO (09/12/2026): a averbação judicial sem a data da
+        # sentença não vai — ver `falta_da_data_do_motivo`.
+        falta = falta_da_data_do_motivo(ato, registro.get("assento_id"))
+        if falta:
+            faltas.append(falta)
+        # O ATO SEM FUNDAMENTO (T061): ver `falta_do_fundamento`.
+        falta = falta_do_fundamento(tipo, ato, registro.get("assento_id"))
+        if falta:
+            faltas.append(falta)
 
     if tipo and tipo not in ESPECIES_PRONTAS_PARA_O_SIRC:
         faltas.append(
@@ -1269,6 +1318,30 @@ def faltas_so_da_remessa(con, registro: dict) -> list[str]:
             "como «ignorado» sem ninguém ter dito. Informe em «Editar "
             "informações» na ficha: solteiro, para a criança; «ignorado», se "
             "ninguém sabe")
+    # **A NATURALIDADE DO FALECIDO — 10/12/2026 (T060).** O primeiro óbito
+    # enviado pela API (assento 23832) foi ACEITO e caiu na pendência
+    # «Dados Obrigatórios Incompletos — Naturalidade»: o XSD a tem como
+    # opcional, e o SIRC só a cobra depois. A ficha a tinha; o montador não a
+    # levava. Agora vai — e quem não a tem, ou tem um município que a tabela
+    # do IBGE não acha (`_municipio_sirc`), fica retido aqui, antes de sair
+    # aceito e pendente. A naturalidade dos PAIS não se cobra.
+    ficha = dict(falecido[0]) if falecido else {}
+    cidade = _texto(ficha.get("naturalidade_cidade"))
+    uf = _texto(ficha.get("naturalidade_uf"))
+    if not cidade:
+        faltas.append(
+            "a naturalidade do falecido (cidade e UF) — o campo está em "
+            "branco, e o SIRC aceita o óbito sem ela, mas o põe na pendência "
+            "«Dados obrigatórios incompletos — Naturalidade». Informe em "
+            "«Editar informações» na ficha")
+    elif not _municipio_sirc(con, cidade, uf)[0]:
+        faltas.append(
+            f"a naturalidade do falecido («{cidade}"
+            f"{'/' + uf if uf and '/' not in cidade else ''}») não se acha na "
+            "tabela de municípios do IBGE — sem o código do município, o SIRC "
+            "põe o óbito na pendência «Dados obrigatórios incompletos — "
+            "Naturalidade». Confira o nome da cidade e a UF em «Editar "
+            "informações» na ficha")
     return faltas
 
 
@@ -1417,6 +1490,57 @@ def _tag_nome_especial(nome: Any, tag: str = "nomeEspecial") -> str:
     if not _texto(nome):
         return ""
     return _tag(tag, "true" if nome_especial(nome) else "false")
+
+
+# **O NOME DEPOIS DO CASAMENTO (T062, 12/2026).** `nomeConjugePosCasamento` não
+# saía: o cônjuge que passou a assinar outro nome continuava no SIRC só com o
+# de solteiro(a), e a alteração do acervo não tinha como corrigir isso.
+#
+# Na T062 só saía de quem mudou de nome (o XSD declara o campo
+# `minOccurs="0"`, e a carga do acervo de antes foi aceita sem ele). Desde a
+# T063-C, sai sempre: o campo ou o marcador.
+#
+# **TRÊS CASOS, POR CÔNJUGE (T063-C, decisões do titular de 11/12/2026).** A
+# T062 não mandava nem o campo nem o marcador de quem não mudou de nome; o
+# SIRC-Web recusou seis casamentos de 2016 a 2022 por falta de
+# `nomeConjugePosCasamentoIgnorado` («ignorado preenchido ou não ignorado
+# vazio»). Agora (`nome_pos_do_sirc`):
+#   1. MUDOU DE NOME — como na T062: o nome novo, a marca do nome especial
+#      dele e nenhum marcador (`nome_pos_casamento`);
+#   2. NÃO MUDOU — o próprio `nome` do cônjuge (o de solteiro, o mesmo texto da
+#      tag `nome`) no campo, a marca calculada sobre ele e nenhum marcador.
+#      «Não mudou» é a frase com que esta casa o escreve («O MESMO», a mesma
+#      leitura de `crc_carga._SEM_TROCA`) ou o mesmo nome sem contar caixa,
+#      acento e pontuação. A palavra «MESMO» nunca vai como nome (e é palavra
+#      especial do SIRC, que marcaria o nome como especial);
+#   3. A FICHA NÃO TEM O DADO — `nome_pos` vazio, ou a ausência declarada
+#      (`nome_ausente`: «IGNORADO», «NÃO DECLARADO», «DESCONHECIDO», «NÃO
+#      CONSTA»...), que diz que não se sabe, e não que o nome ficou o mesmo:
+#      `nomeConjugePosCasamentoIgnorado` true.
+_SEM_TROCA_DE_NOME = frozenset({"O MESMO", "A MESMA", "MESMO", "MESMA"})
+
+
+def nome_pos_casamento(pessoa: dict) -> str:
+    """O nome que o cônjuge passou a usar, quando MUDOU — e vazio quando não."""
+    nome_pos = _texto((pessoa or {}).get("nome_pos"))
+    letras = _letras(nome_pos)
+    if (not letras or letras in _SEM_TROCA_DE_NOME or nome_ausente(nome_pos)
+            or letras == _letras((pessoa or {}).get("nome"))):
+        return ""
+    return nome_pos
+
+
+def nome_pos_do_sirc(pessoa: dict) -> str:
+    """O que vai em `nomeConjugePosCasamento`: o nome novo de quem mudou (caso
+    1), o próprio nome de quem não mudou (caso 2) — e vazio quando a ficha não
+    tem o dado (caso 3, que vai com o marcador). Ver os três casos acima."""
+    nome_pos = _texto((pessoa or {}).get("nome_pos"))
+    letras = _letras(nome_pos)
+    if not letras or nome_ausente(nome_pos):
+        return ""
+    if letras in _SEM_TROCA_DE_NOME or letras == _letras((pessoa or {}).get("nome")):
+        return _texto((pessoa or {}).get("nome"))
+    return nome_pos_casamento(pessoa)
 
 
 def _conferir_um_pedaco(xml: str) -> list[str]:
@@ -1685,6 +1809,497 @@ def montar(con, registros: list[dict], *,
             "a_conferir": a_conferir}
 
 
+# ------------------------------------------ a carga do acervo, em lotes
+#
+# **FASE 7 DO PRJ-06, APROVADA PELO TITULAR EM 10/12/2026.** A tela da carga
+# montava 20.000 registros a cada abertura (mais de 40 s na produção), parava
+# em 04/06/2013 pelo teto e deixava 1.887 de fora sem dizer, e oferecia de
+# novo os 15.550 que as cargas de 04/12 e 06/12 já tinham levado. Aqui:
+#
+#   · desconta o que já foi, com a regra da remessa (`sem_os_ja_enviados`);
+#   · não tem teto;
+#   · deixa de fora, com o motivo, o que a limpeza da v2 (04/12/2026) tirou à
+#     mão e a matrícula que outro assento ativo também tem;
+#   · segura os óbitos até a conferência no SIRC-Web (ver
+#     `CHAVE_DOS_OBITOS_CONFERIDOS`);
+#   · ordena por espécie — óbito, casamento, nascimento — e, dentro de cada
+#     uma, pela data do registro.
+#
+# SÓ LÊ, E NÃO MANDA NADA: quem chama decide quando montar (a tela monta no
+# botão), e cada lote continua saindo um a um, com a palavra do titular.
+
+#: A ordem dos lotes da carga: óbito primeiro, depois casamento, depois
+#: nascimento. Um número por espécie, para que os lotes de cada uma fiquem
+#: juntos (`montar` separa por espécie na ordem em que as encontra).
+ORDEM_DA_CARGA: dict[str, int] = {"OBITO": 0, "NATIMORTO": 1, "CASAMENTO": 2,
+                                  "CASAMENTO_RELIGIOSO": 3, "NASCIMENTO": 4}
+
+# **A LIMPEZA DA V2 (04/12/2026) VIRA REGRA, E NÃO LISTA DE IDS.** A v2 da
+# carga tirou 393 nascimentos à mão — o script não ficou no repositório. A
+# regra abaixo foi reconstruída comparando os 393 com os 14.577 que a v2
+# mandou, nos XML das duas versões: ela acha os 393, com o mesmo motivo, e
+# nenhum dos 14.577.
+#
+#   · NOME ANOTADO: a marca da transcrição do livro no nome do registrado ou
+#     da filiação — «[ilegível]», «[?]», o «digo» da emenda, parênteses
+#     («(averbado)», «(por averbação …)»), vírgula, ponto e vírgula. Dois
+#     pontos e aspas a v2 deixou passar, e aqui também.
+#   · CPF INCERTO: marca de transcrição («[?]», «[ilegível]»), número que não
+#     tem a forma de um CPF, ou dígito que não confere. O CPF seguido só de
+#     uma nota entre parênteses («(averbado)») a v2 mandou, só os 11 dígitos
+#     (`cpf_do_texto`).
+#   · DNV ANOTADA: «[?]» ou colchete no número.
+MARCA_DE_TRANSCRICAO = re.compile(r"[\[\]()?,;]|\bdigo\b", re.IGNORECASE)
+_MARCA_NO_NUMERO = re.compile(r"[\[\]?]")
+_CPF_COM_NOTA = re.compile(
+    r"\s*(\d{3})[.\s]?(\d{3})[.\s]?(\d{3})[-.\s]?(\d{2})(?!\d)\s*(?:\(.*\))?\s*$")
+
+#: Quem tem o nome no arquivo, além do nome do assento: a filiação e, no
+#: casamento e no óbito, os cônjuges e o falecido. O REGISTRADO não entra: o
+#: nome do nascimento que vai ao SIRC é o do assento.
+PAPEIS_COM_NOME_NA_CARGA = ("PAI", "MAE", "FALECIDO", "NUBENTE1", "NUBENTE2",
+                            "PAI_NUBENTE1", "MAE_NUBENTE1", "PAI_NUBENTE2",
+                            "MAE_NUBENTE2")
+_PAPEIS_DA_FILIACAO = ("PAI", "MAE", "PAI_NUBENTE1", "MAE_NUBENTE1",
+                       "PAI_NUBENTE2", "MAE_NUBENTE2")
+
+# As categorias de quem fica de fora — as da contagem da tela e da varredura.
+JA_NO_SIRC_DA_CARGA = "já no SIRC"
+SEM_LOCAL = "sem o local do nascimento"
+OUTRAS_FALTAS = "outras faltas"
+V2_CPF = "limpeza v2: CPF incerto"
+V2_DNV = "limpeza v2: DNV anotada"
+V2_FILIACAO = "limpeza v2: nome da filiação anotado"
+V2_NOME = "limpeza v2: nome do registrado anotado"
+MATRICULA_REPETIDA = "matrícula repetida"
+OBITO_A_CONFERIR = "óbito: conferir no SIRC-Web"
+SEGURADO_PELO_ADMIN = "segurado pelo ADMIN"
+
+# **O ASSENTO SEGURADO FORA DA CARGA PELO ADMIN — T063-C, 11/12/2026.** Com o
+# cônjuge «ignorado», o casamento que o SIRC recusava por falta de dado passa a
+# entrar — inclusive o importado cuja matrícula pode estar errada até as
+# escreventes conferirem no livro. A carga não tinha como segurar um assento à
+# mão. Agora o ADMIN o segura, na tela da carga, com o motivo (no mínimo
+# `MINIMO_DO_MOTIVO_DE_SEGURAR` letras), e o libera depois; as duas ações têm
+# auditoria. A marca mora na configuração `CHAVE_DOS_SEGURADOS` (JSON
+# `{"<assento_id>": "<motivo>"}`; só a rota grava nela), como a dos óbitos
+# conferidos. Segurado, o assento vai para `retidos` com o motivo e não entra
+# em lote nenhum. Só a carga do acervo lê a marca: a remessa do dia não leva o
+# acervo (`ORIGENS_QUE_NAO_SE_REMETEM`), e a alteração do acervo só serve a
+# assento que já subiu pela carga.
+CHAVE_DOS_SEGURADOS = "sirc_carga_segurados"
+MINIMO_DO_MOTIVO_DE_SEGURAR = 10
+MAXIMO_DO_MOTIVO_DE_SEGURAR = 300
+
+# **OS ÓBITOS FICAM SEGUROS ATÉ A CONFERÊNCIA — plano da fase 7, 10/12/2026.**
+# O SIRC-Web tem 516 óbitos desta serventia de 2010 a 08/2026, a maior parte
+# digitada à mão em 2016–2018, às vezes com matrícula diferente da nossa: os
+# óbitos que o sistema acha que faltam provavelmente já estão lá. O SIRC não
+# tem operação de consulta (as do WSDL são enviar/validar e a inexistência),
+# e por isso a conferência é à mão, pela «Lista para conferir».
+#
+# A CONFERÊNCIA SE MARCA NA TELA DA CARGA, PELO ADMIN — decisão do titular,
+# 10/12/2026 (nada se grava por SQL, decisão de 29/10). Cada óbito seguro tem
+# duas ações, com auditoria:
+#   · «Já estava no SIRC»: vira registro em Envios às Centrais (`JA_NO_SIRC`,
+#     `MENSAGEM_JA_ESTAVA_NO_SIRC`) e sai da carga como qualquer já enviado;
+#   · «Não está no SIRC — pode mandar»: o id entra na lista guardada na
+#     configuração `CHAVE_DOS_OBITOS_CONFERIDOS` (só a rota grava nela), e o
+#     óbito entra no próximo «Montar os lotes». «Desmarcar» desfaz.
+CHAVE_DOS_OBITOS_CONFERIDOS = "sirc_carga_obitos_conferidos"
+ESPECIES_A_CONFERIR = ("OBITO", "NATIMORTO")
+MENSAGEM_JA_ESTAVA_NO_SIRC = "Já estava no SIRC (conferido no SIRC-Web)"
+TEXTO_DO_OBITO_A_CONFERIR = (
+    "conferir no SIRC-Web se já está lá (óbitos digitados à mão) — depois, "
+    "o ADMIN marca aqui «Já estava no SIRC» ou «Não está no SIRC — pode "
+    "mandar»")
+
+
+def nome_anotado(nome: Any) -> bool:
+    """Se o nome traz marca da transcrição do livro. Só calcula."""
+    return bool(MARCA_DE_TRANSCRICAO.search(_texto(nome)))
+
+
+def cpf_do_texto(texto: Any) -> str:
+    """Os 11 dígitos do CPF escrito no assento, ou vazio. Só calcula.
+
+    Aceita a pontuação e uma nota entre parênteses depois do número
+    («123.456.789-09 (averbado)»: a v2 mandou só os dígitos); não aceita marca
+    de transcrição nem dígito que não confere."""
+    bruto = _texto(texto)
+    if not bruto or _MARCA_NO_NUMERO.search(bruto):
+        return ""
+    achado = _CPF_COM_NOTA.match(bruto)
+    if not achado:
+        return ""
+    numero = "".join(achado.groups())
+    return numero if _cpf_valido(numero) else ""
+
+
+def cpf_incerto(texto: Any) -> bool:
+    """O CPF escrito que não se pode afirmar ao SIRC. Vazio não é incerto."""
+    return bool(_texto(texto)) and not cpf_do_texto(texto)
+
+
+def dnv_anotada(texto: Any) -> bool:
+    return bool(_MARCA_NO_NUMERO.search(_texto(texto)))
+
+
+def _so_digitos_da_matricula(valor: Any) -> str:
+    return "".join(c for c in _texto(valor) if c.isdigit())
+
+
+def matriculas_repetidas(con) -> dict[str, list[int]]:
+    """Matrícula (só os dígitos) → os assentos ATIVOS que a têm, quando são
+    mais de um. Só lê. Medido em 10/12/2026: 101 matrículas, 203 assentos
+    (67 pares de E-Ofício com importação)."""
+    donos: dict[str, list[int]] = {}
+    for linha in banco(con).ler(
+            """SELECT id, matricula FROM rc_assentos
+                WHERE COALESCE(situacao,'ATIVO') = 'ATIVO'
+                  AND COALESCE(matricula,'') <> ''"""):
+        chave = _so_digitos_da_matricula(linha["matricula"])
+        if chave:
+            donos.setdefault(chave, []).append(int(linha["id"]))
+    return {m: sorted(ids) for m, ids in donos.items() if len(ids) > 1}
+
+
+def _nomes_da_carga(con, ids: set) -> dict[int, list[tuple[str, str]]]:
+    """(papel, nome) de quem tem o nome no arquivo, por assento. Uma consulta
+    só, e não uma por assento."""
+    if not ids:
+        return {}
+    marcadores = ",".join(["%s"] * len(PAPEIS_COM_NOME_NA_CARGA))
+    nomes: dict[int, list[tuple[str, str]]] = {}
+    for linha in banco(con).ler(
+            f"""SELECT assento_id, papel, nome FROM rc_pessoas
+                 WHERE papel IN ({marcadores})""",
+            PAPEIS_COM_NOME_NA_CARGA):
+        aid = int(linha["assento_id"])
+        if aid in ids:
+            nomes.setdefault(aid, []).append(
+                (_texto(linha["papel"]).upper(), _texto(linha["nome"])))
+    return nomes
+
+
+def motivos_da_limpeza(r: dict,
+                       nomes: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """(categoria, texto) do que a limpeza da v2 deixa de fora. Só calcula.
+    Na ordem em que o campo aparece no arquivo, como a v2 relatava."""
+    motivos: list[tuple[str, str]] = []
+    if cpf_incerto(r.get("cpf_registrado")):
+        motivos.append((V2_CPF, (
+            "o CPF do registrado não se pode afirmar (marca de transcrição, "
+            "número incompleto ou dígito que não confere) — corrija pelo "
+            "livro, ou deixe em branco")))
+    if dnv_anotada(r.get("dnv")):
+        motivos.append((V2_DNV, (
+            "a DNV tem marca de transcrição («[?]») — corrija pelo livro, "
+            "ou deixe em branco")))
+    if any(nome_anotado(nome) for papel, nome in nomes
+           if papel in _PAPEIS_DA_FILIACAO and not nome_ausente(nome)):
+        motivos.append((V2_FILIACAO, (
+            "o nome da filiação tem marca de transcrição («[?]», "
+            "«[ilegível]», «digo», parênteses, vírgula) — escreva o nome como "
+            "ficou valendo")))
+    principais = [nome for papel, nome in nomes
+                  if papel not in _PAPEIS_DA_FILIACAO]
+    if nome_anotado(r.get("nome")) or any(nome_anotado(n) for n in principais):
+        motivos.append((V2_NOME, (
+            "o nome do registrado tem marca de transcrição («[?]», "
+            "«[ilegível]», «digo», parênteses, vírgula) — escreva o nome como "
+            "ficou valendo")))
+    return motivos
+
+
+def _categoria_da_falta(falta: str) -> str:
+    return SEM_LOCAL if falta.startswith("o local do nascimento") else OUTRAS_FALTAS
+
+
+def obitos_liberados(valor: Any) -> set[int]:
+    """Os ids marcados «Não está no SIRC — pode mandar», como a configuração
+    `CHAVE_DOS_OBITOS_CONFERIDOS` os guarda (separados por vírgula)."""
+    return {int(x) for x in re.findall(r"\d+", _texto(valor))}
+
+
+def com_o_obito_liberado(valor: Any, assento_id: int,
+                         pode_mandar: bool = True) -> str:
+    """O novo valor da configuração com o óbito marcado (ou desmarcado). Só
+    calcula; quem grava é a rota, com a auditoria."""
+    ids = obitos_liberados(valor)
+    if pode_mandar:
+        ids.add(int(assento_id))
+    else:
+        ids.discard(int(assento_id))
+    return ",".join(str(i) for i in sorted(ids))
+
+
+def segurados_da_carga(valor: Any) -> dict[int, str]:
+    """Assento → motivo, como a configuração `CHAVE_DOS_SEGURADOS` os guarda.
+    Só calcula. Valor vazio ou ilegível é «nenhum segurado» — quem grava é só
+    a rota, e ela grava sempre por `com_o_assento_segurado`."""
+    try:
+        bruto = json.loads(_texto(valor) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(bruto, dict):
+        return {}
+    saida: dict[int, str] = {}
+    for chave, motivo in bruto.items():
+        if str(chave).isdigit():
+            saida[int(chave)] = _texto(motivo)
+    return saida
+
+
+def motivo_de_segurar(motivo: Any) -> str:
+    """O motivo com os espaços arrumados, ou `SircError` se ele não serve:
+    menos de `MINIMO_DO_MOTIVO_DE_SEGURAR` letras, ou mais de
+    `MAXIMO_DO_MOTIVO_DE_SEGURAR` caracteres. Só calcula."""
+    texto = " ".join(_texto(motivo).split())
+    if sum(1 for c in texto if c.isalpha()) < MINIMO_DO_MOTIVO_DE_SEGURAR:
+        raise SircError(
+            f"Escreva o motivo de segurar o assento, com ao menos "
+            f"{MINIMO_DO_MOTIVO_DE_SEGURAR} letras (por exemplo: «matrícula "
+            f"a conferir no livro»).")
+    if len(texto) > MAXIMO_DO_MOTIVO_DE_SEGURAR:
+        raise SircError(f"O motivo passa de {MAXIMO_DO_MOTIVO_DE_SEGURAR} "
+                        f"caracteres.")
+    return texto
+
+
+def com_o_assento_segurado(valor: Any, assento_id: int,
+                           motivo: Any = None) -> str:
+    """O novo valor da configuração com o assento segurado (com `motivo`) ou
+    liberado (`motivo=None`). Só calcula; quem grava é a rota, com a
+    auditoria. Motivo que não serve levanta `SircError`."""
+    segurados = segurados_da_carga(valor)
+    if motivo is None:
+        segurados.pop(int(assento_id), None)
+    else:
+        segurados[int(assento_id)] = motivo_de_segurar(motivo)
+    return json.dumps({str(k): segurados[k] for k in sorted(segurados)},
+                      ensure_ascii=False)
+
+
+def assento_da_carga(con, assento_id: int) -> dict | None:
+    """O assento do acervo que ainda falta no SIRC pela carga, ou `None`. Só
+    lê. Só ele se segura."""
+    for r in sem_os_ja_enviados(con, pendentes_de_carga_do_acervo(con)):
+        if r.get("assento_id") == int(assento_id):
+            return r
+    return None
+
+
+def obito_da_carga(con, assento_id: int) -> dict | None:
+    """O óbito (ou natimorto) da carga que ainda falta no SIRC, ou `None`.
+    Só lê. As duas ações da conferência só valem para ele."""
+    for r in sem_os_ja_enviados(con, pendentes_de_carga_do_acervo(con)):
+        if (r.get("assento_id") == int(assento_id)
+                and _texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR):
+            return r
+    return None
+
+
+def _ordem_na_carga(r: dict) -> tuple:
+    return (ORDEM_DA_CARGA.get(_texto(r.get("tipo")).upper(), len(ORDEM_DA_CARGA)),
+            _data_iso(r.get("data_ato")) or "9999", r.get("assento_id") or 0)
+
+
+def assinatura_do_lote(lote: dict) -> str:
+    """O que o lote leva, em 12 caracteres — para o botão de baixar conferir
+    que o lote de agora é o mesmo que a tela mostrou."""
+    return hashlib.sha256("|".join(lote.get("referencias") or [])
+                          .encode("utf-8")).hexdigest()[:12]
+
+
+def resumo_da_carga(con) -> dict:
+    """As contagens da abertura da tela, sem montar nada. Só lê."""
+    escopo = pendentes_de_carga_do_acervo(con)
+    faltam = len(sem_os_ja_enviados(con, escopo))
+    return {"escopo": len(escopo), "ja_enviados": len(escopo) - faltam,
+            "faltam": faltam}
+
+
+def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
+                    segurados: Any = "") -> dict:
+    """A carga do acervo em lotes, e quem fica de fora com o motivo. Só lê.
+
+    `obitos_conferidos` é o valor da configuração
+    `CHAVE_DOS_OBITOS_CONFERIDOS`; `segurados`, o de `CHAVE_DOS_SEGURADOS` (o
+    segurado pelo ADMIN fica de fora, com o motivo dele em primeiro lugar, e
+    sai também em `segurados`). Devolve o que `montar` devolve (os lotes já
+    na ordem da carga, cada um com a `assinatura`), e mais: `escopo`,
+    `ja_enviados`, `faltam`, `prontos` (os registros dos lotes),
+    `obitos_a_conferir`, `obitos_liberados` (os marcados «pode mandar» que
+    ainda faltam) e `por_motivo` (quantos ficaram de fora por categoria — a
+    primeira de cada um)."""
+    escopo = pendentes_de_carga_do_acervo(con)
+    faltam = sorted(sem_os_ja_enviados(con, escopo), key=_ordem_na_carga)
+    liberados = obitos_liberados(obitos_conferidos)
+    seguros_do_admin = segurados_da_carga(segurados)
+    repetidas = matriculas_repetidas(con)
+    nomes = _nomes_da_carga(con, {r.get("assento_id") for r in faltam})
+
+    candidatos: list[dict] = []
+    de_fora: list[dict] = []
+    obitos_a_conferir: list[dict] = []
+    for r in faltam:
+        aid = r.get("assento_id")
+        motivos = motivos_da_limpeza(r, nomes.get(aid, []))
+        outros = [i for i in repetidas.get(
+            _so_digitos_da_matricula(r.get("matricula")), []) if i != aid]
+        if outros:
+            motivos.append((MATRICULA_REPETIDA, (
+                "a matrícula é a mesma do assento "
+                + ", ".join(str(i) for i in outros)
+                + " (ativo) — confira no SIRC-Web qual está lá antes de "
+                "mandar")))
+        segurar = (_texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR
+                   and aid not in liberados)
+        if not motivos and not segurar and aid not in seguros_do_admin:
+            candidatos.append(r)
+            continue
+        faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
+        motivos = [(_categoria_da_falta(f), f) for f in faltas] + motivos
+        if aid in seguros_do_admin:
+            motivos.insert(0, (SEGURADO_PELO_ADMIN, f"{SEGURADO_PELO_ADMIN}: "
+                                                    f"{seguros_do_admin[aid]}"))
+        if not motivos:
+            motivos = [(OBITO_A_CONFERIR, TEXTO_DO_OBITO_A_CONFERIR)]
+            obitos_a_conferir.append(r)
+        de_fora.append({"nome": r.get("nome"), "tipo": r.get("tipo"),
+                        "onde": r.get("onde"), "assento_id": aid,
+                        "data_ato": r.get("data_ato"),
+                        "categoria": motivos[0][0],
+                        "categorias": [c for c, _ in motivos],
+                        "faltas": [t for _, t in motivos]})
+
+    montado = montar(con, candidatos, cns=cns)
+    por_id = {r.get("assento_id"): r for r in candidatos}
+    for x in montado["retidos"]:
+        x["data_ato"] = por_id.get(x.get("assento_id"), {}).get("data_ato")
+        x["categorias"] = [_categoria_da_falta(f) for f in x["faltas"]]
+        x["categoria"] = x["categorias"][0]
+    retidos_ids = {x.get("assento_id") for x in montado["retidos"]}
+    for lote in montado["lotes"]:
+        lote["assinatura"] = assinatura_do_lote(lote)
+
+    retidos = sorted(de_fora + montado["retidos"], key=lambda x: (
+        ORDEM_DA_CARGA.get(_texto(x.get("tipo")).upper(), len(ORDEM_DA_CARGA)),
+        _data_iso(x.get("data_ato")) or "9999", x.get("assento_id") or 0))
+    por_motivo: dict[str, int] = {}
+    for x in retidos:
+        por_motivo[x["categoria"]] = por_motivo.get(x["categoria"], 0) + 1
+    return {**montado, "retidos": retidos, "escopo": len(escopo),
+            "ja_enviados": len(escopo) - len(faltam), "faltam": len(faltam),
+            "prontos": [r for r in candidatos
+                        if r.get("assento_id") not in retidos_ids],
+            "obitos_a_conferir": obitos_a_conferir,
+            "obitos_liberados": [r for r in faltam
+                                 if r.get("assento_id") in liberados
+                                 and _texto(r.get("tipo")).upper()
+                                 in ESPECIES_A_CONFERIR],
+            "segurados": [{"assento_id": aid, "motivo": motivo}
+                          for aid, motivo in sorted(seguros_do_admin.items())],
+            "por_motivo": por_motivo}
+
+
+#: As colunas da «Lista para conferir» — sem nome e sem CPF: é para cruzar à
+#: mão com o SIRC-Web, pela matrícula ou por livro, folha e termo.
+COLUNAS_DA_LISTA = ("assento_id", "especie", "situacao", "matricula", "livro",
+                    "folha", "termo", "data_registro", "data_fato")
+
+
+def _data_br(valor: Any) -> str:
+    iso = _data_iso(valor)
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if iso else ""
+
+
+def lista_para_conferir(carga: dict, especie: str = "") -> str:
+    """O CSV da «Lista para conferir»: os prontos e os óbitos seguros para a
+    conferência, na ordem da carga. Só calcula; nome e CPF não entram."""
+    import io
+    import csv_seguro as CSVS
+    alvo = _texto(especie).upper()
+    saida = io.StringIO()
+    escritor = CSVS.escritor(saida, delimiter=";", lineterminator="\r\n")
+    escritor.writerow(COLUNAS_DA_LISTA)
+    linhas = ([(r, "pronto") for r in carga.get("prontos") or []]
+              + [(r, "óbito a conferir")
+                 for r in carga.get("obitos_a_conferir") or []])
+    linhas.sort(key=lambda par: _ordem_na_carga(par[0]))
+    for r, situacao in linhas:
+        tipo = _texto(r.get("tipo")).upper()
+        if alvo and tipo != alvo:
+            continue
+        matricula = _so_digitos_da_matricula(r.get("matricula"))
+        livro = folha = termo = ""
+        try:
+            p = RCM.partes(matricula)
+        except RCM.MatriculaError:
+            p = None
+        if p:
+            # NA FORMA DO SIRC-WEB («CCCCCCAASS-AAAA-L-LLLLL-FFF-TTTTTTT-DD»),
+            # e com hífen: a planilha não a lê como número e não a arredonda.
+            matricula = "-".join((p["cns"] + p["acervo"] + p["servico"],
+                                  p["ano"], p["livro_tipo"], p["livro"],
+                                  p["folha"], p["termo"], p["dv"]))
+            livro, folha, termo = (str(int(p["livro"])), str(int(p["folha"])),
+                                   str(int(p["termo"])))
+        escritor.writerow((r.get("assento_id"), tipo, situacao, matricula,
+                           livro, folha, termo, _data_br(r.get("data_ato")),
+                           _data_br(r.get("data_fato"))))
+    return saida.getvalue()
+
+
+# **O ENVIO DO LOTE SE REGISTRA NA TELA — 10/12/2026.** Sem o registro em
+# `ge_envios`, a montagem seguinte oferece de novo o mesmo lote, e
+# `sirc_alteracao_acervo.elegibilidade` recusa as averbações desses assentos
+# (ela exige a inclusão «por arquivo da carga»). As cargas de 04/12 e 06/12
+# foram gravadas fora das rotas; esta é a forma do sistema, com a MESMA
+# frase do protocolo (`sirc_alteracao_acervo._PROTOCOLOS_DA_CARGA`, a
+# primeira) e o MD5 do `.mrc` — é ele que `abrir_mrc` confere.
+PROTOCOLO_DO_LOTE_DA_CARGA = "SIRC-Web {data}, carga-acervo-{numero:03d} (arquivo {md5})"
+_NUMERO_DA_CARGA = re.compile(r"carga-acervo-(\d{3})")
+
+
+def md5_do_mrc(xml: str, *, cns: str) -> str:
+    """O MD5 do `.mrc` do lote — o mesmo arquivo que a tela baixa, porque o
+    `.mrc` sai igual sempre que o conteúdo é igual (`arquivo_mrc`)."""
+    return hashlib.md5(arquivo_mrc(xml, cns=cns)).hexdigest()
+
+
+def proximo_numero_da_carga(con) -> int:
+    """O NNN do próximo `carga-acervo-NNN`: depois do maior já registrado em
+    `ge_envios` (as cargas de 04/12 foram até o 066). Só lê."""
+    try:
+        linhas = banco(con).ler(
+            "SELECT protocolo FROM ge_envios WHERE protocolo LIKE %s",
+            ("%carga-acervo-%",))
+    except sqlite3.OperationalError:
+        return 1
+    maior = 0
+    for linha in linhas:
+        for numero in _NUMERO_DA_CARGA.findall(_texto(linha["protocolo"])):
+            maior = max(maior, int(numero))
+    return maior + 1
+
+
+def lote_ja_registrado(con, md5: str) -> bool:
+    """Se já há envio registrado com este arquivo. Só lê."""
+    try:
+        return bool(banco(con).ler(
+            "SELECT 1 FROM ge_envios WHERE central = %s AND protocolo LIKE %s "
+            "LIMIT 1", ("SIRC", f"%(arquivo {md5})%")))
+    except sqlite3.OperationalError:
+        return False
+
+
+def protocolo_do_lote(numero: int, md5: str, dia: date) -> str:
+    return PROTOCOLO_DO_LOTE_DA_CARGA.format(
+        data=dia.strftime("%d/%m/%Y"), numero=numero, md5=md5)
+
+
 # ------------------------------------- os TRÊS ATOS, embutidos na Alteração
 #
 # **NÃO HÁ ENVELOPE PRÓPRIO PARA AVERBAÇÃO/ANOTAÇÃO/RETIFICAÇÃO** — medido no
@@ -1715,6 +2330,179 @@ _MOTIVO_AVERBACAO_POR_PALAVRA: tuple[tuple[str, str], ...] = (
 )
 
 
+# A REFERÊNCIA INTERNA NÃO VAI AO SIRC — decisão do titular, 10/12/2026 (T061).
+#
+#   O fundamento da anotação lançada pela pendência de `rc_anotacoes` termina
+#   com o rastro do sistema: «(assento N)», «; pendência rc_anotacoes N» e, na
+#   compartilhada, «(alvo NASCIMENTO, …)» logo depois. Isso é do banco, e não do
+#   registro: no SIRC vira texto que ninguém lá entende. O corte é SÓ no que se
+#   monta para o XML — `rc_atos.fundamento` não muda — e é estreito de
+#   propósito («cuidado para não cortar nada indevidamente»): o parêntese de lei,
+#   a palavra «assento» no texto jurídico e o «(alvo …)» que não vem colado à
+#   pendência ficam. Medido na réplica: só seis atos mudam.
+#   Os espaços têm teto ({0,8}): o `[ \t]*` aberto no começo das alternativas
+#   ficava quadrático com uma fileira de espaços (CodeQL, «polynomial regular
+#   expression»). Nos textos reais é um espaço só.
+_REFERENCIA_DO_SISTEMA = re.compile(
+    r"[ \t]{0,8}\(assento \d+\)"
+    r"|[ \t]{0,8};[ \t]{0,8}pend[eê]ncia rc_anotacoes \d+(?: {0,8}\(alvo [^()]*\))?")
+#: O que sobra solto nas pontas depois do corte.
+_SOLTO_NAS_PONTAS = " \t;,"
+
+
+def complemento_para_o_sirc(fundamento: Any) -> tuple[str, list[str]]:
+    """O texto do ato como vai ao SIRC, e os trechos cortados. Só calcula.
+
+    Usado por `_bloco_dos_atos` (a remessa e a alteração do acervo montam por
+    ele) e pela tela da alteração, que mostra o que não vai.
+    """
+    texto = _texto(fundamento)
+    cortados = [m.group(0).strip() for m in _REFERENCIA_DO_SISTEMA.finditer(texto)]
+    if not cortados:
+        return texto, []
+    return _REFERENCIA_DO_SISTEMA.sub("", texto).strip(_SOLTO_NAS_PONTAS), cortados
+
+
+# O FUNDAMENTO QUE NÃO É FUNDAMENTO — decisões do titular de 10/12/2026 (T061).
+#
+#   «Sem fundamento» é o texto que, já sem a referência interna, fica com menos
+#   de 10 caracteres (o mínimo do SIRC), ou que é SÓ a marca da importação do
+#   acervo gravada por `rc_acervo_lote`: «Transcrito do livro de papel
+#   (acervo), lote <12 hex>.», com ou sem « A nota não traz data; vale a do
+#   registro.». O texto inteiro tem de ser a marca: com qualquer coisa a mais,
+#   é fundamento. As outras formas de «Transcrito do livro de papel (acervo),
+#   …» (importação de / lançamento de / lançado em) continuam valendo, por ora;
+#   uma forma nova entra com uma linha em `_SO_A_MARCA_DA_IMPORTACAO`.
+_SO_A_MARCA_DA_IMPORTACAO: tuple[re.Pattern, ...] = (
+    re.compile(r"Transcrito do livro de papel \(acervo\), lote [0-9a-f]{12}\."),
+    re.compile(r"Transcrito do livro de papel \(acervo\), lote [0-9a-f]{12}\."
+               r" A nota não traz data; vale a do registro\."),
+)
+#: O complemento que o SIRC aceita: de 10 a 1.000 caracteres.
+MINIMO_DO_COMPLEMENTO = 10
+MAXIMO_DO_COMPLEMENTO = 1000
+
+
+def fundamento_valido(fundamento: Any) -> bool:
+    """Se o texto do ato é fundamento para o SIRC. Só calcula.
+
+    A régua ÚNICA: a remessa (`o_que_falta`, `_bloco_dos_atos`), a régua da
+    alteração do acervo e a tela «SIRC: fundamento do ato» usam esta."""
+    texto = complemento_para_o_sirc(fundamento)[0].strip()
+    return (len(texto) >= MINIMO_DO_COMPLEMENTO
+            and not any(p.fullmatch(texto) for p in _SO_A_MARCA_DA_IMPORTACAO))
+
+
+# AS OUTRAS FORMAS DA MARCA DE LANÇAMENTO DO ACERVO — SÓ PARA O CPF (titular,
+# 10/12/2026, «CPF sempre pela natureza»): nunca vão como complemento do
+# ANOTACAO_CPF. Para as outras naturezas continuam valendo como fundamento.
+_OUTRAS_MARCAS_DO_ACERVO: tuple[re.Pattern, ...] = (
+    re.compile(r"Transcrito do livro de papel \(acervo\), "
+               r"(importação de|lançamento de|lançado em) \d{2}/\d{2}/\d{4}\."
+               r"( \[Data não legível na transcrição do livro: o ato está com a "
+               r"data do registro\.\])?"),
+)
+
+
+def _so_a_marca_do_acervo(texto: str) -> bool:
+    """Se o texto (já cortado) é só uma marca de lançamento do acervo, em
+    qualquer forma conhecida. Só para o complemento do CPF."""
+    return any(p.fullmatch(texto.strip()) for p in
+               _SO_A_MARCA_DA_IMPORTACAO + _OUTRAS_MARCAS_DO_ACERVO)
+
+
+#: O sinal, no fundamento ORIGINAL, de que a data do ato é a do registro, e não
+#: a da nota (`rc_acervo_lote` e as transcrições com data ilegível). Só avisa.
+_DATA_E_A_DO_REGISTRO = (
+    "A nota não traz data; vale a do registro.",
+    "[Data não legível na transcrição do livro: o ato está com a data do registro.]",
+)
+
+
+def data_e_a_do_registro(fundamento: Any) -> bool:
+    """Se o fundamento diz que a data do ato é a do registro. Só calcula."""
+    texto = _texto(fundamento)
+    return any(sinal in texto for sinal in _DATA_E_A_DO_REGISTRO)
+
+
+# O MOTIVO PELA NATUREZA, SÓ NO ATO SEM FUNDAMENTO — titular, 10/12/2026
+# («C só nos sem fundamento, por enquanto»). Com fundamento válido, nada muda:
+# o motivo sai do texto e, se for OUTROS, o fundamento vai como complemento.
+# Sem ele, a natureza da tela da averbação diz o motivo — só onde o enum
+# `motivoAverbacao{Especie}` do XSD tem o valor — e não vai complemento. A
+# averbação que continua OUTROS sem fundamento, e a anotação e a retificação
+# sem fundamento, ficam RETIDAS (`falta_do_fundamento`): não se inventa texto.
+_MOTIVO_PELA_NATUREZA: dict[str, dict[str, str]] = {
+    "cpf_347": {"NASCIMENTO": "ANOTACAO_CPF", "CASAMENTO": "ANOTACAO_CPF",
+                "OBITO": "ANOTACAO_CPF", "NATIMORTO": "ANOTACAO_CPF"},
+    "alteracao_nome": {"NASCIMENTO": "ALTERACAO_NOME"},
+    "reconhecimento_filiacao": {"NASCIMENTO": "RECONHECIMENTO_FILIACAO"},
+}
+
+
+def _e_do_cpf(especie: Any, ato: dict) -> bool:
+    return (_texto(ato.get("natureza")).lower() == "cpf_347"
+            and _texto(especie).upper() in _MOTIVO_PELA_NATUREZA["cpf_347"])
+
+
+def motivo_da_averbacao(especie: Any, ato: dict) -> str:
+    """O `motivoAverbacao` da averbação. Só calcula (ver acima).
+
+    O CPF VAI SEMPRE PELA NATUREZA (titular, 10/12/2026): `cpf_347` é
+    ANOTACAO_CPF qualquer que seja o fundamento."""
+    texto = complemento_para_o_sirc(ato.get("fundamento"))[0]
+    if _e_do_cpf(especie, ato):
+        return _MOTIVO_PELA_NATUREZA["cpf_347"][_texto(especie).upper()]
+    if not fundamento_valido(ato.get("fundamento")):
+        pela_natureza = _MOTIVO_PELA_NATUREZA.get(
+            _texto(ato.get("natureza")).lower(), {}).get(_texto(especie).upper())
+        if pela_natureza:
+            return pela_natureza
+    return _motivo_averbacao(texto)
+
+
+def complemento_do_cpf(ato: dict) -> str | None:
+    """O complemento da averbação do CPF (natureza `cpf_347`), ou None: só o
+    fundamento válido, de 10 a 1.000 caracteres, já cortado, e nunca a marca de
+    lançamento do acervo, em forma nenhuma. Só calcula."""
+    texto = complemento_para_o_sirc(ato.get("fundamento"))[0]
+    if (not fundamento_valido(ato.get("fundamento"))
+            or len(texto) > MAXIMO_DO_COMPLEMENTO or _so_a_marca_do_acervo(texto)):
+        return None
+    return texto
+
+
+_ROTULO_DO_ATO = {"AVERBACAO": "a averbação", "ANOTACAO": "a anotação",
+                  "RETIFICACAO": "a retificação"}
+
+
+def falta_do_fundamento(especie: Any, ato: dict, assento_id: Any = None) -> str:
+    """O motivo de reter o ato sem fundamento, ou "". Só calcula.
+
+    Diz onde se escreve — o retido sem caminho ninguém conserta."""
+    tipo_ato = _texto(ato.get("tipo")).upper()
+    if tipo_ato not in _ROTULO_DO_ATO or fundamento_valido(ato.get("fundamento")):
+        return ""
+    if tipo_ato == "AVERBACAO" and motivo_da_averbacao(especie, ato) != "OUTROS":
+        return ""
+    texto = complemento_para_o_sirc(ato.get("fundamento"))[0]
+    if not texto:
+        porque = ("motivo OUTROS sem complemento" if tipo_ato == "AVERBACAO"
+                  else "o ato não tem texto, e não se inventa o complemento")
+    elif len(texto) < MINIMO_DO_COMPLEMENTO:
+        porque = (f"o complemento tem {len(texto)} caractere(s), e o mínimo é "
+                  f"{MINIMO_DO_COMPLEMENTO}")
+    else:
+        porque = ("o texto é só a marca da importação do acervo, que não é o "
+                  "fundamento do ato")
+    dia = _texto(ato.get("data_ato"))[:10] or "sem data"
+    onde = (f" (/rcpn/{int(assento_id)}/sirc-fundamento-do-ato)"
+            if _texto(assento_id).isdigit() else "")
+    return (f"{_ROTULO_DO_ATO[tipo_ato]} de {dia}: {porque}; o SIRC exige o "
+            "texto: escreva o fundamento em «SIRC: fundamento do ato» na ficha "
+            f"do assento{onde}")
+
+
 def _motivo_averbacao(fundamento: Any) -> str:
     """O `motivoAverbacao` medido, ou `OUTROS` — nunca inventado. Só calcula."""
     bruto = _texto(fundamento).upper()
@@ -1722,6 +2510,111 @@ def _motivo_averbacao(fundamento: Any) -> str:
         if pedaco in bruto:
             return motivo
     return "OUTROS"
+
+
+# ------------------------------- a DATA DO MOTIVO da averbação (09/12/2026)
+#
+# **«Averbação 1 - Data do Motivo: Campo obrigatório»** — assim o SIRC recusou
+# a primeira alteração mandada pela API (09/12/2026). A resposta da chamada foi
+# uma queda de conexão; o motivo só apareceu no «Relatório de Movimentos com
+# Erro» do SIRC-Web. `dataMotivoAverbacao` (xs:dateTime, logo depois de
+# `motivoAverbacao`, no bloco de averbação das três espécies) nunca tinha
+# saído daqui — em remessa, inclusão ou alteração. O manual (4.8) quer a data
+# do motivo menor ou igual à da averbação (ver `ATOS_COM_DATA`).
+#
+# DECISÃO DO TITULAR (09/12/2026, «opção C», mista): «administrativas (art.
+# 110 / OUTROS e ANOTACAO_CPF): data do ato; judiciais: data da sentença».
+#   · averbação ADMINISTRATIVA: a data do motivo é a DATA DO ATO;
+#   · averbação JUDICIAL: a data da SENTENÇA, informada pela escrevente em
+#     `rc_atos.data_motivo` (tela «SIRC: data do motivo», em
+#     `sirc_alteracao_acervo_web`). Sem ela, a averbação fica RETIDA.
+#
+# COMO SE RECONHECE (`natureza_do_motivo`), nesta ordem:
+#   1. motivo `ANOTACAO_CPF` ou natureza `cpf_347`: SEMPRE administrativa — a
+#      natureza e o motivo valem mais que o texto (o teor do CPF averbado
+#      costuma citar o juiz que autorizou o REGISTRO, e não a averbação);
+#   2. sinal de juízo no fundamento ou no teor: JUDICIAL;
+#   3. o resto — OUTROS, art. 110, escritura pública, «de ofício» — é
+#      ADMINISTRATIVA. Judicial só com sinal positivo.
+#
+# `dataSentencaJudicial` e `processoJudicial` NÃO saem: o manual pede a data
+# da sentença também menor ou igual à da averbação, mas não se mediu se o SIRC
+# exige o processo junto, nem se a data da sentença e a do motivo podem ser a
+# mesma. Fica como pergunta ao titular.
+ADMINISTRATIVA = "ADMINISTRATIVA"
+JUDICIAL = "JUDICIAL"
+
+#: A natureza da tela da averbação (`ato_selado.NATUREZAS_AVERBACAO_CIVIL`)
+#: que é sempre administrativa, diga o texto o que disser.
+NATUREZA_DO_CPF = "cpf_347"
+
+# Sobre o texto sem acento e em minúsculas. As fórmulas que CITAM o juízo para
+# dizer que ele não é preciso saem antes de procurar o sinal: o próprio art.
+# 110 diz «independentemente de prévia autorização judicial». A citação do
+# Código de Processo Civil, como lei, também não é processo.
+_NAO_E_JUIZO = re.compile(r"\bcodigo de processo civil\b|\bcpc\b|"
+    r"(independente\w* de |sem (necessidade de )?|dispensad\w* (a |de )?)"
+    r"(previa |prévia )?(autorizacao|manifestacao|ordem|decisao|intervencao|"
+    r"processo|homologacao) judicia\w*"
+    r"|\bprocess\w* (administrativ|extrajudicia|de habilitacao)\w*"
+    r"|\bjui[zs]a? de paz\b")
+_SINAL_DE_JUIZO = re.compile(
+    r"\bsentenc|\bmandado|\bprocesso\b|\bautos\b|\bjui[zs](a|o|ado)?\b"
+    r"|(?<![a-z])judicia|\bvara\b|transit\w* em julgado"
+    r"|\bart(igo|\.)?\s*109\b")
+
+
+def _sem_acento_minusculo(valor: Any) -> str:
+    t = unicodedata.normalize("NFD", _texto(valor).lower())
+    return "".join(c for c in t if unicodedata.category(c) != "Mn")
+
+
+def natureza_do_motivo(ato: dict) -> str:
+    """`ADMINISTRATIVA` ou `JUDICIAL` — da averbação. Só calcula.
+
+    O CPF (motivo ou natureza) é sempre administrativo; fora dele, judicial só
+    com sinal de juízo no fundamento ou no teor (sem acento). Ver o cabeçalho."""
+    if (_texto(ato.get("natureza")).lower() == NATUREZA_DO_CPF
+            or _motivo_averbacao(ato.get("fundamento")) == "ANOTACAO_CPF"):
+        return ADMINISTRATIVA
+    texto = _NAO_E_JUIZO.sub(" ", _sem_acento_minusculo(
+        f"{_texto(ato.get('fundamento'))} \n {_texto(ato.get('teor'))}"))
+    return JUDICIAL if _SINAL_DE_JUIZO.search(texto) else ADMINISTRATIVA
+
+
+def data_do_motivo(ato: dict) -> str:
+    """O `dataMotivoAverbacao` (xs:dateTime), ou "" quando não se sabe. Só calcula.
+
+    Administrativa: a data do ato. Judicial: a data da sentença informada
+    (`data_motivo`), e só se não for depois da averbação."""
+    if natureza_do_motivo(ato) == ADMINISTRATIVA:
+        return data_hora_sirc(ato.get("data_ato"))
+    informada = _texto(ato.get("data_motivo"))[:10]
+    if not data_hora_sirc(informada) or informada > _texto(ato.get("data_ato"))[:10]:
+        return ""
+    return data_hora_sirc(informada)
+
+
+def falta_da_data_do_motivo(ato: dict, assento_id: Any = None) -> str:
+    """O motivo de reter a averbação pela data do motivo, ou "". Só calcula.
+
+    Diz onde se informa — o retido sem caminho ninguém conserta (relato #13)."""
+    if _texto(ato.get("tipo")).upper() != "AVERBACAO" or data_do_motivo(ato):
+        return ""
+    if natureza_do_motivo(ato) == ADMINISTRATIVA:
+        return ""                       # sem data do ato; a regra de cima já diz
+    dia = _texto(ato.get("data_ato"))[:10] or "sem data"
+    onde = (f" (/rcpn/{int(assento_id)}/sirc-data-do-motivo)"
+            if _texto(assento_id).isdigit() else "")
+    informada = _texto(ato.get("data_motivo"))[:10]
+    if informada:
+        return (f"a averbação judicial de {dia} tem a data da sentença "
+                f"{informada}, que não serve (data inválida ou depois da "
+                "averbação): corrija em «SIRC: data do motivo» na ficha do "
+                f"assento{onde}")
+    return (f"a averbação judicial de {dia} sem a data da sentença (o SIRC "
+            "exige a data do motivo): informe em «SIRC: data do motivo» na "
+            f"ficha do assento{onde}")
 
 
 def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
@@ -1749,15 +2642,23 @@ def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
     for ato in sorted(atos, key=lambda a: _texto(a.get("data_ato"))):
         tipo_ato = _texto(ato.get("tipo")).upper()
         data = data_hora_sirc(ato.get("data_ato"))
-        fundamento = _texto(ato.get("fundamento"))
+        fundamento, _cortado = complemento_para_o_sirc(ato.get("fundamento"))
         if tipo_ato == "AVERBACAO":
-            motivo = _motivo_averbacao(fundamento)
+            motivo = motivo_da_averbacao(especie, ato)
             complementares = (_tag("dadosComplementares", fundamento)
                              if motivo == "OUTROS" else "")
+            # A DATA DO MOTIVO (09/12/2026), na ordem do `xs:sequence`: logo
+            # depois do motivo. Vazia só na judicial sem a data da sentença,
+            # que `o_que_falta` já reteve — não chega aqui pela remessa.
+            dia_do_motivo = data_do_motivo(ato)
+            if _e_do_cpf(especie, ato):              # T061: «CPF sempre pela natureza»
+                do_cpf = complemento_do_cpf(ato)
+                complementares = _tag("dadosComplementares", do_cpf) if do_cpf else ""
             por_tipo["AVERBACAO"].append(
                 f"<{tag_averbacao}>"
                 f"{_tag('dataAverbacao', data)}"
                 f"{_tag('motivoAverbacao', motivo)}"
+                f"{_tag('dataMotivoAverbacao', dia_do_motivo) if dia_do_motivo else ''}"
                 f"{complementares}"
                 f"</{tag_averbacao}>")
         elif tipo_ato == "ANOTACAO":
@@ -1765,13 +2666,13 @@ def _bloco_dos_atos(especie: str, atos: list[dict]) -> str:
                 f"<{tag_anotacao}>"
                 f"{_tag('dataAnotacao', data)}"
                 f"{_tag('motivoAnotacao', 'OUTROS')}"
-                f"{_tag('dadosComplementares', fundamento or 'Anotação')}"
+                f"{_tag('dadosComplementares', fundamento) if fundamento else ''}"
                 f"</{tag_anotacao}>")
         elif tipo_ato == "RETIFICACAO":
             por_tipo["RETIFICACAO"].append(
                 f"<{tag_retificacao}>"
                 f"{_tag('dataRetificacao', data)}"
-                f"{_tag('dadosComplementares', fundamento or 'Retificação')}"
+                f"{_tag('dadosComplementares', fundamento) if fundamento else ''}"
                 f"</{tag_retificacao}>")
     return "".join(por_tipo["AVERBACAO"] + por_tipo["ANOTACAO"]
                    + por_tipo["RETIFICACAO"])
@@ -1915,6 +2816,11 @@ def _registro(con, r: dict) -> str:
             reg = dict(pessoas[0])
     sexo_bruto = _texto(reg.get("sexo")).upper()
     cpf = _texto(reg.get("cpf")) or _texto(r.get("cpf_registrado"))
+    # **O CPF COM NOTA SAI SÓ COM OS 11 DÍGITOS** (10/12/2026, PRJ-06 fase 7):
+    # «123.456.789-09 (averbado)» ia inteiro para `<cpf>`; a v2 da carga
+    # mandou só os dígitos. O incerto segue como estava — a carga o retém
+    # (`motivos_da_limpeza`).
+    cpf = cpf_do_texto(cpf) or cpf
     # **`dnv` É `string11` NO XSD — 11 CARACTERES, NO MÁXIMO.** Achado
     # conferindo o primeiro lote real: o valor guardado vem com hífens
     # (`30-94275444-3`, 13 caracteres) e estourava o limite. É a mesma
@@ -2084,8 +2990,19 @@ def _filiacoes_casamento(con, assento_id: Any,
 
 def _conjuge(con, assento_id: Any,
             indice: int, cpf: str | None = None) -> str:
-    """Um `<conjuge1>` ou `<conjuge2>` inteiro — nome, sexo, CPF e as duas
-    filiações.
+    """Um `<conjuge1>` ou `<conjuge2>` inteiro — nome, nome depois do
+    casamento (`nome_pos_do_sirc`), sexo, CPF, data de
+    nascimento, ocupação, endereço e as duas filiações.
+
+    **O QUE A FICHA NÃO TEM VAI «IGNORADO» (T063-C, decisão do titular de
+    11/12/2026).** O SIRC-Web recusou seis casamentos de 2016 a 2022 da carga
+    por falta, nos dois cônjuges, de: data de nascimento, ocupação, nome depois
+    do casamento, documentos (sem CPF), logradouro, número, município e UF — e
+    a mensagem é «informado ou ignorado». Os 151 mais antigos, no mesmo
+    formato, entraram: o SIRC cobra mais dos recentes, e a data de corte não se
+    sabe. Por isso não há corte por data aqui: «ignorado» quer dizer «sem o
+    dado», em todo casamento (carga, remessa do dia e alteração do acervo).
+    Com o dado, sai o dado e nenhum marcador dele.
 
     **O CPF VAI DENTRO DE `documentosConjuge`, e não como campo direto** —
     medido no XSD: `conjugeAbstrato` só tem `cpfConjugeIgnorado` (booleano);
@@ -2102,6 +3019,7 @@ def _conjuge(con, assento_id: Any,
                                          (f"NUBENTE{indice}",))
         pessoa = dict(achados[0]) if achados else {}
     nome = pessoa.get("nome", "")
+    nome_pos = nome_pos_do_sirc(pessoa)
     sexo_bruto = _texto(pessoa.get("sexo")).upper()
     # O CPF vem de `_registro_casamento`, que olha também a habilitação; a
     # chamada solta fica com o da ficha.
@@ -2111,6 +3029,17 @@ def _conjuge(con, assento_id: Any,
         f"<documentosConjuge><dono>CONJUGE{indice}</dono>"
         f"{_tag('numero', cpf)}<tipo>CPF</tipo></documentosConjuge>"
         if cpf else "")
+    # O ENDEREÇO DO CÔNJUGE (T063-C) — a mesma leitura do endereço do falecido
+    # no óbito: logradouro e número partidos da linha da ficha
+    # (`_endereco_em_partes`), município e UF pela tabela do IBGE
+    # (`_municipio_sirc`), com a cidade e a UF da ficha, ou as do fim da linha
+    # («Cidade/UF»). O que não se acha vai ignorado; não se adivinha.
+    endereco = _endereco_em_partes(pessoa.get("endereco"))
+    mun, uf = _municipio_sirc(con, _texto(pessoa.get("cidade"))
+                              or endereco["cidade"],
+                              _texto(pessoa.get("uf")) or endereco["uf"])
+    data_nasc = (data_hora_sirc(pessoa.get("data_nascimento"))
+                 if _texto(pessoa.get("data_nascimento")) else "")
     # **A ORDEM É A DO `xs:sequence` DE `conjugeAbstrato`, e não a ordem
     # "natural" de escrever (nome, sexo, documento)** — achado só ao validar
     # contra o XSD de verdade: `documentosConjuge`/`cpfConjugeIgnorado` e
@@ -2120,13 +3049,33 @@ def _conjuge(con, assento_id: Any,
     # `_registro()` (nascimento) já tinha aprendido, agora num nível mais
     # fundo.
     partes = [
+        # T063-C: o município e a UF do endereço — `textoLivreMunicipio-
+        # Logradouro`, entre o código e o marcador no XSD, não sai.
+        campo("codigoIBGEMunicipioLogradouroConjuge", mun and int(mun)),
+        campo("codigoIBGEUFLogradouroConjuge", uf and int(uf)),
+        # A ocupação é CÓDIGO da CBO-CNIS, e essa tabela não veio para esta
+        # casa — a profissão está na ficha em texto, o código não. Ignorada é
+        # a verdade (a mesma régua da filiação do nascimento).
+        campo("codigoOcupacaoSDC", ""),
+        campo("dataNascimento", data_nasc),
         documento,
         _tag("cpfConjugeIgnorado", "false" if documento else "true"),
+        # Sem CPF, os outros documentos vão ignorados (T063-C): esta casa só
+        # manda o CPF (ver `_documento_obito`). Com CPF, nenhum marcador.
+        "" if documento else _tag("documentosConjugeIgnorado", "true"),
         _filiacoes_casamento(con, assento_id, indice),
+        campo("logradouroConjuge", endereco["logradouro"][:100]),
         _tag("nome", nome),
         # `nomeEspecial` do CÔNJUGE, logo depois de `nome` em `conjugeAbstrato`
         # (T057, 12/2026) — a mesma régua das filiações.
         _tag_nome_especial(nome),
+        # T062: o nome depois do casamento e a marca dele, logo depois de
+        # `nomeEspecial` em `conjugeAbstrato`.
+        _tag("nomeConjugePosCasamento", nome_pos) if nome_pos else "",
+        _tag_nome_especial(nome_pos, "nomeConjugePosCasamentoEspecial"),
+        # T063-C: sem o dado na ficha, o marcador (ver `nome_pos_do_sirc`).
+        "" if nome_pos else _tag("nomeConjugePosCasamentoIgnorado", "true"),
+        campo("numeroLogradouroConjuge", endereco["numero"][:20]),
         campo("sexo", SEXO.get(sexo_bruto, "")),
     ]
     return f"<conjuge{indice}>" + "".join(partes) + f"</conjuge{indice}>"
@@ -2138,9 +3087,10 @@ def _registro_casamento(con, r: dict) -> str:
 
     NÃO INVENTA O QUE NÃO MEDIU: campos do XSD que dependem de dado que este
     sistema ainda não guarda por casamento (celebrante religioso, escritura
-    antenupcial, proclamas, endereço e ocupação dos cônjuges) saem OMITIDOS
-    — são todos `minOccurs="0"` sem marcador de ignorado, e escolher por
-    semelhança seria assinar por quem preencheu.
+    antenupcial, proclamas) saem OMITIDOS — são todos `minOccurs="0"` sem
+    marcador de ignorado, e escolher por semelhança seria assinar por quem
+    preencheu. O endereço, a data de nascimento e a ocupação dos cônjuges
+    saem desde a T063-C, ou o marcador deles (ver `_conjuge`).
     """
     assento_id = r.get("assento_id")
     p = RCM.partes(_texto(r.get("matricula")))
@@ -2238,14 +3188,28 @@ def _filiacoes_obito(con, assento_id: Any) -> str:
         # também «DESCONHECIDO», «NÃO CONSTA», «PAI DESCONHECIDO»...
         if pessoa and nome_ausente(pessoa["nome"]):
             pessoa = {}
-        nome = pessoa["nome"] if pessoa else ""
-        sexo_bruto = _texto(pessoa["sexo"]).upper() if pessoa else ""
+        pessoa = dict(pessoa)
+        nome = pessoa.get("nome") or ""
+        sexo_bruto = _texto(pessoa.get("sexo")).upper()
+        # **A NATURALIDADE DE CADA GENITOR — 10/12/2026 (T060)**, a mesma
+        # forma de `_filiacoes_nascimento`: o município e a UF quando a
+        # tabela do IBGE os acha, e com eles o país (76); sem eles, nada —
+        # nem marcador, como no nascimento. Não se cobra (ver
+        # `faltas_so_da_remessa`). Na ordem do `xs:sequence` de
+        # `filiacaoObito`: município, UF, ..., nome, ..., país, sexo.
+        nat_mun, nat_uf = _municipio_sirc(con, pessoa.get("naturalidade_cidade"),
+                                          pessoa.get("naturalidade_uf"))
         partes.append(
             "<filiacoesObito>"
-            f"{campo('nome', nome)}"
-            f"{_tag_nome_especial(nome)}"
-            f"{campo('sexo', SEXO.get(sexo_bruto, ''))}"
-            "</filiacoesObito>")
+            + (_tag("codigoIBGEMunicipioNaturalidade", int(nat_mun))
+               if nat_mun else "")
+            + (_tag("codigoIBGEUFNaturalidade", int(nat_uf)) if nat_uf else "")
+            + campo("nome", nome)
+            + _tag_nome_especial(nome)
+            + (_tag("paisNascimento", NACIONALIDADE_BRASIL_SIRC)
+               if nat_mun else "")
+            + campo("sexo", SEXO.get(sexo_bruto, ""))
+            + "</filiacoesObito>")
     return "".join(partes)
 
 
@@ -2329,6 +3293,15 @@ def _registro_obito(con, r: dict) -> str:
     end_obito = _endereco_em_partes(
         _coluna_do_assento(con, r, "local_fato_endereco"))
     ob_mun, ob_uf = _municipio_sirc(con, end_obito["cidade"], end_obito["uf"])
+    # **A NATURALIDADE DO FALECIDO NÃO SAÍA — 10/12/2026 (T060).** O SIRC
+    # aceitou o óbito 23832 e o pôs na pendência «Naturalidade», com a ficha
+    # preenchida. A forma é a do nascimento: município e UF quando a tabela do
+    # IBGE os acha, e com o município o país (76); sem eles, nada sai — nem
+    # marcador: o manual (10.1) diz que fora do Brasil a naturalidade não é
+    # «nem informada nem ignorada». O papel novo sem ela já ficou retido em
+    # `faltas_so_da_remessa`. Serve também ao natimorto (`REGISTRADO`).
+    nat_mun, nat_uf = _municipio_sirc(con, falecido.get("naturalidade_cidade"),
+                                      falecido.get("naturalidade_uf"))
     data_nasc_falecido = data_hora_sirc(falecido.get("data_nascimento")) \
         if _texto(falecido.get("data_nascimento")) else ""
     hora_bruta = _texto(r.get("hora_fato"))
@@ -2374,8 +3347,11 @@ def _registro_obito(con, r: dict) -> str:
         (_tag("causaMorteConhecidaIgnorada", "false") if causa_morte else ""),
         campo("codigoIBGEMunicipioLogradouro", fal_mun and int(fal_mun)),
         campo("codigoIBGEMunicipioLogradouroObito", ob_mun and int(ob_mun)),
+        (_tag("codigoIBGEMunicipioNaturalidade", int(nat_mun))
+         if nat_mun else ""),
         campo("codigoIBGEUFLogradouro", fal_uf and int(fal_uf)),
         campo("codigoIBGEUFLogradouroObito", ob_uf and int(ob_uf)),
+        (_tag("codigoIBGEUFNaturalidade", int(nat_uf)) if nat_uf else ""),
         campo("corPele", COR_PELE_SIRC.get(cor_bruta, "")),
         campo("dataNascimentoFalecido", data_nasc_falecido),
         campo("dataObito", data_do_sirc(r.get("data_fato"))),
@@ -2419,6 +3395,11 @@ def _registro_obito(con, r: dict) -> str:
         campo("nomeLocalObito", nome_local[:255]),
         campo("numeroLogradouro", end_falecido["numero"][:20]),
         campo("numeroLogradouroObito", end_obito["numero"][:20]),
+        # `paisNascimento` vem depois de `numeroLogradouroObito` (e de
+        # `paisFalecimento`, que não sai) e antes de `sexo` no `xs:sequence`.
+        # **COM A NATURALIDADE BRASILEIRA VAI O PAÍS** — a regra do validador
+        # medida no nascimento (09/10/2026). A nacionalidade NÃO se deduz dele.
+        (_tag("paisNascimento", NACIONALIDADE_BRASIL_SIRC) if nat_mun else ""),
         campo("sexo", SEXO.get(sexo_bruto, "")),
         campo("tipoLocalObito", tipo_local),
         campo("tipoMorte", tipo_morte),
@@ -2467,13 +3448,8 @@ def declaracao_de_inexistencia(*, competencia: str,
     houve nada», que é o caso do § 3º na letra («nenhum... nascimento,
     natimorto, casamento OU óbito»), e por isso o padrão é as quatro.
     """
-    bruto = _texto(competencia)
-    if len(bruto) != 7 or bruto[4] != "-":
-        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
-    ano, mes = bruto[:4], bruto[5:7]
-    if not (ano.isdigit() and mes.isdigit() and 1 <= int(mes) <= 12):
-        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
-    competencia_sirc = f"{int(mes)}/{ano}"
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    competencia_sirc = f"{mes}/{ano:04d}"
 
     marcados = set(especies)
     booleanos = "".join(
@@ -2484,6 +3460,130 @@ def declaracao_de_inexistencia(*, competencia: str,
             f"{_tag('competencia', competencia_sirc)}"
             f"{booleanos}"
             "</declaracaoInexistenciaMovimentoServicoTO>")
+
+
+def _ano_mes_da_declaracao(competencia: Any) -> tuple[int, int]:
+    """(ano, mês) de uma competência `AAAA-MM`, ou a frase do balcão. Só lê."""
+    bruto = _texto(competencia)
+    if len(bruto) != 7 or bruto[4] != "-":
+        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
+    ano, mes = bruto[:4], bruto[5:7]
+    if not (ano.isdigit() and mes.isdigit() and 1 <= int(mes) <= 12):
+        raise SircError("Diga de qual mês é a declaração, no formato AAAA-MM.")
+    return int(ano), int(mes)
+
+
+# ------------------------------------------- o mês sem movimento, medido
+#
+# **T069 (PRJ-06 fase 5), 11/12/2026.** A declaração existia — o XML, o botão
+# de baixar, o envio pela API —, mas nada dizia QUAL mês a devia, nem se ela
+# tinha ido: a obrigação que mais se esquece continuava sem quem a lembrasse.
+# Agora a conferência a cobra (`gestor_conferencia.
+# regra_sirc_mes_sem_movimento`, que aparece também no painel das comunicações
+# do Registro Civil) e a declaração fica registrada em Envios às Centrais
+# (`ge_envios`, central `SIRC_SEM_MOVIMENTO`, pela competência), tanto a mandada
+# pela API quanto a subida à mão no SIRC-Web.
+#
+# **SÓ O MÊS INTEIRO** — decisão do titular em 11/12/2026: cobra-se e
+# registra-se só a declaração do mês sem NENHUM registro das espécies do § 3º.
+# A declaração parcial por espécie (`especies=` acima) não se oferece; mês com
+# registro não deve declaração nenhuma, e declarar vazio um mês que teve
+# registro seria informação inexata (§ 4º).
+
+#: A central em que a declaração se registra (`gestor_envios.CENTRAIS`).
+CENTRAL_DO_MES_SEM_MOVIMENTO = "SIRC_SEM_MOVIMENTO"
+
+#: As espécies que dão movimento ao mês: as quatro do § 3º (nascimento,
+#: natimorto, casamento e óbito), com o casamento religioso, que vai ao SIRC no
+#: mesmo envelope do civil (`ENVELOPE_DA_ESPECIE`, em `montar`).
+ESPECIES_DO_MOVIMENTO: tuple[str, ...] = (
+    "NASCIMENTO", "NATIMORTO", "CASAMENTO", "CASAMENTO_RELIGIOSO", "OBITO")
+
+#: A única origem cuja data NÃO é a da lavratura: o lançamento direto do livro
+#: de papel grava em `data_ato` o dia da DIGITAÇÃO (ver
+#: `gestor_conferencia.ORIGENS_DO_ACERVO`, RC006). As outras origens do acervo
+#: (E-Ofício, arquivo, importação) trazem a data do ato, e um registro lavrado
+#: no mês, por qualquer sistema, é movimento do mês.
+ORIGEM_COM_A_DATA_DA_DIGITACAO = "ACERVO"
+
+
+def registros_do_mes(con: sqlite3.Connection, competencia: str) -> int:
+    """Quantos registros do § 3º foram lavrados no mês `AAAA-MM`. Só lê.
+
+    **NA DÚVIDA, O MÊS TEM MOVIMENTO**, porque o erro caro é declarar vazio o
+    mês que não foi (informação inexata, § 4º); o contrário só atrasa uma
+    cobrança, e a decisão sobre o assento duvidoso tem cobrança própria:
+
+    - o assento ativo, mesmo sem número de termo, conta (quem cobra a decisão
+      sobre ele é o `RCPN_INACABADO` do agente do RCPN);
+    - o cancelado COM número conta: o termo chegou a ser usado no livro;
+    - o cancelado SEM número não conta: não chegou a ser lavrado (as cópias
+      refeitas no balcão, medidas em 06/10/2026);
+    - o lançado do livro de papel (`ORIGEM_COM_A_DATA_DA_DIGITACAO`) não conta,
+      porque a data dele é a da digitação, e não a do registro.
+    """
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    marcas = ",".join(["%s"] * len(ESPECIES_DO_MOVIMENTO))
+    return int(banco(con).valor(
+        f"""SELECT COUNT(*) FROM rc_assentos
+             WHERE especie IN ({marcas})
+               AND data_ato LIKE %s
+               AND COALESCE(origem,'') <> %s
+               AND (COALESCE(situacao,'ATIVO') = 'ATIVO' OR numero IS NOT NULL)""",
+        (*ESPECIES_DO_MOVIMENTO, f"{ano:04d}-{mes:02d}%",
+         ORIGEM_COM_A_DATA_DA_DIGITACAO)) or 0)
+
+
+def prazo_da_declaracao(competencia: str) -> date:
+    """O último dia da declaração do mês: o `PRAZO_DA_INEXISTENCIA_DIAS_UTEIS`º
+    dia útil do mês seguinte (art. 225, § 3º), pelo calendário da casa
+    (`ri_schema.soma_dias_uteis`, com os feriados que ele já conhece). Só
+    calcula."""
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    seguinte = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
+    return soma_dias_uteis(seguinte - timedelta(days=1),
+                           PRAZO_DA_INEXISTENCIA_DIAS_UTEIS)
+
+
+def mes_para_declarar(con: sqlite3.Connection, competencia: str, *,
+                      hoje: date) -> str:
+    """A competência `AAAA-MM` que pode ser declarada sem movimento, ou a frase
+    do balcão. Só lê.
+
+    Recusa o mês que ainda não acabou e o mês que teve registro — a declaração
+    é só do mês inteiro sem registro nenhum (decisão do titular, 11/12/2026)."""
+    ano, mes = _ano_mes_da_declaracao(competencia)
+    if (ano, mes) >= (hoje.year, hoje.month):
+        raise SircError(
+            f"O mês {mes:02d}/{ano} ainda não acabou: a declaração de mês sem "
+            "movimento se faz depois dele, até o "
+            f"{PRAZO_DA_INEXISTENCIA_DIAS_UTEIS}º dia útil do mês seguinte.")
+    comp = f"{ano:04d}-{mes:02d}"
+    quantos = registros_do_mes(con, comp)
+    if quantos:
+        raise SircError(
+            f"{mes:02d}/{ano} teve {quantos} registro(s) de nascimento, "
+            "natimorto, casamento ou óbito: não há declaração de mês sem "
+            "movimento a fazer. Ela é só do mês sem registro nenhum.")
+    return comp
+
+
+def declaracoes_registradas(con: sqlite3.Connection) -> dict[str, dict]:
+    """`{competência: o registro mais recente}` das declarações de mês sem
+    movimento em Envios às Centrais (o que não foi REJEITADO). Só lê."""
+    bd = banco(con)
+    if not bd.tem_tabela("ge_envios"):
+        return {}
+    saida: dict[str, dict] = {}
+    for r in bd.ler(
+            """SELECT competencia, canal, situacao, protocolo, enviado_em,
+                      registrado_em, registrado_por
+                 FROM ge_envios
+                WHERE central = %s AND COALESCE(situacao,'') <> 'REJEITADO'
+                  AND competencia IS NOT NULL
+             ORDER BY id""", (CENTRAL_DO_MES_SEM_MOVIMENTO,)):
+        saida[str(r["competencia"])] = dict(r)
+    return saida
 
 
 # ------------------------------------------------- o CANCELAMENTO DE TERMO

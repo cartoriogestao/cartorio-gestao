@@ -810,12 +810,79 @@
         ou de garantia, a extinção do usufruto e o cancelamento de ato dizem QUAL ato, e ele recebe a mesma
         marca do botão «Cancelar este ato». Em ficha de acervo (20/11/2026) a AV de baixa pode cancelar
         vários R citados no teor — o campo aceita mais de um; sem escolha, o teor resolve os rótulos. #}
-    <label data-passo="ato">Qual ato se cancela <small>— modelos de cancelamento/extinção; em acervo, também baixa (Ctrl/⌘ para vários)</small>
-      <select name="cancela_ato_id" multiple size="4">
-        {% for a in atos if not a.cancelado %}
-        <option value="{{ a.id }}">{{ a.tipo }}-{{ a.numero }} — {{ a.natureza_titulo or 'sem natureza' }}</option>
-        {% endfor %}
-      </select></label>
+    {#- SÓ NO ATO QUE CANCELA, EM CAIXAS DE MARCAR, E CONFIRMADO (T059, 10/12/2026). A lista múltipla
+        aparecia em todo ato, um clique marcava e não desmarcava, e o que viesse marcado era cancelado
+        sem pergunta: uma AV de óbito cancelou uma AV de cláusulas resolutivas. Agora o campo só
+        aparece quando o modelo ou a natureza do título é de cancelamento, extinção ou baixa (a mesma
+        régua da rota, `ri_cancelamentos_sem_marca.cancela_pelo_modelo_ou_natureza`); escondido, as
+        caixas ficam desligadas e não vão no formulário. Marcado algum, o ato só se lavra com
+        «Confirmo». A ficha de acervo continua aceitando vários, ou nenhum (o teor resolve). #}
+    {% set _atos_de_pe = atos | rejectattr('cancelado') | list %}
+    {% set _modelo_inicial = (mn.modelo_codigo or '') if mn else '' %}
+    {% set _natureza_inicial = (mn.natureza_titulo or '' if mn else (enc_pre.natureza if enc_pre else '')) %}
+    {% set _cancela_de_inicio = ri_cancela_pelo_modelo_ou_natureza(natureza=_natureza_inicial, modelo=_modelo_inicial) %}
+    {% if _atos_de_pe %}
+    {#- O passo «ato» liga e desliga o `hidden` de quem tem `data-passo` (static/fases.js): o campo
+        fica dentro, com o `hidden` dele, para o passo não o mostrar no ato que não cancela. #}
+    <div class="span2" data-passo="ato">
+    <fieldset id="qual-ato-se-cancela"
+              data-modelo-cancela="{{ '1' if ri_cancela_pelo_modelo_ou_natureza(modelo=_modelo_inicial) else '' }}"
+              data-palavras="{{ RI_PALAVRAS_QUE_CANCELAM | join('|') }}"
+              data-matricula="{{ m.numero }}"{% if not _cancela_de_inicio %} hidden{% endif %}>
+      <legend>Qual ato se cancela <small>— só aparece em cancelamento, extinção ou baixa (pelo modelo ou pela natureza do título)</small></legend>
+      {% for a in _atos_de_pe %}
+      <label style="display:block"><input type="checkbox" name="cancela_ato_id" value="{{ a.id }}" style="width:auto" data-rascunho-por-valor
+             data-cancela-rotulo="{{ a.tipo }}-{{ '%02d' | format(a.numero | int) }}" data-cancela-tipo="{{ a.tipo }}"{% if not _cancela_de_inicio %} disabled{% endif %}>
+        {{ a.tipo }}-{{ a.numero }} — {{ a.natureza_titulo or 'sem natureza' }}</label>
+      {% endfor %}
+      {% if m.tipo_ficha == 'ACERVO' %}<small>Ficha de acervo: pode marcar vários. Sem marcar nenhum, o
+        sistema cancela os R/AV que o teor cita (R-04, AV-05…).</small>{% endif %}
+      <div class="notice danger small" data-cancela-aviso hidden>
+        <strong data-cancela-frase></strong>
+        <label style="display:block"><input type="checkbox" name="confirmo_cancelamento" value="1" style="width:auto"
+               data-rascunho-nao{% if not _cancela_de_inicio %} disabled{% endif %}>
+          Confirmo: este ato cancela o que está marcado acima.</label>
+      </div>
+    </fieldset>
+    </div>
+    <script>
+    /* T059 (10/12/2026): «Qual ato se cancela» só no ato de cancelamento, extinção ou baixa — pelo
+       modelo (fixo na tela) ou pela natureza (digitada). Escondido, as caixas se desmarcam e se
+       desligam: nada vai no formulário. Marcado algum, a frase diz o que será cancelado e pede
+       «Confirmo»; mudar a marca desfaz a confirmação. Vem ANTES do rascunho local, para a natureza
+       restaurada religar o campo antes de as marcas voltarem. */
+    (function () {
+      var box = document.getElementById('qual-ato-se-cancela'); if (!box) return;
+      var f = box.closest('form'), nat = f && f.querySelector('[name="natureza_titulo"]');
+      var palavras = (box.getAttribute('data-palavras') || '').split('|').filter(Boolean);
+      var porModelo = box.getAttribute('data-modelo-cancela') === '1', mat = box.getAttribute('data-matricula') || '';
+      var caixas = Array.prototype.slice.call(box.querySelectorAll('input[name="cancela_ato_id"]'));
+      var confirmo = box.querySelector('input[name="confirmo_cancelamento"]');
+      var aviso = box.querySelector('[data-cancela-aviso]'), frase = box.querySelector('[data-cancela-frase]');
+      function semAcento(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+      function cancela() {
+        if (porModelo) return true;
+        var n = semAcento(nat && nat.value);
+        return palavras.some(function (p) { return n.indexOf(p) >= 0; }); }
+      function juntar(ms) {
+        var p = ms.map(function (c) { return (c.getAttribute('data-cancela-tipo') === 'AV' ? 'a ' : 'o ')
+          + c.getAttribute('data-cancela-rotulo') + (mat ? '/' + mat : ''); });
+        return p.length < 2 ? p.join('') : p.slice(0, -1).join(', ') + ' e ' + p[p.length - 1]; }
+      function atualizar() {
+        var liga = cancela(); box.hidden = !liga;
+        caixas.forEach(function (c) { if (!liga) c.checked = false; c.disabled = !liga; });
+        var marcados = caixas.filter(function (c) { return c.checked; });
+        aviso.hidden = !marcados.length; confirmo.disabled = !marcados.length;
+        if (!marcados.length) confirmo.checked = false;
+        frase.textContent = marcados.length ? 'Este ato vai CANCELAR ' + juntar(marcados) + '.' : ''; }
+      if (nat) { nat.addEventListener('input', atualizar); nat.addEventListener('change', atualizar); }
+      box.addEventListener('change', function (ev) {
+        if (ev.target && ev.target.name === 'cancela_ato_id') confirmo.checked = false;
+        atualizar(); });
+      atualizar();
+    })();
+    </script>
+    {% endif %}
     <label data-passo="ato">Consulta CNIB na Central (protocolo){% if cnib_exige_protocolo %} <span class="obrigatorio">— exigido em alienação/oneração</span>{% endif %}
       <input name="cnib_protocolo" maxlength="120" autocomplete="off"
              placeholder="protocolo/hash da consulta, se feita na Central">
@@ -1278,9 +1345,17 @@
 (function () {
   var f = document.getElementById('form-lavrar-ato'); if (!f || !window.localStorage) return;
   var chave = f.getAttribute('data-rascunho-chave'), PULA = {csrf_token: 1};
+  /* T059 (10/12/2026): a caixa com `data-rascunho-por-valor` se guarda pelo VALOR (o id do ato), e
+     não pela posição — vários marcados voltam todos, e no lugar certo; o select múltiplo guarda todas
+     as opções escolhidas, e não só a primeira (`e.value`); `data-rascunho-nao` (a confirmação) não
+     se guarda: quem volta a lavrar confirma de novo. */
+  function chaveDe(e, i) { return e.hasAttribute('data-rascunho-por-valor') ? e.name + '=' + e.value : e.name + '#' + i; }
   function ler() { var d = {}; Array.prototype.forEach.call(f.elements, function (e, i) {
       if (!e.name || PULA[e.name] || e.type === 'file' || e.type === 'submit' || e.type === 'button') return;
-      d[e.name + '#' + i] = (e.type === 'checkbox' || e.type === 'radio') ? (e.checked ? '1' : '') : e.value; });
+      if (e.hasAttribute('data-rascunho-nao')) return;
+      d[chaveDe(e, i)] = (e.type === 'checkbox' || e.type === 'radio') ? (e.checked ? '1' : '')
+        : (e.type === 'select-multiple' ? Array.prototype.filter.call(e.options, function (o) { return o.selected; })
+                                            .map(function (o) { return o.value; }) : e.value); });
     return d; }
   function guardar() { try { localStorage.setItem(chave, JSON.stringify({em: Date.now(), d: ler()})); } catch (x) {} }
   f.addEventListener('input', guardar); f.addEventListener('change', guardar); f.addEventListener('submit', guardar);
@@ -1292,8 +1367,11 @@
   if (sucesso && !recusa) { localStorage.removeItem(chave); return; }
   if (!recusa || !bruto || Date.now() - bruto.em > 6 * 3600 * 1000) return;
   Array.prototype.forEach.call(f.elements, function (e, i) {
-    var k = e.name + '#' + i; if (!(k in bruto.d)) return;
+    if (!e.name || e.hasAttribute('data-rascunho-nao')) return;
+    var k = chaveDe(e, i); if (!(k in bruto.d)) return;
     if (e.type === 'checkbox' || e.type === 'radio') e.checked = bruto.d[k] === '1';
+    else if (e.type === 'select-multiple') { var v = [].concat(bruto.d[k] || []);
+      Array.prototype.forEach.call(e.options, function (o) { o.selected = v.indexOf(o.value) >= 0; }); }
     else if (e.type !== 'hidden' || e.name.indexOf('encerra') === 0) e.value = bruto.d[k];
     e.dispatchEvent(new Event('input', {bubbles: true})); e.dispatchEvent(new Event('change', {bubbles: true})); });
   var det = f.closest('details'); if (det) det.open = true;

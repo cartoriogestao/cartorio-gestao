@@ -99,6 +99,7 @@ from ri_odt import (MIOLO_DA_CERTIDAO,
 import ri_cnib as CNIB
 import ri_requisitos_ir as RIREQ  # o que a matricula nova precisa para o Indicador Real (RI018)
 import ri_georref as GEO  # a conferencia do georreferenciamento no ato (RI011, art. 343-F, II)
+import ri_geo_mapa as RMAPA  # o mapa no topo da ficha (RI025): planta do poligono conferido + QR do Mapa
 import nome_humano as NOMEHUM
 import cpf_cnpj as CPFCNPJ
 # O VOCABULARIO DAS LEITURAS MORA NO ATUALIZADOR, e se le de la em vez de
@@ -885,6 +886,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     # Vocabulario do SAUIN disponivel em qualquer tela: e o mesmo nome que o
     # selo eletronico reconhece, e nao adianta uma tela oferecer e outra nao.
     app.jinja_env.globals["NATUREZAS_SAUIN"] = nomes_natureza()
+    # «QUAL ATO SE CANCELA» SÓ NO ATO QUE CANCELA (T059, 10/12/2026): a ficha mostra o campo pela
+    # mesma régua com que a rota aceita o alvo — o modelo ou a natureza.
+    app.jinja_env.globals["ri_cancela_pelo_modelo_ou_natureza"] = RICANCEL.cancela_pelo_modelo_ou_natureza
+    app.jinja_env.globals["RI_PALAVRAS_QUE_CANCELAM"] = list(RICANCEL.PALAVRAS_DA_NATUREZA)
     # O campo da busca da certidão (15/10/2026) se monta na tela — a mesma
     # função que `atribuicoes_web` registra, para o RI não depender da ordem
     # em que os dois módulos sobem.
@@ -5269,6 +5274,27 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                            (alvo_id, matricula_id))
             if candidato and not candidato["cancelado"]:
                 alvos_do_cancelamento.append(dict(candidato))
+        # SÓ O ATO QUE CANCELA CANCELA (T059, 10/12/2026). A lista «Qual ato se cancela» aparecia em
+        # todo ato e o que viesse marcado era cancelado sem pergunta: uma AV de óbito cancelou uma AV
+        # de cláusulas resolutivas. Alvo marcado em ato cujo modelo e natureza não são de
+        # cancelamento, extinção ou baixa se recusa — antes de gastar número. O teor não conta
+        # aqui: o de um óbito pode citar uma baixa antiga sem cancelar nada.
+        if ids_cancela and not RICANCEL.cancela_pelo_modelo_ou_natureza(
+                natureza=request.form.get("natureza_titulo"), modelo=modelo_pedido):
+            marcados = (RICANCEL.o_que_se_cancela(alvos_do_cancelamento, m["numero"])
+                        or "um ato desta matrícula")
+            flash(f"«Qual ato se cancela» veio marcado ({marcados}), mas este ato não é de "
+                  f"cancelamento, extinção ou baixa — nem o modelo nem a natureza do título dizem "
+                  f"isso. Desmarque em «Qual ato se cancela»; se este ato cancela mesmo outro, "
+                  f"escreva na natureza (Cancelamento de…, Baixa de…, Extinção de…). O ato NÃO "
+                  f"foi lavrado — nada se perdeu.", "danger")
+            audit("RI_CANCELAMENTO_RECUSADO", "RI_MATRICULA", matricula_id,
+                  {"numero": m["numero"], "motivo": "ato_nao_e_de_cancelamento",
+                   "natureza": (request.form.get("natureza_titulo") or "").strip() or None,
+                   "modelo": modelo_pedido or None, "ids": ids_cancela})
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id,
+                                    **({"minuta": minuta_pedida}
+                                       if minuta_pedida else {})))
         if modelo_pedido in MODELOS_QUE_CANCELAM and not alvos_do_cancelamento:
             flash("Este modelo cancela ou extingue outro ato da matrícula: escolha em «Qual ato "
                   "se cancela» um ou mais atos desta matrícula que estejam de pé (Lei 6.015/1973, "
@@ -5276,6 +5302,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return redirect(url_for("ri_ficha", matricula_id=matricula_id,
                                     **({"minuta": minuta_pedida}
                                        if minuta_pedida else {})))
+        # A CONFIRMAÇÃO (T059): quem lavra diz, com todas as letras, que este ato vai cancelar
+        # aquele. Sem a caixa «Confirmo», nada se lavra.
+        if alvos_do_cancelamento and not request.form.get("confirmo_cancelamento"):
+            flash(f"Este ato vai CANCELAR {RICANCEL.o_que_se_cancela(alvos_do_cancelamento, m['numero'])}. "
+                  f"Se é isso mesmo, marque «Confirmo» ao lado de «Qual ato se cancela» e lavre de "
+                  f"novo; se não, desmarque o ato. O ato NÃO foi lavrado — nada se perdeu.",
+                  "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id,
+                                    **({"minuta": minuta_pedida}
+                                       if minuta_pedida else {})))
+        cancelamento_pelo = "formulario" if alvos_do_cancelamento else None
         if (e_acervo and not alvos_do_cancelamento
                 and RICANCEL.e_de_cancelamento(natureza=request.form.get("natureza_titulo"),
                                                teor=teor, modelo=modelo_pedido)):
@@ -5284,6 +5321,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     c for c in RICANCEL.citados_do_teor(
                         banco(con_cit), matricula_id, teor)
                     if not c.get("cancelado")]
+            cancelamento_pelo = "teor" if alvos_do_cancelamento else None
 
         # CNIB NA LAVRATURA (TJMA 506): a consulta sempre fica gravada no ato;
         # o protocolo da Central so e exigido quando a casa liga a regra.
@@ -5779,6 +5817,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                "minuta_id": minuta["id"] if minuta else None,
                "encerrou_a_ficha": encerra or None,
                "motivo_encerramento": encerra_motivo or None,
+               # OS ATOS QUE ESTE CANCELOU (T059): a marca no livro tem de aparecer na auditoria,
+               # com de onde veio — o formulário (confirmado) ou os rótulos do teor (acervo).
+               "cancelou": [{"id": int(a["id"]), "ato": RICANCEL.rotulo(a)}
+                            for a in alvos_do_cancelamento] or None,
+               "cancelamento_pelo": cancelamento_pelo,
                "cnib": {"fonte": consulta_cnib["fonte"],
                         "base_ate": consulta_cnib["base_ate"],
                         "protocolo": consulta_cnib["protocolo_consulta"],
@@ -5849,6 +5892,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  f"possível lavrar atos nela." if encerra else "")
               + f"{recado_da_prenotacao(amarrado)}{recado_do_selo}{recado_do_arquivamento}"
               + recado_dos_titulares
+              + (f" Este ato CANCELOU {RICANCEL.o_que_se_cancela(alvos_do_cancelamento, m['numero'])}."
+                 if alvos_do_cancelamento else "")
               + CNIB.recado_da_consulta(consulta_cnib),
               "warning" if ("SEM SELO" in recado_do_selo
                             or "PENDENTE" in recado_do_arquivamento
@@ -6131,6 +6176,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                   + ("" if codigo else " O código não foi reconhecido no texto "
                      "colado, então ele não entrou no razão dos selos — "
                      "confira a etiqueta."), "success")
+            _mapa_da_abertura(matricula_id)
             return voltar
 
         versao = AS.versao_da_tabela_de_custas(
@@ -6180,7 +6226,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         else:
             flash(f"Abertura da matrícula {m['numero']} selada: "
                   f"{r['numero']}.", "success")
+            _mapa_da_abertura(matricula_id)
         return voltar
+
+    def _mapa_da_abertura(matricula_id) -> None:
+        """Depois do selo da abertura: o mapa do topo da ficha (RI025).
+
+        Roda DEPOIS do selo, na sua propria transacao, e nunca levanta: o
+        selo ja saiu, e mapa que nao sai nao desfaz nada. Sem poligono
+        conferido, avisa que a ficha sai sem o mapa e diz o que falta.
+        """
+        try:
+            with db.transaction() as con:
+                r = RMAPA.depois_da_abertura(
+                    con, matricula_id, quem=app.extensions["usuario_nome"](),
+                    quem_id=app.extensions["usuario_id"](), agora=db.now())
+        except Exception as erro:                       # noqa: BLE001
+            r = {"gerado": False, "nivel": "warning",
+                 "mensagem": f"O mapa da ficha não foi gerado: {erro}"}
+        if r.get("gerado"):
+            audit("RI_GEO_MAPA_GERADO", "RI_MATRICULA", matricula_id,
+                  {"ocasiao": RMAPA.OCASIAO_ABERTURA})
+        if r.get("mensagem"):
+            flash(r["mensagem"], r.get("nivel") or "info")
 
 
     @app.route("/registro-imoveis/protocolo/<int:protocolo_id>/selar", methods=["POST"])
@@ -9441,6 +9509,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             **_janela_da_vintenaria(_ctx["atos"],
                                     RIDOM.ANOS_PADRAO_VINTENARIA),
         })
+        # O MAPA NO TOPO DA FICHA (RI025, pedido do titular em 10/12/2026):
+        # a planta do poligono conferido, guardada em `ri_geo_mapas`. So no
+        # papel da FICHA (decisao D2): a certidao nao o leva. O modelo pode
+        # pô-lo onde quiser com `{{ mapa_odf }}`; o que nao o cita recebe o
+        # mapa no alto (`ri_ficha_odt`), sem que a casa edite o seu modelo.
+        _ctx["mapa_odf"] = ""
+        if para_odt:
+            try:
+                with db.connect() as _c_mapa:
+                    _mapa = RMAPA.ultimo(_c_mapa, matricula_id, com_png=True)
+                if _mapa:
+                    _ctx["mapa_odf"] = odf(RMAPA.odf_do_mapa(
+                        _mapa, imagens_selo, bytes(_mapa["png"])))
+            except Exception as _erro_mapa:            # noqa: BLE001
+                # Ficha sem mapa e melhor que ficha que nao sai.
+                app.logger.warning("mapa da ficha %s: %s", matricula_id, _erro_mapa)
         return _ctx
 
     def _janela_da_vintenaria(atos_do_papel, anos) -> dict:
@@ -9593,6 +9677,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             flash(f"O modelo da ficha tem um erro: {SEGWEB.erro_do_modelo(erro, 'ri_ficha')}",
                   "danger")
             return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+        # O MAPA VAI NO ALTO quando o modelo nao o pos em lugar nenhum (RI025).
+        _mapa_odf = contexto.get("mapa_odf") or ""
+        if _mapa_odf and _mapa_odf not in html:
+            html = f"<p>{_mapa_odf}</p>\n" + html
 
         # O teor ja vem convertido para ODF no contexto; o resto do modelo e HTML.
         corpo_odf = html_para_odf(html, fragmentos=contexto.get("_fragmentos"))

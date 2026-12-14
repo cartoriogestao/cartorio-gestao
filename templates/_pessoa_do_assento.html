@@ -148,13 +148,22 @@
       {% endif %}
       </small></p>
     {% else %}
+    {# A OPÇÃO EM BRANCO (T061, 10/12/2026): sem ela o navegador mandava «CPF»
+       de toda pessoa, no cadastro novo e na correção, e a pessoa sem documento
+       ficava «CPF» sem número. O tipo gravado fora da lista aparece como está. #}
+    {% set tipos_do_documento = {'CPF': 'CPF', 'RG': 'RG',
+                                 'CNH': 'CNH', 'PASSAPORTE': 'Passaporte',
+                                 'OUTRO': 'Outro'} %}
+    {% set tipo_gravado = (form.get(prefixo ~ '_documento_tipo') or '')|string %}
     <label>Documento
       <select name="{{ prefixo }}_documento_tipo">
-        {% for codigo, texto in {'CPF': 'CPF', 'RG': 'RG',
-                                 'CNH': 'CNH', 'PASSAPORTE': 'Passaporte',
-                                 'OUTRO': 'Outro'}.items() %}
+        <option value="" {% if not tipo_gravado|trim %}selected{% endif %}>— sem documento —</option>
+        {% if tipo_gravado|trim and tipo_gravado not in tipos_do_documento %}
+        <option value="{{ tipo_gravado }}" selected>{{ tipo_gravado }} (como está no acervo)</option>
+        {% endif %}
+        {% for codigo, texto in tipos_do_documento.items() %}
           <option value="{{ codigo }}"
-                  {% if form.get(prefixo ~ '_documento_tipo') == codigo %}selected{% endif %}>
+                  {% if tipo_gravado == codigo %}selected{% endif %}>
             {{ texto }}</option>
         {% endfor %}
       </select></label>

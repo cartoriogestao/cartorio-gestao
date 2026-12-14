@@ -26,6 +26,26 @@
   </form>
 </section>
 
+{# 09/12/2026 — só LÊ no ONR (ListTitulosAT): separa «o serviço não responde à
+   serventia» de «o ONR não aceitou os dados do título». #}
+<section class="card" id="leitura">
+  <h2>Testar a leitura no ONR (não envia nada)</h2>
+  <p class="small">Pergunta ao Acompanhamento quais títulos desta serventia ele tem. Não grava, não
+    publica e não avisa ninguém. Se a leitura também der erro, o problema é do serviço para a
+    serventia (por exemplo, o Acompanhamento não habilitado no Ofício Eletrônico), e não dos dados do
+    título.</p>
+  <form method="post" action="{{ url_for('onr_acompanhamento_prova_leitura') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="protocolo_id" value="{{ protocolo_id or '' }}">
+    <label>De <input type="date" name="de"></label>
+    <label>Até <input type="date" name="ate"></label>
+    <label>Protocolo (opcional) <input type="text" name="protocolo" size="8"
+      value="{{ previa.protocolo.numero if previa and previa.protocolo else '' }}"></label>
+    <button class="button" type="submit">Ler no ONR</button>
+    <span class="small muted">Sem datas: os últimos 120 dias.</span>
+  </form>
+</section>
+
 {% if erro %}<p class="warning">{{ erro }}</p>{% endif %}
 {% if previa %}
 <section class="card" id="previa">
@@ -54,6 +74,18 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="protocolo_id" value="{{ previa.protocolo.id }}">
       <input type="hidden" name="evento_id" value="{{ previa.vai.evento.id }}">
+      {# 09/12/2026 — o que muda só NESTE envio, para testar uma hipótese do
+         «código 0» por vez. Auditado. #}
+      {% if previa.vai.metodo == 'InsertTituloAT' %}
+      <fieldset class="small" data-variantes>
+        <legend>Variantes desta prova (opcional, uma hipótese por vez)</legend>
+        {% for chave, rotulo in variantes.items() %}
+        <label><input type="checkbox" name="variante" value="{{ chave }}"> {{ rotulo }}</label><br>
+        {% endfor %}
+        <span class="muted">A senha só com algarismos substitui a do título (a ficha e o comprovante
+          passam a mostrá-la). O texto sem acento vale só para este envio.</span>
+      </fieldset>
+      {% endif %}
       <label>Para confirmar, digite o número do protocolo
         <input type="text" name="confirmacao" required autocomplete="off"></label>
       <button class="button primary" type="submit" {% if not ligado %}disabled{% endif %}>

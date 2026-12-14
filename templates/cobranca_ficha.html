@@ -2,7 +2,10 @@
 {% block title %}Cobrança {{ c.seu_numero }}{% endblock %}
 {% block heading %}<h1>Cobrança {{ c.seu_numero }} — {{ bancos[c.banco] }}</h1>{% endblock %}
 {% block content %}
-{% if c.situacao in ['EMITINDO', 'ABERTA'] and c.forma_pedida in ['PIX', 'CREDITO', 'DEBITO'] %}
+{# A FICHA SE ATUALIZA SOZINHA enquanto espera o banco: a emissão (qualquer banco) e o
+   pagamento na Parcela, pela maquininha ou pelo link (A016, 09/12/2026: no boleto pelo
+   link a tela dizia «Atualize a ficha», e o balcão esperava à toa). #}
+{% if c.situacao in ['A_EMITIR', 'EMITINDO'] or (c.situacao == 'ABERTA' and (c.banco == 'PARCELA' or c.forma_pedida in ['PIX', 'CREDITO', 'DEBITO'])) %}
 <span id="cg-situacao-maquina" data-situacao="{{ c.situacao }}" hidden></span>
 <script>
 (function () {
@@ -66,8 +69,12 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">Baixar o PDF do banco</button></form>
   {% endif %}
 </div>
-{% if c.situacao in ['EMITINDO', 'ABERTA'] and c.forma_pedida in ['PIX', 'CREDITO', 'DEBITO'] %}
+{% if c.situacao in ['EMITINDO', 'ABERTA'] and c.forma_pedida in ['PIX', 'CREDITO', 'DEBITO'] and (c.banco_id or '').startswith('pos:') %}
 <p class="muted small">A maquininha é conferida a cada poucos segundos. Esta tela mostra o pagamento sozinha.</p>
+{% elif c.situacao == 'ABERTA' and c.banco == 'PARCELA' %}
+<p class="muted small">O link é conferido a cada 15 segundos no dia em que foi enviado. Esta tela mostra o pagamento sozinha.</p>
+{% elif c.situacao in ['A_EMITIR', 'EMITINDO'] %}<p class="muted small">O envio ao banco leva alguns segundos.
+  {% if com_cofre %}O cofre precisa estar desbloqueado no servidor. {% endif %}Esta tela mostra o retorno sozinha.</p>
 {% elif com_cofre %}<p class="muted small">O envio é iniciado ao solicitar a operação.
   O cofre precisa estar desbloqueado no servidor. Atualize a ficha para ver o retorno do banco.</p>{% endif %}
 

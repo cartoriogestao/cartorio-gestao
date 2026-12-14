@@ -3,7 +3,8 @@
 {% block content %}
 <h1>SIRC — alterações do acervo por mandar</h1>
 <p>Averbação, anotação ou retificação lavrada aqui sobre assento do acervo, que o SIRC ainda
-   não recebeu (a mesma lista que o gestor cobra). Abra um assento para ver se ele pode ir pela API.</p>
+   não recebeu (a mesma lista que o gestor cobra). Abra um assento para ver se ele pode ir pela API.
+   · <a class="small" href="{{ url_for('rcpn_sirc_carga_arquivos') }}">arquivos da carga</a></p>
 {% if itens %}
 <div class="table-wrap"><table class="tabela">
   <thead><tr><th>Assento</th><th>O que falta</th><th>Desde</th></tr></thead>

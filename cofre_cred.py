@@ -85,8 +85,12 @@ SENHAS = "senhas.cred"
 # Acompanhamento Registral Online. Arquivo próprio, e não «portal.cred»: a
 # senha do ONR vai a um terceiro, e a do portal da casa não pode ir junto.
 ONR_ACOMPANHAMENTO = "onr_acompanhamento.cred"
+# O ARQUIVO DA CARGA DO SIRC (T075, 14/12/2026, `sirc_carga_arquivo`): a chave
+# que cifra, NO BANCO, o `.mrc` de cada lote da carga do acervo. Arquivo
+# próprio: a chave de um serviço não vai junto com a de outro.
+SIRC_CARGA = "sirc_carga.cred"
 ARQUIVOS = (ROBOS, WHATSAPP, BACKUP, AVISOS, BANCO_INTER, PAINEL, PORTAL, SENHAS,
-            ONR_ACOMPANHAMENTO)
+            ONR_ACOMPANHAMENTO, SIRC_CARGA)
 
 FORMATO = "cg-cofre-1"
 CODIFICACAO = "utf-8-sig"

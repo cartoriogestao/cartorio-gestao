@@ -219,3 +219,57 @@ def test_as_telas_abrem_e_a_recorrente_se_cadastra_pela_tela(casa):
     texto = pagina.get_data(as_text=True)
     assert "DISTRIBUIDORA FICTICIA" in texto and "2026-10-30" in texto
     assert f'name="recorrente_id" value="{rec["id"]}"' in texto
+
+
+# --------------------------------------- o pagamento avulso (14/12/2026)
+
+def test_o_avulso_copia_os_dados_de_pagamento_e_nao_tira_o_mes(casa):
+    """13º, férias, rescisão: a mesma chave do salário, e o salário segue a se carregar."""
+    db = casa["db"]
+    rid = _gravar(db, ALUGUEL)
+    with db.transaction() as con:
+        i = RC.avulsa(con, rid, descricao="Pagamento extra ao locador, reajuste retroativo",
+                      valor_centavos=12345, vencimento="2026-11-03",
+                      documento_especie="Recibo", agora=AGORA, por="beatriz")
+        assert RC.avulsa(con, rid, descricao="Pagamento extra ao locador, reajuste retroativo",
+                         valor_centavos=12345, vencimento="2026-11-03",
+                         documento_especie="Recibo", agora=AGORA, por="beatriz") == i, \
+            "o clique duplo não cadastra outra"
+    with db.connect() as con:
+        d = DP.despesa(con, i)
+        rastro = [e["operacao"] for e in DP.eventos(con, i)]
+    assert d["situacao"] == DP.AGUARDANDO
+    assert (d["beneficiario_nome"], d["beneficiario_documento"], d["forma"], d["codigo"],
+            d["categoria"], d["valor"]) == ("LOCADOR FICTICIO", FAVORECIDO, DP.PIX_CHAVE,
+                                            "locador@example.com", "LOCACAO", 12345)
+    assert d["origem"] == RC.ORIGEM_AVULSA and "ORIGEM_RECORRENTE" in rastro
+    assert len(_gerar(db, date(2026, 10, 27))) == 1, "o mês continua a se carregar"
+
+
+def test_o_avulso_so_vale_para_pix_por_chave(casa):
+    db = casa["db"]
+    rid = _gravar(db, ENERGIA)
+    with db.transaction() as con, pytest.raises(DP.DespesaError, match="Pix por chave"):
+        RC.avulsa(con, rid, descricao="Fatura extra de energia do prédio", valor_centavos=100,
+                  vencimento="2026-11-03", documento_especie="Fatura", agora=AGORA, por="b")
+
+
+def test_o_avulso_pela_tela_nao_recebe_nem_mostra_o_documento(casa):
+    c, db = casa["c"], casa["db"]
+    rid = _gravar(db, ALUGUEL)
+    url = f"/administrativo/despesas/recorrentes/{rid}/avulso"
+    pagina = c.get(url).get_data(as_text=True)
+    assert "LOCADOR FICTICIO" in pagina and FAVORECIDO not in pagina
+    assert 'name="beneficiario_documento"' not in pagina and 'name="codigo"' not in pagina
+    assert "pagamento avulso" in c.get("/administrativo/despesas/recorrentes").get_data(as_text=True)
+    r = c.post(url, data={"csrf_token": _token(c, url),
+                          "descricao": "13º salário, 2ª parcela — competência 12/2026",
+                          "valor": "818,04", "vencimento": "2026-12-18",
+                          "documento_especie": "Recibo de pagamento",
+                          "beneficiario_documento": "11144477735", "codigo": "outra@chave"},
+               follow_redirects=True)
+    assert r.status_code == 200
+    with db.connect() as con:
+        [d] = [x for x in DP.listar(con) if x["origem"] == RC.ORIGEM_AVULSA]
+    assert (d["valor"], d["beneficiario_documento"], d["codigo"]) == \
+        (81804, FAVORECIDO, "locador@example.com"), "o que vem da tela não troca o pagamento"

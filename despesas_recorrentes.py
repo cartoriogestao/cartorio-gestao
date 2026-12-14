@@ -40,6 +40,7 @@ PostgreSQL nativo, pelo `bd_nativo`. Dinheiro em centavos.
 from __future__ import annotations
 
 import calendar
+import hashlib
 from datetime import date, datetime, timedelta
 from typing import Any, Mapping
 
@@ -49,6 +50,8 @@ from caixa_schema import reais
 from ri_schema import eh_dia_util, ler_feriados_locais
 
 ORIGEM = "RECORRENTE"
+# O pagamento avulso (13º, férias, rescisão) com os dados de pagamento da recorrente.
+ORIGEM_AVULSA = "RECORRENTE_AVULSA"
 #: As formas que o sistema carrega sozinho. Só a chave Pix não muda de mês.
 CARREGA_SOZINHO = (DP.PIX_CHAVE,)
 ANTECEDENCIA_PADRAO = 7
@@ -381,3 +384,49 @@ def origem_do_formulario(con, recorrente_id: Any, competencia: Any) -> tuple[str
     if not recorrente(con, int(rid)):
         raise DP.DespesaError("A recorrente deste formulário não existe mais.")
     return ORIGEM, chave_do_mes(int(rid), comp)
+
+
+# ------------------------------------------- o pagamento avulso (14/12/2026)
+
+def avulsa(con, recorrente_id: int, *, descricao: Any, valor_centavos: int, vencimento: Any,
+           documento_especie: Any, documento_numero: Any = "",
+           anexo: tuple[str, bytes] | None = None, pasta_anexos: Any = None,
+           usuario_id: int | None = None, agora: datetime, por: str) -> int:
+    """Cadastra um pagamento avulso ao favorecido da recorrente. ESCREVE. Devolve o id.
+
+    Pedido do titular (14/12/2026): o 13º, as férias e a rescisão vão à mesma
+    chave Pix do salário. Favorecido, CPF/CNPJ, chave, categoria e forma vêm
+    da recorrente, aqui no servidor; a tela só traz o que muda (descrição,
+    valor, vencimento, documento). Nasce AGUARDANDO a autorização do oficial.
+
+    Não leva a chave do mês (`chave_do_mes`): o salário do mês continua a se
+    carregar. Repetir o mesmo pedido (clique duplo) devolve a primeira.
+    """
+    r = recorrente(con, recorrente_id)
+    if not r:
+        raise DP.DespesaError("A recorrente não existe.")
+    if r["forma"] != DP.PIX_CHAVE:
+        raise DP.DespesaError("Só a recorrente por Pix por chave lança pagamento avulso. "
+                              "Nas outras formas, cadastre a despesa com o código do documento.")
+    texto = DP._texto(descricao)
+    chave = hashlib.sha256(
+        f"{texto}|{int(valor_centavos)}|{vencimento}".encode()).hexdigest()[:16]
+    novo = DP.cadastrar(
+        con, agora=agora, por=por, origem=ORIGEM_AVULSA,
+        chave_origem=f"{int(recorrente_id)}:{chave}",
+        beneficiario_nome=r["beneficiario_nome"],
+        beneficiario_documento=r["beneficiario_documento"],
+        valor_centavos=int(valor_centavos), vencimento=vencimento, forma=r["forma"],
+        codigo=r["chave_pix"], descricao=texto, categoria=r["categoria"],
+        documento_especie=documento_especie or r["documento_especie"],
+        documento_numero=documento_numero, anexo=anexo, pasta_anexos=pasta_anexos,
+        usuario_id=usuario_id, contato_email=r["contato_email"],
+        contato_whatsapp=r["contato_whatsapp"])
+    ja = banco(con).um(
+        "SELECT 1 AS ok FROM dp_eventos WHERE despesa_id = %s AND operacao = 'ORIGEM_RECORRENTE'",
+        (novo,))
+    if not ja:
+        DP._evento(banco(con), novo, "ORIGEM_RECORRENTE", "ok",
+                   f"Pagamento avulso com os dados de pagamento da recorrente {int(recorrente_id)} "
+                   f"({r['descricao']}).", DP._texto(por, 120) or "?", DP._carimbo(agora))
+    return novo

@@ -766,6 +766,7 @@ PAI: dict[str, tuple[str, str]] = {
     "despesas_conferencia": ("FIN", "Despesas"),
     "despesas_ficha": ("FIN", "Despesas"),
     "despesas_recorrente": ("FIN", "Despesas"),
+    "despesas_recorrente_avulso": ("FIN", "Despesas"),
     "despesas_recorrentes": ("FIN", "Despesas"),
     "despesas_relatorio": ("FIN", "Despesas"),
     "despesas_portal_selo": ("FIN", "Despesas"),

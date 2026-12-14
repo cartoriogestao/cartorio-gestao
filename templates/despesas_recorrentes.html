@@ -51,6 +51,7 @@
     <td>{% if r.ativa %}ativa{% else %}encerrada{% endif %}</td>
     <td>{% if papel in ['ADMIN', 'MANAGER'] %}
       <a class="small" href="{{ url_for('despesas_recorrente', recorrente_id=r.id) }}">alterar</a>
+      {% if r.forma == 'PIX_CHAVE' %}<a class="small" href="{{ url_for('despesas_recorrente_avulso', recorrente_id=r.id) }}">pagamento avulso</a>{% endif %}
       <form method="post" action="{{ url_for('despesas_recorrente_acao', recorrente_id=r.id, acao='encerrar' if r.ativa else 'reativar') }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="small">{% if r.ativa %}encerrar{% else %}reativar{% endif %}</button>

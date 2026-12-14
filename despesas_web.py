@@ -568,6 +568,53 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         return render_template("despesas_recorrente_form.html", f=f, r=r, formas=DP.FORMAS,
                                categorias=DP.CATEGORIAS)
 
+    @app.route("/administrativo/despesas/recorrentes/<int:recorrente_id>/avulso",
+               methods=["GET", "POST"])
+    @login_required
+    @roles_required("ADMIN")
+    @so_o_titular
+    def despesas_recorrente_avulso(recorrente_id: int):
+        """Pagamento avulso (13º, férias, rescisão) ao favorecido da recorrente (14/12/2026).
+
+        Os dados de pagamento (favorecido, CPF/CNPJ, chave Pix) ficam no
+        servidor: a tela não os recebe nem os devolve.
+        """
+        with db.connect() as con:
+            r = RC.recorrente(con, recorrente_id)
+        if not r:
+            abort(404)
+        f = request.form
+        if request.method == "POST":
+            arquivo = request.files.get("documento")
+            try:
+                anexo = None
+                if arquivo and arquivo.filename:
+                    conteudo = arquivo.read(DD.MAX_BYTES + 1)
+                    if len(conteudo) > DD.MAX_BYTES:
+                        raise DP.DespesaError(
+                            "O documento passa de 15 MB. Envie um arquivo menor.")
+                    anexo = (arquivo.filename, conteudo)
+                with db.transaction() as con:
+                    novo = RC.avulsa(
+                        con, recorrente_id, descricao=f.get("descricao"),
+                        valor_centavos=DP.centavos_da_tela(f.get("valor")),
+                        vencimento=f.get("vencimento"),
+                        documento_especie=f.get("documento_especie"),
+                        documento_numero=f.get("documento_numero"), anexo=anexo,
+                        pasta_anexos=_pasta(), usuario_id=usuario_id(), agora=_agora(),
+                        por=usuario_nome())
+            except DP.DespesaError as erro:
+                flash(str(erro), "danger")
+                return render_template("despesas_recorrente_avulso.html", r=r, f=f,
+                                       formas=DP.FORMAS, categorias=DP.CATEGORIAS)
+            audit("DESPESA_CADASTRADA", "dp_despesas", novo,
+                  {"valor": f.get("valor"), "recorrente_id": recorrente_id, "avulsa": True})
+            flash("Pagamento avulso cadastrado. Ele espera a autorização do oficial.", "success")
+            return _ficha(novo)
+        return render_template("despesas_recorrente_avulso.html", r=r,
+                               f={"documento_especie": r["documento_especie"]},
+                               formas=DP.FORMAS, categorias=DP.CATEGORIAS)
+
     @app.route("/administrativo/despesas/recorrentes/<int:recorrente_id>/<acao>",
                methods=["POST"])
     @login_required

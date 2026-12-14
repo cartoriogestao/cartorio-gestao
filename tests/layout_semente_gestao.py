@@ -608,6 +608,7 @@ def _despesas(casa) -> None:
             documento_especie="Recibo de pagamento", primeiro_mes=casa.hoje[:7], ultimo_mes="")
     ids["gestao_despesa_recorrente"] = _um(casa, "SELECT max(id) AS id FROM dp_recorrentes")["id"]
     casa.pagina("despesas_recorrente", recorrente_id=ids["gestao_despesa_recorrente"])
+    casa.pagina("despesas_recorrente_avulso", recorrente_id=ids["gestao_despesa_recorrente"])
 
 
 def _livros(casa) -> None:

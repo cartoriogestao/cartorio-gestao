@@ -74,4 +74,9 @@ def segundos_que_faltam(con, agora: datetime) -> int:
     if ultimo is None:
         return 0
     passado = (agora - ultimo).total_seconds()
-    return 0 if passado >= INTERVALO_SEGUNDOS else math.ceil(INTERVALO_SEGUNDOS - passado)
+    if passado >= INTERVALO_SEGUNDOS:
+        return 0
+    # Marca com hora no futuro (relógio adiantado de quem gravou): espera o
+    # minuto, e não a diferença inteira — senão o robô dormiria até o tempo
+    # dele acabar.
+    return min(INTERVALO_SEGUNDOS, math.ceil(INTERVALO_SEGUNDOS - passado))

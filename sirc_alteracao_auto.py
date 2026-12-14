@@ -74,6 +74,7 @@ QUANDO PARA
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -174,6 +175,43 @@ def ja_tentados(con) -> set[int]:
         elif '"desfaz": true' in str(r["details"] or ""):
             contagem[ident] = contagem.get(ident, 0) - 1
     return {i for i, n in contagem.items() if n > 0}
+
+
+def tentativas_sem_desfecho(con, desde: str) -> list[int]:
+    """Os assentos com TENTATIVA deste robô sem o RESULTADO dela, a partir de
+    `desde` (a última mudança do processo na central). É a marca de uma rodada
+    que caiu no meio — morta pelo tempo, a máquina desligada, o banco fora
+    depois do INCERTO —, e então o `parado` não chegou a ser gravado. Só lê."""
+    contagem: dict[int, int] = {}
+    for r in banco(con).ler(
+            "SELECT action, entity_id FROM audit_logs "
+            "WHERE action IN (%s, %s) AND entity_type = %s AND ts > %s",
+            (TENTATIVA, RESULTADO, ENTIDADE, str(desde or ""))):
+        ident = int(r["entity_id"] or 0)
+        contagem[ident] = contagem.get(ident, 0) + (1 if r["action"] == TENTATIVA else -1)
+    return sorted(i for i, n in contagem.items() if n > 0)
+
+
+#: O achado do gestor preso a UM ato (`MARCADOR:rc_atos:<ato>`, o modelo não
+#: preenchido no teor). As chaves `SIRC:rc_atos:<assento>:<data>` levam o
+#: assento e a data depois, e por isso não casam aqui.
+_ACHADO_DO_ATO = re.compile(r":rc_atos:(\d+)$")
+
+
+def atos_com_achado_critico(con) -> set[int]:
+    """Os atos com achado CRITICO aberto do gestor. O filtro das inclusões
+    (`sirc_envio_auto._com_achado_critico`) só lê o achado do assento; o da
+    averbação de CPF com marcador de modelo no teor fica no ato. Só lê."""
+    bd = banco(con)
+    if not bd.tem_tabela("ge_achados"):
+        return set()
+    saida = set()
+    for r in bd.ler("SELECT chave FROM ge_achados WHERE resolvido_em IS NULL "
+                    "AND gravidade = 'CRITICO'"):
+        achado = _ACHADO_DO_ATO.search(str(r["chave"] or ""))
+        if achado:
+            saida.add(int(achado.group(1)))
+    return saida
 
 
 def _assentos_das_chaves(chaves) -> set[int]:
@@ -298,6 +336,7 @@ def candidatos(con, *, agora: datetime, cns: str, carencia_h: int = CARENCIA_HOR
     chaves_d5 = GC.alteracoes_de_cpf_ja_na_inclusao(con)
     ja_lidos = {"d5": _assentos_das_chaves(chaves_d5),
                 "criticos": INCLUSAO._com_achado_critico(con),
+                "atos_criticos": atos_com_achado_critico(con),
                 "tentados": ja_tentados(con),
                 "inclusoes": GC._inclusoes_no_sirc(con),
                 "enviados": (GC._referencias_enviadas(con, ALTA.CENTRAL)
@@ -340,6 +379,10 @@ def _triagem(con, aid: int, ja_lidos: dict, *, ate: datetime,
         return FORA_JA_TENTADO, "", None
     if aid in ja_lidos["criticos"]:
         return FORA_CRITICO, "", None
+    atos_criticos = {int(x["id"]) for x in ALTA.atos_do_assento(con, aid)
+                     if int(x["id"]) in ja_lidos["atos_criticos"]}
+    if atos_criticos:
+        return FORA_CRITICO, "no ato " + ", ".join(str(x) for x in sorted(atos_criticos)), None
     lavrado = lavrado_em(con, pendentes)
     if lavrado is None or lavrado > ate:
         return FORA_CARENCIA, (f"lavrado em {lavrado:%d/%m/%Y %H:%M}" if lavrado
@@ -385,7 +428,10 @@ def _enviar_um(db, pronto: dict, *, cns: str, pasta: Any,
 
 def _parametros(par: dict) -> dict:
     modo = GERAL if str(par.get("modo") or "").strip().upper() == GERAL else PILOTO
-    piloto = {int(x) for x in par.get("piloto_ids") or [] if str(x).strip().isdigit()}
+    ids = par.get("piloto_ids")
+    # Só a LISTA vale: o texto "4521" viraria os assentos 4, 5, 2 e 1.
+    ids = ids if isinstance(ids, (list, tuple)) else []
+    piloto = {int(x) for x in ids if str(x).strip().isdigit()}
     return {"modo": modo, "piloto": piloto,
             "limite": _numero(par.get("limite_por_rodada"), LIMITE_POR_RODADA, 1,
                               LIMITE_POR_RODADA),
@@ -421,6 +467,16 @@ def rodar(ctx, *, dormir=time.sleep, relogio=datetime.now) -> dict:
         return fim(SCH.ERRO, "PARADO desde " + str(parado.get("em")) + f": {parado.get('motivo')}. "
                    "Nada foi enviado. Confira e, para retomar, desligue e ligue o «pode agir». "
                    + medida + ".", estado=ctx.estado, erro="alteração automática parada")
+    with ctx.db.connect() as con:
+        caidas = tentativas_sem_desfecho(con, str(ctx.processo.get("alterado_em") or ""))
+    if caidas:
+        parou = {"em": relogio().isoformat(timespec="seconds"),
+                 "motivo": ("rodada anterior caiu no meio: tentativa sem desfecho no(s) "
+                            "assento(s) " + ", ".join(str(x) for x in caidas[:10]))[:300]}
+        return fim(SCH.ERRO, f"PAREI: {parou['motivo']}. Nada foi enviado. Confira no "
+                   "SIRC-Web e diga o que achou na tela da alteração do assento; para "
+                   "retomar, desligue e ligue o «pode agir». " + medida + ".",
+                   estado={"parado": parou}, erro=parou["motivo"])
     if not prontos:
         return fim(SCH.OK, f"nada a enviar neste modo. {medida}.", estado={})
     if not cns:
@@ -445,7 +501,7 @@ def rodar(ctx, *, dormir=time.sleep, relogio=datetime.now) -> dict:
             recusa = motivo[:300]
             break
         if desfecho != ALTA.ACEITO:
-            parou = {"em": ctx.agora.isoformat(timespec="seconds"),
+            parou = {"em": relogio().isoformat(timespec="seconds"),
                      "motivo": f"{desfecho}: {motivo}"[:300]}
             break
     texto = ", ".join(f"{n} {k}" for k, n in sorted(contas.items()))

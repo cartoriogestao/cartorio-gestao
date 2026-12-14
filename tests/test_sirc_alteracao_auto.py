@@ -550,3 +550,56 @@ def test_a_lista_mostra_o_robo_as_rodadas_e_a_d5_com_o_botao(robo, monkeypatch):
     assert 'action="/administrativo/gestor/envios/' in html
     assert 'name="quantas" value="1"' in html
     assert f"/rcpn/{vai}/sirc-alteracao-acervo" in html
+
+
+# ------------------------------------------------ revisão do 07 (14/12/2026)
+
+
+def _achado(casa, chave):
+    con = _con(casa)
+    con.execute(
+        """INSERT INTO ge_achados (chave, regra, gravidade, setor, titulo, primeiro_visto_em,
+               ultimo_visto_em) VALUES (?, 'MODELO_NAO_PREENCHIDO', 'CRITICO', 'RCPN', 'T',
+               'a', 'a')""", (chave,))
+    con.commit()
+
+
+def test_rodada_que_caiu_no_meio_para_as_seguintes(robo, monkeypatch):
+    """A rodada morta entre a TENTATIVA e o RESULTADO não gravou o `parado`: a
+    seguinte acha a tentativa sem desfecho e para, sem mandar nada."""
+    a1 = _pronto(robo, numero=91, n=31)
+    a2 = _pronto(robo, numero=92, n=32, cpf=OUTRO_CPF)
+    AALT._auditar(robo["db"], AALT.TENTATIVA, a1, {"referencia": "x"},
+                  datetime(2026, 12, 14, 10, 0))
+    s = _sirc(robo, monkeypatch, _aceita(robo))
+    r = _rodar(robo, modo="GERAL")
+    assert r["situacao"] == "ERRO" and "caiu no meio" in r["relato"], r["relato"]
+    assert s.chamadas == [] and r["acoes"] == [] and r["estado"]["parado"]
+    # a próxima, com o mesmo estado, segue parada
+    r2 = _rodar(robo, modo="GERAL", estado=r["estado"])
+    assert r2["situacao"] == "ERRO" and s.chamadas == []
+    # religado o «pode agir» depois da queda: o da tentativa não volta sozinho
+    r3 = _rodar(robo, modo="GERAL", estado=r["estado"], alterado_em="2026-12-14T23:00:00")
+    assert [a["assento_id"] for a in r3["acoes"]] == [a2], r3["relato"]
+    assert _motivo(_candidatos(robo), a1) == AALT.FORA_JA_TENTADO
+
+
+def test_achado_critico_no_ato_fica_na_tela(robo):
+    aid = _pronto(robo, numero=93, n=33)
+    ato = _con(robo).execute("SELECT id FROM rc_atos WHERE assento_id=?", (aid,)).fetchone()[0]
+    # a chave do SIRC leva o ASSENTO e a data: não é achado do ato
+    _achado(robo, f"SIRC:rc_atos:{ato}:2026-12-10")
+    assert [p["assento_id"] for p in _candidatos(robo)["prontos"]] == [aid]
+    _achado(robo, f"MARCADOR:rc_atos:{ato}")
+    c = _candidatos(robo)
+    assert _motivo(c, aid) == AALT.FORA_CRITICO and not c["prontos"]
+
+
+def test_piloto_escrito_como_texto_nao_vale():
+    assert AALT._parametros({"piloto_ids": "4521"})["piloto"] == set()
+    assert AALT._parametros({"piloto_ids": [4521]})["piloto"] == {4521}
+
+
+def test_marca_com_hora_no_futuro_espera_so_o_minuto(monkeypatch):
+    monkeypatch.setattr(SINT, "ultimo_envio", lambda con, agora: agora + timedelta(hours=1))
+    assert SINT.segundos_que_faltam(None, AGORA) == SINT.INTERVALO_SEGUNDOS

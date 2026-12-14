@@ -18,4 +18,92 @@
 {% else %}
 <p class="muted">Nenhuma.</p>
 {% endif %}
+
+{% if robo %}
+<section class="panel">
+  <h2>Robô da alteração (CPF averbado do nascimento)</h2>
+  <p class="small">O processo RCPN_SIRC_ALTERACAO manda sozinho só a alteração do nascimento cuja
+     única diferença para o arquivo guardado da carga é o CPF averbado (o número entra, o marcador
+     de ignorado sai), 2 h depois da lavratura, até {{ robo.limite }} por rodada, às 11:00 e às 16:00,
+     uma tentativa por ato. O resto fica nesta tela.
+  {% if robo.processo %}
+     · <a href="{{ url_for('automacao_processo', processo_id=robo.processo.id) }}">o processo na automação</a></p>
+  <p>{{ 'Ligado' if robo.processo.ativo else 'Desligado' }} ·
+     {{ 'com' if robo.processo.pode_agir else 'sem' }} «pode agir» · modo {{ robo.modo }}
+     {% if robo.modo == 'PILOTO' %}({{ robo.piloto|length }} assento(s) no piloto){% endif %}
+     {% if robo.parado %}· <strong>PARADO</strong> desde {{ (robo.parado.em or '')[:16]|replace('T', ' ') }}: {{ robo.parado.motivo }}{% endif %}</p>
+  {% else %}
+     · o processo ainda não está no cadastro da automação.</p>
+  {% endif %}
+
+  <h3>O que ele mandaria a seguir ({{ robo.proximos|length }})</h3>
+  {% if robo.proximos %}
+  <ol>
+    {% for x in robo.proximos %}
+    <li><a href="{{ url_for('rcpn_sirc_alteracao_acervo', assento_id=x.assento_id) }}">{{ x.titulo }}</a>
+        <span class="small">— ato pendente desde {{ x.desde.strftime('%d/%m/%Y') if x.desde else '—' }}</span></li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="muted">Nada{% if robo.prontos and robo.modo == 'PILOTO' %}: {{ robo.prontos|length }} pronto(s), fora da lista do piloto{% endif %}.</p>
+  {% endif %}
+
+  {% if robo.fora %}
+  <h3>Por que os outros não vão sozinhos</h3>
+  {% for g in robo.fora %}
+  <details>
+    <summary>{{ g.motivo }} ({{ g.itens|length }})</summary>
+    <ul class="small">
+      {% for x in g.itens %}
+      <li><a href="{{ url_for('rcpn_sirc_alteracao_acervo', assento_id=x.assento_id) }}">{{ x.titulo }}</a>{% if x.detalhe %} — {{ x.detalhe }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endfor %}
+  {% endif %}
+
+  <h3>Últimas rodadas</h3>
+  {% if robo.rodadas %}
+  <div class="table-wrap"><table class="tabela">
+    <thead><tr><th>Quando</th><th>Situação</th><th>Relato</th></tr></thead>
+    <tbody>
+    {% for e in robo.rodadas %}
+      <tr><td class="small"><a href="{{ url_for('automacao_execucao', execucao_id=e.id) }}">{{ (e.iniciada_em or '')[:16]|replace('T', ' ') }}</a></td>
+          <td><span class="badge {{ e.selo.classe }}">{{ e.selo.texto }}</span></td>
+          <td class="small">{{ e.relato }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="muted">Ainda não rodou.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>CPF que já foi na inclusão ({{ robo.cpf_na_inclusao|length }})</h2>
+  <p class="small">Todos os atos pendentes são de CPF e de data até a inclusão do assento pela carga
+     do acervo, e o arquivo guardado não diz o CPF «ignorado»: o registro subiu inteiro, com o CPF.
+     O robô não manda estes nem os fecha. Quem dá a baixa é o ADMIN, com o motivo (a dispensa de
+     «Envios às Centrais», que se confere de novo no clique).</p>
+  {% if robo.cpf_na_inclusao %}
+  <ul class="small">
+    {% for x in robo.cpf_na_inclusao %}
+    <li><a href="{{ url_for('rcpn_sirc_alteracao_acervo', assento_id=x.assento_id) }}">{{ x.titulo }}</a></li>
+    {% endfor %}
+  </ul>
+  <form method="post" action="{{ url_for('gestor_envios_dispensar_cpf_na_inclusao') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="quantas" value="{{ robo.cpf_na_inclusao|length }}">
+    <div class="form-row">
+      <label>Motivo da dispensa
+        <input name="motivo" required minlength="10" maxlength="300" size="50"
+               placeholder="o CPF já foi na inclusão do assento pela carga do acervo"></label>
+      <button type="submit">Dispensar estas {{ robo.cpf_na_inclusao|length }}</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="muted">Nenhuma.</p>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}

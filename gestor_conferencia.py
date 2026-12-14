@@ -675,13 +675,34 @@ def alteracoes_de_cpf_ja_na_inclusao(con) -> list[str]:
     TODOS os atos pendentes são de CPF (`_e_de_cpf`) e de data até a da inclusão
     do assento pela carga por arquivo: o CPF estava na ficha quando o registro
     subiu inteiro. É o que a dispensa em lote de «Envios às Centrais» marca —
-    ela não decide, só propõe; quem dispensa é o ADMIN, com o motivo. Só lê."""
+    ela não decide, só propõe; quem dispensa é o ADMIN, com o motivo. Só lê.
+
+    O NASCIMENTO QUE A CARGA MANDOU SEM O CPF NÃO ENTRA (D5 da T075): se o
+    `.mrc` guardado da inclusão diz o CPF «ignorado», a averbação do CPF é
+    alteração de verdade, ainda que de data até a da inclusão
+    (`_cpf_ignorado_na_carga`). Sem o arquivo guardado, vale a régua das datas,
+    como antes."""
     saida = []
+    abertos: dict = {}
     for g in _alteracoes_do_acervo(con):
         if (g["incluido"] and g["carga"]
-                and all(a["cpf"] and a["data"] <= g["carga"] for a in g["pendentes"])):
+                and all(a["cpf"] and a["data"] <= g["carga"] for a in g["pendentes"])
+                and not _cpf_ignorado_na_carga(con, g, abertos)):
             saida.append(_chave_da_alteracao(g))
     return saida
+
+
+def _cpf_ignorado_na_carga(con, g: dict, abertos: dict) -> bool:
+    """Se o `.mrc` guardado da inclusão do nascimento levou o CPF «ignorado»
+    (`sirc_alteracao_acervo.cpf_foi_ignorado_na_inclusao`). Sem saber (sem o
+    arquivo, ou ele não abre), False: segue a régua das datas. Só lê."""
+    if str(g.get("especie") or "").upper() != "NASCIMENTO":
+        return False
+    try:
+        import sirc_alteracao_acervo as ALTA
+    except ImportError:                      # instalação sem a tela do #778
+        return False
+    return ALTA.cpf_foi_ignorado_na_inclusao(con, g["assento_id"], abertos) is True
 
 
 def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int) -> date | None:

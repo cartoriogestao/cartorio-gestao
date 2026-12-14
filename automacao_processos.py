@@ -1943,6 +1943,21 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          # os cancelamentos (CP) e as autorizações (AC) da CRA,
                          # sem esperar o clique (PR012, fase 2, PR6, 04/12/2026)
                          "protesto_pedidos_rotina",
+                         # o XML diário da CENPROT (P e D) gerado sem o clique;
+                         # subir no portal segue com o escrevente (PR012, fase 2,
+                         # 09/12/2026)
+                         "protesto_xml_automacao",
+                         # o instrumento dos protestos selados emitido sem o
+                         # clique; assinar com o A3 segue com o titular (PR012,
+                         # fase 2, 09/12/2026)
+                         "protesto_instrumento_automacao",
+                         # o arquivo de emolumentos à CENPROT pela API, sem o
+                         # clique: o primeiro envio da fase 4 (PR012, 09/12/2026)
+                         "protesto_emolumentos_automacao",
+                         # o retorno que a automação gerou, enviado à CRA antes
+                         # das 11h30; falha incerta não se repete (PR012, fase 4,
+                         # 09/12/2026)
+                         "protesto_retorno_envio_automacao",
                          # o envio contínuo do CNM ao PGV-CNM da ONR; a carga
                          # inicial só por clique do titular (RI028, 14/12/2026)
                          "ri_pgv_cnm_envios")

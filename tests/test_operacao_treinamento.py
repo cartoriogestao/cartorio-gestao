@@ -51,7 +51,7 @@ def test_catalogo_cobre_funcoes_modelos_e_papeis_com_roteiro_e_pratica():
     assert len({a["id"] for a in aulas})==len(aulas)
     for a in aulas:
         completa=TR.aula(a["id"],"ADMIN")
-        assert len(completa["passos"])==4 and len(completa["questoes"])==3
+        assert len(completa["passos"])==4 and len(completa["questoes"])>=3
         assert completa["versao"] and completa["objetivo"]
         if completa['tipo']=='ato':
             assert len(completa['estrutura_modelo'])>40

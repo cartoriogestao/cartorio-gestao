@@ -981,7 +981,17 @@ def _aplicar_no_protocolo(bd, c: Mapping[str, Any], feito: Mapping[str, Any],
     import caixa_depositos as DEP
     from caixa_schema import centavos
     usos: dict[int, int] = {}
-    if not itens or not all(centavos(i.get("valor_total")) > 0 for i in itens):
+    # O ITEM DE R$ 0,00 NÃO CALA A CONTA (protocolo 2026.11.59, 09/12/2026).
+    # Um item aberto sem valor fazia esta função sair sem quitar e sem dizer
+    # nada: três Pix somando ao centavo o protocolo ficaram como saldo. Agora a
+    # conta é a dos itens COM valor — o valor completo do protocolo, decisão
+    # do titular — e o item sem valor fica à vista, a pagar: ele segura o
+    # «PAGO», porque pode ser o preço que ainda não foi calculado.
+    itens, sem_valor = itens_que_se_pagam(itens)
+    if sem_valor:
+        _evento(bd, int(c["id"]), "APLICAR_NO_PROTOCOLO", "SEM_VALOR",
+                frase_dos_sem_valor(sem_valor), por, _carimbo(agora))
+    if not itens:
         return usos
     pagos = DEP.pago_dos_itens(bd, [i["id"] for i in itens])
     devido = sum(max(0, centavos(i.get("valor_total")) - pagos.get(int(i["id"]), 0))
@@ -1000,7 +1010,12 @@ def _aplicar_no_protocolo(bd, c: Mapping[str, Any], feito: Mapping[str, Any],
             motivo=motivo))
         # O que a passada com este depósito não fechou, os outros depósitos do
         # protocolo fecham: a soma de todos é exatamente o que faltava.
+        # Só os itens que entraram na conta: o gratuito e o sem valor ficam
+        # fora, como ficaram fora do `devido`.
+        da_conta = {int(i["id"]) for i in itens}
         for item in DEP.prender_itens_a_pagar(bd, c["protocolo_id"]):
+            if int(item["id"]) not in da_conta:
+                continue
             _somar_os_usos(usos, [DEP.pagar_item(bd, int(item["id"]), agora=_carimbo(agora),
                                                  quem=por, motivo=motivo)])
         _evento(bd, int(c["id"]), "APLICAR_NO_PROTOCOLO", "OK",
@@ -1012,6 +1027,196 @@ def _aplicar_no_protocolo(bd, c: Mapping[str, Any], feito: Mapping[str, Any],
                 f"itens do protocolo. O valor fica no depósito até a soma fechar.",
                 por, _carimbo(agora))
     return usos
+
+
+def itens_que_se_pagam(itens) -> tuple[list[dict], list[dict]]:
+    """Os itens a pagar que entram na conta, e os sem valor. Só separa.
+
+    O gratuito não entra em nenhum dos dois: não se paga, como na sugestão
+    da cobrança (`a_pagar_do_protocolo`). O de R$ 0,00 não gratuito não entra
+    na conta, mas volta à parte para ser dito — ele é, em geral, a linha do
+    ato cujo preço ainda não foi calculado ou que ficou para trás.
+    """
+    from caixa_schema import centavos
+    com_valor, sem_valor = [], []
+    for i in itens or ():
+        if int(i.get("gratuito") or 0):
+            continue
+        (com_valor if centavos(i.get("valor_total")) > 0 else sem_valor).append(i)
+    return com_valor, sem_valor
+
+
+def frase_dos_sem_valor(sem_valor) -> str:
+    """«2 item(ns) sem valor (16.3, 16.3): …» — o aviso da cobrança e da ficha."""
+    codigos = ", ".join(str(i.get("codigo_ato") or i.get("id")) for i in sem_valor)
+    return (f"{len(sem_valor)} item(ns) sem valor ({codigos}): calcule o valor ou remova o "
+            f"item. Os itens com valor quitam quando o pagamento completo entrar; o "
+            f"protocolo só fica pago depois que o item sem valor for resolvido.")
+
+
+# --------------------------------- a quitação pelo saldo do protocolo (09/12)
+#
+# «Deixemos a quitação automática para acontecer quando entrar o valor
+#  completo do protocolo» — o titular, 09/12/2026, sobre o protocolo
+#  2026.11.59 (três Pix da Parcela que somavam o protocolo ao centavo e não
+#  quitaram nada).
+#
+# A cobrança só tentava quitar NO MOMENTO em que entrava. O complemento
+# deixado no balcão como depósito prévio, o item sem valor removido depois ou
+# a cobrança que entrou antes da versão nunca voltavam a ser olhados: o
+# dinheiro ficava parado no depósito, e o protocolo «a pagar». A rodada da
+# cobrança agora olha de novo os protocolos com depósito de saldo e quita
+# quando — E SÓ QUANDO — o saldo dos depósitos do protocolo é exatamente o que
+# falta dos itens com valor. Parte não quita nada (o «parcial» da ficha diz
+# quanto falta); a mais também não (pode ser pagamento em dobro, e o oficial
+# decide entre devolver e usar).
+
+#: Motivo gravado em cada débito (`cx_deposito_usos.motivo`) da quitação.
+MOTIVO_DO_SALDO = "Quitação pelo saldo do protocolo: os depósitos somam o valor completo"
+
+
+def _protocolos_com_saldo(bd, protocolo_id: Any = None) -> list[int]:
+    """Os protocolos de serviço, ainda não pagos, com depósito de saldo. Só LÊ."""
+    filtro, params = "", []
+    if protocolo_id is not None:
+        filtro, params = "AND p.id = %s", [int(protocolo_id)]
+    return [int(r["id"]) for r in bd.ler(
+        f"""SELECT DISTINCT p.id FROM cx_protocolos p
+              JOIN cx_depositos d
+                ON d.protocolo_id = p.id
+                OR (d.ri_protocolo_id IS NOT NULL AND d.ri_protocolo_id = p.ri_protocolo_id)
+             WHERE coalesce(d.encerrado, 0) = 0
+               AND coalesce(p.situacao, '') <> 'PAGO'
+               AND coalesce(p.tipo, 'SERVICO') = 'SERVICO'
+               AND EXISTS (SELECT 1 FROM cx_protocolo_atos a
+                            WHERE a.protocolo_id = p.id AND coalesce(a.quitado, 0) = 0)
+               {filtro}
+             ORDER BY p.id""", params)]
+
+
+def _porque_nao_quitar(bd, protocolo_id: int) -> str | None:
+    """O que manda deixar o protocolo para o balcão. None se nada. Só LÊ.
+
+    - ENCERRADO (entregue, cancelado): não se move.
+    - COBRANÇA RECEBIDA E AINDA FORA DO CAIXA: ela entra antes — e, se ficou
+      presa (vínculo, baixa diferente), há o que conferir.
+    - ESTORNO DE PARTE NO PROTOCOLO: quem estornou vai devolver ou decidir;
+      quitar de novo sozinho desfaria o estorno.
+    """
+    import caixa_protocolo as CXP
+    p = bd.um("SELECT situacao FROM cx_protocolos WHERE id = %s", (int(protocolo_id),))
+    if not p or CXP.esta_encerrado(p["situacao"]):
+        return "encerrado"
+    if bd.valor(
+            """SELECT count(*) FROM cb_cobrancas
+                WHERE protocolo_id = %s AND situacao = %s AND deposito_id IS NULL""",
+            (int(protocolo_id), RECEBIDA)):
+        return "cobrança recebida fora do caixa"
+    if bd.valor(
+            """SELECT count(*) FROM cx_deposito_usos u
+                WHERE u.valor_centavos < 0
+                  AND (u.protocolo_id = %s OR u.item_id IN
+                       (SELECT a.id FROM cx_protocolo_atos a WHERE a.protocolo_id = %s))""",
+            (int(protocolo_id), int(protocolo_id))):
+        return "estorno de parte"
+    return None
+
+
+def _lancar_os_usos_do_saldo(bd, protocolo_id: int, usos: Mapping[int, int], *,
+                             caixa_id: int, agora: datetime) -> list[int]:
+    """O lançamento «Uso do depósito prévio nº <id>» de cada depósito. ESCREVE.
+
+    O mesmo de `_lancar_os_usos` (é ele que reconhece a receita no mês), com a
+    chave do protocolo e do momento: a quitação pelo saldo não tem cobrança.
+    """
+    numero = bd.valor("SELECT numero FROM cx_protocolos WHERE id = %s", (int(protocolo_id),))
+    feitos = []
+    for deposito_id, valor in sorted(usos.items()):
+        if valor <= 0:
+            continue
+        quem_pagou = bd.valor("SELECT depositante FROM cx_depositos WHERE id = %s",
+                              (int(deposito_id),))
+        novo = bd.escrever(
+            """INSERT INTO cx_lancamentos
+               (caixa_id, protocolo_id, data, hora, natureza, sentido,
+                forma_pagamento, descricao, pagador, valor, origem, origem_chave,
+                criado_em)
+               VALUES (%s,%s,%s,%s, 'RECEBIMENTO','ENTRADA', 'DEPOSITO_PREVIO',
+                       %s,%s,%s, 'COBRANCA', %s, %s)
+               RETURNING id""",
+            (int(caixa_id), int(protocolo_id), agora.date().isoformat(),
+             agora.strftime("%H:%M"),
+             f"Uso do depósito prévio nº {int(deposito_id)}"
+             + (f" no protocolo {numero}" if numero else ""),
+             quem_pagou, reais(valor),
+             f"cx_protocolos:{int(protocolo_id)}:saldo:{int(deposito_id)}:{_carimbo(agora)}",
+             _carimbo(agora)))
+        feitos.append(int(novo[0]["id"]))
+    return feitos
+
+
+def quitar_pelo_saldo(con, *, por: str, agora: datetime,
+                      protocolo_id: Any = None) -> list[dict]:
+    """Quita os protocolos cujo saldo de depósitos é o valor completo. ESCREVE.
+
+    Para cada protocolo de serviço não pago com depósito de saldo (ou só o
+    `protocolo_id` dado): prende os itens a pagar, depois os depósitos, e
+    quita TODOS os itens com valor quando o saldo somado é exatamente o que
+    falta deles — com `caixa_depositos.pagar_item`, um débito por depósito
+    (a soma do F005) — e lança o uso de cada depósito no caixa bancário.
+    Qualquer item que não feche desfaz o protocolo inteiro (savepoint): ou
+    quita tudo, ou nada. Devolve um resumo por protocolo quitado.
+    """
+    import caixa_depositos as DEP
+    from caixa_schema import centavos
+    bd = banco(con)
+    if not (bd.tem_tabela("cx_depositos") and bd.tem_tabela("cx_deposito_usos")
+            and bd.tem_tabela("cb_cobrancas")):
+        return []
+    bd._escrita()
+    feitos = []
+    for pid in _protocolos_com_saldo(bd, protocolo_id):
+        if _porque_nao_quitar(bd, pid):
+            continue
+        try:
+            with bd.ponto_de_retorno("cobranca_quitar_pelo_saldo"):
+                # Item → depósito → protocolo: a ordem de `pagar_item` e do
+                # «usar», para não haver deadlock com o selo do mesmo protocolo.
+                itens, sem_valor = itens_que_se_pagam(DEP.prender_itens_a_pagar(bd, pid))
+                if not itens:
+                    continue
+                pagos = DEP.pago_dos_itens(bd, [i["id"] for i in itens])
+                devido = sum(max(0, centavos(i.get("valor_total")) - pagos.get(int(i["id"]), 0))
+                             for i in itens)
+                saldo = sum(centavos(d["saldo"]) for d in DEP._depositos_presos(bd, pid))
+                if devido <= 0 or saldo != devido:
+                    continue
+                usos: dict[int, int] = {}
+                for item in itens:
+                    pago = DEP.pagar_item(bd, int(item["id"]), agora=_carimbo(agora),
+                                          quem=por, motivo=MOTIVO_DO_SALDO)
+                    if not pago:
+                        raise CobrancaError(f"O item {item['id']} não fechou com o saldo.")
+                    _somar_os_usos(usos, [pago])
+                caixa = caixa_bancario(bd, agora=agora)
+                _lancar_os_usos_do_saldo(bd, pid, usos, caixa_id=int(caixa["id"]),
+                                         agora=agora)
+                frase = (f"Os depósitos do protocolo somam o valor completo (R$ {reais(devido)}):"
+                         f" {len(itens)} item(ns) quitado(s), sem nova entrada.")
+                if sem_valor:
+                    frase += " " + frase_dos_sem_valor(sem_valor)
+                for c in bd.ler("""SELECT id FROM cb_cobrancas
+                                    WHERE protocolo_id = %s AND deposito_id IS NOT NULL
+                                    ORDER BY id""", (pid,)):
+                    _evento(bd, int(c["id"]), "APLICAR_NO_PROTOCOLO", "OK", frase, por,
+                            _carimbo(agora))
+                feitos.append({"protocolo_id": pid, "valor": devido, "itens": len(itens),
+                               "sem_valor": len(sem_valor), "usos": usos})
+        except (CobrancaError, DEP.DepositoSemSaldo):
+            # Caixa bancário fechado ou item que não fechou: nada foi gravado
+            # deste protocolo, e a rodada seguinte tenta de novo.
+            continue
+    return feitos
 
 
 def falta_do_protocolo(con, c: Mapping[str, Any]) -> int | None:

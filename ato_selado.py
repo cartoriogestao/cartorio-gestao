@@ -4797,24 +4797,21 @@ def registrar_cancelamento_no_portal(con, *, numero: Any, motivo: Any,
     else:
         CL.registrar_cancelamento(con, num, motivo=str(motivo or ""), agora=agora,
                                   usuario=str(usuario or "") or None)
-    desfeita = None
-    if bd.tem_tabela("cx_selo_coberturas") and selo.get("referencia"):
-        grafias = grafias_da_referencia(selo["referencia"], tabela, ato_id)
-        linha = _cobertura_gravada(bd, grafias)
-        if linha:
-            if linha.get("forma") == FORMA_DEPOSITO and linha.get("deposito_id"):
-                _devolver_ao_deposito(bd, linha, agora=agora,
-                                      motivo=f"selo {num} cancelado no Portal do Selo")
-            _devolver_a_unidade(bd, linha)
-            bd.escrever("DELETE FROM cx_selo_coberturas WHERE referencia = %s",
-                        (linha["referencia"],))
-            desfeita = {k: linha.get(k) for k in ("referencia", "forma", "item_id",
-                                                  "deposito_id", "unidades_gastas")}
+    # O PAGAMENTO VOLTA AO CAIXA COMO CRÉDITO (F016, 09/12/2026): o mesmo
+    # caminho de todo selo cancelado (`selo_credito.devolver_ao_caixa`), com o
+    # rastro em `cx_selo_creditos`. O ato fica de pé: o selo novo dele usa o
+    # crédito primeiro.
+    import selo_credito as SCR
+    devolvido = SCR.devolver_ao_caixa(
+        con, numero=num, agora=agora, usuario=usuario,
+        motivo=f"cancelado no Portal do Selo — {motivo or ''}")
+    desfeita = (devolvido or {}).get("cobertura")
     if tabela in TABELAS_DE_ATO and ato_id is not None:
         coluna = COLUNA_DO_SELO.get(tabela, "selo")
         bd.escrever(f"UPDATE {tabela} SET {coluna} = NULL WHERE id = %s AND {coluna} = %s",
                     (int(ato_id), num))
     return {"numero": num, "tabela": tabela, "ato_id": ato_id, "cobertura": desfeita,
+            "credito": (devolvido or {}).get("credito"),
             "ja_cancelado": ja_cancelado}
 
 SCHEMA_DA_TRAVA = """
@@ -4881,6 +4878,10 @@ def init_trava_do_selo_schema(con) -> None:
     # O SELO RETIFICADOR (03/12/2026): o caminho do selo lê esta tabela para
     # saber que selo está a retificar no Portal.
     init_retificacao_schema(con)
+    # O CRÉDITO DO SELO CANCELADO (F016, 09/12/2026): o rastro do pagamento
+    # que volta ao caixa quando o selo cai (`selo_credito`).
+    import selo_credito as SCR
+    SCR.init_schema(con)
     for coluna, tipo in COLUNAS_DA_RESERVA:
         if not bd.tem_coluna("cx_selo_coberturas", coluna):
             bd.escrever(f"ALTER TABLE cx_selo_coberturas ADD COLUMN {coluna} {tipo}")
@@ -5763,6 +5764,14 @@ def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
     ato_id = int(ato_id)
     gravar = dict(referencia=ref, tabela=tabela, ato_id=ato_id,
                   usuario=usuario, agora=agora)
+    # 0. O CRÉDITO DO SELO CANCELADO DESTE ATO (F016, 09/12/2026). «selos
+    # cancelados no sistema precisam voltar automaticamente para o valor no
+    # caixa para usar no próximo selo» — o titular. O ato que foi selado,
+    # teve o selo cancelado e pede o selo de novo usa o pagamento que voltou,
+    # sem protocolo em atendimento e sem cobrar outra vez.
+    credito = _cobrir_com_o_credito_do_ato(bd, dados=dados, **gravar)
+    if credito:
+        return credito
     # 1. o item ligado ao ato — POR CÓDIGO quando dá (22/10/2026). A certidão
     # do RI tem dois selos (16.24.4 e 16.24.4.1) com referências próprias:
     # ligado só o 16.24.4, o selo da folha acrescida passava por ele sem item
@@ -5825,7 +5834,12 @@ def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
     pedidas = quantidade_do_envelope(dados)
     atendendo = CXP.em_atendimento(bd, usuario)
     if atendendo:
-        for it in CXP.itens_para_o_selo(bd, atendendo["id"], codigo):
+        # O ITEM COM CRÉDITO DE SELO CANCELADO VEM PRIMEIRO (F016): a unidade
+        # devolvida é a que o próximo selo do protocolo usa.
+        import selo_credito as SCR
+        lista = CXP.itens_para_o_selo(bd, atendendo["id"], codigo)
+        com_credito = SCR.itens_com_credito(bd, [it["id"] for it in lista])
+        for it in sorted(lista, key=lambda i: int(i["id"]) not in com_credito):
             # A LISTA FOI LIDA SEM PRENDER: outro ato do mesmo protocolo pode
             # ter gasto a última unidade entre ela e aqui. Prende o item e
             # confere o saldo de novo ANTES de pagar com o depósito — senão o
@@ -5867,6 +5881,70 @@ def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
                                usuario=usuario, dados=dados)
     return {"coberto": False, "quadro": quadro,
             "faltam": quadro.get("faltam") or []}
+
+
+def _item_serve_ao_codigo(item: dict, codigo: str | None) -> bool:
+    """O item do crédito paga o selo deste código? A régua de
+    `caixa_protocolo.itens_para_o_selo`: o mesmo código, ou o subitem da faixa.
+    Sem código no envelope, o crédito do próprio ato serve. Só calcula."""
+    import caixa_protocolo as CXP
+    if not codigo:
+        return True
+    cod = str(item.get("codigo_ato") or "").strip()
+    return cod == codigo or (codigo in CXP.CODIGOS_TJ_DE_FAIXA
+                             and CXP.subitem_da_faixa(cod) == codigo)
+
+
+def _cobrir_com_o_credito_do_ato(bd, *, tabela: str, ato_id: int, dados: Any,
+                                 usuario: Any, agora: str,
+                                 referencia: str) -> dict | None:
+    """O selo novo do ato usa o crédito do selo cancelado dele. RESERVA. ESCREVE.
+
+    O passo 0 de `cobrir_o_selo` (F016, 09/12/2026). Antes, a cobertura que
+    ficou presa a selo já cancelado volta (`selo_credito.
+    devolver_coberturas_presas_do_ato` — o «Selar novamente» pede com outra
+    referência). Depois, o crédito ABERTO de unidade devolvida deste ato, do
+    mesmo código: gasta a unidade como o passo 3, e paga pelo depósito se o
+    item reabriu. Crédito sem unidade (o item ficou ligado ao ato) é do passo
+    1, e o crédito de outro código fica para o caixa resolver. None quando não
+    há crédito que sirva.
+    """
+    import caixa_protocolo as CXP
+    import selo_credito as SCR
+    SCR.devolver_coberturas_presas_do_ato(bd, tabela=tabela, ato_id=ato_id,
+                                          agora=agora, usuario=usuario)
+    creditos = SCR.creditos_do_ato(bd, tabela, ato_id)
+    if not creditos:
+        return None
+    codigo = codigo_do_envelope(dados)
+    pedidas = quantidade_do_envelope(dados)
+    for c in creditos:
+        bd._escrita()
+        preso = bd.um("SELECT * FROM cx_protocolo_atos WHERE id = %s FOR UPDATE",
+                      (int(c["item_id"]),))
+        if not preso or CXP.saldo_do_item(preso) <= 0 \
+                or not _item_serve_ao_codigo(preso, codigo):
+            continue
+        it = (CXP.item_do_protocolo(bd, int(preso["id"])) or {}) | dict(preso)
+        achou = _cobre_o_item(bd, it, tabela=tabela, ato_id=ato_id,
+                              usuario=usuario, agora=agora)
+        if not achou:
+            continue
+        gastas = CXP.consumir_item(bd, it["id"], ato_id=ato_id, tabela=tabela,
+                                   agora=agora, quantas=pedidas,
+                                   origem=CXP.ORIGEM_SELO, quem=usuario)
+        if not gastas:
+            raise AtoError(
+                f"A unidade do item {it.get('codigo_ato') or ''} acabou "
+                f"enquanto o selo era coberto. Nada foi debitado: peça o "
+                f"selo de novo.")
+        coberto = _gravar_cobertura(bd, forma=achou[0], item=it, deposito=achou[1],
+                                    unidades=gastas, referencia=referencia,
+                                    tabela=tabela, ato_id=ato_id, usuario=usuario,
+                                    agora=agora)
+        coberto["credito_id"] = int(c["id"])
+        return coberto
+    return None
 
 
 #: Por que o selo pago precisa saber de que ato é.
@@ -5948,6 +6026,10 @@ def _confirmar_reserva(con, reserva: dict | None, *, agora: str) -> bool:
             """UPDATE cx_selo_coberturas SET situacao = %s, confirmada_em = %s
                 WHERE referencia = %s""",
             (CONFIRMADA, agora, linha["referencia"]))
+    # O selo saiu com o dinheiro de um crédito de selo cancelado: o crédito
+    # fica USADO, na mesma transação (F016). Reserva estornada não gasta.
+    import selo_credito as SCR
+    SCR.usar(bd, linha, agora=agora)
     return True
 
 

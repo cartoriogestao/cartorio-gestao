@@ -41,6 +41,29 @@ pelo mecanismo próprio do sistema. O conteúdo operacional e os modelos exigem 
 conferência das fontes e supervisão adequada ao caso; a conclusão da aprendizagem
 não concede permissões para praticar atos.
 
+## Curso de operação do protesto
+
+**Treinamento → Curso de operação do protesto** (a trilha `protesto`) ensina o
+Tabelionato de Protesto em 18 módulos encadeados: visão geral; recepção (balcão,
+CRA, CENPROT e remessas); exame formal; protocolo e prazos; intimação (pessoal,
+edital e Parcela); pagamento e baixa; retirada e desistência; sustação e ordem
+judicial; lavratura e instrumento; selagem; cancelamento e averbações; certidões;
+retorno à CRA e à CENPROT; repasse; emolumentos e custas da CRA; automações;
+livros e encerramento do dia; e uma avaliação final com casos.
+
+Cada módulo traz, além dos quatro passos de toda aula, o passo a passo na tela
+(nomes de menu, campo e botão conferidos no código), os erros comuns, o
+fundamento (Lei 9.492/1997, CN-MA e CNN conferidos na base normativa instalada,
+e as regras da casa com a data da decisão do titular) e exercícios fictícios
+próprios, com explicação. A conclusão segue a regra geral: todas certas.
+
+As telas e os papéis do protesto apontam, pelo link «Aprender esta função», para o
+módulo que os ensina. O conteúdo fica em `treinamento_protesto_modulos.py`
+(com a data `REVISADO_EM`) e o encaixe no catálogo em `treinamento_protesto.py`.
+A versão do módulo inclui a tela, os erros, o fundamento e os exercícios: mudar
+qualquer um deles exige nova prática de quem já concluiu. As aulas fora do
+protesto não mudam de versão.
+
 ## Atualizar a cobertura
 
 `python tools/inventariar_treinamento.py` recompõe o inventário da versão do código.
@@ -71,7 +94,8 @@ anterior. Não se estorna um pagamento para entregar o serviço concluído.
 O Financeiro deriva total e quitação dos itens. Um depósito aplicado não é nova
 entrada: o recibo do depósito comprova seu recebimento e o recibo do pagamento
 direto comprova o saldo recebido depois. A ficha oferece os dois comprovantes.
-A trilha do primeiro dia e as trilhas das atribuições incluem a aula de entrega.
+A trilha do primeiro dia e as trilhas das atribuições incluem a aula de entrega;
+o curso do protesto ensina a entrega do instrumento e da certidão nos próprios módulos.
 
 A jornada de integração usa um escrevente USER, cliente fictício, tabela de ensaio,
 matrícula histórica fictícia e selador HTTPS local de teste. Percorre os dois

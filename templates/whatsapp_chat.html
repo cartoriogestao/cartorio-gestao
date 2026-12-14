@@ -11,12 +11,20 @@
 {% block title %}WhatsApp{% if c %} · {{ c.nome or c.wa_id }}{% endif %}{% endblock %}
 {% block content %}
 
-<div class="wa-chat{% if c %} wa-com-conversa{% endif %}" data-wa-usuario="{{ usuario_id or '' }}">
+{#- A TELA CHEIA (09/12/2026, o oficial: «preciso ter uma experiência de tela grande,
+    quero ver toda a conversa, assim como seria num aplicativo de mensagem»): a lista e
+    a conversa cobrem a janela inteira, como o WhatsApp no computador — sem o menu, a
+    faixa e as abas do sistema por cima. É o padrão; o «⤡» volta à tela com o menu, e a
+    escolha fica guardada neste navegador. -#}
+<div class="wa-chat wa-tela-cheia{% if c %} wa-com-conversa{% endif %}" data-wa-usuario="{{ usuario_id or '' }}">
 
   <section class="wa-painel wa-coluna-lista" aria-label="Conversas">
     <div class="wa-lista-topo">
+      <a class="wa-icone wa-sair-do-whatsapp" href="{{ url_for('dashboard') }}" title="voltar ao sistema" aria-label="voltar ao sistema">⌂</a>
       <h1>Conversas</h1>
       <span class="wa-topo-acoes">
+      <button type="button" class="wa-icone wa-alternar-tela" data-wa-tela-cheia
+              title="sair da tela cheia (mostrar o menu do sistema)" aria-label="alternar tela cheia">⤡</button>
       {#- OS ATALHOS DA FILA (06/12/2026): eram uma linha acima da tela, que roubava altura
           da conversa; agora ficam no «⋯» do cabeçalho da lista. -#}
       <details class="wa-pop wa-mais">
@@ -388,7 +396,7 @@
           <button class="button primary wa-enviar" data-wa-enviar {% if not pode_enviar %}disabled{% endif %}>Enviar</button>
         </form>
       </div>
-      <p class="small muted wa-escrever-nota">
+      <p class="small muted wa-escrever-nota{% if pode_enviar %} wa-nota-de-ajuda{% endif %}">
         <strong>Enter</strong> envia; <strong>Shift+Enter</strong> pula linha. Guardar o rascunho
         <strong>não envia</strong>. A IA só responde sozinha nos casos que o oficial liberou
         (<a href="{{ url_for('whatsapp_atendente') }}">atendente</a>).{% if not pode_enviar %}

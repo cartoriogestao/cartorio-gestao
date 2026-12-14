@@ -40,9 +40,38 @@ _MARCAS_DE_CANCELAMENTO = (
 )
 
 
+#: Palavras que, na NATUREZA do título (sem acento, minúscula), dizem que o ato cancela, extingue ou
+#: baixa outro. A ficha usa as mesmas para mostrar «Qual ato se cancela» (T059, 10/12/2026).
+PALAVRAS_DA_NATUREZA = ("cancelamento", "extincao", "baixa", "quitacao")
+
+
 def _sem_acento(texto) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", str(texto or ""))
                    if unicodedata.category(c) != "Mn").lower()
+
+
+def cancela_pelo_modelo_ou_natureza(*, natureza=None, modelo=None) -> bool:
+    """O ato novo é de cancelamento/extinção/baixa pelo que se ESCOLHEU: o modelo ou a natureza.
+
+    É a régua de «Qual ato se cancela» na lavratura (T059, 10/12/2026): o campo só aparece, e o
+    servidor só aceita alvo, quando um dos dois diz isso. O teor fica de fora de propósito — o
+    texto de um óbito ou de uma indisponibilidade pode citar uma baixa antiga sem cancelar nada."""
+    return e_de_cancelamento(natureza=natureza, modelo=modelo, teor="")
+
+
+def rotulo(ato: dict) -> str:
+    """«AV-05» / «R-04»: como o livro chama o ato."""
+    return f"{str(ato.get('tipo') or '').upper()}-{int(ato.get('numero') or 0):02d}"
+
+
+def o_que_se_cancela(alvos: list[dict], matricula_numero=None) -> str:
+    """«a AV-05/2337 e o R-04/2337»: a frase da confirmação e do recado (T059)."""
+    sufixo = f"/{matricula_numero}" if matricula_numero not in (None, "") else ""
+    partes = [("a " if str(a.get("tipo") or "").upper() == "AV" else "o ") + rotulo(a) + sufixo
+              for a in alvos]
+    if len(partes) <= 1:
+        return "".join(partes)
+    return ", ".join(partes[:-1]) + " e " + partes[-1]
 
 
 def e_de_cancelamento(ato: dict | None = None, *, natureza=None, teor=None,
@@ -57,7 +86,7 @@ def e_de_cancelamento(ato: dict | None = None, *, natureza=None, teor=None,
     # Natureza curta decide sozinha; no teor só a janela inicial — o resto da ficha
     # de acervo cita cancelamentos históricos sem ser a averbação que cancela.
     blob = _sem_acento(natureza or "")
-    if any(p in blob for p in ("cancelamento", "extincao", "baixa", "quitacao")):
+    if any(p in blob for p in PALAVRAS_DA_NATUREZA):
         return True
     inicio = _sem_acento((teor or "")[:800])
     return any(p in inicio for p in _MARCAS_DE_CANCELAMENTO)

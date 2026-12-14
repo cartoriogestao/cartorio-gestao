@@ -890,7 +890,39 @@
     areaDaTela.style.setProperty("--wa-alto", Math.round(alto) + "px");
   }
 
+  /* A TELA CHEIA (09/12/2026): o padrão é a conversa cobrir a janela; o «⤡» alterna,
+   * e a escolha fica guardada neste navegador. Na tela cheia a altura é a da janela,
+   * e a medida acima não se usa. */
+  var CHAVE_DA_TELA = "wa-tela-cheia";
+  var botaoDaTela = document.querySelector("[data-wa-tela-cheia]");
+
+  function lembrarTela() {
+    try { return window.localStorage.getItem(CHAVE_DA_TELA); } catch (e) { return null; }
+  }
+
+  function aplicarTela(cheia) {
+    areaDaTela.classList.toggle("wa-tela-cheia", cheia);
+    document.documentElement.classList.toggle("wa-em-tela-cheia", cheia);
+    if (botaoDaTela) {
+      botaoDaTela.textContent = cheia ? "⤡" : "⤢";
+      botaoDaTela.title = cheia ? "sair da tela cheia (mostrar o menu do sistema)"
+                                : "tela cheia (só as conversas)";
+      botaoDaTela.setAttribute("aria-pressed", cheia ? "true" : "false");
+    }
+    ajustarAltura();
+    var lista = document.querySelector(".wa-mensagens");
+    if (lista) { lista.scrollTop = lista.scrollHeight; }
+  }
+
   if (areaDaTela) {
+    aplicarTela(lembrarTela() !== "0");
+    if (botaoDaTela) {
+      botaoDaTela.addEventListener("click", function () {
+        var cheia = !areaDaTela.classList.contains("wa-tela-cheia");
+        try { window.localStorage.setItem(CHAVE_DA_TELA, cheia ? "1" : "0"); } catch (e) { /* sem memória */ }
+        aplicarTela(cheia);
+      });
+    }
     ajustarAltura();
     window.addEventListener("resize", ajustarAltura);
     if (window.ResizeObserver) {

@@ -76,6 +76,13 @@ ato, e o tipo inverso o devolve.
 
 O DADO DO ASSENTO DO ACERVO (01/12/2026): a correção de transcrição que se fazia
 por script passa a ser proposta, e quem executa é a função da tela de corrigir.
+Em 10/12/2026 (T061) entraram a cor ou raça do assento e o documento da pessoa:
+a tela «Editar informações» apagava a cor do acervo e gravava «CPF» sem número,
+e o que ela estragou volta por aqui.
+
+A NATUREZA DA AVERBAÇÃO DO ACERVO (10/12/2026, T061): a averbação transcrita
+com a natureza errada, ou sem ela, ganha a certa. A natureza é o que diz à
+certidão o que não se transcreve (`rc_assento.NATUREZAS_SIGILOSAS`).
 """
 from __future__ import annotations
 
@@ -1711,6 +1718,183 @@ class TituloDevolvido(Tipo):
         return problemas + _conferir_situacoes(bd, depois)
 
 
+# ------------------------- 5b. o pagamento que a Central registra (Protesto)
+
+#: Quem o ato nasce dizendo que lavrou: o E-Ofício, como os desfechos de
+#: 30/10/2026. É o que o tira do XML da CENPROT (`protesto_cenprot_xml.
+#: pendentes` só manda o que ESTE sistema lavrou).
+ORIGEM_DO_PAGAMENTO_DA_CENTRAL = "EOFICIO"
+#: Com um destes válido, o título já tem desfecho: esta proposta não é o caminho.
+ATOS_QUE_IMPEDEM_O_PAGAMENTO_DA_CENTRAL = ("PROTESTO", "PAGAMENTO", "DESISTENCIA",
+                                           "RETIRADA", "CANCELAMENTO", "DEVOLUCAO")
+SITUACOES_DO_PAGAMENTO_DA_CENTRAL = ("APONTADO", "INTIMADO")
+
+
+class PagamentoConformeACentral(Tipo):
+    """Lança o PAGAMENTO que a CRA registra e que o E-Ofício nunca gravou.
+
+    O CASO (09/12/2026): o título 2, apontado em 17/07/2020, ficou APONTADO
+    desde a migração. A «Ficha do título» na CRA diz PAGO, com retorno em
+    20/07/2020 e repasse ao apresentante; o E-Ofício não tem ocorrência nem
+    caixa dele. Em 30/10/2026 o mesmo desfecho se lançava por script direto no
+    banco (`desfecho_conforme_cenprot_30_10.py`); desde a decisão de 29/10 a
+    escrita é do sistema, pela fila.
+
+    O EFEITO: um ato PAGAMENTO na data da Central, sem selo, livro, folha nem
+    caixa (não houve recebimento aqui), com `origem = 'EOFICIO'` e amarrado ao
+    arquivo «retornos antes da virada» (`protesto_retorno.
+    NOME_DO_INFORMADO_PELO_EOFICIO`) — a CRA já o tem, e ele não pode sair no
+    próximo retorno nem no XML da CENPROT. A situação vai a PAGO, e o título
+    sai da rotina das custas da CRA. O caminho de volta é tornar o ato sem
+    efeito (`PT_ATO_SEM_EFEITO`).
+
+    O MOTIVO CITA A PROVA: onde, na Central, está o pagamento (protocolo, data
+    do retorno). A ficha da CRA vai anexada à proposta.
+    """
+
+    chave = "PT_PAGAMENTO_CONFORME_A_CENTRAL"
+    atribuicao = ATRIBUICAO_PROTESTO
+    rotulo = "Lançar o pagamento que a CRA registra"
+    descricao = ("Título da CRA que ficou APONTADO ou INTIMADO, mas que a CRA dá "
+                 "como PAGO no tempo do E-Ofício: lança o PAGAMENTO na data da CRA, "
+                 "sem selo nem caixa, já como informado à CRA. O motivo cita onde "
+                 "está o pagamento na CRA (protocolo e data do retorno).")
+    alvo_tabela = "pt_titulos"
+    campos = (
+        ("titulo_id", "O título (número do sistema)", "numero",
+         "o número do título no sistema (o da ficha), e não o do papel"),
+        ("data_pagamento", "A data do pagamento na CRA", "data",
+         "a do retorno «Pago» na ficha do título da CRA"),
+    )
+
+    def normalizar(self, pedido):
+        # O pagamento é do tempo do E-Ofício: depois da virada, vai pela ficha.
+        from protesto_roteiro import VIRADA_DO_PROTESTO
+        recusas = []
+        ids, ruins = _ids(pedido.get("titulo_id"))
+        if ruins or len(ids) != 1:
+            recusas.append("Informe UM título, pelo número do sistema.")
+        data = _data_iso(pedido.get("data_pagamento"))
+        if data is None:
+            recusas.append("Informe a data do pagamento na CRA.")
+        elif data >= VIRADA_DO_PROTESTO:
+            recusas.append(
+                f"O pagamento de {_data_br(data)} é de depois da virada do Protesto "
+                f"({_data_br(VIRADA_DO_PROTESTO)}): ele se lança pela ficha do "
+                "título, e não por aqui.")
+        return {"titulo_id": ids[0] if len(ids) == 1 else None,
+                "data_pagamento": data}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        import protesto_pix as PIX
+        import protesto_retorno as PRT
+        tid = int(parametros["titulo_id"])
+        t = bd.um("SELECT origem FROM pt_titulos WHERE id = %s", (tid,))
+        ativo = PIX.ativo_do_titulo(bd, tid)
+        virada = bd.valor("SELECT id FROM pt_retornos WHERE nome_arquivo = %s",
+                          (PRT.NOME_DO_INFORMADO_PELO_EOFICIO["SDTBFORTP"],))
+        return {"titulos": _titulos(bd, [tid], travar=travar),
+                "origem": str(t["origem"] or "") if t else None,
+                "pix_esperando": int(ativo["id"]) if ativo else None,
+                "retorno_da_virada": int(virada) if virada else None}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        tid = str(parametros["titulo_id"])
+        t = antes["titulos"].get(tid)
+        if t is None:
+            return parametros, [f"O título {tid} não existe."], []
+        recusas, avisos = [], []
+        if antes["origem"] != "CRA":
+            recusas.append(f"O título {tid} não veio da CRA (origem "
+                           f"{antes['origem'] or '—'}): esta correção é só para o "
+                           "pagamento que a CRA registra.")
+        if t["situacao"] not in SITUACOES_DO_PAGAMENTO_DA_CENTRAL:
+            recusas.append(
+                f"O título {tid} está {t['situacao']}: só se lança o pagamento da "
+                f"Central em título {', '.join(SITUACOES_DO_PAGAMENTO_DA_CENTRAL)}.")
+        for aid, tipo in t["atos_validos"]:
+            if tipo in ATOS_QUE_IMPEDEM_O_PAGAMENTO_DA_CENTRAL:
+                recusas.append(
+                    f"O título {tid} já tem {tipo} válido (ato {aid}): o desfecho "
+                    "dele já está lançado.")
+        if antes["pix_esperando"]:
+            recusas.append(f"O título {tid} tem o PIX nº {antes['pix_esperando']} sem "
+                           "virar pagamento: resolva o PIX antes.")
+        if antes["retorno_da_virada"] is None:
+            recusas.append("Não há o registro «retornos antes da virada» do E-Ofício: "
+                           "sem ele, o pagamento sairia de novo no próximo retorno "
+                           "à CRA.")
+        tipos = [tipo for _aid, tipo in t["atos_validos"]]
+        sustacoes = [tipo for tipo in tipos if tipo in ("SUSTACAO", "REVOGACAO_SUSTACAO")]
+        if sustacoes and sustacoes[-1] == "SUSTACAO":
+            avisos.append(f"O título {tid} está sustado: confira a ordem antes de "
+                          "aprovar.")
+        avisos.append("O pagamento entra sem selo, livro, folha nem caixa: o "
+                      "recebimento foi no tempo do E-Ofício. Ele nasce como já "
+                      "informado à CRA e fica fora do retorno e do XML da CENPROT.")
+        return parametros, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        tid = str(parametros["titulo_id"])
+        data = parametros["data_pagamento"]
+        detalhe = {"pagamento_conforme_a_central": True, "central": "CRA",
+                   "data_na_central": data, "correcao_de_oficio": numero,
+                   "motivo": motivo}
+        novo = {"titulo_id": int(tid), "tipo": "PAGAMENTO", "data_ato": data,
+                "origem": ORIGEM_DO_PAGAMENTO_DA_CENTRAL,
+                "origem_chave": f"correcao_de_oficio:{numero or 0}",
+                "observacao": (f"Correção de ofício {_numero(numero)}: pagamento de "
+                               f"{_data_br(data)} conforme a CRA, ocorrido no tempo do "
+                               f"E-Ofício e que não constava aqui. {motivo}"),
+                "detalhe_json": json.dumps(detalhe, ensure_ascii=False)}
+        return {"ato_novo": novo, "retorno_id": antes["retorno_da_virada"],
+                "titulos": _situacao_depois({tid: antes["titulos"][tid]},
+                                            mais={tid: ["PAGAMENTO"]})}
+
+    def alvos(self, parametros, antes):
+        return [int(parametros["titulo_id"])], [int(parametros["titulo_id"])]
+
+    def resumo(self, parametros, antes, depois):
+        tid = str(parametros["titulo_id"])
+        return (f"Lançar no título {tid} o pagamento de "
+                f"{_data_br(parametros['data_pagamento'])} que a CRA registra "
+                f"({antes['titulos'][tid]['situacao']} → PAGO).")
+
+    def mudancas(self, antes, depois, resultado):
+        novo = depois["ato_novo"]
+        aid = (resultado or {}).get("ato_novo_id")
+        return [{"tabela": "pt_atos", "id": aid, "titulo_id": novo["titulo_id"],
+                 "rotulo": "ato novo (PAGAMENTO)" + (f" {aid}" if aid else ""),
+                 "antes": {},
+                 "depois": {**{k: novo[k] for k in ("tipo", "data_ato", "origem",
+                                                    "origem_chave", "observacao")},
+                            "retorno_id": depois["retorno_id"]}}
+                ] + _mudancas_de_situacao(antes, depois)
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        aid = _inserir_ato(bd, depois["ato_novo"], contexto)
+        bd.escrever("UPDATE pt_atos SET retorno_id = %s WHERE id = %s "
+                    "AND retorno_id IS NULL", (int(depois["retorno_id"]), aid))
+        return {"ato_novo_id": aid,
+                "titulos_com_situacao_nova": _trocar_situacoes(bd, antes, depois)}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        novo = depois["ato_novo"]
+        r = bd.um("""SELECT titulo_id, tipo, data_ato, origem, cancelado, selo,
+                            retorno_id
+                       FROM pt_atos WHERE id = %s""", (resultado["ato_novo_id"],))
+        problemas = []
+        if not r or int(r["titulo_id"]) != novo["titulo_id"] \
+                or r["tipo"] != "PAGAMENTO" or str(r["data_ato"]) != novo["data_ato"] \
+                or r["origem"] != ORIGEM_DO_PAGAMENTO_DA_CENTRAL \
+                or int(r["cancelado"] or 0) != 0 or str(r["selo"] or "").strip():
+            problemas.append("o pagamento não ficou como o depois dizia")
+        elif int(r["retorno_id"] or 0) != int(depois["retorno_id"]):
+            problemas.append("o pagamento não ficou amarrado aos retornos do "
+                             "E-Ofício: sairia de novo no próximo retorno à CRA")
+        return problemas + _conferir_situacoes(bd, depois)
+
+
 # ------------------------------- 6. o registro repetido do acervo (RTD/PJ)
 
 #: As situações de `rg_registros` (ATIVO | CANCELADO).
@@ -2868,20 +3052,33 @@ class MatriculaDoAcervo(Tipo):
 # ------------------------ 9. o dado do assento do acervo (RCPN)
 
 #: O que se corrige no assento: (campo do pedido, rótulo). LISTA FECHADA.
-#: Fora de propósito: teor, matrícula, data do registro, selo, atos, situação
-#: e documento de pessoa. O teor é o termo, e a matrícula sai de acervo, data
-#: e número; a correção deles se faz pela tela, com a conta de quem corrige.
+#: Fora de propósito: teor, matrícula, data do registro, selo, atos e situação.
+#: O teor é o termo, e a matrícula sai de acervo, data e número; a correção
+#: deles se faz pela tela, com a conta de quem corrige.
+#:
+#: A COR OU RAÇA ENTROU EM 10/12/2026 (T061): a tela de corrigir apagava a cor
+#: do acervo («branca», «morena») que não estava na lista. Vai a cor da lista
+#: (`rc_assento.CORES_E_RACAS`) ou, só onde a cor foi apagada, o valor do
+#: acervo como ele era — afirmação do oficial, com o do E-Ofício ao lado.
 CAMPOS_DO_ASSENTO: tuple[tuple[str, str], ...] = (
     ("nome", "Nome do assento"), ("data_fato", "Data do fato"), ("sexo", "Sexo"),
     ("regime_bens", "Regime de bens"), ("livro_volume", "Livro"),
-    ("numero", "Número do termo"), ("folha", "Folha"))
+    ("numero", "Número do termo"), ("folha", "Folha"), ("cor_raca", "Cor ou raça"))
 #: Entram na matrícula: onde ela existe, só mudam para o que ela já diz.
 CAMPOS_QUE_COMPOEM_A_MATRICULA = ("livro_volume", "numero", "folha")
-#: O que se corrige na pessoa. Sem documento e sem endereço.
+#: O documento da pessoa (T061, 10/12/2026). A lista de 01/12 o deixava de fora
+#: sem dizer por quê; a tela gravou «CPF» sem número em pessoas do acervo, e a
+#: volta é por aqui. Com regra: o número só vai com o tipo (o da pessoa ou o
+#: pedido junto) — sem tipo, o CPF válido leva «CPF» e o resto se recusa —, o
+#: CPF tem de fechar o dígito, e o tipo só se limpa onde não há número.
+CAMPOS_DO_DOCUMENTO = ("documento_tipo", "documento_numero")
+#: Os tipos de documento — os do <select> de `_pessoa_do_assento.html`.
+TIPOS_DE_DOCUMENTO = ("CPF", "RG", "CNH", "PASSAPORTE", "OUTRO")
+#: O que se corrige na pessoa. Sem endereço.
 CAMPOS_DA_PESSOA_DO_ASSENTO = (
     "nome", "nome_pos", "sexo", "profissao", "nacionalidade", "naturalidade_cidade",
     "naturalidade_uf", "naturalidade_pais", "data_nascimento", "estado_civil",
-    "idade_no_fato")
+    "idade_no_fato", *CAMPOS_DO_DOCUMENTO)
 #: O teto das pessoas por proposta: quem confere lê todas.
 LIMITE_DE_PESSOAS = 10
 #: O nome do titular é o do assento: corrige-se no campo do assento.
@@ -3009,6 +3206,8 @@ class DadosDoAssento(Tipo):
                 valor = _sexo_limpo(valor, rotulo, recusas)
             elif nome in ("numero", "folha"):
                 valor = _inteiro(valor, rotulo, recusas)
+            elif nome == "cor_raca":
+                valor = _cor_da_lista(valor)
             if valor is not None:
                 campos[nome] = valor
         pessoas = self._pessoas(pedido, recusas)
@@ -3047,9 +3246,19 @@ class DadosDoAssento(Tipo):
                     recusas.append(f"Fora da lista fechada da pessoa: {nome or '(vazio)'}.")
                     continue
                 valor = _txt(valor)
+                if valor is None and nome == "documento_tipo":
+                    limpos[nome] = ""          # limpar: a conferência vê se há número
+                    continue
                 if valor is None:
                     recusas.append(f"Pessoa {ids[0]}: diga o valor certo de {nome}.")
                     continue
+                if nome == "documento_tipo":
+                    valor = valor.upper()
+                    if valor not in TIPOS_DE_DOCUMENTO:
+                        recusas.append(f"Pessoa {ids[0]}: o tipo de documento é um de "
+                                       f"{', '.join(TIPOS_DE_DOCUMENTO)} (ou vazio, para "
+                                       "limpar).")
+                        continue
                 if nome == "data_nascimento":
                     valor = _dia_iso(valor, f"Pessoa {ids[0]}", recusas)
                 elif nome == "sexo":
@@ -3067,7 +3276,7 @@ class DadosDoAssento(Tipo):
         ficha = _ficha_do_assento(bd, aid, travar=travar)
         if ficha is None:
             return {"assento_id": aid, "assento": None, "valores": {}, "pessoas": {}}
-        r = bd.um("SELECT nome, data_fato, regime_bens, dados_json FROM rc_assentos "
+        r = bd.um("SELECT nome, data_fato, regime_bens, cor_raca, dados_json FROM rc_assentos "
                   "WHERE id = %s", (aid,))
         dados = _ler_json(r["dados_json"], {})
         ato = bd.um("SELECT folha FROM rc_atos WHERE assento_id = %s AND tipo = 'REGISTRO' "
@@ -3076,14 +3285,25 @@ class DadosDoAssento(Tipo):
         valores = {"nome": _txt(r["nome"]), "data_fato": (_txt(r["data_fato"]) or "")[:10] or None,
                    "sexo": dados.get("sexo"), "regime_bens": _txt(r["regime_bens"]),
                    "livro_volume": ficha["livro_volume"], "numero": ficha["numero"],
-                   "folha": _txt(folha)}
+                   "folha": _txt(folha), "cor_raca": _txt(r["cor_raca"])}
         trava = " FOR UPDATE" if travar else ""
         colunas = ", ".join(CAMPOS_DA_PESSOA_DO_ASSENTO)
-        pessoas = {str(p["id"]): {"papel": str(p["papel"] or ""),
-                                  **{c: _txt(p[c]) for c in CAMPOS_DA_PESSOA_DO_ASSENTO}}
-                   for p in bd.ler(f"SELECT id, papel, {colunas} FROM rc_pessoas "
-                                   f"WHERE assento_id = %s ORDER BY id{trava}", (aid,))}
-        return {"assento_id": aid, "assento": ficha, "valores": valores, "pessoas": pessoas}
+        # O DOCUMENTO SÓ DE QUEM A PROPOSTA MEXE: das outras pessoas a proposta
+        # guarda uma impressão, e a aprovação percebe se mudou sem copiar o CPF.
+        com_documento = {pid for pid, m in (parametros.get("pessoas") or {}).items()
+                         if any(c in m for c in CAMPOS_DO_DOCUMENTO)}
+        pessoas = {}
+        for p in bd.ler(f"SELECT id, papel, {colunas} FROM rc_pessoas "
+                        f"WHERE assento_id = %s ORDER BY id{trava}", (aid,)):
+            pid = str(p["id"])
+            pessoas[pid] = {"papel": str(p["papel"] or ""),
+                            **{c: _txt(p[c]) for c in CAMPOS_DA_PESSOA_DO_ASSENTO
+                               if c not in CAMPOS_DO_DOCUMENTO or pid in com_documento}}
+            if pid not in com_documento:
+                pessoas[pid]["documento"] = _impressao(
+                    "|".join(_txt(p[c]) or "" for c in CAMPOS_DO_DOCUMENTO))
+        return {"assento_id": aid, "assento": ficha, "valores": valores, "pessoas": pessoas,
+                "cor_do_eoficio": _txt(dados.get("strRacaCor"))}
 
     def conferir_pedido(self, bd, parametros, antes):
         recusas: list[str] = []
@@ -3111,6 +3331,8 @@ class DadosDoAssento(Tipo):
             import rc_assento as RC
             if a["especie"].upper() not in RC.ESPECIES_DE_CASAMENTO | {"UNIAO_ESTAVEL"}:
                 recusas.append("Só o casamento e a união estável têm regime de bens.")
+        if "cor_raca" in campos:
+            self._conferir_cor(campos["cor_raca"], a, antes, recusas, avisos)
         for pid, mudar in list(pessoas.items()):
             p = antes["pessoas"].get(pid)
             if p is None:
@@ -3119,6 +3341,7 @@ class DadosDoAssento(Tipo):
             for nome in list(mudar):
                 if str(p.get(nome) or "") == str(mudar[nome]):
                     del mudar[nome]
+            _conferir_documento(pid, p, mudar, recusas)
             if "nome" in mudar and p["papel"] in PAPEIS_QUE_LEVAM_O_NOME:
                 recusas.append(f"A pessoa {pid} é o titular: corrija o nome no campo do "
                                "assento, que leva o dela junto.")
@@ -3155,6 +3378,33 @@ class DadosDoAssento(Tipo):
                           "erro, corrija-o pela tela. Não avisa a CRC nem o SIRC.")
         return {**parametros, "campos": campos, "pessoas": pessoas}, recusas, avisos
 
+    @staticmethod
+    def _conferir_cor(cor, a, antes, recusas, avisos) -> None:
+        """A cor da lista, ou o valor do acervo onde a cor foi apagada. Só lê."""
+        import rc_assento as RC
+        especie = a["especie"].upper()
+        if "cor_raca" not in RC.CAMPOS_DO_TERMO_POR_ESPECIE.get(especie, ()):
+            recusas.append(f"O assento de {especie.lower()} não tem cor ou raça.")
+            return
+        eoficio = antes.get("cor_do_eoficio")
+        if cor not in RC.CORES_E_RACAS:
+            # O VALOR DO ACERVO SÓ VOLTA ONDE A COR FOI APAGADA: trocar uma cor
+            # gravada por outra fora da lista é inventar, e a CRC a recusa.
+            if antes["valores"].get("cor_raca"):
+                recusas.append(
+                    f"A cor «{cor}» não está na lista ({', '.join(RC.CORES_E_RACAS)}). Fora "
+                    "dela só se devolve o valor do acervo onde a cor foi apagada, e este "
+                    f"assento tem «{antes['valores']['cor_raca']}».")
+                return
+            avisos.append(
+                f"Devolve a cor «{cor}» como estava no acervo, fora da lista da CRC: a carga "
+                "a manda como está. " + (
+                    f"O E-Ofício diz «{eoficio}»." if eoficio else
+                    "O E-Ofício não tem a cor deste assento: confira no livro."))
+        elif eoficio and _sem_acento(eoficio) != cor:
+            avisos.append(f"O E-Ofício diz «{eoficio}», e a proposta, «{cor}»: confira no "
+                          "livro antes de aprovar.")
+
     def calcular_depois(self, parametros, antes, *, motivo, numero):
         return {"campos": dict(parametros["campos"]),
                 "pessoas": {k: dict(v) for k, v in parametros["pessoas"].items()}}
@@ -3189,7 +3439,18 @@ class DadosDoAssento(Tipo):
     def executar(self, bd, parametros, antes, depois, contexto):
         import rc_assento as RC
         aid = int(parametros["assento_id"])
-        campos = depois["campos"]
+        campos = dict(depois["campos"])
+        # A COR VAI DIRETO, COM O ANTES NO WHERE: a função da tela recusa a cor
+        # fora da lista, e o valor do acervo que se devolve é justamente esse.
+        if "cor_raca" in campos:
+            feito_cor = bd.escrever(
+                """UPDATE rc_assentos SET cor_raca = %s
+                    WHERE id = %s AND COALESCE(TRIM(cor_raca), '') = %s RETURNING id""",
+                (campos.pop("cor_raca"), aid, antes["valores"].get("cor_raca") or ""))
+            if not feito_cor:
+                raise _Falha(f"o assento {aid} mudou no meio da execução — nada foi gravado")
+            if not campos and not depois["pessoas"]:
+                return {"assento_id": aid, "campos": ["cor_raca"]}
         # A CORREÇÃO ACHA A PESSOA PELA POSIÇÃO NO PAPEL: as anteriores do mesmo
         # papel vão com o próprio nome (não mudam), para a conta bater.
         pessoas: list[dict] = []
@@ -3210,7 +3471,9 @@ class DadosDoAssento(Tipo):
                 pessoas=pessoas or None, **campos)
         except RC.RcError as erro:
             raise _Falha(f"a correção foi recusada pelo sistema: {erro}") from erro
-        return {"assento_id": aid, "campos": feito["campos"]}
+        return {"assento_id": aid, "campos": sorted({*feito["campos"],
+                                                     *(["cor_raca"] if "cor_raca" in
+                                                       depois["campos"] else [])})}
 
     def conferir_execucao(self, bd, parametros, antes, depois, resultado):
         aid = int(parametros["assento_id"])
@@ -3230,7 +3493,8 @@ class DadosDoAssento(Tipo):
             problemas.append(f"o assento {aid} ganhou ou perdeu pessoa")
         titular = depois["campos"].get("nome")
         for pid, era in antes["pessoas"].items():
-            fica = dict(era, **depois["pessoas"].get(pid, {}))
+            fica = {k: (None if v == "" else v)
+                    for k, v in dict(era, **depois["pessoas"].get(pid, {})).items()}
             hoje = agora["pessoas"].get(pid)
             if hoje is None:
                 continue
@@ -3246,12 +3510,215 @@ class DadosDoAssento(Tipo):
         return problemas
 
 
+def _cor_da_lista(valor: str) -> str:
+    """A chave da lista (`BRANCA`) quando o pedido é uma das cores, com ou sem
+    acento e em qualquer caixa; senão, o valor como veio. Só calcula."""
+    import rc_assento as RC
+    chave = _sem_acento(valor)
+    if chave in RC.CORES_E_RACAS:
+        return chave
+    por_rotulo = {_sem_acento(r): c for c, r in RC.CORES_E_RACAS.items()}
+    return por_rotulo.get(chave, valor)
+
+
+def _conferir_documento(pid: str, p: dict, mudar: dict, recusas: list[str]) -> None:
+    """A regra do documento da pessoa (T061). Só lê o que já foi lido."""
+    if not any(c in mudar for c in CAMPOS_DO_DOCUMENTO):
+        return
+    import cpf_cnpj
+    import rc_assento as RC
+    tipo = mudar.get("documento_tipo", p.get("documento_tipo")) or ""
+    numero = mudar.get("documento_numero", p.get("documento_numero")) or ""
+    # O NÚMERO SEM TIPO (titular, 10/12/2026): o CPF se reconhece e leva o tipo
+    # junto na proposta; o resto se recusa — a mesma regra da tela.
+    if "documento_numero" in mudar and numero and not tipo:
+        try:
+            tipo = mudar["documento_tipo"] = RC.tipo_do_numero_sem_tipo(numero)
+        except RC.RcError as erro:
+            recusas.append(f"A pessoa {pid}: {erro}")
+            return
+    if "documento_tipo" in mudar and not mudar["documento_tipo"] and numero:
+        recusas.append(f"A pessoa {pid} tem número de documento: o tipo não se limpa "
+                       "enquanto houver número.")
+    if "documento_tipo" in mudar and mudar["documento_tipo"] and not numero:
+        recusas.append(f"A pessoa {pid} não tem número de documento: sem número, o tipo não "
+                       "se grava. Mande o número na mesma proposta.")
+    if (tipo.upper() == "CPF" and numero
+            and ("documento_numero" in mudar or "documento_tipo" in mudar)
+            and not cpf_cnpj.cpf_valido(numero)):
+        recusas.append(f"A pessoa {pid}: o CPF pedido não fecha o dígito verificador.")
+
+
+# ------------------ 10. a natureza da averbação do acervo (RCPN)
+
+#: De onde vem o ATO do acervo — `gestor_conferencia.ORIGENS_DO_ACERVO`,
+#: copiada (o teste exige as duas iguais): o lançamento do livro de papel
+#: (ACERVO) entra, e o assento do acervo pode ter ato lavrado aqui depois.
+ORIGENS_DO_ACERVO_DO_ATO = ("EOFICIO", "ARQUIVO", "IMPORTACAO", "ACERVO")
+
+
+def _naturezas_da_averbacao() -> dict[str, str]:
+    """As naturezas da averbação civil: código → rótulo. Só calcula."""
+    import ato_selado
+    return {n["codigo_form"]: n["rotulo"] for n in ato_selado.NATUREZAS_AVERBACAO_CIVIL}
+
+
+class NaturezaDaAverbacao(Tipo):
+    """Corrige a natureza (`rc_atos.natureza`) da averbação do acervo.
+
+    A NATUREZA DIZ À CERTIDÃO O QUE NÃO SE TRANSCREVE: a averbação de
+    reconhecimento de filiação sai mencionada, e não transcrita, no breve
+    relato (Lei 8.560/1992, art. 6º; `rc_assento.NATUREZAS_SIGILOSAS`). A
+    averbação transcrita do acervo com a natureza errada, ou sem ela, imprime
+    o que a lei manda calar — ou cala o que deveria sair.
+
+    Só a averbação do acervo, de assento ATIVO, e só a natureza: o teor, a
+    data e o selo do ato não mudam. A averbação lavrada nesta casa fica fora —
+    a natureza dela é a da lavratura, e o selo já a disse ao Tribunal.
+    """
+
+    chave = "RC_NATUREZA_DA_AVERBACAO"
+    atribuicao = ATRIBUICAO_RCPN
+    rotulo = "Natureza da averbação do acervo (Registro Civil): corrigir"
+    descricao = ("A averbação transcrita do acervo com a natureza errada, ou sem ela, "
+                 "ganha a certa. A natureza decide o que a certidão em breve relato "
+                 "transcreve. O teor, a data e o selo do ato não mudam.")
+    alvo_tabela = "rc_atos"
+    campos = (
+        ("ato_id", "A averbação (número do ato no sistema)", "numero",
+         "o número do ato na ficha do assento"),
+        ("natureza", "A natureza certa (o código)", "texto",
+         "o código da lista da averbação civil (`ato_selado.NATUREZAS_AVERBACAO_CIVIL`): "
+         "cpf_347, alteracao_nome, retificacao, reconhecimento_filiacao, outra…"),
+    )
+
+    def normalizar(self, pedido):
+        recusas: list[str] = []
+        ids, ruins = _ids(pedido.get("ato_id"))
+        if ruins or len(ids) != 1:
+            recusas.append("Informe UMA averbação, pelo número do ato no sistema.")
+        natureza = (_txt(pedido.get("natureza")) or "").lower()
+        naturezas = _naturezas_da_averbacao()
+        if natureza not in naturezas:
+            recusas.append("A natureza é uma de: " + ", ".join(naturezas) + ".")
+        return {"ato_id": ids[0] if len(ids) == 1 and not ruins else None,
+                "natureza": natureza}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        trava = " FOR UPDATE" if travar else ""
+        aid = int(parametros["ato_id"])
+        a = bd.um(f"""SELECT id, assento_id, tipo, natureza, origem, selo, data_ato, teor
+                        FROM rc_atos WHERE id = %s{trava}""", (aid,))
+        if a is None:
+            return {"ato_id": aid, "ato": None, "assento": None}
+        s = bd.um(f"""SELECT id, serie, especie, numero, livro_volume, situacao
+                        FROM rc_assentos WHERE id = %s{trava}""", (int(a["assento_id"]),))
+        ato = {"id": int(a["id"]), "assento_id": int(a["assento_id"]),
+               "tipo": str(a["tipo"] or ""), "natureza": _txt(a["natureza"]),
+               "origem": str(a["origem"] or ""), "selo": _txt(a["selo"]),
+               "data_ato": _txt(a["data_ato"]), "teor": _impressao(a["teor"])}
+        assento = None if s is None else {
+            "serie": str(s["serie"] or ""), "especie": str(s["especie"] or ""),
+            "numero": s["numero"], "livro_volume": _txt(s["livro_volume"]),
+            "situacao": str(s["situacao"] or "")}
+        return {"ato_id": aid, "ato": ato, "assento": assento}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        import rc_assento as RC
+        recusas: list[str] = []
+        avisos: list[str] = []
+        aid, ato, s = parametros["ato_id"], antes["ato"], antes["assento"]
+        if ato is None:
+            return parametros, [f"O ato {aid} não existe."], avisos
+        if ato["tipo"] != "AVERBACAO":
+            recusas.append(f"O ato {aid} é {ato['tipo'] or '—'}, e não averbação: só a "
+                           "averbação tem natureza.")
+        if ato["origem"] not in ORIGENS_DO_ACERVO_DO_ATO:
+            recusas.append(f"O ato {aid} não é do acervo (origem {ato['origem'] or '—'}): a "
+                           "averbação lavrada nesta casa se corrige por retificação.")
+        if s is None or s["situacao"] != REGISTRO_ATIVO:
+            recusas.append(f"O assento do ato {aid} está {(s or {}).get('situacao') or '—'}: "
+                           "esta correção só trata o assento ATIVO.")
+        naturezas = _naturezas_da_averbacao()
+        de, para = ato["natureza"], parametros["natureza"]
+        # DE/PARA NA LISTA: a averbação do acervo pode vir SEM natureza (a carga
+        # não a exigia), e é exatamente ela que se corrige; outra palavra não.
+        if de is not None and de not in naturezas:
+            recusas.append(f"A natureza atual do ato {aid} («{de}») não é da lista: o "
+                           "oficial decide fora da fila.")
+        if de == para:
+            recusas.append(f"O ato {aid} já tem a natureza «{para}».")
+        if not recusas:
+            if para in RC.NATUREZAS_SIGILOSAS:
+                avisos.append(
+                    "Com esta natureza, a certidão em breve relato deixa de transcrever a "
+                    "averbação: ela é só mencionada (Lei 8.560/1992, art. 6º). Confira no "
+                    "livro que a averbação é mesmo de reconhecimento de filiação.")
+            if de in RC.NATUREZAS_SIGILOSAS:
+                avisos.append(
+                    "A averbação deixa de ser de reconhecimento de filiação: a certidão em "
+                    "breve relato passa a transcrevê-la. Confira no livro antes de aprovar.")
+            avisos.append("O teor, a data e o selo do ato não mudam, e nada se avisa à CRC "
+                          "nem ao SIRC. Certidão já emitida continua como saiu.")
+        return parametros, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        return {"natureza": parametros["natureza"]}
+
+    def alvos(self, parametros, antes):
+        return [int(parametros["ato_id"])], []
+
+    def _rotulo(self, antes) -> str:
+        ato = antes["ato"] or {}
+        return (f"averbação {antes['ato_id']} do "
+                f"{_rotulo_do_assento(ato.get('assento_id'), antes['assento'])}")
+
+    def resumo(self, parametros, antes, depois):
+        de = antes["ato"]["natureza"] if antes["ato"] else None
+        return (f"Mudar a natureza da {self._rotulo(antes)}: «{de or 'sem natureza'}» → "
+                f"«{depois['natureza']}». O teor, a data e o selo não mudam.")
+
+    def mudancas(self, antes, depois, resultado):
+        ato = antes["ato"] or {}
+        return [{"tabela": "rc_atos", "id": int(antes["ato_id"]), "titulo_id": None,
+                 "assento_id": ato.get("assento_id"), "rotulo": self._rotulo(antes),
+                 "antes": {"natureza": ato.get("natureza")},
+                 "depois": {"natureza": depois["natureza"]}}]
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        aid = int(parametros["ato_id"])
+        feito = bd.escrever(
+            """UPDATE rc_atos SET natureza = %s
+                WHERE id = %s AND tipo = 'AVERBACAO' AND COALESCE(natureza, '') = %s
+            RETURNING id""",
+            (depois["natureza"], aid, antes["ato"]["natureza"] or ""))
+        if not feito:
+            raise _Falha(f"o ato {aid} mudou no meio da execução — nada foi gravado")
+        return {"ato_id": aid, "natureza_antes": antes["ato"]["natureza"],
+                "natureza_depois": depois["natureza"]}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        agora = self.ler_antes(bd, parametros, travar=False)
+        aid = int(parametros["ato_id"])
+        if agora["ato"] is None:
+            return [f"o ato {aid} sumiu"]
+        problemas = []
+        if agora["ato"]["natureza"] != depois["natureza"]:
+            problemas.append(f"o ato {aid} não ficou com a natureza {depois['natureza']}")
+        for chave in ("assento_id", "tipo", "origem", "selo", "data_ato", "teor"):
+            if agora["ato"][chave] != antes["ato"][chave]:
+                problemas.append(f"o ato {aid} mudou em {chave} — só a natureza mudaria")
+        if agora["assento"] != antes["assento"]:
+            problemas.append(f"o assento do ato {aid} mudou — isso não foi aprovado")
+        return problemas
+
+
 #: O CATÁLOGO FECHADO. Tipo novo entra aqui, com a atribuição dele.
 CATALOGO: dict[str, Tipo] = {t.chave: t for t in (
     AtoSemEfeito(), SituacaoSustentada(), CadastroDoTitulo(), AtoDeCorrecao(),
-    TituloDevolvido(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
+    TituloDevolvido(), PagamentoConformeACentral(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
     TermoCanceladoNoLivro(), TermoCanceladoDesfeito(), AssentoRepetidoDoAcervo(),
-    MatriculaDoAcervo(), DadosDoAssento())}
+    MatriculaDoAcervo(), DadosDoAssento(), NaturezaDaAverbacao())}
 
 
 def tipos_disponiveis() -> list[dict]:
@@ -3557,13 +4024,18 @@ def aprovar(con, correcao_id: Any, *, aprovador: dict | None, afirmo: Any,
                       f"({type(erro).__name__}: {str(erro)[:300]})")
     _gravar_decisao(bd, linha, APROVADA_EXECUTADA, aprovador, agora,
                     afirmacao=texto, resultado=resultado)
+    import centrais_log
     for m in t.mudancas(antes, depois, resultado):
+        # CPF E CNPJ NÃO FICAM EM CLARO NA AUDITORIA (M9, 22/10/2026): a mesma
+        # máscara de `database.log`, pelo nome do campo. O documento da pessoa
+        # (T061) passou a ir no antes e no depois.
         IDR.registrar(bd, ts=agora, user_id=int(aprovador["id"]),
                       username=aprovador.get("username"), action=ACAO_EXECUTADA,
                       entity_type=m["tabela"], entity_id=m["id"],
-                      details={"correcao_de_oficio": int(linha["id"]),
-                               "tipo": linha["tipo"], "antes": m["antes"],
-                               "depois": m["depois"], "motivo": linha["motivo"]},
+                      details=centrais_log.mascarar_documentos(
+                          {"correcao_de_oficio": int(linha["id"]),
+                           "tipo": linha["tipo"], "antes": m["antes"],
+                           "depois": m["depois"], "motivo": linha["motivo"]}),
                       ip_address=ip)
     IDR.registrar(bd, ts=agora, user_id=int(aprovador["id"]),
                   username=aprovador.get("username"), action=ACAO_DA_AFIRMACAO,

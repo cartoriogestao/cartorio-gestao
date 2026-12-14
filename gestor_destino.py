@@ -119,6 +119,7 @@ DESTINO: dict[str, tuple[str, str]] = {
     # ---- as centrais e as cargas (ordem de 13/10/2026: centralizadas por agentes)
     "SIRC": (TI_ADMIN, _CARGA),
     "SIRC_CANCELAMENTO": (TI_ADMIN, _CARGA),
+    "SIRC_SEM_MOVIMENTO": (TI_ADMIN, _CARGA),     # T069: mês sem movimento (§ 3º)
     "CRC": (TI_ADMIN, _CARGA),
     "FUNAI": (TI_ADMIN, _CARGA),
     "IBGE": (TI_ADMIN, _CARGA),
@@ -177,6 +178,7 @@ DESTINO: dict[str, tuple[str, str]] = {
     "SELO_CANCELADO_LOCAL": (TI_ADMIN, _CONCILIA),
     "SELO_TOTAL_DIVERGE_DO_COBRADO": (TI_ADMIN, _CONCILIA),
     "SELO_RETIFICADOR_PENDENTE": (TI_ADMIN, _CONCILIA),
+    "CREDITO_SELO_CANCELADO": (TI_ADMIN, _CAIXA),
     "FISCAL_CANCELADO_SO_NO_SISTEMA": (TI_ADMIN, _CONCILIA),
     "FISCAL_ISENCAO_DIVERGENTE": (TI_ADMIN, _CONCILIA),
     "FISCAL_ISENTOS_DO_DIA": (TI_ADMIN, _CONCILIA),

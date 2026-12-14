@@ -1,6 +1,8 @@
 """Conteúdo operacional revisável. Regras do título vêm das fontes normativas."""
 from __future__ import annotations
 
+import treinamento_protesto as CURSO
+
 # objetivo; preparação; execução; conferência final; quando encaminhar.
 ROTEIROS = {
     "entrega": (
@@ -155,9 +157,15 @@ ROTEIROS = {
         "Configuração, alteração de acesso, correção financeira, comunicação sigilosa ou exceção normativa devem seguir o perfil e a autorização próprios."),
 }
 
+# O protesto tem um módulo do curso por etapa do ciclo do título.
+ROTEIROS.update(CURSO.roteiros())
+
+
 def familia(endpoint, nome="", grupo=""):
     s = (endpoint + " " + nome).lower()
     if endpoint.startswith("tr_"): return "aprendizagem"
+    if "protesto" in endpoint or endpoint.startswith("pt_") or grupo == "Protesto":
+        return CURSO.subfamilia(endpoint, nome)
     if any(x in s for x in ("reingresso", "cumprimento")): return "reingresso"
     if any(x in s for x in ("qualifica", "revisao_previa")): return "qualificacao"
     if any(x in s for x in ("devolutiva", "ri_nota", "exigencia")): return "nota"
@@ -177,7 +185,7 @@ def familia(endpoint, nome="", grupo=""):
     if any(x in s for x in ("import", "acervo", "digitaliza", "imagem")): return "acervo"
     if endpoint.startswith(("notas_", "nt_")) or "Tabelionato" in grupo: return "notas_ato"
     if endpoint.startswith(("rcpn", "rc_")) or "Civil" in grupo: return "rcpn"
-    if endpoint.startswith("protesto") or "Protesto" in grupo: return "protesto"
+    if "Protesto" in grupo: return "protesto"
     if endpoint.startswith(("rcpj", "rtd", "rg_")) or "RCPJ" in grupo or "RTD" in grupo: return "rtd_rpj"
     if endpoint.startswith("ri_") or "Imóveis" in grupo: return "ri_ato"
     return "gestao"

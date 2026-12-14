@@ -563,12 +563,26 @@ def test_a_marca_sai_do_historico_do_apresentante():
     assert A.marca_do_apresentante("ZZZ") is None        # sem historico
 
 
-@pytest.mark.parametrize("codigo,letra", [("237", "P"), ("949", "A")])
+@pytest.mark.parametrize("codigo,letra", [
+    ("237", "P"),
+    ("949", "A"),
+    ("1MF", "A"),
+    ("1LV", "P"),
+    ("1PJ", "P"),
+    ("3US", "A"),
+])
 def test_o_retorno_montado_usa_a_letra_que_o_apresentante_ja_aceitou(codigo, letra):
-    a = A.montar_retorno(apresentante_codigo=codigo, apresentante_nome="X",
-                         dia="2026-08-24",
-                         titulos=[{"nosso_numero": "1", "saldo_a_protestar": 1}])
-    assert A.ler(A.escrever(a)).titulos[0]["reservado_566"] == letra
+    a = A.montar_retorno(
+        apresentante_codigo=codigo,
+        apresentante_nome="X",
+        dia="2026-08-24",
+        titulos=[
+            {"nosso_numero": "1", "saldo_a_protestar": 1},
+            {"nosso_numero": "2", "saldo_a_protestar": 2},
+        ],
+    )
+    lido = A.ler(A.escrever(a))
+    assert [t["reservado_566"] for t in lido.titulos] == [letra, letra]
 
 
 def test_apresentante_sem_historico_e_recusado_em_vez_de_chutado():

@@ -3214,7 +3214,7 @@
         "Encerrar o dia"
       ],
       "template": "protesto_painel.html",
-      "familia": "protesto",
+      "familia": "protesto_visao",
       "assinatura": "7caa1ce040fc633fec0dc278a16ec62e71d79db90291e72cae7088390a2b90f7",
       "tipo": "funcao"
     },
@@ -3242,7 +3242,7 @@
         "Procurar"
       ],
       "template": "protesto_titulos.html",
-      "familia": "protesto",
+      "familia": "protesto_visao",
       "assinatura": "46697a2ef0773249ade331dec88824fb0e51054ad3e9cb9a06ff5a9e1b6fb29b",
       "tipo": "funcao"
     },
@@ -3268,7 +3268,7 @@
         "Conferir"
       ],
       "template": "protesto_remessas.html",
-      "familia": "protesto",
+      "familia": "protesto_recepcao",
       "assinatura": "0be7fd247f66e238571eb2e10f450bb4f82cc72522ee3ea7b7582525d5c55373",
       "tipo": "funcao"
     },
@@ -3291,7 +3291,7 @@
         "Anexar as imagens aos títulos"
       ],
       "template": "protesto_imagens.html",
-      "familia": "protesto",
+      "familia": "protesto_recepcao",
       "assinatura": "76a2e81aa0cd17df4ba5a585f2407f6d0c99f8a4311a278aa2cf7d91bc3390fc",
       "tipo": "funcao"
     },
@@ -3337,7 +3337,7 @@
         "Gerar o arquivo do edital para a CENPROT"
       ],
       "template": "protesto_avisos.html",
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "assinatura": "50500abd9dbd3df9f66246c034e7f59d6bd7400042130bb63073378e4654d77d",
       "tipo": "funcao"
     },
@@ -3365,7 +3365,7 @@
         "Simular retorno"
       ],
       "template": "protesto_ar.html",
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "assinatura": "469f04cc965e7bec2b0beabac7a50071e838c6d4b32a50653d7dadbe88d572e5",
       "tipo": "funcao"
     },
@@ -3389,7 +3389,7 @@
         "Conferir"
       ],
       "template": "protesto_desistencias.html",
-      "familia": "protesto",
+      "familia": "protesto_desistencia",
       "assinatura": "de6fb094fcabef75d728903726541f0bdd3733555a957c3e6b2775cb418c4b56",
       "tipo": "funcao"
     },
@@ -3414,7 +3414,7 @@
         "Registrar"
       ],
       "template": "protesto_cra_pedidos.html",
-      "familia": "protesto",
+      "familia": "protesto_desistencia",
       "assinatura": "80ad53b94b4ce51f8dabb51b0c003fcc88d553ad28fe7560597ba3e8ab16d6ca",
       "tipo": "funcao"
     },
@@ -3438,7 +3438,7 @@
         "Lavrar o protesto dos marcados"
       ],
       "template": "protesto_a_protestar.html",
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "assinatura": "709915ccef031a8762a12d7f5d252342144e758333fa8f55ae0c78d425b33985",
       "tipo": "funcao"
     },
@@ -3457,7 +3457,7 @@
       "campos": [],
       "comandos": [],
       "template": "protesto_encerrados_sem_selo.html",
-      "familia": "protesto",
+      "familia": "protesto_desistencia",
       "assinatura": "37ad9fbcd009c067b8c72d7118024c5a87ed5e46ef3d338e0a586ad2f108d979",
       "tipo": "funcao"
     },
@@ -3492,7 +3492,7 @@
         "Enviar à CRA"
       ],
       "template": "protesto_retornos.html",
-      "familia": "protesto",
+      "familia": "protesto_retorno",
       "assinatura": "71005e7938e77fa2c26c351b5d0100aefdeab6cccd63f78d63c2aa0304c228d6",
       "tipo": "funcao"
     },
@@ -3535,7 +3535,7 @@
         "Consultar na CRA"
       ],
       "template": "protesto_cra_api.html",
-      "familia": "protesto",
+      "familia": "protesto_emolumentos",
       "assinatura": "3388de538706c96fbfbb2600fec2a4b808bb47f8014c69931d346219f6877325",
       "tipo": "funcao"
     },
@@ -3562,7 +3562,7 @@
         "Enviar as à CENPROT (produção)"
       ],
       "template": "protesto_pendencias.html",
-      "familia": "protesto",
+      "familia": "protesto_retorno",
       "assinatura": "6d7eea2c5b6af3786b56703417e45273267b87e2c54697b89373843fd3685066",
       "tipo": "funcao"
     },
@@ -3588,7 +3588,7 @@
         "comprovantes"
       ],
       "template": "protesto_resolve.html",
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "assinatura": "0c65e60c9e6e410ec513102ea11fc06cf9e4e27aecb711e2f6a30564b4c93a26",
       "tipo": "funcao"
     },
@@ -3615,7 +3615,7 @@
         "Gerar o edital eletrônico"
       ],
       "template": "protesto_cenprot.html",
-      "familia": "protesto",
+      "familia": "protesto_retorno",
       "assinatura": "3104016932eb4c8d0b1a3a2ebb61ddfcc2e45ed3762cc1ba5eb26dfa7dfead34",
       "tipo": "funcao"
     },
@@ -3646,7 +3646,7 @@
         "Anular o registro"
       ],
       "template": "protesto_cenprot_conferencia.html",
-      "familia": "protesto",
+      "familia": "protesto_retorno",
       "assinatura": "a856f5f32fecae5950810c2f57610526d260eb4b74fb88a60fa3c9ad6a8478ba",
       "tipo": "funcao"
     },
@@ -3682,7 +3682,7 @@
         "Emitir certidão"
       ],
       "template": "protesto_certidoes.html",
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "assinatura": "95e19f7e2249d624d5b4086e78e324197df8bea31db6e463574c18a342a729d2",
       "tipo": "funcao"
     },
@@ -3713,7 +3713,7 @@
         "Assinar com o A3"
       ],
       "template": "protesto_instrumentos.html",
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "assinatura": "be397fad43c16c6b3d7ecd3dac2ae13abda83b914bcf92a58cb884277e36a379",
       "tipo": "funcao"
     },
@@ -3736,7 +3736,7 @@
         "Abrir o painel"
       ],
       "template": "protesto_devedores.html",
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "assinatura": "91b611c566e2070de3564a2a5d68523a92a5de0502754f10c11cf4b9655e098b",
       "tipo": "funcao"
     },
@@ -3768,7 +3768,7 @@
         "Conferir no banco"
       ],
       "template": "protesto_boletos.html",
-      "familia": "protesto",
+      "familia": "protesto_pagamento",
       "assinatura": "5071dcbfa72300cabe2a22c318fcd932349f53995de518551ab411ddb087257b",
       "tipo": "funcao"
     },
@@ -3795,7 +3795,7 @@
         "Mostrar"
       ],
       "template": "protesto_livro.html",
-      "familia": "protesto",
+      "familia": "protesto_livros",
       "assinatura": "ff8652aa310953a1d88ff513a5bfcc66b534f4c675d9d5af66fdf75ec0059981",
       "tipo": "funcao"
     },
@@ -3822,7 +3822,7 @@
         "Mostrar"
       ],
       "template": "protesto_livro.html",
-      "familia": "protesto",
+      "familia": "protesto_livros",
       "assinatura": "ff8652aa310953a1d88ff513a5bfcc66b534f4c675d9d5af66fdf75ec0059981",
       "tipo": "funcao"
     },
@@ -3851,7 +3851,7 @@
         "Registrar o repasse"
       ],
       "template": "protesto_repasses.html",
-      "familia": "protesto",
+      "familia": "protesto_repasse",
       "assinatura": "eb310d4f2a08e2b8a42aff8aa079bcd09d35bb8d13b475e5699a764c9b86b1a8",
       "tipo": "funcao"
     },
@@ -3891,7 +3891,7 @@
         "Enviar pela CENPROT"
       ],
       "template": "protesto_relacao_diaria.html",
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "assinatura": "5c858ba9cac1d2480f8c73b9be5646801584d8a53770a3187e66cb7d4034e9ab",
       "tipo": "funcao"
     },
@@ -3925,7 +3925,7 @@
         "Remover ajuste comum"
       ],
       "template": "modelos_atribuicao.html",
-      "familia": "protesto",
+      "familia": "protesto_visao",
       "assinatura": "2bc338d661794346a01299daf22b5e4c39e5e0ae3355f3890e42e8f8c7f606c9",
       "tipo": "funcao"
     },
@@ -3948,7 +3948,7 @@
         "Filtrar"
       ],
       "template": "protesto_afirmacoes.html",
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "assinatura": "603882554bfd41677f42991acfe1f5cacbd80cf62ddf7f2e22c377e3e4348db1",
       "tipo": "funcao"
     },
@@ -3967,7 +3967,7 @@
       "campos": [],
       "comandos": [],
       "template": "correcoes_de_oficio.html",
-      "familia": "protesto",
+      "familia": "protesto_exame",
       "assinatura": "ebb59de1845dfa49c6042f5bee1fe573ff232393dbaaf384db6c6bdb092dd8ae",
       "tipo": "funcao"
     },
@@ -6408,7 +6408,7 @@
         "Testar a ligação"
       ],
       "template": "gestor_protesto_integracoes.html",
-      "familia": "gestao",
+      "familia": "protesto_automacao",
       "assinatura": "8414e279ce51ac18eba62deabdb9c3dac69f0bebd32d3a3343db6651b1e54228",
       "tipo": "funcao"
     },
@@ -13049,7 +13049,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "O texto que se escreve no Livro de Registro de Protestos. Monta-se de frases inteiras: o texto-base é seu; {posteriori} e {edital} o sistema monta dos fatos do título — a frase do pagamento a posteriori só no título de emolumentos DIFERIDOS (decisão do oficial, 03/11/2026), e a da intimação: se foi por edital, em que data e por qual motivo.",
       "assinatura": "0372e057f3499109cbd46d3438bc8ac3dbd47cb5e434833a4eb7859c4740a238"
@@ -13079,7 +13079,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "qualificacao",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA põe no alto do termo do protesto — o «acima mencionado e qualificado» do texto da casa. A Lei 9.492/1997, art. 22, I a VII, manda o registro conter o número de ordem e a data do registro, a data e o número da protocolização, o apresentante, as indicações do título e o devedor com documento e endereço; o art. 21, § 4º, diz que «os devedores não poderão deixar de figurar no termo» (CN-MA art. 914). Por isso ela entra sempre, mesmo no termo que a casa personalizou. {lugar} e {data} são os do registro; {protocolo}, {apresentante}, {titulo}, {credor} e {devedor} (todos) o sistema escreve com as frases do instrumento (PT_INSTRUMENTO_DESCRICAO), para o registro e o instrumento baterem. Claro sem o fato entra vazio, e a linha que fica sem nenhum some. O LIVRO LAVRA O PADRÃO DESTA FRASE, como as da intimação (LF06E).",
       "assinatura": "62c926c5f037f5f78a0edafa2c2ba7ff85dc00ada8d3bd5cf535faa80262cd08"
@@ -13104,7 +13104,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {edital} do termo quando a última intimação foi por edital e o aviso traz o motivo da não-entrega. O LIVRO LAVRA O PADRÃO DESTA FRASE: o protesto lançado não segue o ajuste gravado aqui enquanto o oficial não decidir que siga, porque mudar o que se escreve no livro é regra de negócio (LF06E).",
       "assinatura": "f0a38d7a2c1302a3a5e71fdd92afd569745f01b9f7d43a11aeea83a1b5e775d6"
@@ -13128,7 +13128,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {edital} do termo quando a última intimação foi por edital e não há motivo de não-entrega registrado. O LIVRO LAVRA O PADRÃO DESTA FRASE: o protesto lançado não segue o ajuste gravado aqui enquanto o oficial não decidir que siga, porque mudar o que se escreve no livro é regra de negócio (LF06E).",
       "assinatura": "e86dedf59f3dde2e43269293b2bf3401d14d9c7f1ff62cb6a0cfee556281484c"
@@ -13152,7 +13152,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {edital} do termo quando a última intimação foi em mãos (Lei 9.492/1997, art. 22, IV; CN-MA art. 914). O LIVRO LAVRA O PADRÃO DESTA FRASE: o protesto lançado não segue o ajuste gravado aqui enquanto o oficial não decidir que siga, porque mudar o que se escreve no livro é regra de negócio (LF06E).",
       "assinatura": "a2f997b1df12bfe2f5b48db3bcc1ae3cc86dca90f939e2d5acc32c7a207b6ecd"
@@ -13176,7 +13176,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {edital} do termo quando a intimação foi digital, confirmada pela plataforma (CN-MA art. 919, § 1º; art. 921, § 6º, II). O LIVRO LAVRA O PADRÃO DESTA FRASE: o protesto lançado não segue o ajuste gravado aqui enquanto o oficial não decidir que siga, porque mudar o que se escreve no livro é regra de negócio (LF06E).",
       "assinatura": "708e04d4aab2f61908b3305f7422810823451b094abd10cf12700af07da97d0e"
@@ -13198,7 +13198,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_emolumentos",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {posteriori} do termo, e só sai quando os emolumentos do título são DIFERIDOS (pagos pelo devedor no cancelamento — CN-MA art. 925, §§ 11 e 12; `protesto_posteriori.regime`). Decisão do oficial, 03/11/2026: no protesto pago no balcão ela não sai. O LIVRO LAVRA O PADRÃO DESTA FRASE, como as da intimação (LF06E).",
       "assinatura": "ee8f3e72ca801fbfa215997583e9f5d2e4420cb333f46051b547df40f2d5ece6"
@@ -13220,7 +13220,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. O nome é o código do motivo na remessa da CRA (1, 2, 3); QUAIS códigos valem é regra do sistema. O texto entra no {motivo} do instrumento e na linha de cada protesto da certidão (em minúsculas). No termo lavrado no livro vale o PADRÃO, enquanto o oficial não decidir que o livro siga o ajuste (LF06E).",
       "assinatura": "a57497d4283ddaf93d52578646f79d5ea16a7fdd66e55387e89abe428c298780"
@@ -13242,7 +13242,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. O nome é o código do tipo (C comum, F para fins falimentares). O texto entra na descrição do instrumento e da certidão (em minúsculas). No {tipo} do termo lavrado no livro vale o PADRÃO, enquanto o oficial não decidir que o livro siga o ajuste (LF06E).",
       "assinatura": "23de92d4f2fee1a7249fce27ce9d50181220ecd016fbb3c3206b163c58fd0a12"
@@ -13274,7 +13274,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_cancelamento",
       "tipo": "documento",
       "explica": "O termo que se lavra ao cancelar o protesto — Lei 9.492/1997, art. 26, §§ 5º e 6º: no registro eletrônico, «o termo do cancelamento será lançado em documento apartado», arquivado com os documentos do pedido (CN-MA art. 896). Fica no próprio ato do cancelamento, e congela nele. Monta-se de frases inteiras, uma por linha: {data} é a do cancelamento; {registro}, {protocolo}, {titulo}, {credor} e {devedor} identificam o protesto cancelado com a MESMA redação do registro e do instrumento; {hipotese} e {fundamento_legal} são os do catálogo de hipóteses; {fundamento} é o que quem cancela escreveu sobre o caso. Claro sem o fato entra vazio, e a linha que fica sem nenhum some.",
       "assinatura": "897fc01e41bc0763aea1d85ac158d45d6e4d432d2f42af43f3cc8c42b6e48258"
@@ -13307,7 +13307,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "especial_ri",
+      "familia": "protesto_cancelamento",
       "tipo": "documento",
       "explica": "A averbação de retificação de erro material do próprio serviço, lavrada de ofício pelo Tabelião — Lei 9.492/1997, art. 25: «A averbação de retificação de erros materiais pelo serviço poderá ser efetuada de ofício ou a requerimento do interessado, sob responsabilidade do Tabelião de Protesto de Títulos». Fica no próprio ato da averbação, à margem do registro do protesto ou do termo do cancelamento, e congela nele; o texto lavrado do ato retificado não muda. Não há precedente no E-Ofício: a redação segue a da averbação de retificação do Registro Civil desta casa («constou erroneamente», «faço constar»). Monta-se de frases inteiras, uma por linha: {data} é a da averbação; {ato} diz qual texto se retifica («registro do protesto» ou «termo do cancelamento de …»); {registro}, {protocolo} e {titulo} identificam o protesto com a MESMA redação do registro e do instrumento; {elemento} é o que se retifica, com o artigo («o credor (sacador/favorecido)»); {constava} é o que o texto escreveu errado e {correto} o que passa a constar. A linha do erro ({elemento_errado} e {constava}) e a da omissão ({elemento_omitido}) são excludentes: a que fica sem fato some.",
       "assinatura": "36e604b977e8c0fd277bf1e0e770efafd2048dba79146a0d88d328e0347f815e"
@@ -13336,7 +13336,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "O papel que se entrega ao apresentante (art. 20 da Lei 9.492/1997). {serventia}, {praca} e {motivo} saem do titulo; {copia} o sistema monta do que existe — se ha imagem do titulo arquivada, ele escreve a mencao do § unico do art. 22, e se nao ha, diz que a dispensa nao se aplica; {intimacao} e a certidao do inciso IV, que diz se foi por edital ou em maos.",
       "assinatura": "c9fee73e694ed3a4a0e85b506dcd8d161a2c4781462a335605d07a3d700f5cce"
@@ -13358,7 +13358,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {praca} do instrumento quando o título não traz a praça de pagamento.",
       "assinatura": "d6c77e40a5e4ba482acadfb620ac817ae7e2007209dacacf41ec2f5be7b5ca5b"
@@ -13402,7 +13402,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. É o {descricao} do instrumento — o «documento abaixo descrito», item a item do CN-MA art. 914. O sistema decide QUAIS pedaços entram (o que o ato e o título têm); título, devedor e as partes do título se juntam com «, » e fecham com ponto. «apresentante_endereco» (LD08) é o apresentante com o endereço (Lei 9.492/1997, art. 22, II), quando o título ou o cadastro dos apresentantes o tem; sem ele, vale «apresentante». Os pedaços servem também ao registro do protesto (PT_TERMO_QUALIFICACAO). «cheque_devolucao» e «cheque_contra_o_banco» (05/11/2026, decisão do oficial) dizem, no cheque, a apresentação ao banco sacado e a devolução (Lei 9.492/1997, art. 6º; CN-MA art. 910), ou que o protesto instrui medida contra o próprio banco. «moeda_estrangeira» e «traducao» (05/11/2026, decisão do oficial) dizem, no título em moeda estrangeira, o valor de origem e a tradução por tradutor público (Lei 9.492/1997, art. 10, §§ 1º e 2º). «moeda_emitido_no_brasil» (07/11/2026) diz que o título foi emitido no Brasil, e por isso vem sem tradução (art. 10, § 3º).",
       "assinatura": "f2f5e5318846d6628b80eea73292cfd08f408c6bbedef2a796858910c76eb6ba"
@@ -13424,7 +13424,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {copia} do instrumento quando há imagem do título arquivada — o sistema pergunta ao banco, e não afirma.",
       "assinatura": "f2203e192dcce5c970a8b40e3badf7ce10090c2b4619dd0316cf758d04a9cee7"
@@ -13446,7 +13446,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {copia} do instrumento quando não há imagem do título arquivada.",
       "assinatura": "e967fdcc34f217618100f81b6f967fa74e53fc002ee0b04f561e76b6ae1b122f"
@@ -13471,7 +13471,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {intimacao} do instrumento (art. 22, IV) quando a última intimação foi por edital e há motivo da não-entrega.",
       "assinatura": "2589e68e2d70323b8b1199bf19c29e7f3cea981b75566bf87d392d7110acf7d2"
@@ -13495,7 +13495,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {intimacao} do instrumento quando a última intimação foi por edital sem motivo registrado.",
       "assinatura": "cdb01f61fb813ce8e66dda160c408bc38da06660f95c67834572c87b40df098b"
@@ -13519,7 +13519,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {intimacao} do instrumento quando a última intimação foi entregue (em mãos ou pelo correio). A intimação por meio eletrônico tem a peça própria, PT_INSTRUMENTO_INTIMACAO_DIGITAL (LD04, 21/10/2026).",
       "assinatura": "53aeb05b1a5d9d60df7c41f7c77ca865bcff7763b4499cfcdba93138f4a0a838"
@@ -13543,7 +13543,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {intimacao} do instrumento quando a última intimação foi por meio eletrônico, confirmada pela plataforma (CN-MA art. 919, § 1º; art. 921, § 6º, II). É a mesma intimação que o termo certifica com PT_TERMO_INTIMACAO_DIGITAL — o termo e o instrumento têm de bater (Lei 9.492/1997, art. 22, IV).",
       "assinatura": "b89011dcaaf7ab001ced0dd4600a89aaaa21574fd5d6e2d050ee6035fecbf489"
@@ -13565,7 +13565,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {intimacao} do instrumento quando o título não tem ato de intimação.",
       "assinatura": "ae99a69df49d43dc5ed7299f07bf89bcad6ca9df3116685e456505981c41d2ed"
@@ -13591,7 +13591,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: sai no fim do instrumento só quando o protesto foi lavrado depois do termo final do tríduo, com o motivo que quem lavrou escreveu (CN-MA art. 913, § 1º). {data} é o dia da lavratura, {termo_final} o último dia do tríduo e {motivo} o que ficou gravado no ato.",
       "assinatura": "373a5ac70880ea4c3ddece7ba3b670b60ff62fc1903d4377aadf02c511adf0e9"
@@ -13616,7 +13616,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_lavratura",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: sai no fim do instrumento, uma por averbação de retificação viva do registro do protesto (Lei 9.492/1997, art. 25). O instrumento descreve o título com os dados do cadastro, que já são os certos; a menção diz que o registro foi retificado e quando — sem repetir o que constou errado, que em geral é o nome de outra pessoa. {data} é a da averbação e {elemento} o que ela retificou, com o artigo. Não há precedente no E-Ofício, que não guardava instrumento.",
       "assinatura": "c539b706dca69cbaf2a9b90e1756fda258fbf718c7ff621f67aea9a85bbfb987"
@@ -13643,7 +13643,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Certifica que a busca não encontrou protestos no período.",
       "assinatura": "e06a8c377b88d899cfd01a047335f42382536e0fbc94d9972d1262fd6c960101"
@@ -13668,7 +13668,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Certifica os protestos encontrados e seus dados.",
       "assinatura": "ab8a81abd45ca654861f198b755920c24a5487745026c34aca4c4b0cf0c147f8"
@@ -13694,7 +13694,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Certifica protestos encontrados e as respectivas baixas e cancelamentos.",
       "assinatura": "9a95095e9c6aff7636e40b9c2224be220707850121e6e66e3d6829d9a66ca11e"
@@ -13716,7 +13716,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: entra no {pedido} das três certidões quando ninguém informa o requerente — é o que as 44 negativas do acervo dizem.",
       "assinatura": "834815ef5170144f673cb0c7f5e7ad82d1d4c874cdd4de504a0895c6d752b7c2"
@@ -13740,7 +13740,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: entra no {pedido} quando o requerente é informado; dizer «verbal» de um pedido escrito seria certificar o que não houve.",
       "assinatura": "d59338b2af11aa1457c67b89d8d9125a29b87263b38e9eb7bfc02dc303a5b01a"
@@ -13762,7 +13762,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: entra no {pedido} quando a certidão mostra protesto cancelado ou suspenso a pedido escrito do devedor (CN-MA arts. 944 e 948). Se o requerente foi informado, o sistema acrescenta «, NOME».",
       "assinatura": "0c16057624df07b6f0c6351336d7c65593cf32db46c6439d01455f248aa6f7ad"
@@ -13784,7 +13784,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: entra no {pedido} quando a certidão mostra protesto cancelado ou suspenso por ordem judicial (CN-MA arts. 944 e 948). O sistema acrescenta «(juízo e processo)» quando informados.",
       "assinatura": "4d3ebd3da30a4021d69acd485d4f62429ca8c60f654c7cd40061d17e0853cf42"
@@ -13810,7 +13810,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {identificacao} da negativa quando há CPF ou CNPJ; sem documento, sai só o nome. {tipo_documento} é CPF, CNPJ ou «documento».",
       "assinatura": "2782fa26b7522aefa8b8da2834960dce2bc1ad3137b7bed550efd0623511996c"
@@ -13835,7 +13835,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: segue o nome do devedor na abertura das certidões positiva e de cancelamento quando há CPF ou CNPJ; sem documento, não entra.",
       "assinatura": "6e4de20f6ad6ae7ba525cf61004d532b824ad5aa8479e858b60d9d62fe46269f"
@@ -13862,7 +13862,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "A abertura das certidões positiva e de cancelamento: é o {cabeca} delas. {pedido} é uma das frases de pedido; {inscrito} é a frase da inscrição (vazia sem documento); {ano_por_extenso} é o ano de início da busca.",
       "assinatura": "91789e87ce3cccdc7349f0352cad10a4acc398afc5465b22b9e73d828b31bae6"
@@ -13884,7 +13884,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {fecho} da certidão de cancelamento quando ela mostra UM protesto.",
       "assinatura": "a9ef3c5bf0f6eaa0ab37da05386ee0d470a9145a05c7ff5114cad89d1eccd52f"
@@ -13906,7 +13906,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Frase que a REGRA escolhe e o oficial escreve: é o {fecho} da certidão de cancelamento quando ela mostra MAIS DE UM protesto.",
       "assinatura": "ef7d2637395abee09002aec752bdec88e97c243a7e10cf81ed1d3ff574fd28a1"
@@ -13946,7 +13946,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. Cada nome é um pedaço da linha que a certidão escreve para cada protesto achado (Prov. CNJ 134, art. 51): o sistema decide QUAIS pedaços entram (o que o título tem), junta-os com «; » e fecha com ponto. Os pedaços «_com_» são a forma com o dado a mais: «protocolo_com_data» (LD08) é o protocolo com a data da protocolização, que é a do apontamento (CNN art. 259, parágrafo único, VII). «endosso» (LD08) é o tipo do endosso (CNN art. 259, parágrafo único, V), e «endosso_M» e «endosso_T» são as palavras do tipo, pelo código do leiaute da CRA (M mandato, T translativo); sem endosso, o pedaço não entra. «sustacao_precaria», «sustacao_precaria_em_segredo» e «fecho_precaria» (LH13, 21/10/2026) são do Código Nacional de Normas, art. 263-K (Prov. CN 253/2026): o protesto cuja ordem judicial de suspensão é PROVISÓRIA sai como «CONSTA COM SUSTAÇÃO JUDICIAL PRECÁRIA», com o caráter provisório, o juízo e o número da ação ao fim da linha; no segredo de justiça, a linha diz só a sustação e o número do processo; e o fecho («Resultado emitido em cumprimento à decisão judicial — Processo nº …») vem depois de todas as linhas, um por processo. Os quatro últimos (LD04) são do parágrafo do Livro de Protocolo, que a certidão só traz a requerimento escrito do próprio devedor ou por determinação judicial (CN-MA art. 906, § 2º): a abertura e, para cada título apontado que não chegou a protesto, o protocolo com a data, o número do título e as ocorrências averbadas no livro.",
       "assinatura": "0890590392cf744d491e54f3bc9f7ad0b85ee2f8e27affae4a5c85057080f6a3"
@@ -13972,7 +13972,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "certidao",
+      "familia": "protesto_certidao",
       "tipo": "documento",
       "explica": "Pedaço da linha de cada protesto na certidão, que a REGRA põe depois dos dados do registro, um por averbação de retificação viva do título (Lei 9.492/1997, art. 25). A certidão já sai com os dados certos, lidos do cadastro; a menção diz que o registro (ou o termo do cancelamento) foi retificado, e quando — sem repetir o que constou errado. {ato} é «registro do protesto» ou «termo do cancelamento»; {data} é a da averbação; {elemento} o que ela retificou, com o artigo. O «; » que a junta à linha e o ponto do fim são juntura.",
       "assinatura": "05890f1b2b860c48efc7efda1fbf6c677948fcac9a7ab593b82f8ef2f4ce470c"
@@ -14014,7 +14014,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "O papel que vai ao devedor, com os itens dos arts. 920 e 923 do Código de Normas. Não congela: remonta-se a cada impressão, com o endereço que congelou no aviso. {documento_do_devedor}, {documento_do_apresentante} e {vencimento} o sistema monta quando há o dado (vazios quando não há) — o CPF/CNPJ do apresentante vem do título do balcão ou do cadastro dos apresentantes, pelo código da CRA (CN-MA art. 923); {prazo_limite} é o terceiro dia útil da protocolização (CN-MA art. 925, § 4º).",
       "assinatura": "a3200abeac1a456b8826ae11ba013b201d0e1482a44f60e19eb1c09b9d5270f6"
@@ -14039,7 +14039,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. O documento (do devedor e do credor) e o vencimento entram quando o título os tem; A e N são o aceite que a remessa informa; os «sem_» e o «nao_informado» são o que o papel diz quando o dado falta (CN-MA art. 920 — o claro não pode ficar em branco).",
       "assinatura": "a32193475e8037784eacec5cb15440ad978022dd4db78f15212f200498bf81a0"
@@ -14061,7 +14061,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "O título do comprovante destacável que volta assinado ao cartório (CN-MA art. 921, § 6º, I).",
       "assinatura": "7dbbd3f23fe0aacc8c1e14fe4afc2b93691b480a94462b84318007c8a3b8b090"
@@ -14091,7 +14091,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "De que aviso e de que título é o canhoto — uma linha do papel por linha daqui.",
       "assinatura": "70944ef7ba081f131a2eb8ddd7ac1899ce8cf9496d2cde33b5db3b0ed253c7b3"
@@ -14113,7 +14113,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "O que quem recebe preenche à mão — uma linha do papel por linha daqui. Três linhas curtas cabem no pé da mesma folha do aviso; com cinco, o canhoto passava para a segunda.",
       "assinatura": "ec14b9b1cd7672fe72bfba1dbcb794222530dc1c445514c23849eb09c3b6b0e8"
@@ -14135,7 +14135,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "O título das linhas de tentativa — o rastro que o art. 922 pede («esgotados todos os meios»).",
       "assinatura": "868e649149b440722b92b59b569c5ef26a07506bc62064a2c068566a7df78cff"
@@ -14159,7 +14159,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "Uma linha por tentativa de entrega; {n} é o número dela (o sistema põe duas).",
       "assinatura": "96a0cbf7b9e40a263e9eda255d443c02842ef03ed67f01d37d4a23cccbf251ca"
@@ -14194,7 +14194,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "O edital que substitui a intimação pessoal que não deu certo (Lei 9.492/1997, art. 15; CN-MA art. 922, § 3º). CONGELA na publicação, com o hash. A linha que tem {prazo_limite} sai em branco quando o protocolo não diz a data; {ate_quando} é então «o prazo legal». {documento_do_devedor} e {especie} o sistema monta quando há o dado.",
       "assinatura": "57095f3aded3078b0548f7d40f115741ccc9189f5695bac9f9da3e83045bf56f"
@@ -14219,7 +14219,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_intimacao",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. A inscrição do devedor e a espécie entram quando o título as tem; os «sem_» são o que o edital diz quando o dado falta — «o prazo legal» quando o protocolo não diz a data.",
       "assinatura": "8187af2a362fa1b03d430a80fe20d36e23262339178f142c62723a6d1a90ee63"
@@ -14241,7 +14241,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_visao",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. O nome é o código da espécie no leiaute da CRA; o texto é como ela se escreve no aviso, no canhoto, na descrição do instrumento e nos livros. Nasceu igual à glosa do leiaute (protesto_cra.ESPECIES), que continua no código para conferir a remessa.",
       "assinatura": "248c395d427c3f30c01826460d3f17632d7e8ef1e248c5ffe49a779b37de407a"
@@ -14266,7 +14266,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_livros",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. O que se averba na coluna de ocorrências para cada ato (CN-MA art. 908, §§ 1º e 5º); os nomes em maiúsculas são os atos que o livro mostra.",
       "assinatura": "c8fa8eff02d1db7dc4716d75c75bf03677c8e6ccf0e5a8e28ebc8bfc5d8f9f07"
@@ -14292,7 +14292,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_livros",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. As formas de pagamento (os nomes em maiúsculas são as formas que o sistema aceita) e as frases da coluna de ocorrências do livro (CN-MA art. 930, h).",
       "assinatura": "34d6315062e2e64be3dd3eddcd7a03e44fba7db21d7151ec18819e63af014301"
@@ -14326,7 +14326,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_pagamento",
       "tipo": "documento",
       "explica": "O papel que o devedor leva ao pagar o título no tabelionato — Lei 9.492/1997, art. 19, § 2º («dará a respectiva quitação»), e CN-MA art. 927. Não é o recibo dos emolumentos, que sai pelo Caixa: é a quitação do VALOR DO TÍTULO. Sai do pagamento já lançado no Livro de Registro de Pagamentos (art. 930, § 1º), e não congela: remonta-se a cada impressão, do que o ato guardou. Uma frase por linha; claro sem o fato entra vazio, e a linha que fica sem nenhum some — {cheque} só existe no pagamento em cheque, e é ele que põe no papel a quitação condicionada (art. 19, § 3º; art. 927, parágrafo único).",
       "assinatura": "547734c4f2cd182b9d65b8f380c2004be898c3cdfef194c3a1da07bab5f14b18"
@@ -14363,7 +14363,7 @@
         "Conferir prévia",
         "Emitir pela rotina da atribuição"
       ],
-      "familia": "protesto",
+      "familia": "protesto_livros",
       "tipo": "documento",
       "explica": "Uma linha por rótulo, no formato «nome = texto». O NOME é do sistema e não muda; o TEXTO é seu. Linha apagada, ou deixada sem texto, volta ao padrão — o sistema nunca fica sem a palavra. O texto em volta do teor no papel impresso: o título e o número da certidão e do instrumento, a linha de local e data, o rodapé de autenticidade (número, emissão e sha256), o «DESTAQUE AQUI» do canhoto, o separador da folha de editais e o título, o artigo e as colunas dos dois livros. O cabeçalho da casa e a assinatura não estão aqui (decisão do oficial de 07/09/2026: cabeçalho num ajuste separado).",
       "assinatura": "fcc3354ca3c59c6c3ba53c1883bbe7018e8fa62c04cae387e9ced58f767a35a6"

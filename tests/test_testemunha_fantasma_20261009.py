@@ -245,8 +245,14 @@ def _lavrar_do_rascunho(casa, dados, folha):
                  follow_redirects=True).get_data(as_text=True)
     assert dados["pessoa_nome"] in html, "o rascunho nao preencheu a tela"
     envio = _como_o_navegador(html, ("acao", "conferir"))
-    # o defeito nasce aqui: o <select> sem opcao vazia manda CPF
-    assert envio.get("testemunha_documento_tipo") == "CPF"
+    # T061 (autorizado pelo titular em 10/12/2026): o <select> ganhou a opcao
+    # vazia, e a gaveta que ninguem abriu vem em branco — ou com o «CPF» que o
+    # rascunho da tela antiga gravou (o 22 de producao)...
+    assert envio.get("testemunha_documento_tipo") == dados.get(
+        "testemunha_documento_tipo", "")
+    # ...e a trava do servidor continua testada: a tela antiga (e o formulario
+    # aberto antes da troca) mandava «CPF», e esse envio nao cria a fantasma.
+    envio["testemunha_documento_tipo"] = "CPF"
     if not dados.get("testemunha_nome"):
         assert not envio.get("testemunha_nome")
     conf = c.post(f"/rcpn/novo/{slug}", data=envio,
@@ -312,10 +318,12 @@ def test_registrar_pessoa_nao_empresta_o_nome_do_assento_a_outro_papel(casa):
 
 
 def test_casamento_obito_natimorto_tem_o_mesmo_select(casa):
-    """O <select> sem opcao vazia esta em toda gaveta de pessoa (macro
-    unica) - a correcao no servidor vale para todas as especies."""
+    """O <select> do documento e o mesmo em toda gaveta de pessoa (macro
+    unica) - a correcao no servidor vale para todas as especies. Desde o T061
+    (autorizado pelo titular em 10/12/2026) ele tem a opcao vazia, e a gaveta
+    que ninguem abriu vem em branco em todas elas."""
     for slug in ("casamento", "obito", "natimorto"):
         html = casa["c"].get(f"/rcpn/novo/{slug}",
                              follow_redirects=True).get_data(as_text=True)
         envio = _como_o_navegador(html, ("acao", "conferir"))
-        assert envio.get("testemunha_documento_tipo") == "CPF", slug
+        assert envio.get("testemunha_documento_tipo") == "", slug

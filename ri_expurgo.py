@@ -272,12 +272,21 @@ def expurgar(con: Any, ato_id: int, *, sv: dict, agora: str,
     # de 22/10/2026, M8): `sd_selos` ficava apontando para um ato que não
     # existe mais, e «selo cancelado» era só o texto livre da ata.
     if bd.tem_tabela("sd_selos"):
-        bd.escrever(
+        cancelados = bd.escrever(
             """UPDATE sd_selos SET cancelado_em=%s, cancelado_por=%s,
                       motivo_cancelamento=%s
-                WHERE tabela='ri_atos' AND ato_id=%s AND cancelado_em IS NULL""",
+                WHERE tabela='ri_atos' AND ato_id=%s AND cancelado_em IS NULL
+            RETURNING numero""",
             (agora, usuario, ("ato expurgado: " + str(motivo or "").strip())[:500],
              int(ato_id)))
+        # O PAGAMENTO DO SELO VOLTA AO CAIXA (F016, 09/12/2026): o ato não
+        # existe mais, e o que o cliente pagou fica como crédito do protocolo.
+        import selo_credito as SCR
+        for r in cancelados or []:
+            SCR.devolver_ao_caixa(con, numero=r["numero"], agora=agora,
+                                  usuario=usuario,
+                                  motivo="ato expurgado: " + str(motivo or "").strip(),
+                                  ato_cancelado=True)
 
     return {"expurgo_id": expurgo_id, "rotulo": dados["rotulo"],
             "matricula_id": m["id"], "matricula_numero": m["numero"],

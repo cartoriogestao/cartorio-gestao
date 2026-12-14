@@ -649,6 +649,12 @@ ACHADAS_EM_27_10_2026: dict[str, str] = {
     # A confirmação da maquininha (18/11/2026): a tela é a ficha da cobrança,
     # que atualiza sozinha; quem pergunta à Parcela é o catálogo
     # («cobranca_automacao.vigiar_maquina»), texto que este varredor não lê.
+    # A quitação pelo valor completo do protocolo (09/12/2026): a rodada da
+    # cobrança (`acompanhar`, acima) a chama; o que ela faz aparece na ficha
+    # do protocolo (itens quitados, «item sem valor») e no rastro da cobrança.
+    "quitar_pelo_saldo": "cobranca — chamada por `cobranca_automacao.acompanhar`, "
+                         "cuja porta é o catálogo da central de automação; o "
+                         "resultado aparece na ficha do protocolo e da cobrança",
     "vigiar_maquina": "cobranca_automacao — a porta é o catálogo da central de "
                       "automação (`automacao_processos.MODULOS_COM_PROCESSOS`) "
                       "e a ficha da cobrança, que mostra o pagamento sozinha",
@@ -876,6 +882,22 @@ ACHADAS_EM_04_12_2026: dict[str, str] = {
 }
 
 
+ACHADAS_EM_09_12_2026: dict[str, str] = {
+    # O XML diário da CENPROT gerado sem o clique (PR012, fase 2):
+    # test_protesto_xml_automacao guarda.
+    "gerar_os_xml": f"protesto_xml_automacao — {_CATALOGO}",
+    # O instrumento dos protestos selados emitido sem o clique (PR012, fase 2):
+    # test_protesto_instrumento_automacao guarda.
+    "emitir_os_instrumentos": f"protesto_instrumento_automacao — {_CATALOGO}",
+    # O arquivo de emolumentos à CENPROT sem o clique (PR012, fase 4):
+    # test_protesto_emolumentos_automacao guarda.
+    "enviar_os_emolumentos": f"protesto_emolumentos_automacao — {_CATALOGO}",
+    # O retorno da automação enviado à CRA (PR012, fase 4):
+    # test_protesto_retorno_envio_automacao guarda.
+    "enviar_os_retornos": f"protesto_retorno_envio_automacao — {_CATALOGO}",
+}
+
+
 def _conhecidas() -> set[str]:
     """As medições datadas que formam o piso do varredor."""
     return (set(JA_SABIDAS) | set(NASCIDAS_DEPOIS_DA_3_6_51)
@@ -899,7 +921,8 @@ def _conhecidas() -> set[str]:
             | set(ACHADAS_EM_26_11_2026)
             | set(ACHADAS_EM_27_11_2026)
             | set(ACHADAS_EM_02_12_2026)
-            | set(ACHADAS_EM_04_12_2026))
+            | set(ACHADAS_EM_04_12_2026)
+            | set(ACHADAS_EM_09_12_2026))
 
 
 def test_nenhuma_funcao_nova_fica_sem_tela():

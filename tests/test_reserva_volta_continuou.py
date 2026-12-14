@@ -133,6 +133,25 @@ def test_a_senha_nao_passa_por_aqui():
     assert base64.b64decode(V.codificado(roteiro)).decode("utf-16-le") == roteiro
 
 
+def test_a_resposta_do_windows_em_cp850_nao_derruba_a_volta(tmp_path):
+    """08/12, 22h: o primeiro teste real do destino quebrou no «Preparando módulos» do PowerShell,
+    que vem em cp850 antes de o roteiro trocar a codificação. Depois de um COMMIT, isso derrubaria
+    o desligar antes da conferência e da réplica."""
+    arquivo = tmp_path / "volta.sql"
+    arquivo.write_text("BEGIN;\nCOMMIT;\n", encoding="utf-8")
+
+    def rodar(argv, **_):
+        if argv[0] == "scp":
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        return subprocess.CompletedProcess(argv, 0, "COMMIT\nSAIDA 0\n".encode(),
+                                           "Preparando módulos".encode("cp850"))
+    assert V.transmitir_por_ssh(arquivo, DESTINO, rodar) == 0
+    assert V._texto("prévia".encode("cp850")) == "prévia" and V._texto("prévia".encode()) == "prévia"
+    roteiro = V.powershell_da_volta(DESTINO, "volta.sql")
+    assert roteiro.startswith("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;")
+    assert "$ProgressPreference = 'SilentlyContinue'" in roteiro
+
+
 def test_a_gravacao_so_vale_com_commit(tmp_path):
     arquivo = tmp_path / "volta-1.sql"
     arquivo.write_text("BEGIN;\nCOMMIT;\n", encoding="utf-8")
@@ -439,3 +458,135 @@ def test_sem_nada_no_meio_tempo_cada_escrita_confere_e_grava(cluster, tmp_path):
             assert V.conferir_levadas(cm, cw, "producao", planos, tabs) == []
     finally:
         V.apagar_marco(mac)
+
+
+def test_o_desligar_poe_o_processo_em_modo_reserva_para_refazer_a_replica(tmp_path, monkeypatch):
+    """11/12/2026: o reserva.env mudou, mas o processo seguiu «principal» e a trava recusou
+    refazer a réplica no fim do desligar. Depois do passo, a trava aceita o banco da reserva."""
+    import reserva
+    import trava_producao as TRAVA
+    env = tmp_path / "reserva.env"
+    env.write_text('CG_MODO_RESERVA=0\nCG_PG_DSN="host=127.0.0.1 port=5434 user=cg dbname=c"\n',
+                   encoding="utf-8")
+    monkeypatch.setenv("CG_MODO_RESERVA", "0")
+    local = "host=127.0.0.1 port=5434 user=cg dbname=c"
+    with pytest.raises(TRAVA.ProducaoProtegida):
+        TRAVA.recusar_montar(local, "host=10.0.0.9 port=5432 dbname=c", "producao")
+    reserva.ficar_em_modo_reserva(env)
+    assert "CG_MODO_RESERVA=1" in env.read_text(encoding="utf-8")
+    assert "user=cg_leitor" in env.read_text(encoding="utf-8")
+    TRAVA.recusar_montar(local, "host=10.0.0.9 port=5432 dbname=c", "producao")
+
+
+# ------------------------------------------------------------------ a volta automática (11/12/2026)
+
+def test_whatsapp_e_ia_ficam_com_o_windows_mesmo_em_conflito():
+    """Os dois servidores puxaram as mesmas mensagens: o que o Mac mexeu no WhatsApp não vai."""
+    p = V.aplicar_regras(V.Plano("wa_mensagem", levar=[(225,)], conflitos=[(217,), (218,)]))
+    assert not p.mexe and not p.conflitos and len(p.do_windows) == 3
+    p = V.aplicar_regras(V.Plano("ia_uso", levar=[(1,)], conflitos=[(883,)]))
+    assert not p.mexe and not p.conflitos
+    p = V.aplicar_regras(V.Plano("dois_fatores", conflitos=[(1,)]))
+    assert not p.conflitos
+
+
+def test_dispensa_e_tarefa_levam_o_que_so_o_mac_mexeu_e_o_conflito_fica_no_windows():
+    p = V.aplicar_regras(V.Plano("nu_aviso_dispensa", levar=[(11, 1)], conflitos=[(11, 2)]))
+    assert p.levar == [(11, 1)] and not p.conflitos and p.do_windows == [(11, 2)]
+    p = V.aplicar_regras(V.Plano("tasks", levar=[(838,)]))
+    assert p.levar == [(838,)]
+
+
+def test_conflito_nos_atos_continua_parando_a_volta():
+    p = V.aplicar_regras(V.Plano("ge_envios", conflitos=[(15858,)]))
+    assert p.conflitos == [(15858,)]
+    p = V.aplicar_regras(V.Plano("rc_assentos", conflitos=[(8399,)]))
+    assert p.conflitos == [(8399,)]
+
+
+def test_o_windows_tem_de_responder_dez_minutos_seguidos(tmp_path):
+    estado = tmp_path / "desde.txt"
+    assert not V.windows_de_volta(estado, True, 1000.0)
+    assert not V.windows_de_volta(estado, True, 1000.0 + 9 * 60)
+    assert V.windows_de_volta(estado, True, 1000.0 + 10 * 60)
+    # uma falha zera a conta
+    assert not V.windows_de_volta(estado, False, 2000.0)
+    assert not estado.exists()
+    assert not V.windows_de_volta(estado, True, 3000.0)
+    assert not V.windows_de_volta(estado, True, 3000.0 + 5 * 60)
+
+
+def _instalacao(tmp_path, *, modo="0"):
+    dados = tmp_path
+    (dados / "contingencia").mkdir()
+    env = dados / "reserva.env"
+    env.write_text(f"CG_MODO_RESERVA={modo}\n", encoding="utf-8")
+    marco = dados / "contingencia" / "assumir.dump"
+    marco.write_bytes(b"x")
+    return dados, env, marco
+
+
+def _volta(monkeypatch, tmp_path, *, responde=True, codigo=0, modo="0", agora=0.0, dados=None):
+    import reserva
+    if dados is None:
+        dados, env, marco = _instalacao(tmp_path, modo=modo)
+    else:
+        env, marco = dados / "reserva.env", dados / "contingencia" / "assumir.dump"
+    chamadas = []
+    monkeypatch.setattr(reserva, "_principal_responde", lambda dsn: responde)
+    monkeypatch.setattr(V, "testar_destino", lambda d: [])
+
+    def desligar_(*a, **k):
+        chamadas.append(k)
+        return codigo
+    saida = reserva.volta_automatica("local", "principal", "producao", marco=marco, env=env,
+                                     dados=dados, agora=agora, desligar_=desligar_)
+    return saida, chamadas, dados
+
+
+def test_volta_automatica_espera_e_depois_desliga_gravando(monkeypatch, tmp_path):
+    saida, chamadas, dados = _volta(monkeypatch, tmp_path, agora=0.0)
+    assert saida == 0 and not chamadas
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, agora=600.0, dados=dados)
+    assert saida == 0 and chamadas and chamadas[0]["gravar"] is True
+    assert not (dados / "contingencia" / "windows-respondendo-desde.txt").exists()
+
+
+def test_volta_automatica_nao_faz_nada_com_o_mac_reserva(monkeypatch, tmp_path):
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, modo="1", agora=10_000.0)
+    assert saida == 0 and not chamadas
+
+
+def test_volta_automatica_desligada_pela_variavel(monkeypatch, tmp_path):
+    monkeypatch.setenv("CG_RESERVA_VOLTA_AUTOMATICA", "0")
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path)
+    assert saida == 0 and not chamadas
+
+
+def test_conflito_para_e_a_sincronia_nao_insiste(monkeypatch, tmp_path):
+    import reserva
+    saida, chamadas, dados = _volta(monkeypatch, tmp_path, codigo=3, agora=0.0)
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, codigo=3, agora=600.0, dados=dados)
+    assert saida == 3 and len(chamadas) == 1
+    assert (dados / "contingencia" / reserva.ARQUIVO_DE_CONFLITO).exists()
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, codigo=3, agora=1200.0, dados=dados)
+    assert saida == 3 and not chamadas
+
+
+def test_desligar_que_parou_no_meio_e_tentado_de_novo(monkeypatch, tmp_path):
+    dados, env, marco = _instalacao(tmp_path, modo="1")
+    (dados / "contingencia" / "volta-em-andamento").write_text("x\n", encoding="utf-8")
+    _volta(monkeypatch, tmp_path, agora=0.0, dados=dados)
+    saida, chamadas, _ = _volta(monkeypatch, tmp_path, agora=600.0, dados=dados)
+    assert saida == 0 and chamadas
+
+
+def test_o_ssh_da_volta_tem_tempo_limite():
+    vistos = []
+
+    def rodar(argv, **k):
+        vistos.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"cg_sistema", b"")
+    d = V.Destino(ssh="windows", psql="C:/psql.exe", arquivo_de_senha="C:/pgpass", pasta="C:/t")
+    V.testar_destino(d, rodar)
+    assert "ConnectTimeout=15" in vistos[0]

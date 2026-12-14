@@ -219,7 +219,7 @@ def test_lavrar_com_dois_cancela_ato_id_marca_ambos(casa):
         "tipo": "AV", "numero": "6", "data_ato": "2026-10-27",
         "natureza_titulo": "Baixa de hipoteca",
         "teor": "AV-06 — baixa das hipotecas.",
-        "cancela_ato_id": [str(r4), str(r5)],
+        "cancela_ato_id": [str(r4), str(r5)], "confirmo_cancelamento": "1",
         "modelo_codigo": "", "protocolo": "", "prenotacao": "",
         "cnib_protocolo": "", "emolumentos": "", "base_calculo": "",
     }, follow_redirects=True)

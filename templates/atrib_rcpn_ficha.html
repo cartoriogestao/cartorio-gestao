@@ -486,7 +486,23 @@
         <td>{{ a.data_ato }}</td>
         <td>{{ a.teor or '—' }}</td>
         <td><small>{{ a.lavrou or a.criado_por or '—' }}{% if a.declarado %}{% if autoria_declarada.login %} ({{ autoria_declarada.login }}){% endif %} <em>(declarado pelo agente)</em>{% endif %}</small></td>
-        <td>{{ a.fundamento or '—' }}</td>
+        <td>{{ a.fundamento or '—' }}
+          {# O RESUMO DO ATO (T067-D, 11/12/2026): é o que vai ao SIRC como
+             complemento, e nenhuma tela o corrigia depois de lavrado. Só o
+             resumo: o teor, o selo e a data não mudam. Com motivo e auditoria. #}
+          {% if bloco in ('AVERBACAO','RETIFICACAO') and user.role in ['ADMIN','MANAGER'] and (assento.situacao or '')|upper == 'ATIVO' %}
+          <details data-corrigir-fundamento="{{ a.id }}" style="margin-top:6px">
+            <summary><small>Corrigir o resumo</small></summary>
+            <form method="post" action="{{ url_for('rcpn_ato_corrigir_fundamento', ato_id=a.id) }}" style="margin-top:6px">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <label><small>Resumo (vai ao SIRC; o teor não muda)</small>
+                <textarea name="fundamento" rows="3" required style="width:100%;font-size:12px">{{ a.fundamento or '' }}</textarea></label>
+              <label><small>Motivo da correção</small>
+                <input name="motivo" required minlength="10" placeholder="ex.: erro de digitação no resumo; o teor está certo" style="width:100%;font-size:12px"></label>
+              <button class="button" style="padding:4px 8px;font-size:12px">Corrigir o resumo</button>
+            </form>
+          </details>
+          {% endif %}</td>
         <td><small>{{ a.selo or '—' }}</small>
           {# FICHA_FOLHA_SEGURANCA_20261009: a folha de seguranca do registro
              (a do TJMA). A linha «Folha» do quadro acima e a do LIVRO. #}

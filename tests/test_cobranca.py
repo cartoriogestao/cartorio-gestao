@@ -761,3 +761,122 @@ def test_a_ficha_da_maquininha_atualiza_sozinha_e_a_do_boleto_nao(casa):
 def test_o_protocolo_oferece_cobrar_por_boleto(casa):
     pagina = casa["c"].get(f"/caixa/protocolos/{casa['protocolo_id']}").get_data(as_text=True)
     assert "Cobrar por Pix, boleto ou cartão" in pagina
+
+
+# ------------------------------------------- o link da Parcela na vigília (A016, 09/12/2026)
+# O Pix ou o boleto pelo link só era perguntado na rodada de meia hora: o pagamento levava
+# até 29 minutos para cair. Ordem do oficial: «a consulta a cada 15s».
+
+def _no_link(casa, *, criada="2026-10-27T10:00:00", banco_id="link-1"):
+    _ligar_parcela(casa)
+    with casa["db"].transaction() as con:
+        i = CB.cadastrar(con, agora=AGORA, por="beatriz", banco_codigo=CB.PARCELA,
+                         ambiente="sandbox", protocolo_id=casa["protocolo_id"],
+                         valor_centavos=12345, vencimento=VENCIMENTO, pagador=PAGADOR,
+                         forma_pedida="BOLETO", repetir_ciencia=True,
+                         repetir_motivo="Segundo link fictício do mesmo protocolo, no teste.")
+        banco(con).escrever(
+            """UPDATE cb_cobrancas SET situacao = 'ABERTA', banco_id = %s, criada_em = %s,
+                   link_pagamento = 'https://exemplo.invalid/pagar' WHERE id = %s""",
+            (banco_id, criada, i))
+    return i
+
+
+class _ParcelaQueAnota(_ParcelaFalsa):
+    """Responde «aguardando» e anota quem foi perguntado e quando."""
+
+    def __init__(self, relogio):
+        super().__init__([])
+        self.relogio, self.perguntas = relogio, []
+
+    def consultar(self, c):
+        self.n += 1
+        self.perguntas.append((int(c["id"]), self.relogio["t"]))
+        return _aguardando(c)
+
+
+def test_a_vigilia_confirma_o_link_e_pergunta_a_cada_15_segundos(casa, tmp_path, monkeypatch):
+    i = _no_link(casa)
+    falsa = _ParcelaFalsa([_aguardando, _pago])
+    monkeypatch.setattr(CBB, "cliente_da_casa", lambda cfg, **kw: falsa)
+    relogio, pausas = {"t": 0}, []
+
+    def pausa(segundos):
+        pausas.append(segundos)
+        relogio["t"] += segundos
+
+    r = AUT.vigiar_maquina(_Contexto(casa["db"], tmp_path), pausa=pausa, limite_s=100,
+                           relogio=lambda: relogio["t"])
+    assert r["situacao"] == "OK" and falsa.n == 2 and pausas == [15], (r, pausas)
+    assert _c(casa, i)["situacao"] in (CB.RECEBIDA, CB.LANCADA)
+    assert _c(casa, i)["valor_recebido"] == 12345
+    assert all(l["agente"] == AUT.AGENTE_DA_MAQUINA for l in _auditoria(casa, i))
+
+
+def test_com_os_dois_a_maquininha_vai_a_cada_4_segundos_e_o_link_a_cada_15(casa, tmp_path,
+                                                                          monkeypatch):
+    pix, link = _na_maquina(casa), _no_link(casa)
+    relogio = {"t": 0}
+    falsa = _ParcelaQueAnota(relogio)
+    monkeypatch.setattr(CBB, "cliente_da_casa", lambda cfg, **kw: falsa)
+
+    def pausa(segundos):
+        relogio["t"] += segundos
+
+    AUT.vigiar_maquina(_Contexto(casa["db"], tmp_path), pausa=pausa, limite_s=30,
+                       relogio=lambda: relogio["t"])
+    quando = lambda i: [t for j, t in falsa.perguntas if j == i]   # noqa: E731
+    assert quando(pix) == [0, 4, 8, 12, 16, 20, 24, 28, 32]
+    assert quando(link) == [0, 16, 32]
+
+
+def test_link_velho_do_dia_e_perguntado_uma_vez_e_o_de_ontem_fica_para_a_rodada(casa, tmp_path,
+                                                                                monkeypatch):
+    velho = _no_link(casa, criada="2026-10-27T08:00:00", banco_id="link-velho")
+    _no_link(casa, criada="2026-10-26T18:00:00", banco_id="link-ontem")
+    relogio = {"t": 0}
+    falsa = _ParcelaQueAnota(relogio)
+    monkeypatch.setattr(CBB, "cliente_da_casa", lambda cfg, **kw: falsa)
+    pausas = []
+    r = AUT.vigiar_maquina(_Contexto(casa["db"], tmp_path), pausa=lambda s: pausas.append(s),
+                           limite_s=100, relogio=lambda: 0)
+    assert falsa.perguntas == [(velho, 0)] and pausas == [], r
+
+
+def test_link_ainda_sem_id_nao_entra_na_vigilia(casa, tmp_path, monkeypatch):
+    i = _no_link(casa)
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE cb_cobrancas SET banco_id = NULL, situacao = 'EMITINDO' "
+                            "WHERE id = %s", (i,))
+    monkeypatch.setattr(CBB, "cliente_da_casa", lambda cfg, **kw: pytest.fail("sem id do link"))
+    r = AUT.vigiar_maquina(_Contexto(casa["db"], tmp_path), pausa=lambda s: None, limite_s=100,
+                           relogio=lambda: 0)
+    assert "Nenhuma" in r["relato"]
+
+
+def test_sem_pode_agir_a_vigilia_conta_o_link(casa, tmp_path):
+    _no_link(casa)
+    r = AUT.vigiar_maquina(_Contexto(casa["db"], tmp_path, pode_agir=False))
+    assert r["situacao"] == "AVISO" and "1 cobrança" in r["relato"] and "só lê" in r["relato"]
+
+
+def test_a_ficha_do_link_e_a_da_emissao_se_atualizam_sozinhas(casa):
+    link = _no_link(casa)
+    a_emitir = _cadastrar(casa, protocolo=False)
+    for i in (link, a_emitir):
+        pagina = casa["c"].get(f"/caixa/cobranca/{i}").get_data(as_text=True)
+        assert 'id="cg-situacao-maquina"' in pagina and "setInterval" in pagina, i
+        assert "Atualize a ficha" not in pagina
+    assert "a cada 15 segundos" in casa["c"].get(f"/caixa/cobranca/{link}").get_data(as_text=True)
+
+
+def test_sem_link_nem_pagamento_pendente_a_parcela_nao_e_chamada(casa, tmp_path, monkeypatch):
+    """Ordem do oficial: a consulta frequente só existe enquanto há link ou pagamento pendente."""
+    i = _no_link(casa)
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE cb_cobrancas SET situacao = 'LANCADA' WHERE id = %s", (i,))
+    monkeypatch.setattr(CBB, "cliente_da_casa", lambda cfg, **kw: pytest.fail("nada pendente"))
+    pausas = []
+    r = AUT.vigiar_maquina(_Contexto(casa["db"], tmp_path), pausa=lambda s: pausas.append(s),
+                           limite_s=100, relogio=lambda: 0)
+    assert r["situacao"] == "OK" and "Nenhuma" in r["relato"] and pausas == []

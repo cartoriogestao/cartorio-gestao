@@ -9953,7 +9953,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             con, cns=_cns_rcpn(),
             obitos_conferidos=db.get_setting(
                 SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, ""),
-            segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""))
+            segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""),
+            gemeas=db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, ""))
 
     def _lote_da_carga(lote: int):
         """O lote pedido, ou `None` com o aviso. **Confere a assinatura**: os
@@ -10277,6 +10278,66 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                "liberado.") if segurar else
               "Liberado: o assento volta à carga na próxima montagem.",
               "success")
+        return _volta_para_a_carga()
+
+    # ---------------- a ficha da importação com gêmea fora da carga (etapa 7A)
+    #
+    # **Decisão do titular de 14/12/2026**: a ficha da importação retida pela
+    # matrícula repetida, com a gêmea fora da carga (a do E-Ofício), se libera
+    # pelo ADMIN, assento por assento e com o motivo: «mande esta; a gêmea fica
+    # de fora». Nunca sozinha: há ficha com gêmea que já está no SIRC. Desfaz-se
+    # pelo mesmo caminho. Ver `SIRC.CHAVE_DAS_GEMEAS_LIBERADAS`.
+    @app.route("/rcpn/sirc/carga/gemea", methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_gemea():
+        """«Mandar esta; a gêmea fica de fora» (`acao=liberar`) ou «Desfazer»
+        (`acao=desfazer`), os dois com `assento_id` e `motivo`. Grava só a marca
+        na configuração (com quem e quando) e a auditoria."""
+        try:
+            assento_id = int(request.form.get("assento_id") or "")
+        except ValueError:
+            flash("Informe o número do assento.", "danger")
+            return _volta_para_a_carga()
+        e_liberacao = request.form.get("acao") != "desfazer"
+        antes = db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, "")
+        ja = SIRC.gemeas_liberadas(antes).get(assento_id)
+        try:
+            motivo = SIRC.motivo_da_gemea(request.form.get("motivo"))
+            if e_liberacao:
+                if ja is not None:
+                    raise SIRC.SircError(
+                        "Esse assento já está liberado (por "
+                        f"{ja['por'] or '—'}, em {ja['em'][:16] or '—'}). "
+                        "Desfaça antes de liberar de novo.")
+                with db.connect() as con:
+                    registro, gemeos = SIRC.gemeas_fora_da_carga(con, assento_id)
+                novo = SIRC.com_a_gemea_liberada(
+                    antes, assento_id, gemeos=gemeos, motivo=motivo,
+                    por=usuario_nome() or "sistema", em=db.now())
+            elif ja is None:
+                raise SIRC.SircError("Esse assento não está liberado.")
+            else:
+                novo = SIRC.sem_a_gemea_liberada(antes, assento_id)
+        except SIRC.SircError as erro:
+            flash(str(erro), "danger")
+            return _volta_para_a_carga()
+        db.set_settings({SIRC.CHAVE_DAS_GEMEAS_LIBERADAS: novo})
+        if e_liberacao:
+            audit("SIRC_CARGA_GEMEA_LIBERADA", "rc_assentos", assento_id,
+                  {"acao": "mandar esta; a gemea fica de fora",
+                   "motivo": motivo, "gemeos": gemeos,
+                   "referencia": SIRC.referencia_do_envio(registro)})
+            flash("Liberada: esta ficha entra na próxima montagem (se não "
+                  "houver outra falta), e a gêmea "
+                  + ", ".join(str(i) for i in gemeos) + " fica de fora.",
+                  "success")
+        else:
+            audit("SIRC_CARGA_GEMEA_DESFEITA", "rc_assentos", assento_id,
+                  {"acao": "liberacao desfeita", "motivo": motivo,
+                   "gemeos": ja["gemeos"], "motivo_da_liberacao": ja["motivo"],
+                   "liberada_por": ja["por"], "liberada_em": ja["em"]})
+            flash("Desfeito: a ficha volta a ficar retida pela matrícula "
+                  "repetida.", "success")
         return _volta_para_a_carga()
 
     @app.route("/rcpn/sirc/inexistencia", methods=["POST"])

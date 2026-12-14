@@ -505,10 +505,12 @@
     <button class="button" formaction="{{ url_for('rcpn_sirc_inexistencia') }}">Gerar a declaração</button>
     <button class="button secondary" formaction="{{ url_for('rcpn_sirc_inexistencia_enviar') }}">Enviar agora pela API</button>
   </form>
-  <p class="small muted">A mandada pela API fica registrada em Envios às
-     Centrais sozinha. <strong>Subiu à mão no SIRC-Web?</strong> Registre aqui o
-     protocolo (o recibo) que ele devolveu — é esse registro que fecha a
-     cobrança.</p>
+  <p class="small muted">A mandada pela API só fica registrada em Envios às
+     Centrais sozinha quando o SIRC responde que a aceitou; qualquer outra
+     resposta aparece aqui como veio, e a declaração segue cobrada.
+     <strong>Subiu à mão no SIRC-Web, ou a API não confirmou e ela está
+     lá?</strong> Registre aqui o protocolo (o recibo) que o SIRC-Web mostra —
+     é esse registro que fecha a cobrança.</p>
   <form method="post" action="{{ url_for('rcpn_sirc_inexistencia_registrar') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>De que mês

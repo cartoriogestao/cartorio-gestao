@@ -10230,29 +10230,94 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               "conferência.", "success")
         return _volta_ao_mes_sem_movimento()
 
-    def _anotar_declaracao_ao_sirc(competencia: str, resultado) -> None:
-        """Grava em Envios às Centrais a declaração que a API mandou, com a
-        resposta inteira do SIRC em `mensagem`.
+    # **SÓ O ACEITE EXPLÍCITO SE REGISTRA SOZINHO — decisão do titular,
+    # 14/12/2026 («3b»).** A forma da resposta à declaração ainda não foi
+    # medida (ver o cabeçalho de `sirc_cliente`), e o único aceite que este
+    # sistema sabe ler é o do `relatorioProcessamento`: item com
+    # `operacaoSucesso` igual a `true` (`sirc_cliente.ler_relatorio`, a mesma
+    # leitura do envio da remessa, `separar_por_relatorio`, e da alteração do
+    # acervo, `sirc_alteracao_acervo.ler_desfecho`). Por isso a declaração só
+    # vai a Envios às Centrais quando a resposta for esse relatório, com todos
+    # os itens em sucesso e nenhum falando de registro (matrícula, ou operação
+    # de inclusão, alteração ou cancelamento — as que `_operacao_esperada`
+    # conhece). Texto solto, forma desconhecida, «em processamento» ou resposta
+    # vazia NÃO registram: a cobrança segue aberta, a resposta vai à tela como
+    # veio, e o escrevente confere no SIRC-Web e, se estiver lá, registra à mão
+    # com o protocolo (`/rcpn/sirc/inexistencia/registrar`).
+    DECLARACAO_ACEITA = "ACEITA"
+    DECLARACAO_RECUSADA = "RECUSADA"
+    DECLARACAO_SEM_CONFIRMACAO = "SEM_CONFIRMACAO"
+    _OPERACOES_DE_REGISTRO = ("INSERCAO", "ALTER", "CANCEL")
+    _RESPOSTA_NA_TELA = 1000
 
-        A FORMA DA RESPOSTA À DECLARAÇÃO AINDA NÃO FOI MEDIDA (ver o cabeçalho
-        de `sirc_cliente`). A falha SOAP já parou antes, em `ler_resposta`; aqui,
-        se a resposta trouxer um relatório, só se registra quando nenhum item
-        dele for recusa (`false`) nem dúvida (sem `operacaoSucesso`). Se não
-        der para anotar, a declaração NÃO se desfaz (já está lá): a tela diz
-        onde registrar à mão."""
-        mes_ano = f"{competencia[5:]}/{competencia[:4]}"
+    def _desfecho_da_declaracao(resultado) -> tuple[str, str]:
+        """(ACEITA | RECUSADA | SEM_CONFIRMACAO, o que se leu). Só lê.
+
+        ACEITA só com relatório cujos itens TODOS dizem sucesso e nenhum fala de
+        registro; RECUSADA com algum item que diz `false`; o resto —
+        texto que não é relatório, item sem `operacaoSucesso`, item de
+        registro — é SEM_CONFIRMACAO."""
         relatorio = SC.ler_relatorio(resultado)
+        if not relatorio:
+            return (DECLARACAO_SEM_CONFIRMACAO,
+                    "a resposta não é um relatório de processamento que se leia")
         recusas = [i for i in relatorio if i["sucesso"] is False]
         if recusas:
-            flash(f"O SIRC recusou a declaração de {mes_ano}: "
-                  f"{recusas[0]['mensagem'] or 'sem motivo'}. Ela NÃO ficou "
-                  "registrada e segue cobrada.", "danger")
+            return DECLARACAO_RECUSADA, recusas[0]["mensagem"] or "sem motivo"
+        if any(i["sucesso"] is not True for i in relatorio):
+            return (DECLARACAO_SEM_CONFIRMACAO,
+                    "o relatório não diz sucesso em todos os itens")
+        if any(i["matricula"] or i["operacao"].startswith(_OPERACOES_DE_REGISTRO)
+               for i in relatorio):
+            return (DECLARACAO_SEM_CONFIRMACAO,
+                    "o relatório fala de registro, e não da declaração")
+        return DECLARACAO_ACEITA, "; ".join(dict.fromkeys(
+            f"{i['operacao'] or 'sem operação'} sucesso"
+            + (f" «{i['mensagem'][:200]}»" if i["mensagem"] else "")
+            for i in relatorio))
+
+    def _resposta_como_veio(resultado) -> str:
+        """A resposta do SIRC para a tela, sem mexer no texto. Só corta o que
+        passar de `_RESPOSTA_NA_TELA` caracteres (a mensagem vai no cookie da
+        sessão), e diz que cortou."""
+        texto = str(resultado if resultado is not None else "")
+        if not texto.strip():
+            return "(vazia)"
+        if len(texto) > _RESPOSTA_NA_TELA:
+            return (f"{texto[:_RESPOSTA_NA_TELA]} … (cortada aqui: a resposta "
+                    f"tem {len(texto)} caracteres)")
+        return texto
+
+    def _confira_no_sirc_web(mes_ano: str) -> str:
+        return (f"Confira no SIRC-Web se a declaração de {mes_ano} está lá ANTES "
+                "de mandar de novo. Se estiver, registre-a no quadro «Mês sem "
+                "movimento», em «Registrar a declaração subida no SIRC-Web», com "
+                "o protocolo que o SIRC-Web mostra; se não estiver, mande de "
+                "novo.")
+
+    def _anotar_declaracao_ao_sirc(competencia: str, resultado) -> None:
+        """Grava em Envios às Centrais a declaração que a API mandou SÓ quando
+        o SIRC disse explicitamente que a aceitou (`_desfecho_da_declaracao`),
+        com a resposta inteira em `mensagem`.
+
+        A falha SOAP já parou antes, em `ler_resposta`. Recusa e resposta sem
+        aceite explícito NÃO registram e mostram a resposta como veio. Se o
+        aceite não der para anotar, a declaração NÃO se desfaz (já está lá): a
+        tela diz onde registrar à mão."""
+        mes_ano = f"{competencia[5:]}/{competencia[:4]}"
+        resposta = _resposta_como_veio(resultado)
+        desfecho, lido = _desfecho_da_declaracao(resultado)
+        if desfecho == DECLARACAO_RECUSADA:
+            flash(f"O SIRC recusou a declaração de {mes_ano}: {lido}. Ela NÃO "
+                  "ficou registrada e segue cobrada. Resposta do SIRC, como "
+                  f"veio: {resposta}", "danger")
             return
-        if any(i["sucesso"] is None for i in relatorio):
-            flash(f"Não deu para saber se o SIRC aceitou a declaração de "
-                  f"{mes_ano}: ela NÃO ficou registrada. Confira no SIRC-Web e, "
-                  "se entrou, registre-a no quadro «Mês sem movimento» com o "
-                  f"protocolo. Resposta: {str(resultado or '')[:300]}", "warning")
+        if desfecho != DECLARACAO_ACEITA:
+            flash(f"O SIRC respondeu à declaração de {mes_ano}, mas a resposta "
+                  f"NÃO diz que ela foi aceita ({lido}). Ela NÃO ficou "
+                  "registrada em Envios às Centrais e segue cobrada. "
+                  f"{_confira_no_sirc_web(mes_ano)} Resposta do SIRC, como "
+                  f"veio: {resposta}", "warning")
             return
         protocolo = f"SIRC API: declaração de mês sem movimento {mes_ano}"
         try:
@@ -10264,15 +10329,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     mensagem=f"Resposta do SIRC: {resultado}"[:1000],
                     origem="SISTEMA")
         except (GENV.EnvioError, sqlite3.Error) as erro:
-            flash(f"O SIRC respondeu à declaração de {mes_ano}, mas ela não "
-                  f"ficou registrada aqui ({erro}). Registre-a no quadro «Mês "
+            flash(f"O SIRC aceitou a declaração de {mes_ano} ({lido}), mas ela "
+                  f"não ficou registrada aqui ({erro}). Registre-a no quadro «Mês "
                   "sem movimento» com o protocolo, senão ela segue cobrada.",
                   "warning")
             return
         audit("SIRC_MES_SEM_MOVIMENTO_REGISTRADO", "ge_envios", None,
               {"competencia": competencia, "protocolo": protocolo, "canal": "API"})
-        flash(f"Registrada em Envios às Centrais a declaração de {mes_ano} "
-              "mandada pela API.", "success")
+        flash(f"O SIRC aceitou a declaração de {mes_ano} ({lido}). Registrada em "
+              "Envios às Centrais a declaração mandada pela API.", "success")
 
     # ------------------------------------------ o envio pela API, sem A3
     #
@@ -10339,7 +10404,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     def rcpn_sirc_inexistencia_enviar():
         """Manda a declaração de mês sem movimento direto pela API, em vez
         de baixar o arquivo para subir no SIRC-Web, e a registra em Envios às
-        Centrais (T069) quando o SIRC não a recusou."""
+        Centrais (T069) SÓ quando o SIRC diz explicitamente que a aceitou
+        (`_desfecho_da_declaracao`, decisão do titular de 14/12/2026)."""
         try:
             competencia = _mes_sem_movimento_do_formulario()
         except ValueError as erro:
@@ -10353,9 +10419,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             xml = SIRC.declaracao_de_inexistencia(competencia=competencia)
             resultado = SC.declarar_inexistencia(xml, cns=_cns_rcpn())
         except (ValueError, *RECUSAS_DO_SIRC) as erro:
+            # **A QUEDA NO MEIO DA CHAMADA É INCERTA, NÃO É «NADA FOI»** (14/12/
+            # 2026): a declaração pode ter chegado e só a resposta se perdido.
+            # Não se registra nada (não há aceite lido), e a frase do transporte
+            # («tente de novo») dá lugar à de conferir no SIRC-Web antes de
+            # mandar de novo — o reenvio cego declararia o mês duas vezes.
+            import centrais_http
+            if isinstance(erro.__cause__, centrais_http.CentralHttpError):
+                mes_ano = f"{competencia[5:]}/{competencia[:4]}"
+                flash("A conexão com o SIRC falhou durante o envio da "
+                      f"declaração de {mes_ano} ({erro.__cause__}). Não dá para "
+                      "saber se ela chegou: NÃO ficou registrada aqui e segue "
+                      f"cobrada. {_confira_no_sirc_web(mes_ano)}", "warning")
+                return _volta_ao_mes_sem_movimento()
             flash(str(erro), "danger")
             return _volta_ao_mes_sem_movimento()
-        flash(f"O SIRC respondeu à declaração: {resultado}", "success")
         _anotar_declaracao_ao_sirc(competencia, resultado)
         return _volta_ao_mes_sem_movimento()
 

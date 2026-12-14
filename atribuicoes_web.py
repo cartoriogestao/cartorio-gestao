@@ -9972,6 +9972,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return None
         return alvo
 
+    def _guardar_o_mrc_do_lote(con, alvo, protocolo: str) -> str:
+        """T075 (D1, decisão do titular de 14/12/2026): o `.mrc` do lote que
+        acabou de ser registrado fica guardado no banco, cifrado
+        (`sirc_carga_arquivo`), na MESMA transação do registro. É o arquivo que
+        a tela baixou (sai igual sempre que o conteúdo é igual), e o MD5 dele
+        se confere com o do protocolo antes de gravar.
+
+        Devolve "" ou a frase do que não deu. O registro do envio vale do
+        mesmo jeito: o arquivo baixado se importa depois, na tela do ADMIN."""
+        import sirc_alteracao_acervo as ALTA
+        import sirc_carga_arquivo as SCA
+        lote = ALTA.inclusao_da_carga(protocolo) or {}
+        try:
+            SCA.guardar(con, SIRC.arquivo_mrc(alvo["xml"], cns=_cns_rcpn()),
+                        carga=lote.get("carga", ""),
+                        hash_anotado=lote.get("hash", ""),
+                        especie=alvo["especie"], quantos=alvo["quantos"],
+                        origem=SCA.REGISTRO,
+                        registrado_por=usuario_nome() or "sistema")
+        except SCA.ArquivoDaCargaError as erro:
+            return str(erro)
+        return ""
+
     @app.route("/rcpn/sirc/carga/arquivo/<int:lote>", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_sirc_carga_arquivo(lote: int):
@@ -10017,7 +10040,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
         Só o lote que o SIRC-Web aceitou inteiro: quem informa quantos
         entraram é o resumo da transmissão. Com erro, registra-se um a um em
-        Envios às Centrais, pelo relatório de transmissão."""
+        Envios às Centrais, pelo relatório de transmissão.
+
+        E o `.mrc` do lote fica guardado, cifrado (T075, D1)."""
         alvo = _lote_da_carga(lote)
         if alvo is None:
             return redirect(url_for("rcpn_sirc", carga="montar",
@@ -10047,6 +10072,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                               f"({alvo['especie'].lower()}); resumo do SIRC: "
                               f"{alvo['quantos']} inserido(s). Registrado na "
                               "tela da carga pelo ADMIN."))
+                nao_guardou = _guardar_o_mrc_do_lote(con, alvo, protocolo)
         except (GENV.EnvioError, sqlite3.Error) as erro:
             flash(f"O envio do lote {lote} não foi registrado ({erro}).",
                   "danger")
@@ -10054,10 +10080,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                     _anchor="sirc-carga"))
         audit("SIRC_CARGA_LOTE_REGISTRADO", "ge_envios", None,
               {"lote": lote, "protocolo": protocolo, "especie": alvo["especie"],
-               "quantos": alvo["quantos"], "assinatura": alvo["assinatura"]})
+               "quantos": alvo["quantos"], "assinatura": alvo["assinatura"],
+               "mrc_guardado": not nao_guardou})
         flash(f"Registrado em Envios às Centrais: {protocolo}, "
               f"{alvo['quantos']} registro(s). Eles saem da próxima "
-              "montagem.", "success")
+              "montagem." + ("" if nao_guardou else
+                             " O .mrc do lote ficou guardado, cifrado."),
+              "success")
+        if nao_guardou:
+            flash(f"O .mrc do lote NÃO ficou guardado ({nao_guardou}). Importe "
+                  "o arquivo baixado na tela «Arquivos da carga».", "warning")
         return redirect(url_for("rcpn_sirc", carga="montar",
                                 _anchor="sirc-carga"))
 
@@ -10069,7 +10101,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         transmissão (T063-B). NÃO MANDA NADA ao SIRC. Os inseridos ficam
         ENVIADO com o protocolo da carga (o mesmo da rota acima), os que já
         estavam lá ficam JA_NO_SIRC, e os outros não se registram e voltam na
-        próxima montagem. A regra e as travas moram em `sirc_carga_relatorio`."""
+        próxima montagem. A regra e as travas moram em `sirc_carga_relatorio`.
+
+        Com algum inserido, o `.mrc` do lote fica guardado, cifrado (T075, D1)."""
         import sirc_carga_relatorio as SCREL
         voltar = redirect(url_for("rcpn_sirc", carga="montar",
                                   _anchor="sirc-carga"))
@@ -10084,6 +10118,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     identificacao_do_sirc=request.form.get("identificacao"),
                     registrado_por=usuario_nome() or "sistema",
                     dia=date.today(), numero_na_tela=lote)
+                # Só o lote com inserido: sem ele, nada desta casa entrou.
+                nao_guardou = (_guardar_o_mrc_do_lote(con, alvo, r["protocolo"])
+                               if r["contagens"]["enviado"] else None)
         except (SCREL.RelatorioError, GENV.EnvioError, sqlite3.Error) as erro:
             flash(f"O lote {lote} não foi registrado pelo relatório: {erro}",
                   "danger")
@@ -10093,11 +10130,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               {"lote": lote, "protocolo": r["protocolo"],
                "identificacao": r["identificacao"], "especie": alvo["especie"],
                "quantos": alvo["quantos"], "assinatura": alvo["assinatura"],
-               **contagens})
+               "mrc_guardado": nao_guardou == "", **contagens})
         flash(f"Lote {lote} registrado pelo relatório ({r['protocolo']}): "
               f"{contagens['enviado']} ENVIADO, {contagens['ja_no_sirc']} "
               f"JA_NO_SIRC (já estavam no SIRC) e {contagens['nao_registrados']} "
-              "não registrado(s), que voltam na próxima montagem.", "success")
+              "não registrado(s), que voltam na próxima montagem."
+              + (" O .mrc do lote ficou guardado, cifrado." if nao_guardou == ""
+                 else ""), "success")
+        if nao_guardou:
+            flash(f"O .mrc do lote NÃO ficou guardado ({nao_guardou}). Importe "
+                  "o arquivo baixado na tela «Arquivos da carga».", "warning")
         return render_template("rcpn_sirc_carga_relatorio.html", lote=lote,
                                r=r, especie=alvo["especie"])
 

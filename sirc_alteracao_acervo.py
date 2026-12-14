@@ -115,10 +115,25 @@ A DATA DO MOTIVO
     da sentença fica retida pelo montador, e a data se informa na tela «SIRC:
     data do motivo» (`gravar_data_do_motivo`), aberta também à escrevente.
 
+O ARQUIVO DA INCLUSÃO GUARDADO (T075, decisões do titular de 14/12/2026)
+    D1 e D2: o `.mrc` do lote fica guardado no banco, cifrado
+    (`sirc_carga_arquivo`) — gravado quando o lote é registrado na tela da carga,
+    ou importado uma vez pelo ADMIN (`conferir_arquivo_da_carga`: MD5 do
+    protocolo, aberto com o CNS da casa, os registros do lote dentro, todos
+    inclusões). Com o arquivo guardado, a tela compara sem pedir o upload, e o
+    envio confere de novo com ele; sem arquivo guardado, o upload continua, como
+    antes. O arquivo guardado passa pelas MESMAS conferências do enviado
+    (`abrir_mrc`, `registro_da_matricula`).
+    D3: a carga «digo» (`carga-digo-NNN`, protocolo da forma do «nome atual»)
+    também é inclusão desta casa por arquivo — mas SÓ com o arquivo dela
+    guardado: o protocolo dela foi escrito à mão, e é o arquivo conferido que
+    prova que ela é desta casa (`_inclusao_desta_casa`).
+
 O QUE NÃO FAZ
     Não entra na rotina automática (`sirc_envio_auto`), não faz lote, não manda
     dois de uma vez (intervalo de 60 s medido pela última linha DESTA tela), não
-    grava o `.mrc` nem o XML decifrado, e nada disso vai para log.
+    grava o XML decifrado nem o `.mrc` enviado no upload (só a importação o
+    guarda, cifrado), e nada disso vai para log.
 """
 from __future__ import annotations
 
@@ -142,6 +157,7 @@ import gestor_conferencia as GC
 import gestor_envios as GENV
 import rc_cpf as RCPF
 import rc_matricula as RCM
+import sirc_carga_arquivo as SCA
 import sirc_cliente as SC
 import sirc_remessa as SIRC
 from bd_nativo import banco
@@ -194,6 +210,12 @@ _PROTOCOLOS_DA_CARGA = (
     re.compile(r"^SIRC (carga-nome-atual-\d{3}), arquivo ([0-9a-f]{8,32})"
                r"(?:…|\.\.\.)?, \d{2}/\d{2}/\d{4}[^:]*: \d+ inseridos, \d+ erros$"),
 )
+# A CARGA «DIGO» (D3, decisão do titular de 14/12/2026): a mesma forma do «nome
+# atual», arquivo desta casa com o MD5 anotado. Só vale como inclusão com o
+# arquivo GUARDADO (`_inclusao_desta_casa`): sem ele, recusa como antes.
+_PROTOCOLO_DA_CARGA_DIGO = re.compile(
+    r"^SIRC (carga-digo-\d{3}), arquivo ([0-9a-f]{8,32})"
+    r"(?:…|\.\.\.)?, \d{2}/\d{2}/\d{4}[^:]*: \d+ inseridos, \d+ erros$")
 _MD5_NA_MENSAGEM = re.compile(r"\bxml md5 ([0-9a-f]{32})\b")
 # A anotação de óbito lavrada pela fila das anotações leva no fim a referência
 # interna («(assento N); pendência rc_anotacoes N»). Só se AVISA: tirar do
@@ -238,6 +260,28 @@ def inclusao_da_carga(protocolo: Any) -> dict | None:
         achado = padrao.match(texto)
         if achado:
             return {"carga": achado.group(1), "hash": achado.group(2).lower()}
+    return None
+
+
+def lote_do_protocolo(protocolo: Any) -> dict | None:
+    """`{carga, hash}` de qualquer lote da carga por arquivo — as formas de
+    `inclusao_da_carga` e a da carga «digo». É a régua da importação do arquivo
+    (D2), e não a da elegibilidade."""
+    achado = _PROTOCOLO_DA_CARGA_DIGO.match(_texto(protocolo))
+    if achado:
+        return {"carga": achado.group(1), "hash": achado.group(2).lower()}
+    return inclusao_da_carga(protocolo)
+
+
+def _inclusao_desta_casa(con, protocolo: Any) -> dict | None:
+    """`{carga, hash}` da inclusão desta casa por arquivo, ou None. A carga
+    «digo» (D3) só conta com o arquivo dela guardado e conferido. Só lê."""
+    lote = inclusao_da_carga(protocolo)
+    if lote:
+        return lote
+    achado = _PROTOCOLO_DA_CARGA_DIGO.match(_texto(protocolo))
+    if achado and SCA.do_lote(con, achado.group(1), achado.group(2)):
+        return {"carga": achado.group(1), "hash": achado.group(2).lower()}
     return None
 
 
@@ -634,14 +678,15 @@ def elegibilidade(con, assento_id: int) -> dict:
                  and _texto(e.get("situacao")).upper() == GENV.ENVIADO
                  and e.get("origem") != ORIGEM_DA_TELA
                  and _texto(e.get("referencia")).startswith("rc_assentos:")
-                 and inclusao_da_carga(e.get("protocolo"))]
+                 and _inclusao_desta_casa(con, e.get("protocolo"))]
     if len(inclusoes) == 1:
         saida["inclusao"] = {**inclusoes[0],
-                             **inclusao_da_carga(inclusoes[0]["protocolo"])}
+                             **_inclusao_desta_casa(con, inclusoes[0]["protocolo"])}
     elif not inclusoes:
         recusas.append("não há inclusão deste assento por arquivo da carga "
-                       "(carga-acervo ou carga-nome-atual, com o hash do arquivo) "
-                       "registrada em Envios às Centrais")
+                       "(carga-acervo ou carga-nome-atual, com o hash do arquivo; "
+                       "carga-digo, com o arquivo guardado) registrada em Envios "
+                       "às Centrais")
     else:
         recusas.append(f"há {len(inclusoes)} inclusões registradas: não se sabe "
                        "qual delas é o que o SIRC tem")
@@ -957,6 +1002,124 @@ def registro_da_matricula(xml_do_movimento: str, matricula: Any):
     return achados[0]
 
 
+# ------------------------------------------------ o arquivo da carga, importado (D2)
+
+
+_ESPECIE_DO_REGISTRO = re.compile(r"^registro(Nascimento|Casamento|Obito)Inclusao$")
+
+
+def lotes_da_carga(con) -> list[dict]:
+    """Os lotes da carga por arquivo registrados em Envios às Centrais, um por
+    `{carga, hash}`, com os assentos que entraram (ENVIADO) e o arquivo guardado,
+    se há. Só lê."""
+    bd = banco(con)
+    if not bd.tem_tabela("ge_envios"):
+        return []
+    linhas = bd.ler(
+        """SELECT referencia, protocolo, registrado_em FROM ge_envios
+            WHERE central = %s AND situacao = %s AND COALESCE(origem, '') <> %s
+              AND referencia LIKE %s AND protocolo LIKE %s
+         ORDER BY id""",
+        (CENTRAL, GENV.ENVIADO, ORIGEM_DA_TELA, "rc_assentos:%", "%carga-%"))
+    lotes: dict[tuple, dict] = {}
+    for r in linhas:
+        lote = lote_do_protocolo(r["protocolo"])
+        if not lote:
+            continue
+        g = lotes.setdefault((lote["carga"], lote["hash"]), {
+            **lote, "protocolo": _texto(r["protocolo"]),
+            "registrado_em": _texto(r["registrado_em"]), "assentos": []})
+        try:
+            aid = int(_texto(r["referencia"]).split(":")[1])
+        except (IndexError, ValueError):
+            continue
+        if aid not in g["assentos"]:
+            g["assentos"].append(aid)
+    guardados = SCA.guardados(con)
+    saida = []
+    for g in sorted(lotes.values(), key=lambda x: (x["carga"], x["hash"])):
+        meta = guardados.get(g["carga"])
+        g["guardado"] = meta if meta and meta["md5"].startswith(g["hash"]) else None
+        saida.append(g)
+    return saida
+
+
+def conferir_arquivo_da_carga(con, conteudo: bytes, *, cns: str) -> dict:
+    """Confere um `.mrc` de lote já registrado, para guardá-lo (D2). Só lê.
+
+    Só passa o arquivo que: (1) tem o MD5 começando pelo hash anotado num lote
+    ENVIADO, e num só; (2) abre com o CNS da casa (`abrir_mrc`); (3) só tem
+    inclusões; e (4) tem dentro, uma vez cada, a matrícula de TODOS os assentos
+    que entraram com aquele lote. Recusa com `AlteracaoAcervoError`.
+
+    Devolve `{lote, md5, especie, quantos, conferidos}`."""
+    if not conteudo:
+        raise AlteracaoAcervoError("O arquivo está vazio.")
+    if len(conteudo) > MAXIMO_DO_MRC:
+        raise AlteracaoAcervoError("O arquivo é maior do que um .mrc da carga pode ser.")
+    md5 = hashlib.md5(conteudo).hexdigest()
+    candidatos = [x for x in lotes_da_carga(con) if md5.startswith(x["hash"])]
+    if not candidatos:
+        raise AlteracaoAcervoError(
+            f"Nenhum lote da carga registrado em Envios às Centrais tem este arquivo "
+            f"(o MD5 dele começa com {md5[:8]}).")
+    if len(candidatos) > 1:
+        raise AlteracaoAcervoError(
+            "Mais de um lote registrado bate com este arquivo ("
+            + ", ".join(x["carga"] for x in candidatos[:5]) + "): não se sabe qual é.")
+    lote = candidatos[0]
+    xml = abrir_mrc(conteudo, cns=cns, hash_anotado=lote["hash"])
+    try:
+        registros = _registros(xml)
+    except AlteracaoAcervoError:
+        raise
+    except Exception:                       # noqa: BLE001 — XML de fora
+        raise AlteracaoAcervoError("O XML de dentro do .mrc não se lê.") from None
+    especies = {(_ESPECIE_DO_REGISTRO.match(_nome(r)) or [None, None])[1]
+                for r in registros}
+    if not registros or None in especies:
+        raise AlteracaoAcervoError(
+            "O arquivo abriu, mas não é um lote só de inclusões.")
+    if len(especies) > 1:
+        raise AlteracaoAcervoError("O arquivo abriu, mas mistura espécies.")
+    chaves = Counter(_chave_da_matricula({_nome(c): (c.text or "") for c in _filhos(r)})
+                     for r in registros)
+    faltam = []
+    for aid in lote["assentos"]:
+        a = _assento(con, aid) or {}
+        try:
+            p = RCM.partes(_texto(a.get("matricula")))
+            chave = _chave_da_matricula({campo: p[ch] for campo, ch in _DA_MATRICULA})
+        except (RCM.MatriculaError, KeyError, TypeError):
+            chave = None
+        if chave is None or chaves.get(chave) != 1:
+            faltam.append(aid)
+    if faltam:
+        raise AlteracaoAcervoError(
+            f"O arquivo abriu ({len(registros)} registro(s)), mas {len(faltam)} dos "
+            f"{len(lote['assentos'])} assento(s) registrados com a {lote['carga']} "
+            "não estão nele uma vez só (assento "
+            + ", ".join(str(x) for x in faltam[:5]) + "): não é o arquivo do lote.")
+    especie = especies.pop().upper()
+    return {"lote": lote, "md5": md5, "especie": especie, "quantos": len(registros),
+            "conferidos": len(lote["assentos"])}
+
+
+def importar_arquivo_da_carga(con, conteudo: bytes, *, cns: str,
+                              registrado_por: str) -> dict:
+    """Confere (`conferir_arquivo_da_carga`) e guarda o arquivo, cifrado. GRAVA,
+    na transação de `con`. Nada vai a disco nem ao SIRC."""
+    c = conferir_arquivo_da_carga(con, conteudo, cns=cns)
+    try:
+        g = SCA.guardar(con, conteudo, carga=c["lote"]["carga"],
+                        hash_anotado=c["lote"]["hash"], especie=c["especie"],
+                        quantos=c["quantos"], origem=SCA.IMPORTACAO,
+                        registrado_por=registrado_por)
+    except SCA.ArquivoDaCargaError as erro:
+        raise AlteracaoAcervoError(str(erro)) from None
+    return {**c, **g}
+
+
 # ------------------------------------------------ a comparação
 
 
@@ -1233,13 +1396,19 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None,
     (None: não declarou). Fica em `p["correcao_da_carga"]` (`{motivo,
     problemas}`); com problema, não vale e não deixa enviar.
 
+    Sem `mrc`, e com o arquivo da inclusão guardado (T075, `sirc_carga_arquivo`),
+    a comparação usa o guardado: `p["mrc_guardado"]` diz qual, e
+    `p["mrc_de_onde"]` diz de onde veio o arquivo comparado («enviado»,
+    «guardado» ou vazio).
+
     `pode_enviar` só é verdade com tudo isso limpo e a comparação feita."""
     p = elegibilidade(con, assento_id)
     p.update({"xml": "", "xml_md5": "", "referencia": "", "blocos": [],
               "retidos": [], "comparacao": None, "erro_do_mrc": "",
               "mrc_md5": "", "pode_enviar": False, "especie": "",
               "mudam_dado": [], "incerto_md5": "", "cpf_do_ato": None,
-              "correcao_da_carga": None})
+              "correcao_da_carga": None, "mrc_guardado": None,
+              "mrc_de_onde": "enviado" if mrc is not None else ""})
     if p["incerto"]:
         achado = _MD5_NA_MENSAGEM.search(_texto(p["incerto"].get("mensagem")))
         p["incerto_md5"] = achado.group(1) if achado else ""
@@ -1272,6 +1441,19 @@ def preparar(con, assento_id: int, *, cns: str, mrc: bytes | None = None,
                     f"{_texto(t.get('registrado_em'))[:16]}: "
                     f"«{_texto(t.get('protocolo'))[:160]}»); corrija o que ele "
                     "apontou antes de mandar de novo")
+    # O ARQUIVO GUARDADO (T075): o upload, quando há, vale; sem ele, o guardado.
+    # Ele passa pelas MESMAS conferências do enviado, logo abaixo.
+    if mrc is None and p["inclusao"]:
+        p["mrc_guardado"] = SCA.do_lote(con, p["inclusao"]["carga"], p["inclusao"]["hash"])
+        if p["mrc_guardado"]:
+            mrc = SCA.ler(con, p["inclusao"]["carga"], p["inclusao"]["hash"])
+            if mrc is None:
+                p["mrc_guardado"] = None
+                p["avisos"].append(
+                    "o arquivo guardado desta carga não abriu (o cofre da pasta de "
+                    "dados não tem a chave dele): envie o .mrc, ou importe-o de novo")
+            else:
+                p["mrc_de_onde"] = "guardado"
     if mrc is not None and not p["inclusao"]:
         p["erro_do_mrc"] = "Sem a inclusão por arquivo registrada, não há com que comparar."
     elif mrc is not None and m["registro"] is None:
@@ -1434,7 +1616,7 @@ def _gravar_desfecho(con, envio_id: int, desfecho: str, resumo: str,
          ORIGEM_DA_TELA))
 
 
-def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
+def enviar(db, assento_id: int, *, mrc: bytes | None, cns: str, marcado: Any,
            digitado: Any, registrado_por: str,
            agora: datetime | None = None, confirmados: Any = (),
            correcao_da_carga: Any = None) -> dict:
@@ -1446,6 +1628,9 @@ def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
     `correcao_da_carga`: o motivo da correção da carga, declarada de novo no
     clique (None: não declarada). Vai para a linha do envio, com quem declarou.
 
+    `mrc` None: vale o arquivo guardado da inclusão (T075), conferido de novo
+    aqui; sem ele, não vai.
+
     Recusa antes do envio com `AlteracaoAcervoError` (nada enviado, nada
     gravado). Devolve `{desfecho, resumo, envio_id, referencia, xml_md5,
     correcao_da_carga}`."""
@@ -1454,6 +1639,10 @@ def enviar(db, assento_id: int, *, mrc: bytes, cns: str, marcado: Any,
     with db.connect() as con:
         p = preparar(con, assento_id, cns=cns, mrc=mrc,
                      correcao_da_carga=correcao_da_carga)
+    if not p["mrc_de_onde"] and p["inclusao"]:
+        raise AlteracaoAcervoError(
+            "Não enviado: não há arquivo guardado desta carga; escolha de novo o "
+            "arquivo .mrc da inclusão — a tela confere tudo outra vez no clique.")
     if not p["pode_enviar"]:
         motivos = (p["recusas"] + p["retidos"]
                    + (p["correcao_da_carga"] or {}).get("problemas", [])

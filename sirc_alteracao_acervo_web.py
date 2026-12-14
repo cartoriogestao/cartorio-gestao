@@ -1,10 +1,18 @@
 """A tela da alteração do acervo pela API (ver `sirc_alteracao_acervo`).
 
 Só o ADMIN. Um assento por vez: a página mostra o que impede, o que vai nos
-blocos dos atos e — com o `.mrc` da inclusão enviado — a comparação campo a
-campo, e só então o botão. O envio confere tudo de novo, com o arquivo enviado
-outra vez: nada do primeiro clique é guardado (nem o `.mrc`, nem o XML aberto).
-A correção da carga (T067-B), declarada no conferir, vai de novo no envio.
+blocos dos atos e — com o `.mrc` da inclusão — a comparação campo a campo, e só
+então o botão. O envio confere tudo de novo: nada do primeiro clique é guardado
+(nem o XML aberto). A correção da carga (T067-B), declarada no conferir, vai de
+novo no envio.
+
+O ARQUIVO GUARDADO (T075, 14/12/2026): com o `.mrc` do lote guardado no banco
+(`sirc_carga_arquivo`), a tela compara sem pedir o upload, e o envio confere de
+novo com o guardado. Sem ele, o upload segue como antes. A tela «Arquivos da
+carga» (`/rcpn/sirc/carga/arquivos`, só o ADMIN) importa UMA vez o `.mrc` que
+subiu antes desta versão: confere o MD5 com o protocolo do lote, abre com o CNS
+da casa e acha os registros do lote, e só então o guarda, cifrado. O arquivo
+não vai a disco, e nada fala com o SIRC.
 
 E a tela «SIRC: data do motivo» (09/12/2026): a data da sentença da averbação
 judicial, que o SIRC exige (`sirc_remessa.data_do_motivo`). Essa é aberta também
@@ -68,28 +76,27 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         """O que impede, o que vai, e — com o `.mrc` — a comparação. Só LÊ."""
         mrc = _mrc() if request.method == "POST" else None
         correcao = _correcao_da_carga() if request.method == "POST" else None
-        if request.method == "POST" and mrc is None:
-            flash("Escolha o arquivo .mrc da inclusão.", "warning")
         with db.connect() as con:
             p = ALTA.preparar(con, assento_id, cns=_cns(), mrc=mrc,
                               correcao_da_carga=correcao)
+        # Sem upload e sem arquivo guardado (T075), o conferir pede o arquivo.
+        if request.method == "POST" and not p["mrc_de_onde"]:
+            flash("Escolha o arquivo .mrc da inclusão.", "warning")
         if p["assento"] is None:
             flash("O assento não existe.", "danger")
             return redirect(url_for("rcpn_sirc_alteracao_acervo_lista"))
         return render_template("rcpn_sirc_alteracao_acervo.html", p=p,
-                               assento=p["assento"], conferiu=mrc is not None,
+                               assento=p["assento"], conferiu=bool(p["mrc_de_onde"]),
                                intervalo=ALTA.INTERVALO_SEGUNDOS)
 
     @app.route("/rcpn/<int:assento_id>/sirc-alteracao-acervo/enviar", methods=["POST"])
     @login_required
     @roles_required("ADMIN")
     def rcpn_sirc_alteracao_acervo_enviar(assento_id: int):
-        """Manda a alteração DESTE assento ao SIRC pela API. Uma por vez."""
+        """Manda a alteração DESTE assento ao SIRC pela API. Uma por vez.
+        Sem upload, vale o arquivo guardado da inclusão (T075); sem os dois,
+        `enviar` recusa antes de tudo."""
         mrc = _mrc()
-        if mrc is None:
-            flash("Não enviado: escolha de novo o arquivo .mrc da inclusão — a "
-                  "tela confere tudo outra vez no clique.", "danger")
-            return _voltar(assento_id)
         try:
             r = ALTA.enviar(db, assento_id, mrc=mrc, cns=_cns(),
                             marcado=request.form.get("confirmo"),
@@ -162,6 +169,48 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               "Registrado: a alteração não consta no SIRC-Web. A tela volta a "
               "deixar mandar.", "success")
         return _voltar(assento_id)
+
+    @app.route("/rcpn/sirc/carga/arquivos", methods=["GET", "POST"])
+    @login_required
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_arquivos():
+        """Os arquivos dos lotes da carga (T075, D2): a lista dos lotes
+        registrados, com o arquivo guardado ou não, e a importação, UMA vez, do
+        `.mrc` que subiu antes desta versão. Cada arquivo se confere sozinho
+        (`sirc_alteracao_acervo.conferir_arquivo_da_carga`) e o que não bate é
+        recusado. Lido para a memória e só; não vai a disco nem ao SIRC."""
+        if request.method == "POST":
+            arquivos = [a for a in request.files.getlist("mrc") if a and a.filename]
+            if not arquivos:
+                flash("Escolha um ou mais arquivos .mrc.", "warning")
+            for arquivo in arquivos:
+                nome = arquivo.filename[:80]
+                conteudo = arquivo.read(ALTA.MAXIMO_DO_MRC + 1)
+                try:
+                    with db.transaction() as con:
+                        feito = ALTA.importar_arquivo_da_carga(
+                            con, conteudo, cns=_cns(), registrado_por=_quem())
+                except ALTA.AlteracaoAcervoError as erro:
+                    flash(f"«{nome}» recusado: {erro}", "danger")
+                    continue
+                except sqlite3.Error as erro:
+                    flash(f"«{nome}» não foi guardado ({erro}).", "danger")
+                    continue
+                carga = feito["lote"]["carga"]
+                if feito["ja_estava"]:
+                    flash(f"«{nome}»: o arquivo da {carga} já estava guardado.", "info")
+                    continue
+                audit("SIRC_CARGA_ARQUIVO_IMPORTADO", "sirc_carga_arquivos", None,
+                      {"carga": carga, "md5": feito["md5"], "especie": feito["especie"],
+                       "quantos": feito["quantos"], "conferidos": feito["conferidos"]})
+                flash(f"«{nome}» guardado como o arquivo da {carga}: "
+                      f"{feito['quantos']} registro(s), os {feito['conferidos']} "
+                      "assento(s) do lote conferidos dentro dele.", "success")
+            return redirect(url_for("rcpn_sirc_carga_arquivos"))
+        with db.connect() as con:
+            lotes = ALTA.lotes_da_carga(con)
+        return render_template("rcpn_sirc_carga_arquivos.html", lotes=lotes,
+                               faltam=sum(1 for x in lotes if not x["guardado"]))
 
     @app.route("/rcpn/<int:assento_id>/sirc-data-do-motivo", methods=["GET", "POST"])
     @login_required

@@ -2385,7 +2385,7 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
             "cpf_incerto_sem_cpf": [r.get("assento_id") for r in candidatos
                                     if r.get(CPF_INCERTO_NA_CARGA)
                                     and r.get("assento_id") not in retidos_ids
-                                    and not cpf_da_carga(r.get("cpf_registrado"))],
+                                    and cpf_vai_ignorado_na_carga(r.get("cpf_registrado"))],
             "por_motivo": por_motivo}
 
 

@@ -6784,19 +6784,35 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     @app.route("/rcpn/alteracao-prenome/<int:alteracao_id>/oficio", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_alteracao_prenome_oficio(alteracao_id: int):
-        """O ofício a um órgão, em PDF ou ODT. Só LÊ (e audita a geração).
+        """O ofício a um órgão, em PDF ou ODT.
 
-        Gerar não é enviar: a comunicação continua pendente até o balcão
-        registrar o envio.
+        ESCREVE o número do ofício na série da casa (`oficios_expedidos`, na
+        primeira vez, um por destino; 14/12/2026) e a última impressão — com
+        auditoria. Até então o número se digitava no formulário. Gerar não é
+        enviar: a comunicação continua pendente até o balcão registrar o envio.
         """
+        import hashlib
+
         import impressao_pdf as PDFIMP
+        import oficios_expedidos as OF
         import rc_alteracao_prenome as ALT
         assento_id, volta = _volta_da_alteracao(alteracao_id)
         destino = _campo("destino")
         try:
-            with db.connect() as con, TEXTOS.lendo_da_casa(con):
+            with db.transaction() as con, TEXTOS.lendo_da_casa(con):
                 alt = next((a for a in ALT.do_assento(con, assento_id)
                             if a["id"] == alteracao_id), None)
+                destinatario = (_campo("oficio_destinatario")
+                                or ALT.POR_CHAVE.get(destino, {}).get("orgao"))
+                try:
+                    oficio = OF.numerar(
+                        con, origem=ALT.origem_do_oficio(destino),
+                        origem_id=alteracao_id,
+                        assunto="Comunicação de alteração de prenome",
+                        destinatario=destinatario, agora=agora(),
+                        usuario=usuario_nome())
+                except OF.OficioError as erro:
+                    raise ALT.AlteracaoError(str(erro)) from None
                 assento = dict(banco(con).um(
                     "SELECT * FROM rc_assentos WHERE id=%s", (assento_id,)))
                 lugar = RCE.lugar_do_assento(con, assento_id)
@@ -6806,21 +6822,28 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 texto = ALT.texto(ALT.claros(
                     alteracao=alt or {}, assento=assento, lugar=lugar, sv=sv(),
                     destino=destino, filiacao=filiacao,
-                    numero=_campo("oficio_numero"),
+                    numero=oficio["numero"],
                     destinatario=_campo("oficio_destinatario"),
                     data_extenso=hoje_extenso()))
+                impressao = hashlib.sha256(
+                    f"{alteracao_id}\n{destino}\n{texto}".encode("utf-8")).hexdigest()
+                OF.anotar_impressao(con, oficio["id"], hash_do_texto=impressao,
+                                    agora=agora())
         except ALT.AlteracaoError as erro:
             flash(str(erro), "danger")
             return redirect(volta)
+        # A AUDITORIA VEM ANTES DO PDF: o número já foi dado.
         audit("RCPN_ALTERACAO_PRENOME_OFICIO_GERADO", "rc_alteracoes_prenome",
               alteracao_id, {"assento_id": assento_id, "destino": destino,
-                             "numero": _campo("oficio_numero") or None,
+                             "numero": oficio["numero"], "numero_novo": oficio["novo"],
+                             "oficio_expedido_id": oficio["id"], "hash": impressao,
                              "formato": _campo("formato") or "padrão"})
-        arquivo = ALT.odt(texto, titulo=f"Ofício — alteração de prenome — "
-                                        f"assento {assento_id}")
+        arquivo = ALT.odt(texto, titulo=f"Ofício n.º {oficio['numero']} — alteração "
+                                        f"de prenome — assento {assento_id}")
         try:
             conteudo, tipo, nome, entrega = PDFIMP.papel_para_baixar(
-                arquivo, nome=f"oficio-alteracao-prenome-{assento_id}-{destino.lower()}",
+                arquivo, nome=f"oficio-{oficio['numero'].replace('/', '-')}"
+                              f"-alteracao-prenome-{destino.lower()}",
                 formato=_campo("formato") or None, get_setting=db.get_setting)
         except PDFIMP.PdfError as erro:
             flash(f"O PDF do ofício não saiu: {erro} Peça em ODT.", "danger")

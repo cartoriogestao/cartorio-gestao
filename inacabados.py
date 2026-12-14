@@ -422,6 +422,26 @@ FONTES: tuple[dict, ...] = (
     #   O dia útil SEM movimento não aparece aqui, porque não há livro dele
     #   para olhar; quem o cobra é o PDF do mês, que recusa juntar enquanto
     #   faltar termo de dia útil.
+    # O OFÍCIO NUMERADO QUE NÃO FECHOU — 14/12/2026 («sistema tem que ter um
+    #   meio de controle dos ofícios expedidos», o titular). O número já saiu
+    #   da série; falta o PDF assinado guardado ou o envio anotado, na ficha
+    #   do ofício. O cancelado sai daqui: o motivo fica na série.
+    {"chave": "OFICIO_EXPEDIDO",
+     "nome": "Ofício numerado sem PDF assinado ou sem envio anotado",
+     "atribuicao": "ADMINISTRATIVO",
+     "tabela": "oficios_expedidos",
+     "onde": "cancelado_em IS NULL AND (assinado_anexo_id IS NULL "
+             "OR enviado_em IS NULL)",
+     "quando": "numerado_em",
+     "rotulo": "numero",
+     "rotulo_2": "assunto",
+     "rotulo_junta": " — ",
+     "terminou": "quando o PDF assinado é guardado e o envio é anotado na "
+                 "ficha do ofício, ou quando o ofício é cancelado com o motivo",
+     "o_acervo": "não entra: a série nasceu em 06/12/2026 e só tem o que o "
+                 "sistema numerou; o papel de antes não se lança um a um",
+     "dias": 3,
+     "tela": "oficios_expedidos_ficha", "parametro": "oficio_id"},
     {"chave": "NUCLEO_DIA_SEM_ENCERRAR",
      "nome": "Dia de protocolo do RCPJ/RTD sem termo de encerramento",
      "atribuicao": "RCPJ_RTD",

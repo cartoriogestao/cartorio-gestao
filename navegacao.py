@@ -396,6 +396,9 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
              _i("Processos", "processos_lista", termos="tarefa expediente malote"),)),
          ("Inspeções", (
              _i("Inspeções", "inspections", termos="correicao"),)),
+         ("Ofícios expedidos", (
+             _i("Ofícios expedidos", "oficios_expedidos", QUATRO,
+                termos="oficio numero correspondencia expedida"),)),
          ("O que ficou pelo caminho", (
              _i("O que ficou pelo caminho", "inacabados_lista", termos="inacabado parado"),)),
          ("Rascunhos", (
@@ -733,6 +736,8 @@ PAI: dict[str, tuple[str, str]] = {
     # Processos
     "checklist_run": ("MALOTE", "Checklists"),
     "inspection_detail": ("MALOTE", "Inspeções"),
+    # A ficha do ofício expedido abre na seção da lista (14/12/2026).
+    "oficios_expedidos_ficha": ("MALOTE", "Ofícios expedidos"),
     "inacabados_anotar": ("MALOTE", "O que ficou pelo caminho"),
     "recurrence_detail": ("MALOTE", "Obrigações recorrentes"),
     "expediente_detail": ("MALOTE", "Processos"),

@@ -128,6 +128,20 @@ SEXOS = {"M": "MASCULINO", "F": "FEMININO"}
 #: O papel do ofício, editável em Modelos, e uma peça por destino.
 CHAVE_DO_PAPEL = "RC_OFICIO_ALTERACAO_PRENOME"
 
+#: A origem do número na série dos ofícios expedidos (`oficios_expedidos`,
+#: 14/12/2026): um ofício por destino de cada alteração, «rc_alteracoes_prenome/TSE».
+ORIGEM_DO_OFICIO = "rc_alteracoes_prenome"
+
+
+def origem_do_oficio(destino: str) -> str:
+    """A origem do ofício daquele destino na série da casa. Só calcula.
+
+    Recusa o destino que não sai por ofício, ANTES de gastar número.
+    """
+    if destino not in POR_CHAVE or not POR_CHAVE[destino]["oficio"]:
+        raise AlteracaoError("Esta comunicação não sai por ofício.")
+    return f"{ORIGEM_DO_OFICIO}/{destino}"
+
 
 def peca_do_destino(destino: str) -> str:
     """A peça do papel com o pedido próprio daquele destino."""

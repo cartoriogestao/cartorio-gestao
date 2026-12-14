@@ -2103,8 +2103,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                lancamentos=lanc, SITUACOES=SITUACOES,
                                soma=soma, pendente=pendente, busca_ato=busca,
                                achados=achados, TABELAS=EMOL.TABELAS_FAIXA,
-                               ATALHOS_FAIXA=EMOL.ATALHOS_NA_FAIXA,
-                               SERVICOS_BASE_METADE=EMOL.SERVICOS_TJ_BASE_METADE_NA_16_9,
+                               ATALHOS_FAIXA=EMOL.TODOS_OS_ATALHOS_NA_FAIXA,
+                               SERVICOS_BASE_METADE=EMOL.SERVICOS_TJ_PEDEM_O_VALOR_DO_IMOVEL,
                                # RELATO #52: o rótulo do botão diz quantos
                                # faltam, e a forma de pagamento do lote é
                                # escolhida uma vez só — o pagamento é um.
@@ -2530,7 +2530,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                achados=achados,
                                busca=busca, protocolo_id=protocolo_id,
                                vazio_sem_busca=not bool(busca),
-                               SERVICOS_BASE_METADE=EMOL.SERVICOS_TJ_BASE_METADE_NA_16_9)
+                               SERVICOS_BASE_METADE=EMOL.SERVICOS_TJ_PEDEM_O_VALOR_DO_IMOVEL)
 
     def _quem_esta_no_balcao() -> str | None:
         """O nome de quem esta logado, pelo mesmo caminho da auditoria.
@@ -2725,9 +2725,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # 16.9 com metade da base. Sem o valor do imóvel não há conta.
             codigo_atalho = EMOL.codigo_tj_do_atalho(tabela)
             if codigo_atalho and not base:
+                # O 16.36 (T073) é 50% do valor do registro pelo valor do
+                # imóvel inteiro — não é a área, como no 16.22.4.1.
+                qual_valor = ("o valor do imóvel"
+                              if codigo_atalho in EMOL.SERVICOS_TJ_METADE_DO_VALOR_NA_16_3
+                              else "o valor da área")
                 flash(
                     f"O item {codigo_atalho} depende do valor do imóvel. "
-                    "Informe o valor da área na caixa «Tabela».",
+                    f"Informe {qual_valor} na caixa «Tabela».",
                     "danger",
                 )
                 return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
@@ -2797,6 +2802,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     f"O item {str(item.get('codigo_tj') or '').strip()} depende "
                     "do valor do imóvel: escolha-o na caixa «Tabela» e informe "
                     "o valor.",
+                    "danger",
+                )
+                return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
+            # O 16.36 (USUCAPIÃO, T073 de 14/12/2026): o mesmo zero do cadastro.
+            # Pela busca ele entrava a R$ 0,00 e o selo saía pago por um item
+            # de nada. O preço é 50% do valor da faixa 16.3 do valor do imóvel
+            # (`EMOL.metade_da_faixa`), e só a caixa «Tabela» pede o valor.
+            if (item.get("origem_valor") == "TABELA"
+                    and str(item.get("codigo_tj") or "").strip()
+                    in EMOL.SERVICOS_TJ_METADE_DO_VALOR_NA_16_3):
+                flash(
+                    f"O item {str(item.get('codigo_tj') or '').strip()} "
+                    "(usucapião) não entra a R$ 0,00: ele custa 50% do valor do "
+                    "registro (tabela 16.3) pelo valor do imóvel. Escolha-o na "
+                    "caixa «Tabela» e informe o valor do imóvel. Nada foi "
+                    "acrescentado.",
                     "danger",
                 )
                 return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))

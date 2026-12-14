@@ -2011,14 +2011,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 # pagou. Ligação trocada (o Total bate com outro item do
                 # protocolo) não abre: retificador não resolve.
                 if _item_do_selo and _bd.tem_tabela("sd_selos"):
+                    _ato_por_id = {int(x["id"]): dict(x) for x in atos}
                     for r in _bd.ler(
                             """SELECT ato_id, numero, texto FROM sd_selos
                                 WHERE tabela = 'ri_atos' AND ato_id = ANY(%s)
                                   AND cancelado_em IS NULL AND caminho LIKE %s
                                 ORDER BY id""",
                             (list(_item_do_selo), "%com-valor%")):
+                        # O 16.36 (T073): o Total que é os 50% da faixa 16.3
+                        # da base do ato é selo certo — o item é que está
+                        # errado (`selo_certo`), e o quadro diz isso.
+                        _ato = _ato_por_id.get(int(r["ato_id"])) or {}
                         _d = AS.total_do_selo_contra_o_item(
-                            _cr, r["texto"], _item_do_selo.get(int(r["ato_id"])))
+                            _cr, r["texto"], _item_do_selo.get(int(r["ato_id"])),
+                            codigo_tj=_ato.get("codigo_tj"),
+                            base_centavos=_ato.get("base_calculo_centavos"))
                         if _d and not _d["trocado"]:
                             _alerta_total.setdefault(
                                 int(r["ato_id"]), _d | {"numero": r["numero"]})

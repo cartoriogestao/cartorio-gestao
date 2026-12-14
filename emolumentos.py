@@ -123,6 +123,38 @@ ATALHOS_NA_FAIXA = {
     ),
 }
 
+# O ITEM 16.36 (USUCAPIAO NO RI) — T073, medido na producao em 14/12/2026.
+# O texto do item manda «50% do valor previsto na tabela para o registro (item
+# 16.3)»: e a METADE DO VALOR da faixa 16.3 achada pela base CHEIA, e nao a
+# faixa 16.3 da metade da base (como no 16.22.4.1). As faixas nao sao
+# proporcionais: num imovel da faixa 16.3.21 (Total R$ 8.736,26), a metade da
+# base cai na 16.3.18 e dava R$ 4.474,29; o certo e R$ 4.368,13.
+#
+# O Portal do Selo faz assim, e o caixa faz igual (`metade_da_faixa`): o Total
+# e a metade do Total da faixa, cada fundo e a metade do fundo da faixa, e o
+# emolumento e o que sobra. O cadastro do servico tem total zero, e pela busca
+# o item entrava a R$ 0,00.
+SERVICOS_TJ_METADE_DO_VALOR_NA_16_3 = frozenset({
+    "16.36",
+})
+
+# Os servicos de total zero no cadastro cujo preco pede o valor do imovel —
+# a busca por codigo nao os acrescenta (nao tem onde digitar o valor).
+SERVICOS_TJ_PEDEM_O_VALOR_DO_IMOVEL = (
+    SERVICOS_TJ_BASE_METADE_NA_16_9 | SERVICOS_TJ_METADE_DO_VALOR_NA_16_3)
+
+# O atalho do 16.36 na caixa «Tabela». Fica num mapa proprio, e nao em
+# ATALHOS_NA_FAIXA: a conta e outra (metade do valor, nao metade da base).
+ATALHOS_METADE_DO_VALOR_NA_16_3 = {
+    PREFIXO_ATALHO_FAIXA + "16.36": (
+        "16.36 — Registro de Imóveis: usucapião — 50% do valor do registro "
+        "(tabela 16.3, valor do imóvel)"
+    ),
+}
+
+# Todos os atalhos da caixa «Tabela», na ordem em que a tela os mostra.
+TODOS_OS_ATALHOS_NA_FAIXA = {**ATALHOS_NA_FAIXA, **ATALHOS_METADE_DO_VALOR_NA_16_3}
+
 # Texto do ato quando o cadastro nao trouxe descricao. A faixa 16.9 descreve
 # o registro torrens, nao esta averbacao: sem isto o protocolo saia so com
 # o parentese da base.
@@ -133,11 +165,16 @@ DESCRICAO_QUANDO_O_SERVICO_NAO_TEM = {
     ),
 }
 
+# O mesmo para o 16.36. Fica fora do mapa de cima de proposito: aquele e o do
+# corte da base na 16.9.
+DESCRICAO_DO_16_36_QUANDO_O_SERVICO_NAO_TEM = "Usucapião no Registro de Imóveis"
+
 
 def codigo_tj_do_atalho(chave: str) -> str | None:
     """O codigo TJ de um atalho da caixa «Tabela», ou None se e faixa comum."""
     texto = str(chave or "")
-    if not texto.startswith(PREFIXO_ATALHO_FAIXA) or texto not in ATALHOS_NA_FAIXA:
+    if (not texto.startswith(PREFIXO_ATALHO_FAIXA)
+            or texto not in TODOS_OS_ATALHOS_NA_FAIXA):
         return None
     codigo = texto[len(PREFIXO_ATALHO_FAIXA):].strip()
     return codigo or None
@@ -504,6 +541,35 @@ def faixa_por_valor(con, valor: Any, tabela: int = TABELA_RI,
     return achado
 
 
+#: A origem do valor do item 16.36 em `cx_protocolo_atos.origem_valor`.
+ORIGEM_METADE_DO_VALOR_16_3 = "METADE_DO_VALOR_16.3"
+
+
+def metade_da_faixa(faixa: dict) -> dict:
+    """A metade do VALOR de uma faixa, como o Portal do Selo calcula. Só calcula.
+
+    Medido no selo do 16.36 de 14/12/2026 (faixa 16.3.21, Total R$ 8.736,26):
+    o Total é a metade do Total da faixa (R$ 4.368,13); cada fundo é a metade
+    do fundo, com o meio centavo para cima (FERC R$ 234,01 → R$ 117,01; FERRFIS
+    R$ 78,00 → R$ 39,00); e o emolumento é o que sobra (R$ 3.900,10). Assim a
+    soma fecha com o Total, sem o centavo perdido de cortar cada parte.
+
+    Devolve a faixa com os valores trocados pela metade (texto em reais, como
+    `cx_faixas`); `de`, `ate`, `codigo_tj` e `vigencia` ficam como vieram.
+    """
+    fundos = ("ferc", "femp", "fadep", "ferrfis")
+    total = centavos(faixa.get("total"))
+    if total <= 0:
+        total = sum(centavos(faixa.get(c)) for c in ("emolumentos",) + fundos)
+    meio_total = (total + 1) // 2
+    meios = {c: (centavos(faixa.get(c)) + 1) // 2 for c in fundos}
+    saida = dict(faixa)
+    saida.update({c: reais(v) for c, v in meios.items()})
+    saida["emolumentos"] = reais(meio_total - sum(meios.values()))
+    saida["total"] = reais(meio_total)
+    return saida
+
+
 def calcular_item(con, servico: int | None = None, tabela: int | None = None,
                   base: Any = None, quantidade: int = 1,
                   vigencia: int | None = None, imoveis: int = 1) -> dict | None:
@@ -575,6 +641,23 @@ def calcular_item(con, servico: int | None = None, tabela: int | None = None,
                     achado["descricao"] = (
                         f"{descricao_do_ato}{sufixo}" if descricao_do_ato
                         else sufixo)
+        elif codigo_tj_servico in SERVICOS_TJ_METADE_DO_VALOR_NA_16_3:
+            # O 16.36: a faixa 16.3 pela base CHEIA, e o item cobra a metade
+            # do valor dela (`metade_da_faixa`). Sem base, fica o zero do
+            # cadastro, e a tela recusa (origem TABELA).
+            base_cheia = _cent(base)
+            if base_cheia > 0:
+                descricao_do_ato = ((achado.get("descricao") or "").strip()
+                                    or DESCRICAO_DO_16_36_QUANDO_O_SERVICO_NAO_TEM)
+                faixa = faixa_por_valor(con, reais(base_cheia), TABELA_RI, vigencia)
+                origem = ORIGEM_METADE_DO_VALOR_16_3
+                achado = None
+                if faixa is not None:
+                    achado = metade_da_faixa(faixa)
+                    achado["codigo_tj"] = codigo_tj_servico
+                    achado["descricao"] = (
+                        f"{descricao_do_ato} (50% do valor da faixa "
+                        f"{faixa.get('codigo_tj') or '16.3'}, tabela 16.3)")
     elif tabela is not None:
         achado = faixa_por_valor(con, base, tabela, vigencia)
         origem = "FAIXA"

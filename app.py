@@ -3762,6 +3762,10 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     onr_ir_inteiro_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
     import onr_ir_lotes_web
     onr_ir_lotes_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
+    # O PGV-CNM DA ONR (RI028, 14/12/2026): a carga inicial do CNM, por clique do titular,
+    # e a fila do envio contínuo que a abertura e o encerramento alimentam.
+    import ri_pgv_cnm_web
+    ri_pgv_cnm_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
 
     import ri_onr_web
     ri_onr_web.registrar_rotas(app, db, login_required, roles_required, audit,

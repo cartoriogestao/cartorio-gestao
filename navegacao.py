@@ -209,6 +209,7 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
              _i("Exportação ONR", "ri_onr", AM),
              _i("Indicador Real: o arquivo inteiro", "onr_ir", AM, antigo="Indicador Real — o arquivo inteiro", termos="xml acervo onr"),
              _i("Indicador Real: lotes para o portal", "onr_ir_lotes", A, termos="livro 4 json oficio eletronico importar"),
+             _i("ONR: PGV-CNM", "ri_pgv_cnm", AM, termos="cnm codigo nacional de matricula provimento 143 carga inicial"),
              _i("Carga do Next Cloud SAS", "ri_onr_next_cloud", AM),
              _i("CNIB", "ri_cnib", antigo="CNIB — indisponibilidade", termos="indisponibilidade"),
              _i("CNIB: o que espera seu okay", "ri_cnib_pendentes", antigo="CNIB — o que espera seu okay"),

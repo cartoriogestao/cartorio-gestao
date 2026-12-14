@@ -1,0 +1,70 @@
+<?xml version="1.0"?>
+<xs:schema attributeFormDefault="unqualified" elementFormDefault="qualified" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="LOTE">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="REGISTRO" maxOccurs="unbounded" minOccurs="0">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element type="xs:integer" name="SEQ">
+				<xs:annotation>
+	                <xs:documentation>
+						ID SEQUENCIA (ID unica dentro do arquivo);
+	                </xs:documentation>
+                </xs:annotation>
+              </xs:element>	
+              <xs:element type="xs:string" name="TIPO">
+				<xs:annotation>
+	                <xs:documentation>
+						TIPO:
+		                  I – Inserção, novo registro;
+		                  A – Atualização, alteração de um registro;
+	                </xs:documentation>
+                </xs:annotation>
+              </xs:element>	
+              <xs:element type="xs:integer" name="LIVRO">
+				<xs:annotation>
+	                <xs:documentation>
+						LIVRO:
+		                  2 – Livro de Matrícula Livro 2;
+		                  3 – Livro 3 Auxiliar;
+	                </xs:documentation>
+                </xs:annotation>
+              </xs:element>	
+              <xs:element type="xs:integer" name="NUM">
+				<xs:annotation>
+	                <xs:documentation>
+						Número do registro ou da Matrícula;
+	                </xs:documentation>
+                </xs:annotation>
+              </xs:element>
+              <xs:element type="xs:string" name="CNM">
+				<xs:annotation>
+	                <xs:documentation>
+						CNM completo com mascará (CCCCCC.L.NNNNNNN-DD);
+						- CCCCCC = CNS (6 caracteres);
+						- L = Livro (1 caractere);
+						- NNNNNNN = Número do registro (7 caráteres);
+						- DD = Digito Verificador (2 caracteres);
+	                </xs:documentation>
+                </xs:annotation>
+              </xs:element>
+              <xs:element type="xs:integer" name="SITUACAO">
+				<xs:annotation>
+	                <xs:documentation>
+						Código da situação do registro;
+						0 - Ativa;
+						1 - Anulada;
+						2 - Encerrada;
+						3 - Cancelada;
+						4 - Inexistente;
+	                </xs:documentation>
+                </xs:annotation>
+              </xs:element>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

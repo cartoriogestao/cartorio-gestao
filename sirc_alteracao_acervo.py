@@ -144,11 +144,24 @@ A MATRÍCULA REFEITA DEPOIS DO ENVIO (T075-B, decisão do titular de 14/12/2026)
     não acharia o registro no SIRC, ou acharia o de outro. Os outros do lote
     seguem com o mesmo arquivo.
 
+O ROBÔ DA ALTERAÇÃO (T075-C, decisões D4 a D7 do titular de 14/12/2026)
+    `sirc_alteracao_auto` manda sozinho SÓ a averbação de CPF do nascimento cuja
+    única diferença para o arquivo guardado é o par do CPF (o número entra, o
+    marcador de ignorado sai). Ele não tem caminho próprio: usa `preparar` e
+    `enviar` daqui, com a régua dele no lugar das caixas (`enviar(conferir=)`),
+    a mesma linha INCERTO antes da chamada, o mesmo `ler_desfecho` e a mesma
+    trava. O INCERTO dele bloqueia este assento como o da tela, e se resolve
+    no mesmo botão.
+    D5: o nascimento cuja inclusão levou o CPF «ignorado» no arquivo guardado
+    não é «CPF já foi na inclusão» (`cpf_foi_ignorado_na_inclusao`, lido pela
+    régua do gestor).
+
 O QUE NÃO FAZ
-    Não entra na rotina automática (`sirc_envio_auto`), não faz lote, não manda
-    dois de uma vez (intervalo de 60 s medido pela última linha DESTA tela), não
-    grava o XML decifrado nem o `.mrc` enviado no upload (só a importação o
-    guarda, cifrado), e nada disso vai para log.
+    Não entra na rotina das inclusões (`sirc_envio_auto`), não faz lote, não
+    manda dois de uma vez (intervalo de 60 s contado pelo banco, de qualquer
+    envio ao SIRC: a tela, o robô das inclusões e o da alteração —
+    `sirc_intervalo`), não grava o XML decifrado nem o `.mrc` enviado no upload
+    (só a importação o guarda, cifrado), e nada disso vai para log.
 """
 from __future__ import annotations
 
@@ -156,14 +169,13 @@ import gzip
 import hashlib
 import io
 import json
-import math
 import re
 import time
 from collections import Counter
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -175,6 +187,7 @@ import rc_cpf as RCPF
 import rc_matricula as RCM
 import sirc_carga_arquivo as SCA
 import sirc_cliente as SC
+import sirc_intervalo as SINT
 import sirc_remessa as SIRC
 from bd_nativo import banco
 
@@ -299,6 +312,56 @@ def _inclusao_desta_casa(con, protocolo: Any) -> dict | None:
     if achado and SCA.do_lote(con, achado.group(1), achado.group(2)):
         return {"carga": achado.group(1), "hash": achado.group(2).lower()}
     return None
+
+
+def cpf_foi_ignorado_na_inclusao(con, assento_id: int,
+                                 _abertos: dict | None = None) -> bool | None:
+    """Se a inclusão do NASCIMENTO pela carga por arquivo levou o CPF do
+    registrado «ignorado» (True) ou o número (False), lido no `.mrc` guardado
+    (T075). None quando não se sabe: sem uma inclusão só, sem o arquivo
+    guardado, ele não abre, ou a matrícula mudou depois do envio (T075-B: a de
+    agora acharia outro registro). Só lê; `_abertos` guarda o XML de cada
+    arquivo aberto, para quem pergunta de muitos assentos.
+
+    D5 (T075): a averbação do CPF desse nascimento não «já foi na inclusão»,
+    ainda que lavrada antes da carga."""
+    a = _assento(con, assento_id)
+    if a is None or _texto(a.get("especie")).upper() != "NASCIMENTO":
+        return None
+    inclusoes = [e for e in envios_do_assento(con, assento_id)
+                 if e.get("central") == CENTRAL
+                 and _texto(e.get("situacao")).upper() == GENV.ENVIADO
+                 and e.get("origem") != ORIGEM_DA_TELA
+                 and _texto(e.get("referencia")).startswith("rc_assentos:")
+                 and _inclusao_desta_casa(con, e.get("protocolo"))]
+    if len(inclusoes) != 1:
+        return None
+    if _matricula_mudada(con, a, inclusoes[0].get("enviado_em")):
+        return None
+    lote = _inclusao_desta_casa(con, inclusoes[0]["protocolo"])
+    abertos = {} if _abertos is None else _abertos
+    chave = (lote["carga"], lote["hash"])
+    if chave not in abertos:
+        abertos[chave] = None
+        mrc = SCA.ler(con, lote["carga"], lote["hash"])
+        if mrc is not None:
+            bd = banco(con)
+            cns = ""
+            for nome in ("serventia_cns", "ri_cns"):
+                linha = bd.um("SELECT value FROM settings WHERE key = %s", (nome,))
+                cns = cns or _texto(linha["value"] if linha else "")
+            try:
+                abertos[chave] = abrir_mrc(mrc, cns=cns, hash_anotado=lote["hash"])
+            except AlteracaoAcervoError:
+                pass
+    if abertos[chave] is None:
+        return None
+    try:
+        registro = achatar(registro_da_matricula(abertos[chave], a.get("matricula")))
+    except (AlteracaoAcervoError, RCM.MatriculaError):
+        return None
+    return (not _texto(registro.get("cpf"))
+            or _texto(registro.get("cpfIgnorado")).lower() == "true")
 
 
 def envios_do_assento(con, assento_id: int) -> list[dict]:
@@ -624,21 +687,25 @@ def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int):
     return max(datas) if datas else None
 
 
-def _ja_enviado(con, assento_id: int):
+def _ja_enviado(con, assento_id: int, enviados: set[str] | None = None):
     """A data do ato mais novo já registrado como alteração (tudo o que não é
-    REJEITADO conta, como no gestor: o ENVIADO, o JA_NO_SIRC e a DISPENSA)."""
-    if not banco(con).tem_tabela("ge_envios"):
-        return None
-    return _ultimo_envio_da_alteracao(GC._referencias_enviadas(con, CENTRAL),
-                                      assento_id)
+    REJEITADO conta, como no gestor: o ENVIADO, o JA_NO_SIRC e a DISPENSA).
+    `enviados`: as referências já lidas (`GC._referencias_enviadas`), para quem
+    pergunta de muitos assentos (o robô da alteração)."""
+    if enviados is None:
+        if not banco(con).tem_tabela("ge_envios"):
+            return None
+        enviados = GC._referencias_enviadas(con, CENTRAL)
+    return _ultimo_envio_da_alteracao(enviados, assento_id)
 
 
-def _pendentes(con, assento_id: int, atos: list[dict]) -> list[dict]:
+def _pendentes(con, assento_id: int, atos: list[dict],
+               enviados: set[str] | None = None) -> list[dict]:
     """Os atos que o #738 cobra deste assento: lavrados AQUI (a origem do ato não
     é do acervo), do corte em diante, e depois da última alteração registrada.
     A régua é a de `regra_sirc_alteracao_do_acervo`, e não outra — mas escrita
     aqui, porque a produção não tem o #738 (ver o cabeçalho)."""
-    ja = _ja_enviado(con, assento_id)
+    ja = _ja_enviado(con, assento_id, enviados)
     saida = []
     for ato in atos:
         if _texto(ato.get("origem")) in GC.ORIGENS_DO_ACERVO:
@@ -1651,20 +1718,10 @@ def confirmacao_confere(p: dict, marcado: Any, digitado: Any) -> bool:
 
 
 def segundos_que_faltam(con, agora: datetime) -> int:
-    """Quanto falta para o minuto entre envios, pela última linha desta tela."""
-    bd = banco(con)
-    if not bd.tem_tabela("ge_envios"):
-        return 0
-    ultimo = bd.valor("SELECT MAX(registrado_em) FROM ge_envios WHERE origem = %s",
-                      (ORIGEM_DA_TELA,))
-    if not ultimo:
-        return 0
-    try:
-        quando = datetime.fromisoformat(_texto(ultimo)[:19])
-    except ValueError:
-        return 0
-    passado = (agora - quando).total_seconds()
-    return 0 if passado >= INTERVALO_SEGUNDOS else math.ceil(INTERVALO_SEGUNDOS - passado)
+    """Quanto falta para o minuto entre envios. Desde a T075-C, contado de
+    QUALQUER envio ao SIRC — esta tela, o robô da alteração e o das inclusões
+    (`sirc_intervalo`), e não só das linhas desta tela."""
+    return SINT.segundos_que_faltam(con, agora)
 
 
 def ler_desfecho(resultado: Any, *, matricula: Any, referencia: str) -> tuple[str, str]:
@@ -1735,7 +1792,9 @@ def _gravar_desfecho(con, envio_id: int, desfecho: str, resumo: str,
 def enviar(db, assento_id: int, *, mrc: bytes | None, cns: str, marcado: Any,
            digitado: Any, registrado_por: str,
            agora: datetime | None = None, confirmados: Any = (),
-           correcao_da_carga: Any = None) -> dict:
+           correcao_da_carga: Any = None,
+           conferir: Callable[[dict], str] | None = None,
+           pasta: Any = None) -> dict:
     """Confere tudo de novo, grava o INCERTO, chama o SIRC e grava o desfecho.
 
     `confirmados`: os `token` das diferenças de valor que o ADMIN marcou, uma a
@@ -1746,6 +1805,11 @@ def enviar(db, assento_id: int, *, mrc: bytes | None, cns: str, marcado: Any,
 
     `mrc` None: vale o arquivo guardado da inclusão (T075), conferido de novo
     aqui; sem ele, não vai.
+
+    `conferir` (T075-C, o robô da alteração): a régua de quem manda sem gente.
+    Recebe o `p` refeito aqui — o MESMO que vai — e o motivo que ela devolver
+    impede o envio, antes do INCERTO. `pasta`: a pasta de dados da credencial
+    do SIRC (o corredor da automação); None, a de sempre.
 
     Recusa antes do envio com `AlteracaoAcervoError` (nada enviado, nada
     gravado). Devolve `{desfecho, resumo, envio_id, referencia, xml_md5,
@@ -1776,6 +1840,9 @@ def enviar(db, assento_id: int, *, mrc: bytes | None, cns: str, marcado: Any,
     if not confirmacao_confere(p, marcado, digitado):
         raise AlteracaoAcervoError(
             "Não enviado: marque a caixa e digite a matrícula (ou o id) do assento.")
+    motivo = conferir(p) if conferir is not None else ""
+    if motivo:
+        raise AlteracaoAcervoError(f"Não enviado: {motivo}")
     # O minuto também vale para o processo: `sirc_cliente._bater` recusa antes
     # da rede, e essa recusa, depois do INCERTO gravado, bloquearia à toa.
     ultimo = getattr(SC, "_ULTIMO_ENVIO", None)
@@ -1795,11 +1862,12 @@ def enviar(db, assento_id: int, *, mrc: bytes | None, cns: str, marcado: Any,
         if faltam:
             raise AlteracaoAcervoError(
                 f"Não enviado: o SIRC exige {INTERVALO_SEGUNDOS} s entre dois envios "
-                f"desta tela. Faltam {faltam} s.")
+                f"(desta tela ou dos robôs). Faltam {faltam} s.")
         envio_id = _gravar_inicio(con, p, registrado_por=registrado_por, agora=agora)
     matricula = _texto(a.get("matricula"))
     try:
-        resultado = SC.enviar(p["especie"], p["xml"], cns=cns)
+        resultado = SC.enviar(p["especie"], p["xml"], cns=cns,
+                              **({"pasta": pasta} if pasta is not None else {}))
     except CRED.CredencialError as erro:
         # A credencial se lê antes de abrir conexão (`sirc_cliente._bater`).
         desfecho, resumo = NAO_ENVIADO, f"sem credencial do SIRC: {erro}"[:300]

@@ -44,6 +44,12 @@ UMA TENTATIVA POR REGISTRO, E ELA FICA ESCRITA ANTES DE SAIR
     e o registro seguia cobrado para sempre. Quem reconhece a frase é
     `sirc_cliente.ja_estava_no_sirc`, a mesma da tela.
 
+O MINUTO ENTRE ENVIOS É DE TODOS (T075-C, 14/12/2026)
+    Antes de cada envio, espera o minuto desde o último envio ao SIRC de
+    QUALQUER um — a tela da alteração, o robô da alteração e este —, contado
+    pelo banco (`sirc_intervalo`): cada um roda num processo, e a trava de
+    `sirc_cliente` só vê o seu.
+
 QUANDO PARA TUDO
     Falha SOAP (senha recusada, por exemplo), rede que caiu no meio ou resposta
     que não se lê: a rodada acaba ali e as seguintes não mandam, até alguém
@@ -65,6 +71,7 @@ import gestor_envios as GENV
 import identidade_do_robo as IDR
 import rc_centrais_na_lavratura as LAV
 import sirc_cliente as SC
+import sirc_intervalo as SINT
 import sirc_remessa as SIRC
 from bd_nativo import banco
 
@@ -246,7 +253,7 @@ def _enviar_um(db, p: dict, *, cns: str, pasta: Any) -> tuple[str, str]:
     return "INCERTO", "a resposta do SIRC não diz se aceitou"
 
 
-def rodar(ctx, *, dormir=time.sleep) -> dict:
+def rodar(ctx, *, dormir=time.sleep, relogio=datetime.now) -> dict:
     """A rodada do processo na central. Sem as travas abertas, só mede."""
     par = ctx.parametros
     modo = GERAL if str(par.get("modo") or "").strip().upper() == GERAL else PILOTO
@@ -288,8 +295,11 @@ def rodar(ctx, *, dormir=time.sleep) -> dict:
                    erro="credencial não cadastrada")
     acoes, contas, parou = [], {}, None
     for i, p in enumerate(prontos[:limite]):
-        if i:
-            dormir(SIRC.INTERVALO_MINIMO_SEGUNDOS + 1)
+        with ctx.db.connect() as con:
+            faltam = SINT.segundos_que_faltam(con, relogio())
+        if i or faltam:
+            dormir(max(SIRC.INTERVALO_MINIMO_SEGUNDOS + 1 if i else 0,
+                       faltam + 1 if faltam else 0))
         desfecho, motivo = _enviar_um(ctx.db, p, cns=cns, pasta=ctx.pasta_dados)
         contas[desfecho] = contas.get(desfecho, 0) + 1
         acoes.append({"acao": "envio ao SIRC", "assento_id": int(p["assento_id"]),

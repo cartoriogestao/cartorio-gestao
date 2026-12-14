@@ -14,6 +14,12 @@ subiu antes desta versão: confere o MD5 com o protocolo do lote, abre com o CNS
 da casa e acha os registros do lote, e só então o guarda, cifrado. O arquivo
 não vai a disco, e nada fala com o SIRC.
 
+O ROBÔ DA ALTERAÇÃO (T075-C, 14/12/2026): a lista mostra o que o processo
+RCPN_SIRC_ALTERACAO (`sirc_alteracao_auto`) mandaria a seguir, por que cada um
+dos outros não vai sozinho, as últimas rodadas e a lista «CPF já foi na
+inclusão» (D5), com o botão da dispensa que já existe em «Envios às Centrais»
+(`gestor_web`, com o motivo e a auditoria). Só lê; quem manda é a rodada.
+
 E a tela «SIRC: data do motivo» (09/12/2026): a data da sentença da averbação
 judicial, que o SIRC exige (`sirc_remessa.data_do_motivo`). Essa é aberta também
 à escrevente, porque a remessa do dia retém por ela e manda informar ali.
@@ -21,10 +27,12 @@ judicial, que o SIRC exige (`sirc_remessa.data_do_motivo`). Essa é aberta tamb�
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 
 from flask import flash, redirect, render_template, request, url_for
 
 import sirc_alteracao_acervo as ALTA
+import sirc_alteracao_auto as AALT
 
 
 def registrar_rotas(app, db, login_required, roles_required, audit,
@@ -64,10 +72,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     @login_required
     @roles_required("ADMIN")
     def rcpn_sirc_alteracao_acervo_lista():
-        """Os assentos do acervo com ato lavrado aqui por mandar. Só LÊ."""
+        """Os assentos do acervo com ato lavrado aqui por mandar, e o quadro do
+        robô da alteração (T075-C). Só LÊ."""
         with db.connect() as con:
             itens = ALTA.pendentes(con)
-        return render_template("rcpn_sirc_alteracao_acervo_lista.html", itens=itens)
+            robo = AALT.painel(con, agora=datetime.now(), cns=_cns())
+        return render_template("rcpn_sirc_alteracao_acervo_lista.html", itens=itens,
+                               robo=robo)
 
     @app.route("/rcpn/<int:assento_id>/sirc-alteracao-acervo", methods=["GET", "POST"])
     @login_required

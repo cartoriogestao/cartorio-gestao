@@ -854,9 +854,22 @@ def _whatsapp(casa) -> None:
     casa.pagina("whatsapp_midia", mensagem_id=foto)
 
 
+def _oficios_expedidos(casa) -> None:
+    """Um ofício avulso da série do ano: antes, o início do ano (nenhum no papel), que a numeração exige."""
+    import oficios_expedidos as OF
+
+    ano = date.today().year
+    _postar(casa, "/oficios-expedidos/inicio", r"^/oficios-expedidos", ano=str(ano), ultimo_no_papel="0")
+    r = _postar(casa, "/oficios-expedidos/avulso", r"^/oficios-expedidos/\d+$", chave=str(OF.nova_chave()),
+                assunto="Pedido de certidão", destinatario="Cartório Modelo", referencia="Ofício de exemplo")
+    oficio = _numero_no_fim(r)
+    _anotar(casa, oficio_expedido=oficio)
+    casa.pagina("oficios_expedidos_ficha", oficio_id=oficio)
+
+
 PARTES = (_balcao, _andamento_e_inacabados, _cobranca, _nfse, _tarefas, _expedientes, _rotinas, _avisos, _senhas,
           _ouvidoria, _pld, _correcoes, _despesas, _livros, _nucleo, _modelos, _robos, _desenvolvimento,
-          _automacao, _ajuda, _selos, _whatsapp)
+          _automacao, _ajuda, _selos, _whatsapp, _oficios_expedidos)
 
 
 def _atendimento_e_treinamento(casa) -> None:

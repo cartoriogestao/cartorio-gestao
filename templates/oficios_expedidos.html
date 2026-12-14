@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% block title %}Ofícios expedidos{% endblock %}
+{% block heading %}<h1>Ofícios expedidos</h1>{% endblock %}
+{% block content %}
+{# OS OFÍCIOS EXPEDIDOS (14/12/2026): uma série por ano para a casa inteira
+   («NNN/AAAA», decisão do titular de 06/12/2026). O número não volta à série:
+   o ofício que não seguiu se cancela com o motivo, e o número fica ocupado. #}
+<section class="panel">
+  <p>Uma série por ano para a serventia inteira. Os ofícios que o sistema gera pegam o número
+  sozinhos; o ofício escrito fora do sistema se registra aqui e pega o próximo da mesma série.
+  <strong>O número dado não volta</strong>: o ofício que não seguiu se cancela com o motivo.</p>
+  <p>Próximo número de {{ ano }}: <strong>{{ proximo }}</strong>
+  {% if pendentes %} · <a href="{{ url_for('oficios_expedidos', ano=ano, situacao='pendentes') }}"><span class="badge warning">{{ pendentes }} sem PDF assinado ou sem envio</span></a>{% endif %}</p>
+  {% if inicio %}
+  <p class="small muted">Início de {{ ano }}: último número usado fora do sistema = {{ inicio.ultimo_no_papel }}
+  (informado por {{ inicio.informado_por or '—' }} em {{ inicio.informado_em[:16] }}{% if inicio.observacao %}; {{ inicio.observacao }}{% endif %}).</p>
+  {% else %}
+  <p class="badge danger">O início da série de {{ ano }} não foi informado: o oficial diz abaixo o último número de
+  ofício já usado fora do sistema neste ano. Até lá, o registro avulso fica parado, para não repetir número.</p>
+  {% endif %}
+</section>
+
+{% if pode_informar_inicio %}
+<section class="panel">
+  <h2>Início da série do ano</h2>
+  <p class="small muted">O último número de ofício que a casa usou no papel, fora do sistema, no ano. Zero se nenhum.
+  Informa-se uma vez por ano; a série continua dali e nunca volta.</p>
+  <form method="post" action="{{ url_for('oficios_expedidos_inicio') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Ano <input type="number" name="ano" value="{{ ano }}" min="2000" max="{{ ano_de_hoje }}" required></label>
+    <label>Último número usado no papel <input type="number" name="ultimo_no_papel" min="0"
+           value="{{ inicio.ultimo_no_papel if inicio else '' }}" required></label>
+    <label>Onde se conferiu (opcional) <input type="text" name="observacao" maxlength="300"
+           value="{{ inicio.observacao if inicio and inicio.observacao else '' }}"></label>
+    <button class="button" type="submit">Gravar o início</button>
+  </form>
+</section>
+{% endif %}
+
+{% if pode_registrar and ano == ano_de_hoje %}
+<section class="panel">
+  <h2>Registrar ofício feito fora do sistema</h2>
+  <form method="post" action="{{ url_for('oficios_expedidos_avulso') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="chave" value="{{ chave }}">
+    <label>Assunto <input type="text" name="assunto" maxlength="300" required></label>
+    <label>Destinatário <input type="text" name="destinatario" maxlength="300" required></label>
+    <label>Processo ou referência <input type="text" name="referencia" maxlength="200"></label>
+    <label>Data do ofício <input type="date" name="data_do_oficio" value="{{ hoje }}" required></label>
+    <label>Observação <input type="text" name="observacao" maxlength="500"></label>
+    <button class="button" type="submit"{% if not inicio %} disabled title="Falta o início da série do ano"{% endif %}>Dar o número</button>
+  </form>
+  <p class="small muted">O PDF assinado e o envio se anotam na ficha do ofício, depois de dado o número.</p>
+</section>
+{% endif %}
+
+<section class="panel">
+  <form method="get" action="{{ url_for('oficios_expedidos') }}">
+    <label>Ano <select name="ano">{% for a in anos %}<option value="{{ a }}"{% if a == ano %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+    <label>Buscar <input type="search" name="busca" value="{{ busca }}" placeholder="número, assunto, destinatário, origem"></label>
+    <label>Mostrar
+      <select name="situacao">
+        <option value="">todos</option>
+        <option value="pendentes"{% if situacao == 'pendentes' %} selected{% endif %}>sem PDF assinado ou sem envio</option>
+        <option value="cancelados"{% if situacao == 'cancelados' %} selected{% endif %}>cancelados</option>
+      </select></label>
+    <button class="button" type="submit">Filtrar</button>
+  </form>
+  {% if linhas %}
+  <div class="table-wrap"><table>
+    <tr><th>Número</th><th>Data</th><th>Assunto</th><th>Destinatário</th><th>Origem</th><th>Situação</th></tr>
+    {% for x in linhas %}
+    <tr>
+      <td><a href="{{ url_for('oficios_expedidos_ficha', oficio_id=x.id) }}">{{ x.numero }}</a></td>
+      <td class="small">{{ (x.data_do_oficio or x.numerado_em)[:10] }}</td>
+      <td>{{ x.assunto }}{% if x.referencia %}<br><span class="small muted">{{ x.referencia }}</span>{% endif %}</td>
+      <td>{{ x.destinatario or '—' }}</td>
+      <td class="small">{{ x.origem_nome }}</td>
+      <td>{% if x.cancelado_em %}<span class="badge danger">cancelado</span>
+          {% elif x.falta %}<span class="badge warning">falta {{ x.falta|join(' e ') }}</span>
+          {% else %}<span class="badge success">assinado e enviado</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<p class="muted">Nenhum ofício{% if busca or situacao %} com esse filtro{% endif %} em {{ ano }}.</p>{% endif %}
+</section>
+{% endblock %}

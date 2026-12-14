@@ -187,14 +187,22 @@ def test_a_limpeza_da_v2_deixa_de_fora_com_o_motivo(cg_casa):
     cpf = _acervo(con, termo=4, cpf=CPF_RUIM)
     dnv = _acervo(con, termo=5, dnv="1234567[?]")
     c = _carga(con)
-    assert _ids(c["prontos"]) == [bom]
+    # Etapa 7A, regra 2 (titular, 14/12/2026): o nascimento de CPF incerto não
+    # fica mais de fora — sobe com `cpfIgnorado` true, sem o `<cpf>`.
+    assert sorted(_ids(c["prontos"])) == sorted([bom, cpf])
     assert _retido(c, filiacao)["categoria"] == SIRC.V2_FILIACAO
     assert _retido(c, nome)["categoria"] == SIRC.V2_NOME
-    assert _retido(c, cpf)["categoria"] == SIRC.V2_CPF
+    assert cpf not in _ids(c["retidos"])
     assert _retido(c, dnv)["categoria"] == SIRC.V2_DNV
     assert "marca de transcrição" in _retido(c, filiacao)["faltas"][0]
     xml = c["lotes"][0]["xml"]
-    assert xml.count("<registroNascimentoInclusao>") == 1
+    assert xml.count("<registroNascimentoInclusao>") == 2
+    do_cpf = next(b for b in xml.split("<registroNascimentoInclusao>")[1:]
+                  if "<termo>4</termo>" in b)
+    do_cpf = re.sub(r"<filiacoesNascimento>.*?</filiacoesNascimento>", "",
+                    do_cpf)
+    assert "<cpfIgnorado>true</cpfIgnorado>" in do_cpf
+    assert "<cpf>" not in do_cpf and CPF_RUIM not in xml
 
 
 def test_pai_nao_declarado_nao_e_nome_anotado(cg_casa):

@@ -1964,6 +1964,47 @@ def cpf_incerto(texto: Any) -> bool:
     return bool(_texto(texto)) and not cpf_do_texto(texto)
 
 
+# **O NASCIMENTO COM CPF INCERTO SOBE SEM O CPF — etapa 7A, decisão do titular
+# de 14/12/2026.** Retido, o registro inteiro ficava fora do SIRC por causa de
+# um campo. Agora sobe com `cpfIgnorado` true, e o CPF vai depois pela
+# alteração do acervo, quando a escrevente confirmar o número no livro.
+# EXCEÇÃO — vai COM o CPF quando: o número é uma palavra só, com os 11 dígitos;
+# o dígito verificador confere; e a marca de transcrição está em OUTRA palavra
+# da averbação, e não no número (`cpf_da_averbacao_com_marca`). Só o
+# nascimento: o CPF do óbito segue a régua de sempre. A DNV anotada continua
+# retida — sem ela o arquivo diria `dnvInexistente`, o que seria falso.
+_NUMERO_DO_CPF = re.compile(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}")
+#: A marca no registro que a carga põe no nascimento de CPF incerto; só
+#: `carga_do_acervo` a põe, e só `_registro` a lê.
+CPF_INCERTO_NA_CARGA = "_cpf_incerto_na_carga"
+
+
+def cpf_da_averbacao_com_marca(texto: Any) -> str:
+    """Os 11 dígitos do CPF com marca de transcrição FORA do número, ou vazio.
+    Só calcula. Ver o comentário acima: uma palavra só com dígito, na forma do
+    CPF, dígito que confere, e a marca em outra palavra."""
+    bruto = _texto(texto)
+    if not _MARCA_NO_NUMERO.search(bruto):
+        return ""
+    com_digito = [p for p in bruto.split() if any(c.isdigit() for c in p)]
+    if len(com_digito) != 1 or not _NUMERO_DO_CPF.fullmatch(com_digito[0]):
+        return ""
+    numero = "".join(c for c in com_digito[0] if c.isdigit())
+    return numero if _cpf_valido(numero) else ""
+
+
+def cpf_da_carga(texto: Any) -> str:
+    """O CPF que a carga do acervo manda no nascimento de CPF incerto: os 11
+    dígitos da exceção, ou vazio (sai `cpfIgnorado` true). Só calcula."""
+    return cpf_do_texto(texto) or cpf_da_averbacao_com_marca(texto)
+
+
+def cpf_vai_ignorado_na_carga(texto: Any) -> bool:
+    """Se a carga manda este nascimento com `cpfIgnorado` true por CPF
+    incerto. Só calcula."""
+    return cpf_incerto(texto) and not cpf_da_averbacao_com_marca(texto)
+
+
 def dnv_anotada(texto: Any) -> bool:
     return bool(_MARCA_NO_NUMERO.search(_texto(texto)))
 
@@ -2010,7 +2051,10 @@ def motivos_da_limpeza(r: dict,
     """(categoria, texto) do que a limpeza da v2 deixa de fora. Só calcula.
     Na ordem em que o campo aparece no arquivo, como a v2 relatava."""
     motivos: list[tuple[str, str]] = []
-    if cpf_incerto(r.get("cpf_registrado")):
+    # O nascimento de CPF incerto não fica mais de fora (etapa 7A): sobe sem o
+    # CPF (`cpf_da_carga`). Nas outras espécies, a régua de antes.
+    if (cpf_incerto(r.get("cpf_registrado"))
+            and _texto(r.get("tipo")).upper() != "NASCIMENTO"):
         motivos.append((V2_CPF, (
             "o CPF do registrado não se pode afirmar (marca de transcrição, "
             "número incompleto ou dígito que não confere) — corrija pelo "
@@ -2286,6 +2330,9 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
         segurar = (_texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR
                    and aid not in liberados)
         if not motivos and not segurar and aid not in seguros_do_admin:
+            if (_texto(r.get("tipo")).upper() == "NASCIMENTO"
+                    and cpf_incerto(r.get("cpf_registrado"))):
+                r = {**r, CPF_INCERTO_NA_CARGA: True}
             candidatos.append(r)
             continue
         faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
@@ -2335,6 +2382,10 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
                           for aid, motivo in sorted(seguros_do_admin.items())],
             "gemeas_liberadas": [{"assento_id": aid, **d}
                                  for aid, d in sorted(fichas_liberadas.items())],
+            "cpf_incerto_sem_cpf": [r.get("assento_id") for r in candidatos
+                                    if r.get(CPF_INCERTO_NA_CARGA)
+                                    and r.get("assento_id") not in retidos_ids
+                                    and cpf_vai_ignorado_na_carga(r.get("cpf_registrado"))],
             "por_motivo": por_motivo}
 
 
@@ -2952,9 +3003,13 @@ def _registro(con, r: dict) -> str:
     cpf = _texto(reg.get("cpf")) or _texto(r.get("cpf_registrado"))
     # **O CPF COM NOTA SAI SÓ COM OS 11 DÍGITOS** (10/12/2026, PRJ-06 fase 7):
     # «123.456.789-09 (averbado)» ia inteiro para `<cpf>`; a v2 da carga
-    # mandou só os dígitos. O incerto segue como estava — a carga o retém
-    # (`motivos_da_limpeza`).
-    cpf = cpf_do_texto(cpf) or cpf
+    # mandou só os dígitos. O incerto segue como estava na remessa do dia; na
+    # carga do acervo (etapa 7A) ele sai «ignorado», salvo a exceção de
+    # `cpf_da_averbacao_com_marca`.
+    if r.get(CPF_INCERTO_NA_CARGA):
+        cpf = cpf_da_carga(cpf)
+    else:
+        cpf = cpf_do_texto(cpf) or cpf
     # **`dnv` É `string11` NO XSD — 11 CARACTERES, NO MÁXIMO.** Achado
     # conferindo o primeiro lote real: o valor guardado vem com hífens
     # (`30-94275444-3`, 13 caracteres) e estourava o limite. É a mesma

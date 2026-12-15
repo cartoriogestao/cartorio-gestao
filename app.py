@@ -4152,6 +4152,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     correcoes_de_oficio_web.registrar_rotas(app, db, login_required,
                                             roles_required, audit)
 
+    # TIRAR DA FICHA O ATO QUE O SCRIPT DA MARGEM GRAVOU POR ENGANO (T088,
+    # 15/12/2026): só o oficial, com motivo, e com o caminho de volta.
+    import rc_ato_do_script_web
+    rc_ato_do_script_web.registrar_rotas(app, db, login_required,
+                                         roles_required, audit)
+
     @app.errorhandler(403)
     def forbidden(erro):
         # A RECUSA DO SELO AO TI DIZ O PORQUÊ (T015): «O papel TI não sela

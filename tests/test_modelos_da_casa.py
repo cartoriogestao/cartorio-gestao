@@ -1911,6 +1911,19 @@ MUDOU_DEPOIS_DO_OURO["RI_LIVRO3_FICHA"] = {
     "texto": ((_RI029_FICHA_ANTES, _RI029_FICHA_DEPOIS),),
     "papel": ((_RI029_PREVIA_ANTES, _RI029_PREVIA_DEPOIS),),
 }
+# E A CERTIDÃO DO LIVRO 3 (mesma tarefa, «faz também a certidão do Livro 3»): o
+# claro `{partes}` passa a escrever o documento como «CPF nº …»/«CNPJ nº …»,
+# pontuado (`ra_ficha_odt._documento_no_papel`), e `{prenotacao}` com o ponto
+# de milhar. O modelo não mudou; na prévia, só as duas linhas das partes (o
+# contexto de ensaio não tem prenotação de cinco dígitos).
+MUDOU_DEPOIS_DO_OURO["RI_LIVRO3_CERTIDAO"] = {
+    "papel": (
+        ("  BANCO DO BRASIL S/A — credor (00.000.010/0001-27)",
+         "  BANCO DO BRASIL S/A — credor (CNPJ nº 00.000.010/0001-27)"),
+        ("  JOÃO DE EXEMPLO — devedor (000.000.000-00)",
+         "  JOÃO DE EXEMPLO — devedor (CPF nº 000.000.000-00)"),
+    ),
+}
 # QUEM PRESIDIU O ATO (ensaio de atos, item 5 — decisão do oficial, 02/11/2026): o termo de casamento
 # ganhou `{frase_do_presidente}` («por FULANO, Juiz de Paz,», depois da celebração) e
 # `{frase_presidente_assina}` («o presidente do ato, », no fecho) — CC art. 1.536, caput; LRP art. 70,
@@ -4637,8 +4650,8 @@ def test_as_frases_do_ri_saem_byte_a_byte_como_saiam_do_codigo(nome):
     # O que mudou de propósito depois do ouro (o papel reprográfico no modelo
     # da casa, LH02; a validade pelo art. 553, LH13) está em `_lh02_no_ouro_b`
     # e `_lh13_no_ouro_b`, saída por saída.
-    ouro_da_parte = _lh13_no_ouro_b(
-        nome, _lh02_no_ouro_b(nome, OURO_B.ouro(nome)["funcoes"]))
+    ouro_da_parte = _ri029_no_ouro_b(nome, _lh13_no_ouro_b(
+        nome, _lh02_no_ouro_b(nome, OURO_B.ouro(nome)["funcoes"])))
     for chamada, f in OURO_B.parte(nome).chamadas().items():
         saida = OURO_B.normal(OURO_B.tenta(f))
         esperado = ouro_da_parte[chamada]
@@ -4989,6 +5002,31 @@ def _lh13_no_ouro_b(nome: str, funcoes: dict) -> dict:
             do_ato[0]["sql"] = _LH13_INSERT_DO_CANCELAMENTO[1]
             do_ato[0]["parametros"] += [None, None, None]
             saida[chamada] = antes
+    return saida
+
+
+# A HORA DA EMISSÃO LEGÍVEL NO FECHO DA CERTIDÃO DO LIVRO 3 — RI029 (15/12/2026,
+# «faz também a certidão do Livro 3»). A linha da autenticidade dizia
+# «emitida em 2026-10-19T09:30:00»; o claro `emitida_em` passa a chegar como
+# «19/10/2026 às 09:30:00» (`atrib_certidao.emissao_no_papel`). O modelo não
+# mudou; muda o valor do claro, nas seis saídas da parte F que têm a hora ISO
+# («data torta» já não era ISO e fica como estava).
+_RI029_EMISSAO = ("emitida em 2026-10-19T09:30:00.", "emitida em 19/10/2026 às 09:30:00.")
+_RI029_SAIDAS_DO_OURO_B = {"f": 6}
+
+
+def _ri029_no_ouro_b(nome: str, funcoes: dict) -> dict:
+    """O ouro da parte com a hora da emissão legível (RI029). Só calcula; a
+    conta das saídas que mudam é a declarada em `_RI029_SAIDAS_DO_OURO_B`."""
+    saida = dict(funcoes)
+    mudaram = 0
+    for chamada, antes in funcoes.items():
+        if callable(antes) or _RI029_EMISSAO[0] not in json.dumps(antes, ensure_ascii=False):
+            continue
+        assert set(antes) == {"ok"} and antes["ok"].count(_RI029_EMISSAO[0]) == 1, chamada
+        saida[chamada] = {"ok": antes["ok"].replace(*_RI029_EMISSAO)}
+        mudaram += 1
+    assert mudaram == _RI029_SAIDAS_DO_OURO_B.get(nome, 0), (nome, mudaram)
     return saida
 
 

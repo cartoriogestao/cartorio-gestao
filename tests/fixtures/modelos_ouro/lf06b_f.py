@@ -6,7 +6,9 @@ com banco e selo; o texto do título e do fecho, porém, sai de um TRECHO de
 instruções da função que só usa a linha da certidão e os dados da serventia.
 Esta parte acha esse trecho na fonte da árvore que estiver no `sys.path` — do
 `titulo = …` até `corpo_odf = html_para_odf(titulo)`, e do `emitida = …` até
-`corpo_odf += html_para_odf(fecho)` — e o executa com uma certidão de teste. Na
+o carimbo do selo da certidão (`frag_do_selo, imagens_do_selo = …`; era até
+`corpo_odf += html_para_odf(fecho)`, que o RI029 trocou para pôr o selo antes
+de quem expede) — e o executa com uma certidão de teste. Na
 árvore de antes ele é a f-string; na de depois, a leitura pela base. O texto já
 lido pela rota (`_modelos`) entra como o padrão da base.
 
@@ -101,7 +103,7 @@ def chamadas() -> dict:
                                       lo, "titulo"))
         f[f"_papel_da_certidao_do_livro3(fecho, {nome})"] = (
             lambda lo=locais: _trecho("atribuicoes_web", "_papel_da_certidao_do_livro3",
-                                      "emitida = ", "corpo_odf += html_para_odf(fecho)",
+                                      "emitida = ", "frag_do_selo, imagens_do_selo = ",
                                       lo, "fecho"))
     for bairro in ("Centro", "Bairro <&> de Exemplo"):
         f[f"ri_emitir_certidao_negativa(pelo bairro, {bairro})"] = (

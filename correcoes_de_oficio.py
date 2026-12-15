@@ -2718,6 +2718,11 @@ class AssentoRepetidoDoAcervo(Tipo):
     o mesmo assento — mesma espécie, mesma data do registro, mesmo nome — e
     que a cópia está solta: o envio à CRC é o único vínculo aceito, e o aviso
     manda cancelar o número velho na Central.
+
+    A FICHA QUE O LIVRO DESMENTE (T083, 15/12/2026): o mesmo termo em duas
+    fichas, com folha e data diferentes, e a errada já com averbação de CPF
+    selada e no SIRC. Com `conferido_no_livro` preenchido, quem diz qual fica é
+    o livro, e a regra é a de `_conferir_pelo_livro`. Em branco, nada muda.
     """
 
     chave = "RC_ASSENTO_REPETIDO"
@@ -2725,13 +2730,16 @@ class AssentoRepetidoDoAcervo(Tipo):
     rotulo = "Assento do acervo repetido (Registro Civil): cancelar a cópia"
     descricao = ("O mesmo assento entrou duas vezes na carga do acervo. A cópia fica "
                  "CANCELADO por duplicidade do acervo, sem ato novo, selo ou custas. "
-                 "Nada é apagado.")
+                 "Nada é apagado. Se o livro desmente uma das fichas do mesmo termo "
+                 "(folha ou data diferentes), diga onde conferiu.")
     alvo_tabela = "rc_assentos"
     campos = (
         ("assento_que_fica", "O assento que FICA (número do sistema)", "numero",
          "o número da ficha /rcpn/N com a matrícula certa, conferido pelo oficial"),
         ("assento_que_sai", "A cópia, que SAI (número do sistema)", "numero",
          "fica CANCELADO e guardada; o número dela na CRC se cancela lá"),
+        ("conferido_no_livro", "Só se o livro desmente a que sai: onde conferiu", "texto",
+         "«conferido no livro: folha X, imagem …»; em branco, só a cópia igual"),
     )
 
     def normalizar(self, pedido):
@@ -2740,7 +2748,17 @@ class AssentoRepetidoDoAcervo(Tipo):
         sai = _assento_id(pedido.get("assento_que_sai"), "a cópia que sai", recusas)
         if fica and sai and fica == sai:
             recusas.append("O assento que fica e a cópia que sai são o mesmo.")
-        return {"assento_que_fica": fica, "assento_que_sai": sai}, recusas
+        saida = {"assento_que_fica": fica, "assento_que_sai": sai}
+        conferido = _corrido(pedido.get("conferido_no_livro"))
+        if conferido:   # EM BRANCO, o pedido é o de sempre, sem a chave
+            texto = _sem_acento(conferido)
+            if CONFERIDO_NO_LIVRO not in texto or "FOLHA" not in texto \
+                    or _letras(conferido) < MINIMO_DE_LETRAS_DO_MOTIVO:
+                recusas.append("Escreva onde conferiu no livro: «conferido no livro: folha "
+                               f"X, imagem …», com pelo menos {MINIMO_DE_LETRAS_DO_MOTIVO} "
+                               "letras.")
+            saida["conferido_no_livro"] = conferido
+        return saida, recusas
 
     def ler_antes(self, bd, parametros, *, travar):
         # O NOME NÃO SE COPIA para a proposta: entra a impressão (para ver se
@@ -2755,9 +2773,14 @@ class AssentoRepetidoDoAcervo(Tipo):
             fichas[str(i)] = f
         par = [nomes.get(int(parametros["assento_que_fica"])),
                nomes.get(int(parametros["assento_que_sai"]))]
-        return {"assentos": fichas, "nomes_parecidos": _nomes_parecidos(*par)}
+        antes = {"assentos": fichas, "nomes_parecidos": _nomes_parecidos(*par)}
+        if parametros.get("conferido_no_livro"):
+            antes.update(_ler_pelo_livro(bd, fichas, int(parametros["assento_que_sai"])))
+        return antes
 
     def conferir_pedido(self, bd, parametros, antes):
+        if parametros.get("conferido_no_livro"):
+            return _conferir_pelo_livro(parametros, antes)
         recusas: list[str] = []
         avisos: list[str] = []
         fica_id, sai_id = parametros["assento_que_fica"], parametros["assento_que_sai"]
@@ -2795,8 +2818,12 @@ class AssentoRepetidoDoAcervo(Tipo):
                 f"pelo oficial: {motivo}")
 
     def calcular_depois(self, parametros, antes, *, motivo, numero):
+        texto = self._motivo(motivo, numero)
+        if parametros.get("conferido_no_livro"):
+            texto = (f"SUBSTITUÍDA PELO LIVRO — correção de ofício {_numero(numero)}, "
+                     f"aprovada pelo oficial: {parametros['conferido_no_livro']}. {motivo}")
         return {"assentos": {str(parametros["assento_que_sai"]): {
-            "situacao": REGISTRO_CANCELADO, "cancelado_motivo": self._motivo(motivo, numero),
+            "situacao": REGISTRO_CANCELADO, "cancelado_motivo": texto,
             "cancelado_correcao": numero,
             "mantido_assento_id": parametros["assento_que_fica"]}}}
 
@@ -2805,6 +2832,11 @@ class AssentoRepetidoDoAcervo(Tipo):
 
     def resumo(self, parametros, antes, depois):
         fica, sai = str(parametros["assento_que_fica"]), str(parametros["assento_que_sai"])
+        if parametros.get("conferido_no_livro"):
+            return (f"Cancelar a ficha {_rotulo_do_assento(sai, antes['assentos'].get(sai))}, "
+                    "que o livro desmente; fica a "
+                    f"{_rotulo_do_assento(fica, antes['assentos'].get(fica))}, do mesmo "
+                    "termo. Sem ato, selo ou aviso a central.")
         return (f"Cancelar a cópia {_rotulo_do_assento(sai, antes['assentos'].get(sai))}, "
                 f"repetida do {_rotulo_do_assento(fica, antes['assentos'].get(fica))}, que "
                 "fica. Sem ato, selo ou aviso a central.")
@@ -2841,6 +2873,113 @@ class AssentoRepetidoDoAcervo(Tipo):
         if g != antes["assentos"][fica]:
             problemas.append(f"o assento {fica}, que fica, mudou")
         return problemas
+
+
+#: O que a conferência no livro tem de dizer (T083), sem acento e em maiúscula.
+CONFERIDO_NO_LIVRO = "CONFERIDO NO LIVRO"
+#: A natureza da averbação de CPF (`gestor_conferencia.NATUREZA_DO_CPF`).
+NATUREZA_DO_CPF = "cpf_347"
+
+
+def _natureza_efetiva(natureza: Any, teor: Any) -> str:
+    """A natureza do ato; sem ela, a de CPF se o teor é o do modelo da casa
+    (a régua de `gestor_conferencia._e_de_cpf`). Só calcula."""
+    n = str(natureza or "").strip().lower()
+    if n:
+        return n
+    import rc_cpf
+    return NATUREZA_DO_CPF if rc_cpf.eh_teor_cpf(teor) else ""
+
+
+def _folha_da_matricula(matricula: Any) -> str:
+    import rc_matricula as RM
+    try:
+        return str(int(RM.partes(matricula)["folha"]))
+    except (RM.MatriculaError, KeyError, TypeError, ValueError):
+        return "—"
+
+
+def _ler_pelo_livro(bd, fichas: dict, sai: int) -> dict:
+    """O que o `RC_ASSENTO_REPETIDO` com `conferido_no_livro` lê a mais: a
+    natureza de cada ato das duas fichas, o sufixo do termo e a inclusão da
+    que sai no SIRC. Só LÊ; não copia teor nem dado de pessoa."""
+    naturezas, sufixos = {}, {}
+    for aid in fichas:
+        for r in bd.ler("SELECT id, natureza, teor FROM rc_atos WHERE assento_id = %s "
+                        "ORDER BY id", (int(aid),)):
+            naturezas[str(r["id"])] = _natureza_efetiva(r["natureza"], r["teor"])
+        if bd.tem_coluna("rc_assentos", "numero_sufixo"):
+            r = bd.um("SELECT numero_sufixo FROM rc_assentos WHERE id = %s", (int(aid),))
+            sufixos[aid] = _txt(r["numero_sufixo"]) if r else None
+    sirc = [] if not bd.tem_tabela("ge_envios") else [
+        {"id": int(e["id"]), "protocolo": _txt(e["protocolo"]),
+         "enviado_em": _txt(e["enviado_em"]), "situacao": e["situacao"]}
+        for e in bd.ler("""SELECT id, protocolo, enviado_em, situacao FROM ge_envios
+                            WHERE central = 'SIRC' AND situacao IN ('ENVIADO', 'JA_NO_SIRC')
+                              AND (referencia = %s OR referencia LIKE %s)
+                            ORDER BY id""", (f"rc_assentos:{sai}", f"rc_assentos:{sai}:%"))]
+    return {"naturezas": naturezas, "sufixos": sufixos, "sirc_da_que_sai": sirc}
+
+
+def _conferir_pelo_livro(parametros: dict, antes: dict) -> tuple[dict, list[str], list[str]]:
+    """A regra do `RC_ASSENTO_REPETIDO` quando o LIVRO diz qual fica (T083).
+
+    Mesmo livro (série e espécie) e mesmo termo, os dois ATIVO; a folha e a
+    data do registro podem diferir. A que sai pode ter ato além do registro só
+    se a que fica tem ato da MESMA natureza (o CPF averbado nas duas): ele fica
+    com a ficha cancelada, e o selo não se estorna. O resto é `_assento_solto`.
+    A inclusão da que sai no SIRC só avisa. Só calcula."""
+    recusas: list[str] = []
+    avisos: list[str] = []
+    fica_id, sai_id = parametros["assento_que_fica"], parametros["assento_que_sai"]
+    fica, sai = antes["assentos"].get(str(fica_id)), antes["assentos"].get(str(sai_id))
+    for aid, f in ((fica_id, fica), (sai_id, sai)):
+        if f is None:
+            recusas.append(f"O assento {aid} não existe.")
+    if recusas:
+        return parametros, recusas, avisos
+    if fica["situacao"] != REGISTRO_ATIVO:
+        recusas.append(f"O assento {fica_id}, que fica, está {fica['situacao']}.")
+    nat = antes["naturezas"]
+    da_que_fica = {nat.get(str(x["id"])) for x in fica["atos"] if x["tipo"] != "REGISTRO"}
+    repetidos = [x for x in sai["atos"] if x["tipo"] != "REGISTRO"
+                 and nat.get(str(x["id"])) and nat.get(str(x["id"])) in da_que_fica]
+    ids = {x["id"] for x in repetidos}
+    _assento_solto(sai_id, {**sai, "atos": [x for x in sai["atos"] if x["id"] not in ids]},
+                   recusas, avisos)
+    for campo, rotulo in (("especie", "A espécie"), ("serie", "O livro")):
+        if fica[campo] != sai[campo]:
+            recusas.append(f"{rotulo} difere ({fica[campo]} e {sai[campo]}): não é o "
+                           "mesmo termo.")
+    if fica["numero"] in (None, "") or str(fica["numero"]) != str(sai["numero"]) or \
+            antes["sufixos"].get(str(fica_id)) != antes["sufixos"].get(str(sai_id)):
+        recusas.append(f"O termo difere ({fica['numero'] or '—'} e {sai['numero'] or '—'}): "
+                       "esta correção é só para duas fichas do mesmo termo.")
+    if antes["nomes_parecidos"] is None:
+        recusas.append("O nome difere entre as duas: não é o mesmo termo.")
+    if recusas:
+        return parametros, recusas, avisos
+    if not antes["nomes_parecidos"]:
+        avisos.append("O nome não é igual letra a letra nas duas fichas: confira no livro.")
+    avisos.append(f"Fica a ficha {fica_id} (folha {_folha_da_matricula(fica['matricula'])}, "
+                  f"registro de {_data_br(fica['data_ato'])}); sai a {sai_id} (folha "
+                  f"{_folha_da_matricula(sai['matricula'])}, registro de "
+                  f"{_data_br(sai['data_ato'])}). Quem diz qual vale é o livro: "
+                  f"{parametros['conferido_no_livro']}")
+    if repetidos:
+        avisos.append("A ficha que sai tem ato repetido da que fica, que fica com ela, sem "
+                      "estorno nem reversão do selo: " + ", ".join(
+                          f"{x['tipo']} {x['id']} ({nat[str(x['id'])]}"
+                          f"{', selo ' + x['selo'] if x['selo'] else ''})"
+                          for x in repetidos) + ".")
+    for e in antes["sirc_da_que_sai"]:
+        avisos.append(f"A inclusão desta ficha ({sai_id}) está no SIRC (lote "
+                      f"{e['protocolo'] or e['id']}, {_data_br(e['enviado_em'])}): a "
+                      "exclusão no SIRC-Web é à mão, e a ficha que fica não sobe sozinha.")
+    avisos.append("Não lavra ato, não gasta selo e não avisa a CRC nem o SIRC. A ficha fica "
+                  "guardada como CANCELADO, e o caminho de volta é o tipo «devolver o termo "
+                  "a ATIVO».")
+    return parametros, recusas, avisos
 
 
 def _matricula_digitada(valor: Any, recusas: list[str]) -> str | None:

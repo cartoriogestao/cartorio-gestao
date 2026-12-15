@@ -6846,19 +6846,35 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     @app.route("/rcpn/alteracao-prenome/<int:alteracao_id>/oficio", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_alteracao_prenome_oficio(alteracao_id: int):
-        """O ofício a um órgão, em PDF ou ODT. Só LÊ (e audita a geração).
+        """O ofício a um órgão, em PDF ou ODT.
 
-        Gerar não é enviar: a comunicação continua pendente até o balcão
-        registrar o envio.
+        ESCREVE o número do ofício na série da casa (`oficios_expedidos`, na
+        primeira vez, um por destino; 14/12/2026) e a última impressão — com
+        auditoria. Até então o número se digitava no formulário. Gerar não é
+        enviar: a comunicação continua pendente até o balcão registrar o envio.
         """
+        import hashlib
+
         import impressao_pdf as PDFIMP
+        import oficios_expedidos as OF
         import rc_alteracao_prenome as ALT
         assento_id, volta = _volta_da_alteracao(alteracao_id)
         destino = _campo("destino")
         try:
-            with db.connect() as con, TEXTOS.lendo_da_casa(con):
+            with db.transaction() as con, TEXTOS.lendo_da_casa(con):
                 alt = next((a for a in ALT.do_assento(con, assento_id)
                             if a["id"] == alteracao_id), None)
+                destinatario = (_campo("oficio_destinatario")
+                                or ALT.POR_CHAVE.get(destino, {}).get("orgao"))
+                try:
+                    oficio = OF.numerar(
+                        con, origem=ALT.origem_do_oficio(destino),
+                        origem_id=alteracao_id,
+                        assunto="Comunicação de alteração de prenome",
+                        destinatario=destinatario, agora=agora(),
+                        usuario=usuario_nome())
+                except OF.OficioError as erro:
+                    raise ALT.AlteracaoError(str(erro)) from None
                 assento = dict(banco(con).um(
                     "SELECT * FROM rc_assentos WHERE id=%s", (assento_id,)))
                 lugar = RCE.lugar_do_assento(con, assento_id)
@@ -6868,21 +6884,28 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 texto = ALT.texto(ALT.claros(
                     alteracao=alt or {}, assento=assento, lugar=lugar, sv=sv(),
                     destino=destino, filiacao=filiacao,
-                    numero=_campo("oficio_numero"),
+                    numero=oficio["numero"],
                     destinatario=_campo("oficio_destinatario"),
                     data_extenso=hoje_extenso()))
+                impressao = hashlib.sha256(
+                    f"{alteracao_id}\n{destino}\n{texto}".encode("utf-8")).hexdigest()
+                OF.anotar_impressao(con, oficio["id"], hash_do_texto=impressao,
+                                    agora=agora())
         except ALT.AlteracaoError as erro:
             flash(str(erro), "danger")
             return redirect(volta)
+        # A AUDITORIA VEM ANTES DO PDF: o número já foi dado.
         audit("RCPN_ALTERACAO_PRENOME_OFICIO_GERADO", "rc_alteracoes_prenome",
               alteracao_id, {"assento_id": assento_id, "destino": destino,
-                             "numero": _campo("oficio_numero") or None,
+                             "numero": oficio["numero"], "numero_novo": oficio["novo"],
+                             "oficio_expedido_id": oficio["id"], "hash": impressao,
                              "formato": _campo("formato") or "padrão"})
-        arquivo = ALT.odt(texto, titulo=f"Ofício — alteração de prenome — "
-                                        f"assento {assento_id}")
+        arquivo = ALT.odt(texto, titulo=f"Ofício n.º {oficio['numero']} — alteração "
+                                        f"de prenome — assento {assento_id}")
         try:
             conteudo, tipo, nome, entrega = PDFIMP.papel_para_baixar(
-                arquivo, nome=f"oficio-alteracao-prenome-{assento_id}-{destino.lower()}",
+                arquivo, nome=f"oficio-{oficio['numero'].replace('/', '-')}"
+                              f"-alteracao-prenome-{destino.lower()}",
                 formato=_campo("formato") or None, get_setting=db.get_setting)
         except PDFIMP.PdfError as erro:
             flash(f"O PDF do ofício não saiu: {erro} Peça em ODT.", "danger")
@@ -9930,7 +9953,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             con, cns=_cns_rcpn(),
             obitos_conferidos=db.get_setting(
                 SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, ""),
-            segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""))
+            segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""),
+            gemeas=db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, ""))
 
     def _lote_da_carga(lote: int):
         """O lote pedido, ou `None` com o aviso. **Confere a assinatura**: os
@@ -9948,6 +9972,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                   "baixar.", "warning")
             return None
         return alvo
+
+    def _guardar_o_mrc_do_lote(con, alvo, protocolo: str) -> str:
+        """T075 (D1, decisão do titular de 14/12/2026): o `.mrc` do lote que
+        acabou de ser registrado fica guardado no banco, cifrado
+        (`sirc_carga_arquivo`), na MESMA transação do registro. É o arquivo que
+        a tela baixou (sai igual sempre que o conteúdo é igual), e o MD5 dele
+        se confere com o do protocolo antes de gravar.
+
+        Devolve "" ou a frase do que não deu. O registro do envio vale do
+        mesmo jeito: o arquivo baixado se importa depois, na tela do ADMIN."""
+        import sirc_alteracao_acervo as ALTA
+        import sirc_carga_arquivo as SCA
+        lote = ALTA.inclusao_da_carga(protocolo) or {}
+        try:
+            SCA.guardar(con, SIRC.arquivo_mrc(alvo["xml"], cns=_cns_rcpn()),
+                        carga=lote.get("carga", ""),
+                        hash_anotado=lote.get("hash", ""),
+                        especie=alvo["especie"], quantos=alvo["quantos"],
+                        origem=SCA.REGISTRO,
+                        registrado_por=usuario_nome() or "sistema")
+        except SCA.ArquivoDaCargaError as erro:
+            return str(erro)
+        return ""
 
     @app.route("/rcpn/sirc/carga/arquivo/<int:lote>", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
@@ -9994,7 +10041,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
         Só o lote que o SIRC-Web aceitou inteiro: quem informa quantos
         entraram é o resumo da transmissão. Com erro, registra-se um a um em
-        Envios às Centrais, pelo relatório de transmissão."""
+        Envios às Centrais, pelo relatório de transmissão.
+
+        E o `.mrc` do lote fica guardado, cifrado (T075, D1)."""
         alvo = _lote_da_carga(lote)
         if alvo is None:
             return redirect(url_for("rcpn_sirc", carga="montar",
@@ -10024,6 +10073,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                               f"({alvo['especie'].lower()}); resumo do SIRC: "
                               f"{alvo['quantos']} inserido(s). Registrado na "
                               "tela da carga pelo ADMIN."))
+                nao_guardou = _guardar_o_mrc_do_lote(con, alvo, protocolo)
         except (GENV.EnvioError, sqlite3.Error) as erro:
             flash(f"O envio do lote {lote} não foi registrado ({erro}).",
                   "danger")
@@ -10031,10 +10081,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                     _anchor="sirc-carga"))
         audit("SIRC_CARGA_LOTE_REGISTRADO", "ge_envios", None,
               {"lote": lote, "protocolo": protocolo, "especie": alvo["especie"],
-               "quantos": alvo["quantos"], "assinatura": alvo["assinatura"]})
+               "quantos": alvo["quantos"], "assinatura": alvo["assinatura"],
+               "mrc_guardado": not nao_guardou})
         flash(f"Registrado em Envios às Centrais: {protocolo}, "
               f"{alvo['quantos']} registro(s). Eles saem da próxima "
-              "montagem.", "success")
+              "montagem." + ("" if nao_guardou else
+                             " O .mrc do lote ficou guardado, cifrado."),
+              "success")
+        if nao_guardou:
+            flash(f"O .mrc do lote NÃO ficou guardado ({nao_guardou}). Importe "
+                  "o arquivo baixado na tela «Arquivos da carga».", "warning")
         return redirect(url_for("rcpn_sirc", carga="montar",
                                 _anchor="sirc-carga"))
 
@@ -10046,7 +10102,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         transmissão (T063-B). NÃO MANDA NADA ao SIRC. Os inseridos ficam
         ENVIADO com o protocolo da carga (o mesmo da rota acima), os que já
         estavam lá ficam JA_NO_SIRC, e os outros não se registram e voltam na
-        próxima montagem. A regra e as travas moram em `sirc_carga_relatorio`."""
+        próxima montagem. A regra e as travas moram em `sirc_carga_relatorio`.
+
+        Com algum inserido, o `.mrc` do lote fica guardado, cifrado (T075, D1)."""
         import sirc_carga_relatorio as SCREL
         voltar = redirect(url_for("rcpn_sirc", carga="montar",
                                   _anchor="sirc-carga"))
@@ -10061,6 +10119,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     identificacao_do_sirc=request.form.get("identificacao"),
                     registrado_por=usuario_nome() or "sistema",
                     dia=date.today(), numero_na_tela=lote)
+                # Só o lote com inserido: sem ele, nada desta casa entrou.
+                nao_guardou = (_guardar_o_mrc_do_lote(con, alvo, r["protocolo"])
+                               if r["contagens"]["enviado"] else None)
         except (SCREL.RelatorioError, GENV.EnvioError, sqlite3.Error) as erro:
             flash(f"O lote {lote} não foi registrado pelo relatório: {erro}",
                   "danger")
@@ -10070,11 +10131,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               {"lote": lote, "protocolo": r["protocolo"],
                "identificacao": r["identificacao"], "especie": alvo["especie"],
                "quantos": alvo["quantos"], "assinatura": alvo["assinatura"],
-               **contagens})
+               "mrc_guardado": nao_guardou == "", **contagens})
         flash(f"Lote {lote} registrado pelo relatório ({r['protocolo']}): "
               f"{contagens['enviado']} ENVIADO, {contagens['ja_no_sirc']} "
               f"JA_NO_SIRC (já estavam no SIRC) e {contagens['nao_registrados']} "
-              "não registrado(s), que voltam na próxima montagem.", "success")
+              "não registrado(s), que voltam na próxima montagem."
+              + (" O .mrc do lote ficou guardado, cifrado." if nao_guardou == ""
+                 else ""), "success")
+        if nao_guardou:
+            flash(f"O .mrc do lote NÃO ficou guardado ({nao_guardou}). Importe "
+                  "o arquivo baixado na tela «Arquivos da carga».", "warning")
         return render_template("rcpn_sirc_carga_relatorio.html", lote=lote,
                                r=r, especie=alvo["especie"])
 
@@ -10214,6 +10280,66 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               "success")
         return _volta_para_a_carga()
 
+    # ---------------- a ficha da importação com gêmea fora da carga (etapa 7A)
+    #
+    # **Decisão do titular de 14/12/2026**: a ficha da importação retida pela
+    # matrícula repetida, com a gêmea fora da carga (a do E-Ofício), se libera
+    # pelo ADMIN, assento por assento e com o motivo: «mande esta; a gêmea fica
+    # de fora». Nunca sozinha: há ficha com gêmea que já está no SIRC. Desfaz-se
+    # pelo mesmo caminho. Ver `SIRC.CHAVE_DAS_GEMEAS_LIBERADAS`.
+    @app.route("/rcpn/sirc/carga/gemea", methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_gemea():
+        """«Mandar esta; a gêmea fica de fora» (`acao=liberar`) ou «Desfazer»
+        (`acao=desfazer`), os dois com `assento_id` e `motivo`. Grava só a marca
+        na configuração (com quem e quando) e a auditoria."""
+        try:
+            assento_id = int(request.form.get("assento_id") or "")
+        except ValueError:
+            flash("Informe o número do assento.", "danger")
+            return _volta_para_a_carga()
+        e_liberacao = request.form.get("acao") != "desfazer"
+        antes = db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, "")
+        ja = SIRC.gemeas_liberadas(antes).get(assento_id)
+        try:
+            motivo = SIRC.motivo_da_gemea(request.form.get("motivo"))
+            if e_liberacao:
+                if ja is not None:
+                    raise SIRC.SircError(
+                        "Esse assento já está liberado (por "
+                        f"{ja['por'] or '—'}, em {ja['em'][:16] or '—'}). "
+                        "Desfaça antes de liberar de novo.")
+                with db.connect() as con:
+                    registro, gemeos = SIRC.gemeas_fora_da_carga(con, assento_id)
+                novo = SIRC.com_a_gemea_liberada(
+                    antes, assento_id, gemeos=gemeos, motivo=motivo,
+                    por=usuario_nome() or "sistema", em=db.now())
+            elif ja is None:
+                raise SIRC.SircError("Esse assento não está liberado.")
+            else:
+                novo = SIRC.sem_a_gemea_liberada(antes, assento_id)
+        except SIRC.SircError as erro:
+            flash(str(erro), "danger")
+            return _volta_para_a_carga()
+        db.set_settings({SIRC.CHAVE_DAS_GEMEAS_LIBERADAS: novo})
+        if e_liberacao:
+            audit("SIRC_CARGA_GEMEA_LIBERADA", "rc_assentos", assento_id,
+                  {"acao": "mandar esta; a gemea fica de fora",
+                   "motivo": motivo, "gemeos": gemeos,
+                   "referencia": SIRC.referencia_do_envio(registro)})
+            flash("Liberada: esta ficha entra na próxima montagem (se não "
+                  "houver outra falta), e a gêmea "
+                  + ", ".join(str(i) for i in gemeos) + " fica de fora.",
+                  "success")
+        else:
+            audit("SIRC_CARGA_GEMEA_DESFEITA", "rc_assentos", assento_id,
+                  {"acao": "liberacao desfeita", "motivo": motivo,
+                   "gemeos": ja["gemeos"], "motivo_da_liberacao": ja["motivo"],
+                   "liberada_por": ja["por"], "liberada_em": ja["em"]})
+            flash("Desfeito: a ficha volta a ficar retida pela matrícula "
+                  "repetida.", "success")
+        return _volta_para_a_carga()
+
     @app.route("/rcpn/sirc/inexistencia", methods=["POST"])
     @roles_required("ADMIN", "MANAGER", "USER")
     def rcpn_sirc_inexistencia():
@@ -10305,29 +10431,94 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
               "conferência.", "success")
         return _volta_ao_mes_sem_movimento()
 
-    def _anotar_declaracao_ao_sirc(competencia: str, resultado) -> None:
-        """Grava em Envios às Centrais a declaração que a API mandou, com a
-        resposta inteira do SIRC em `mensagem`.
+    # **SÓ O ACEITE EXPLÍCITO SE REGISTRA SOZINHO — decisão do titular,
+    # 14/12/2026 («3b»).** A forma da resposta à declaração ainda não foi
+    # medida (ver o cabeçalho de `sirc_cliente`), e o único aceite que este
+    # sistema sabe ler é o do `relatorioProcessamento`: item com
+    # `operacaoSucesso` igual a `true` (`sirc_cliente.ler_relatorio`, a mesma
+    # leitura do envio da remessa, `separar_por_relatorio`, e da alteração do
+    # acervo, `sirc_alteracao_acervo.ler_desfecho`). Por isso a declaração só
+    # vai a Envios às Centrais quando a resposta for esse relatório, com todos
+    # os itens em sucesso e nenhum falando de registro (matrícula, ou operação
+    # de inclusão, alteração ou cancelamento — as que `_operacao_esperada`
+    # conhece). Texto solto, forma desconhecida, «em processamento» ou resposta
+    # vazia NÃO registram: a cobrança segue aberta, a resposta vai à tela como
+    # veio, e o escrevente confere no SIRC-Web e, se estiver lá, registra à mão
+    # com o protocolo (`/rcpn/sirc/inexistencia/registrar`).
+    DECLARACAO_ACEITA = "ACEITA"
+    DECLARACAO_RECUSADA = "RECUSADA"
+    DECLARACAO_SEM_CONFIRMACAO = "SEM_CONFIRMACAO"
+    _OPERACOES_DE_REGISTRO = ("INSERCAO", "ALTER", "CANCEL")
+    _RESPOSTA_NA_TELA = 1000
 
-        A FORMA DA RESPOSTA À DECLARAÇÃO AINDA NÃO FOI MEDIDA (ver o cabeçalho
-        de `sirc_cliente`). A falha SOAP já parou antes, em `ler_resposta`; aqui,
-        se a resposta trouxer um relatório, só se registra quando nenhum item
-        dele for recusa (`false`) nem dúvida (sem `operacaoSucesso`). Se não
-        der para anotar, a declaração NÃO se desfaz (já está lá): a tela diz
-        onde registrar à mão."""
-        mes_ano = f"{competencia[5:]}/{competencia[:4]}"
+    def _desfecho_da_declaracao(resultado) -> tuple[str, str]:
+        """(ACEITA | RECUSADA | SEM_CONFIRMACAO, o que se leu). Só lê.
+
+        ACEITA só com relatório cujos itens TODOS dizem sucesso e nenhum fala de
+        registro; RECUSADA com algum item que diz `false`; o resto —
+        texto que não é relatório, item sem `operacaoSucesso`, item de
+        registro — é SEM_CONFIRMACAO."""
         relatorio = SC.ler_relatorio(resultado)
+        if not relatorio:
+            return (DECLARACAO_SEM_CONFIRMACAO,
+                    "a resposta não é um relatório de processamento que se leia")
         recusas = [i for i in relatorio if i["sucesso"] is False]
         if recusas:
-            flash(f"O SIRC recusou a declaração de {mes_ano}: "
-                  f"{recusas[0]['mensagem'] or 'sem motivo'}. Ela NÃO ficou "
-                  "registrada e segue cobrada.", "danger")
+            return DECLARACAO_RECUSADA, recusas[0]["mensagem"] or "sem motivo"
+        if any(i["sucesso"] is not True for i in relatorio):
+            return (DECLARACAO_SEM_CONFIRMACAO,
+                    "o relatório não diz sucesso em todos os itens")
+        if any(i["matricula"] or i["operacao"].startswith(_OPERACOES_DE_REGISTRO)
+               for i in relatorio):
+            return (DECLARACAO_SEM_CONFIRMACAO,
+                    "o relatório fala de registro, e não da declaração")
+        return DECLARACAO_ACEITA, "; ".join(dict.fromkeys(
+            f"{i['operacao'] or 'sem operação'} sucesso"
+            + (f" «{i['mensagem'][:200]}»" if i["mensagem"] else "")
+            for i in relatorio))
+
+    def _resposta_como_veio(resultado) -> str:
+        """A resposta do SIRC para a tela, sem mexer no texto. Só corta o que
+        passar de `_RESPOSTA_NA_TELA` caracteres (a mensagem vai no cookie da
+        sessão), e diz que cortou."""
+        texto = str(resultado if resultado is not None else "")
+        if not texto.strip():
+            return "(vazia)"
+        if len(texto) > _RESPOSTA_NA_TELA:
+            return (f"{texto[:_RESPOSTA_NA_TELA]} … (cortada aqui: a resposta "
+                    f"tem {len(texto)} caracteres)")
+        return texto
+
+    def _confira_no_sirc_web(mes_ano: str) -> str:
+        return (f"Confira no SIRC-Web se a declaração de {mes_ano} está lá ANTES "
+                "de mandar de novo. Se estiver, registre-a no quadro «Mês sem "
+                "movimento», em «Registrar a declaração subida no SIRC-Web», com "
+                "o protocolo que o SIRC-Web mostra; se não estiver, mande de "
+                "novo.")
+
+    def _anotar_declaracao_ao_sirc(competencia: str, resultado) -> None:
+        """Grava em Envios às Centrais a declaração que a API mandou SÓ quando
+        o SIRC disse explicitamente que a aceitou (`_desfecho_da_declaracao`),
+        com a resposta inteira em `mensagem`.
+
+        A falha SOAP já parou antes, em `ler_resposta`. Recusa e resposta sem
+        aceite explícito NÃO registram e mostram a resposta como veio. Se o
+        aceite não der para anotar, a declaração NÃO se desfaz (já está lá): a
+        tela diz onde registrar à mão."""
+        mes_ano = f"{competencia[5:]}/{competencia[:4]}"
+        resposta = _resposta_como_veio(resultado)
+        desfecho, lido = _desfecho_da_declaracao(resultado)
+        if desfecho == DECLARACAO_RECUSADA:
+            flash(f"O SIRC recusou a declaração de {mes_ano}: {lido}. Ela NÃO "
+                  "ficou registrada e segue cobrada. Resposta do SIRC, como "
+                  f"veio: {resposta}", "danger")
             return
-        if any(i["sucesso"] is None for i in relatorio):
-            flash(f"Não deu para saber se o SIRC aceitou a declaração de "
-                  f"{mes_ano}: ela NÃO ficou registrada. Confira no SIRC-Web e, "
-                  "se entrou, registre-a no quadro «Mês sem movimento» com o "
-                  f"protocolo. Resposta: {str(resultado or '')[:300]}", "warning")
+        if desfecho != DECLARACAO_ACEITA:
+            flash(f"O SIRC respondeu à declaração de {mes_ano}, mas a resposta "
+                  f"NÃO diz que ela foi aceita ({lido}). Ela NÃO ficou "
+                  "registrada em Envios às Centrais e segue cobrada. "
+                  f"{_confira_no_sirc_web(mes_ano)} Resposta do SIRC, como "
+                  f"veio: {resposta}", "warning")
             return
         protocolo = f"SIRC API: declaração de mês sem movimento {mes_ano}"
         try:
@@ -10339,15 +10530,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     mensagem=f"Resposta do SIRC: {resultado}"[:1000],
                     origem="SISTEMA")
         except (GENV.EnvioError, sqlite3.Error) as erro:
-            flash(f"O SIRC respondeu à declaração de {mes_ano}, mas ela não "
-                  f"ficou registrada aqui ({erro}). Registre-a no quadro «Mês "
+            flash(f"O SIRC aceitou a declaração de {mes_ano} ({lido}), mas ela "
+                  f"não ficou registrada aqui ({erro}). Registre-a no quadro «Mês "
                   "sem movimento» com o protocolo, senão ela segue cobrada.",
                   "warning")
             return
         audit("SIRC_MES_SEM_MOVIMENTO_REGISTRADO", "ge_envios", None,
               {"competencia": competencia, "protocolo": protocolo, "canal": "API"})
-        flash(f"Registrada em Envios às Centrais a declaração de {mes_ano} "
-              "mandada pela API.", "success")
+        flash(f"O SIRC aceitou a declaração de {mes_ano} ({lido}). Registrada em "
+              "Envios às Centrais a declaração mandada pela API.", "success")
 
     # ------------------------------------------ o envio pela API, sem A3
     #
@@ -10414,7 +10605,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     def rcpn_sirc_inexistencia_enviar():
         """Manda a declaração de mês sem movimento direto pela API, em vez
         de baixar o arquivo para subir no SIRC-Web, e a registra em Envios às
-        Centrais (T069) quando o SIRC não a recusou."""
+        Centrais (T069) SÓ quando o SIRC diz explicitamente que a aceitou
+        (`_desfecho_da_declaracao`, decisão do titular de 14/12/2026)."""
         try:
             competencia = _mes_sem_movimento_do_formulario()
         except ValueError as erro:
@@ -10428,9 +10620,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             xml = SIRC.declaracao_de_inexistencia(competencia=competencia)
             resultado = SC.declarar_inexistencia(xml, cns=_cns_rcpn())
         except (ValueError, *RECUSAS_DO_SIRC) as erro:
+            # **A QUEDA NO MEIO DA CHAMADA É INCERTA, NÃO É «NADA FOI»** (14/12/
+            # 2026): a declaração pode ter chegado e só a resposta se perdido.
+            # Não se registra nada (não há aceite lido), e a frase do transporte
+            # («tente de novo») dá lugar à de conferir no SIRC-Web antes de
+            # mandar de novo — o reenvio cego declararia o mês duas vezes.
+            import centrais_http
+            if isinstance(erro.__cause__, centrais_http.CentralHttpError):
+                mes_ano = f"{competencia[5:]}/{competencia[:4]}"
+                flash("A conexão com o SIRC falhou durante o envio da "
+                      f"declaração de {mes_ano} ({erro.__cause__}). Não dá para "
+                      "saber se ela chegou: NÃO ficou registrada aqui e segue "
+                      f"cobrada. {_confira_no_sirc_web(mes_ano)}", "warning")
+                return _volta_ao_mes_sem_movimento()
             flash(str(erro), "danger")
             return _volta_ao_mes_sem_movimento()
-        flash(f"O SIRC respondeu à declaração: {resultado}", "success")
         _anotar_declaracao_ao_sirc(competencia, resultado)
         return _volta_ao_mes_sem_movimento()
 

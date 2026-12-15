@@ -1,0 +1,815 @@
+"""OS ENVIOS AO PGV-CNM — o registro, a fila, a carga inicial e o processo automático.
+
+O QUE MORA AQUI (RI028, 14/12/2026)
+    Quatro tabelas, criadas em `init_schema` (a migração deste assunto):
+
+        ri_pgv_cnm_envios       cada chamada que registra: modo, método, quando, quem,
+                                `hashImportacao`, o que a ONR disse do lote
+        ri_pgv_cnm_itens        cada matrícula de cada envio, com o resultado dela
+        ri_pgv_cnm_fila         o que o ato pôs para ir: abertura, encerramento, reabertura
+        ri_pgv_cnm_registrados  o que o PGV-CNM tem, pelo que a ONR respondeu a esta casa
+
+    A regra (`ri_pgv_cnm`) não grava nada; quem grava é este módulo.
+
+O ATO NUNCA ESPERA A ONR
+    `enfileirar` é a única coisa que o ato chama: uma linha na fila, dentro de um
+    SAVEPOINT da transação do ato. Se a linha não entrar (a tabela ainda não
+    existe, por exemplo), o SAVEPOINT desfaz só ela, e o ato segue. A rede só se
+    usa depois, no processo da central (`rodar`) ou no clique do titular.
+
+A CARGA INICIAL SÓ SAI POR CLIQUE DO TITULAR (`carga_inicial`)
+    Vai pelo `apiUploadCargaInicial`, tipo `RegistraCNM`, com o que falta: toda
+    matrícula válida do livro 2 que esta casa não sabe estar no PGV-CNM com a
+    situação certa. A ONR processa em fila e devolve o `hashImportacao`; o
+    resultado se lê pelo `apiConsultaCargaInicial` (`consultar_carga`).
+
+AS QUE JÁ ESTÃO LÁ — A DECISÃO, LIDA NO MANUAL (pág. 12, versão 3.1)
+    Em 14/12/2026 o PGV-CNM tinha 2.169 CNMs desta casa (2.164 ativas, 5
+    encerradas) e não há método que liste o que está lá. Por isso a carga manda
+    TODAS como inserção (`I`), cada uma já com a situação certa (0 ou 2):
+
+    - a que não estava entra, ativa ou encerrada, de uma vez;
+    - a que estava volta com «CNM já registrado na <seq>» — o manual diz que
+      a inserção repetida dá esse erro e NÃO duplica. Ela conta como registrada
+      (`JA_EXISTIA`, situação não conferida). Se aqui ela está ENCERRADA, vai
+      para a fila uma atualização (`A`, situação 2): a ONR tem quase todas como
+      ativas, e a encerrada precisa ser corrigida lá;
+    - a que está ATIVA aqui e já estava lá não recebe atualização: só cinco
+      estão encerradas na ONR, e mandar «ativa» por cima sem saber o que está lá
+      poderia reabrir, no índice nacional, uma matrícula que o acervo daqui
+      marca mal. Quem quiser conferir usa `conferir_na_onr` (uma consulta por
+      CNM, só leitura).
+
+    Mandar `A` para todas de cara não serve: «Registro não localizado» para as
+    ~1.880 que faltam. Mandar `I` e cair em `A` só quando preciso é o caminho
+    que o manual autoriza nos dois sentidos — e é o mesmo que a fila usa:
+    inserção que volta «já registrado» vira atualização; atualização que volta
+    «não localizado» vira inserção.
+
+O ENVIO CONTÍNUO NASCE DESLIGADO
+    É o processo `RI_PGV_CNM_ENVIO` da central de automação: nasce desligado e
+    sem «pode agir», como todos. Sem as duas chaves ligadas, ele só mede.
+"""
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+import automacao_schema as SCH
+import ri_pgv_cnm as PGV
+from bd_nativo import banco
+
+CODIGO = "RI_PGV_CNM_ENVIO"
+
+# Modos do envio.
+CARGA_INICIAL, FILA, XML, CONFERENCIA = "CARGA_INICIAL", "FILA", "XML", "CONFERENCIA"
+NOME_DO_MODO = {CARGA_INICIAL: "Carga inicial", FILA: "Envio contínuo", XML: "Arquivo XML",
+                CONFERENCIA: "Conferência"}
+# Situação do envio.
+ENVIANDO, EM_FILA, IMPORTADO, CONCLUIDO, ERRO, SEM_RESPOSTA, GERADO = (
+    "ENVIANDO", "EM_FILA", "IMPORTADO", "CONCLUIDO", "ERRO", "SEM_RESPOSTA", "GERADO")
+NOME_DA_SITUACAO_DO_ENVIO = {
+    ENVIANDO: "Enviando", EM_FILA: "Na fila da ONR", IMPORTADO: "Importado, sem resultado ainda",
+    CONCLUIDO: "Concluído", ERRO: "Recusado", SEM_RESPOSTA: "Sem resposta da ONR",
+    GERADO: "Arquivo gerado (importação à mão)"}
+#: A carga com estas situações ainda não acabou: não se manda outra por cima.
+CARGA_ABERTA = (ENVIANDO, EM_FILA, IMPORTADO)
+# O item ainda sem resposta.
+AGUARDANDO = "AGUARDANDO"
+NO_ARQUIVO = "NO_ARQUIVO"
+# A fila.
+PENDENTE, ENVIADO, FALHA, DESCARTADO = "PENDENTE", "ENVIADO", "FALHA", "DESCARTADO"
+ESTADO_ENVIANDO = "ENVIANDO"
+ABERTURA, ENCERRAMENTO, REABERTURA, REENVIO, AJUSTE = (
+    "ABERTURA", "ENCERRAMENTO", "REABERTURA", "REENVIO", "AJUSTE_DA_CARGA")
+NOME_DO_EVENTO = {ABERTURA: "Abertura", ENCERRAMENTO: "Encerramento", REABERTURA: "Reabertura",
+                  REENVIO: "Reenvio", AJUSTE: "Ajuste depois da carga"}
+#: Falha de lote (rede, ONR fora) devolve o item à fila até esta conta; depois é FALHA na tela.
+MAXIMO_DE_TENTATIVAS = 3
+#: O item preso em ENVIANDO por mais que isto (a rodada morreu no meio) volta a PENDENTE.
+MINUTOS_PRESO = 60
+LIMITE_POR_RODADA = 500
+# A origem do que se sabe estar no PGV-CNM.
+POR_ENVIO, JA_EXISTIA, POR_CONSULTA = "ENVIO", "JA_EXISTIA", "CONSULTA"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS ri_pgv_cnm_envios (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    modo TEXT NOT NULL,
+    metodo TEXT NOT NULL,
+    qtde bigint NOT NULL,
+    hash_importacao TEXT,
+    situacao TEXT NOT NULL,
+    status_onr TEXT,
+    qtde_registros bigint,
+    qtde_falhas bigint,
+    mensagem TEXT,
+    por TEXT NOT NULL,
+    criado_em TEXT NOT NULL,
+    consultado_em TEXT,
+    concluido_em TEXT
+);
+CREATE TABLE IF NOT EXISTS ri_pgv_cnm_itens (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    envio_id bigint NOT NULL REFERENCES ri_pgv_cnm_envios(id),
+    seq bigint NOT NULL,
+    matricula_id bigint,
+    livro integer NOT NULL,
+    num bigint NOT NULL,
+    cnm TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    situacao integer NOT NULL,
+    resultado TEXT NOT NULL,
+    erro TEXT,
+    respondido_em TEXT,
+    UNIQUE (envio_id, seq)
+);
+CREATE INDEX IF NOT EXISTS ix_ri_pgv_cnm_itens_num ON ri_pgv_cnm_itens (livro, num);
+CREATE INDEX IF NOT EXISTS ix_ri_pgv_cnm_itens_resultado ON ri_pgv_cnm_itens (resultado);
+CREATE TABLE IF NOT EXISTS ri_pgv_cnm_fila (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    matricula_id bigint NOT NULL,
+    evento TEXT NOT NULL,
+    estado TEXT NOT NULL,
+    tentativas integer NOT NULL DEFAULT 0,
+    ultimo_erro TEXT,
+    envio_id bigint,
+    criado_em TEXT NOT NULL,
+    criado_por TEXT,
+    tocado_em TEXT,
+    resolvido_em TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_ri_pgv_cnm_fila_estado ON ri_pgv_cnm_fila (estado);
+CREATE TABLE IF NOT EXISTS ri_pgv_cnm_registrados (
+    livro integer NOT NULL,
+    num bigint NOT NULL,
+    cnm TEXT NOT NULL,
+    situacao integer,
+    origem TEXT NOT NULL,
+    envio_id bigint,
+    atualizado_em TEXT NOT NULL,
+    PRIMARY KEY (livro, num)
+);
+"""
+
+
+class EnvioError(ValueError):
+    """O que não se pode fazer agora, com a frase pronta para a tela."""
+
+
+def init_schema(con) -> None:
+    banco(con).escrever(SCHEMA)
+
+
+def _agora_menos(agora: str, minutos: int) -> str:
+    from datetime import datetime, timedelta
+    try:
+        base = datetime.fromisoformat(str(agora).replace(" ", "T")[:19])
+    except ValueError:
+        return ""
+    return (base - timedelta(minutes=minutos)).isoformat(timespec="seconds")
+
+
+# ------------------------------------------------------------------ a fila do ato
+
+
+def enfileirar(con, matricula_id: Any, evento: str, *, agora: str, por: str | None = None) -> bool:
+    """Põe a matrícula na fila do PGV-CNM. NUNCA derruba o ato que chamou.
+
+    Roda dentro de um SAVEPOINT da transação do ato: se a linha falhar, só ela
+    se desfaz. Devolve se entrou. Quem decide o que vai (I ou A, ativa ou
+    encerrada) é o envio, lendo a ficha na hora — assim abrir e encerrar antes
+    do envio manda uma linha só, já encerrada.
+    """
+    try:
+        bd = banco(con)
+        with bd.ponto_de_retorno("pgv_cnm_fila"):
+            bd.escrever(
+                "INSERT INTO ri_pgv_cnm_fila (matricula_id, evento, estado, criado_em, criado_por) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (int(matricula_id), str(evento), PENDENTE, str(agora), por))
+        return True
+    except Exception:                                           # noqa: BLE001
+        return False
+
+
+# ------------------------------------------------------------------ o que se sabe estar lá
+
+
+def registrados(con) -> dict[int, dict]:
+    """`{num: {"cnm", "situacao", "origem"}}` do livro 2."""
+    return {int(r["num"]): r for r in banco(con).ler(
+        "SELECT num, cnm, situacao, origem FROM ri_pgv_cnm_registrados WHERE livro = %s",
+        (PGV.LIVRO_2,))}
+
+
+def _anotar_registrado(con, item: dict, *, situacao: Any, origem: str, envio_id: Any, agora: str) -> None:
+    """Grava o que a ONR confirmou. `situacao=None` é «está lá, situação não conferida»:
+    não apaga uma situação já conhecida."""
+    banco(con).escrever(
+        """INSERT INTO ri_pgv_cnm_registrados (livro, num, cnm, situacao, origem, envio_id, atualizado_em)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (livro, num) DO UPDATE SET
+               cnm = EXCLUDED.cnm,
+               situacao = COALESCE(EXCLUDED.situacao, ri_pgv_cnm_registrados.situacao),
+               origem = CASE WHEN EXCLUDED.situacao IS NULL THEN ri_pgv_cnm_registrados.origem
+                             ELSE EXCLUDED.origem END,
+               envio_id = EXCLUDED.envio_id,
+               atualizado_em = EXCLUDED.atualizado_em""",
+        (int(item["livro"]), int(item["num"]), str(item["cnm"]), situacao, origem, envio_id, agora))
+
+
+def _esquecer_registrado(con, item: dict) -> None:
+    banco(con).escrever("DELETE FROM ri_pgv_cnm_registrados WHERE livro = %s AND num = %s",
+                        (int(item["livro"]), int(item["num"])))
+
+
+def precisa_ir(item: dict, conhecido: dict | None) -> bool:
+    """A matrícula precisa de envio? Não sabida lá → sim. Sabida com outra situação → sim.
+    Sabida sem situação conferida (`JA_EXISTIA`) → só se aqui não é ativa (ver o cabeçalho)."""
+    if not conhecido:
+        return True
+    if conhecido.get("situacao") is None:
+        return int(item["situacao"]) != PGV.ATIVA
+    return int(conhecido["situacao"]) != int(item["situacao"])
+
+
+def tipo_para(item: dict, conhecido: dict | None) -> str:
+    return PGV.ATUALIZACAO if conhecido else PGV.INSERCAO
+
+
+def diferenca(con, cns: Any) -> dict:
+    """O livro 2 contra o que se sabe estar no PGV-CNM. Só lê.
+
+    `{"falta": [item com tipo], "em_dia": n, "pendencias": [...], "total": n}`.
+    """
+    lote = PGV.montar_lote(con, cns)
+    la = registrados(con)
+    falta, em_dia = [], 0
+    for item in lote["itens"]:
+        conhecido = la.get(int(item["num"]))
+        if precisa_ir(item, conhecido):
+            falta.append({**item, "tipo": tipo_para(item, conhecido)})
+        else:
+            em_dia += 1
+    return {"falta": falta, "em_dia": em_dia, "pendencias": lote["pendencias"],
+            "total": lote["total"], "validas": len(lote["itens"])}
+
+
+# ------------------------------------------------------------------ o registro de cada envio
+
+
+def _novo_envio(con, *, modo: str, metodo: str, itens: list[dict], por: str, agora: str,
+                situacao: str = ENVIANDO, resultado_inicial: str = AGUARDANDO) -> int:
+    bd = banco(con)
+    envio_id = int(bd.valor(
+        "INSERT INTO ri_pgv_cnm_envios (modo, metodo, qtde, situacao, por, criado_em) "
+        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+        (modo, metodo, len(itens), situacao, por, agora)))
+    for i in itens:
+        bd.escrever(
+            "INSERT INTO ri_pgv_cnm_itens (envio_id, seq, matricula_id, livro, num, cnm, tipo, situacao, resultado) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (envio_id, int(i["seq"]), i.get("matricula_id"), int(i["livro"]), int(i["num"]),
+             str(i["cnm"]), str(i["tipo"]), int(i["situacao"]), resultado_inicial))
+    return envio_id
+
+
+def _fechar_envio(con, envio_id: int, *, situacao: str, agora: str, mensagem: str = "",
+                  status_onr: str | None = None, qtde_registros: Any = None, qtde_falhas: Any = None,
+                  hash_importacao: str | None = None) -> None:
+    banco(con).escrever(
+        """UPDATE ri_pgv_cnm_envios SET situacao = %s, mensagem = %s,
+               status_onr = COALESCE(%s, status_onr), qtde_registros = COALESCE(%s, qtde_registros),
+               qtde_falhas = COALESCE(%s, qtde_falhas), hash_importacao = COALESCE(%s, hash_importacao),
+               consultado_em = %s,
+               concluido_em = CASE WHEN %s IN ('CONCLUIDO', 'ERRO') THEN %s ELSE concluido_em END
+           WHERE id = %s""",
+        (situacao, mensagem[:2000], status_onr, qtde_registros, qtde_falhas, hash_importacao, agora,
+         situacao, agora, int(envio_id)))
+
+
+def _anotar_item(con, envio_id: int, seq: int, resultado: str, erro: str, agora: str) -> None:
+    banco(con).escrever(
+        "UPDATE ri_pgv_cnm_itens SET resultado = %s, erro = %s, respondido_em = %s "
+        "WHERE envio_id = %s AND seq = %s",
+        (resultado, (erro or "")[:1000] or None, agora, int(envio_id), int(seq)))
+
+
+def itens_do_envio(con, envio_id: int) -> list[dict]:
+    return banco(con).ler("SELECT * FROM ri_pgv_cnm_itens WHERE envio_id = %s ORDER BY seq",
+                          (int(envio_id),))
+
+
+def _numeros(itens: Iterable[dict]) -> str:
+    return ", ".join(str(int(i["num"])) for i in list(itens)[:20])
+
+
+# ------------------------------------------------------------------ o resultado de um lote
+
+
+def aplicar_resultado(con, envio_id: int, itens: list[dict], resultado: dict, *, agora: str,
+                      por: str) -> dict:
+    """Anota o que a ONR disse de cada item e tira as conclusões. ESCREVE.
+
+    Devolve `{"ok": [...], "refazer_como_a": [...], "refazer_como_i": [...],
+    "transitorios": [...], "falhas": [...]}` — o envio contínuo usa as duas
+    listas de refazer na mesma rodada; a carga inicial as põe na fila.
+    """
+    saida = {"ok": [], "refazer_como_a": [], "refazer_como_i": [], "transitorios": [], "falhas": []}
+    for item in itens:
+        r = resultado["itens"].get(int(item["seq"])) or {"resultado": PGV.INCERTO, "erro": ""}
+        codigo, erro = r["resultado"], r["erro"]
+        _anotar_item(con, envio_id, int(item["seq"]), codigo, erro, agora)
+        if codigo == PGV.OK:
+            _anotar_registrado(con, item, situacao=int(item["situacao"]), origem=POR_ENVIO,
+                               envio_id=envio_id, agora=agora)
+            saida["ok"].append(item)
+        elif codigo == PGV.JA_REGISTRADO and item["tipo"] == PGV.INSERCAO:
+            # ESTÁ LÁ. A situação de lá não se sabe; a daqui manda (ver o cabeçalho).
+            _anotar_registrado(con, item, situacao=None, origem=JA_EXISTIA, envio_id=envio_id, agora=agora)
+            if int(item["situacao"]) != PGV.ATIVA:
+                saida["refazer_como_a"].append({**item, "tipo": PGV.ATUALIZACAO})
+            else:
+                saida["ok"].append(item)
+        elif codigo == PGV.NAO_LOCALIZADO and item["tipo"] == PGV.ATUALIZACAO:
+            _esquecer_registrado(con, item)
+            saida["refazer_como_i"].append({**item, "tipo": PGV.INSERCAO})
+        elif codigo in PGV.RESULTADOS_TRANSITORIOS:
+            saida["transitorios"].append({**item, "erro": erro})
+        else:
+            saida["falhas"].append({**item, "erro": erro})
+    return saida
+
+
+# ------------------------------------------------------------------ a carga inicial
+
+
+def carga_aberta(con) -> dict | None:
+    return banco(con).um(
+        "SELECT * FROM ri_pgv_cnm_envios WHERE modo = %s AND situacao IN (%s, %s, %s) "
+        "ORDER BY id DESC LIMIT 1", (CARGA_INICIAL, *CARGA_ABERTA))
+
+
+def carga_inicial(db, cliente: PGV.Cliente, *, cns: Any, por: str, agora: str) -> dict:
+    """Manda o que falta pelo `apiUploadCargaInicial` (`RegistraCNM`). SÓ POR CLIQUE DO TITULAR.
+
+    O envio e os itens ficam gravados ANTES da chamada; a resposta se anota
+    depois, em transação própria. Assim, se a resposta se perder, o registro
+    diz o que foi e quando, e a tela manda conferir no portal antes de repetir.
+    """
+    with db.transaction() as con:
+        bd = banco(con)
+        bd.travar("ri_pgv_cnm_carga")
+        aberta = carga_aberta(con)
+        if aberta:
+            raise EnvioError(
+                f"Já há uma carga inicial em andamento (envio {aberta['id']}, "
+                f"{NOME_DA_SITUACAO_DO_ENVIO.get(aberta['situacao'], aberta['situacao']).lower()}). "
+                "Consulte o resultado dela antes de mandar outra.")
+        dif = diferenca(con, cns)
+        if not dif["falta"]:
+            raise EnvioError("Nada a enviar: todas as matrículas válidas do livro 2 já constam no PGV-CNM.")
+        itens = PGV.com_seq(dif["falta"], lambda i: i["tipo"])
+        envio_id = _novo_envio(con, modo=CARGA_INICIAL, metodo="apiUploadCargaInicial",
+                               itens=itens, por=por, agora=agora)
+    try:
+        resposta = cliente.carga_inicial(itens, PGV.REGISTRA_CNM)
+    except PGV.PgvCnmError as erro:
+        with db.transaction() as con:
+            _fechar_envio(con, envio_id, situacao=SEM_RESPOSTA if erro.transporte else ERRO,
+                          agora=agora, mensagem=str(erro))
+        raise EnvioError(str(erro)) from erro
+    with db.transaction() as con:
+        _fechar_envio(con, envio_id, situacao=EM_FILA, agora=agora, hash_importacao=resposta["hash"],
+                      status_onr="Em Fila",
+                      mensagem=f"A ONR recebeu {resposta.get('qtde') or len(itens)} registro(s) e "
+                               f"processa em fila.")
+    return {"id": envio_id, "hash": resposta["hash"], "qtde": len(itens),
+            "pendencias": len(dif["pendencias"])}
+
+
+def consultar_carga(db, cliente: PGV.Cliente, envio_id: int, *, agora: str, por: str) -> dict:
+    """Lê o andamento da carga (`apiConsultaCargaInicial`). ESCREVE só o resultado aqui.
+
+    202 diz que ainda está na fila (ou importada sem resultado); 200 traz o
+    resultado por item, que vai para `aplicar_resultado`. As inserções que
+    voltam «já registrado» de matrícula encerrada entram na fila como
+    atualização — não se mandam daqui.
+    """
+    with db.connect() as con:
+        envio = banco(con).um("SELECT * FROM ri_pgv_cnm_envios WHERE id = %s", (int(envio_id),))
+    if not envio or envio["modo"] != CARGA_INICIAL:
+        raise EnvioError("Esse envio não é uma carga inicial.")
+    if envio["situacao"] == CONCLUIDO:
+        raise EnvioError("Essa carga já foi concluída; o resultado está na tela.")
+    if not envio.get("hash_importacao"):
+        raise EnvioError("Essa carga não tem o hash da importação: a ONR não chegou a recebê-la.")
+    try:
+        status, dados = cliente.consultar_carga(str(envio["hash_importacao"]))
+    except PGV.PgvCnmError as erro:
+        with db.transaction() as con:
+            banco(con).escrever("UPDATE ri_pgv_cnm_envios SET consultado_em = %s, mensagem = %s WHERE id = %s",
+                                (agora, f"Consulta não respondeu: {erro}"[:2000], int(envio_id)))
+        raise EnvioError(str(erro)) from erro
+    if status == 202:
+        situacao_onr = str(dados.get("status") or "Em Fila")
+        nova = IMPORTADO if PGV.sem_acento(situacao_onr) == "importado" else EM_FILA
+        with db.transaction() as con:
+            _fechar_envio(con, envio_id, situacao=nova, agora=agora, status_onr=situacao_onr,
+                          mensagem=f"A ONR diz: {situacao_onr}.")
+        return {"situacao": nova, "status_onr": situacao_onr}
+    with db.transaction() as con:
+        itens = itens_do_envio(con, envio_id)
+        resultado = PGV.ler_resultado(dados, itens)
+        efeito = aplicar_resultado(con, envio_id, itens, resultado, agora=agora, por=por)
+        for x in efeito["refazer_como_a"] + efeito["refazer_como_i"]:
+            enfileirar(con, x["matricula_id"], AJUSTE, agora=agora, por=por)
+        resumo = (f"{len(efeito['ok'])} registrada(s) ou já presentes; "
+                  f"{len(efeito['refazer_como_a']) + len(efeito['refazer_como_i'])} na fila para acertar; "
+                  f"{len(efeito['falhas']) + len(efeito['transitorios'])} com falha.")
+        if resultado["soltas"]:
+            resumo += f" A ONR mandou {len(resultado['soltas'])} frase(s) que não se ligam a item."
+        _fechar_envio(con, envio_id, situacao=CONCLUIDO, agora=agora, status_onr=resultado["status"],
+                      qtde_registros=resultado["qtde_registros"], qtde_falhas=resultado["qtde_falhas"],
+                      mensagem=resumo)
+    return {"situacao": CONCLUIDO, "status_onr": resultado["status"],
+            **{k: len(v) for k, v in efeito.items()}}
+
+
+def consultar_cargas_abertas(db, cliente: PGV.Cliente, *, agora: str, por: str) -> list[dict]:
+    with db.connect() as con:
+        abertas = banco(con).ler(
+            "SELECT id FROM ri_pgv_cnm_envios WHERE modo = %s AND situacao IN (%s, %s) "
+            "AND hash_importacao IS NOT NULL ORDER BY id", (CARGA_INICIAL, EM_FILA, IMPORTADO))
+    saida = []
+    for e in abertas:
+        try:
+            saida.append({"id": e["id"], **consultar_carga(db, cliente, e["id"], agora=agora, por=por)})
+        except EnvioError as erro:
+            saida.append({"id": e["id"], "erro": str(erro)})
+    return saida
+
+
+# ------------------------------------------------------------------ o XML para o portal
+
+
+def gerar_xml(db, *, cns: Any, por: str, agora: str) -> tuple[int, bytes]:
+    """O mesmo lote da carga, em XML do portal. ESCREVE só o registro do arquivo.
+
+    Gerar não é entregar: os itens ficam `NO_ARQUIVO`, e nada passa a contar
+    como registrado. Depois de importar no portal, a carga pela API (ou a
+    conferência) acerta o que esta casa sabe — o que já estiver lá volta «já
+    registrado», sem duplicar.
+    """
+    with db.transaction() as con:
+        dif = diferenca(con, cns)
+        if not dif["falta"]:
+            raise EnvioError("Nada a exportar: todas as matrículas válidas do livro 2 já constam no PGV-CNM.")
+        itens = PGV.com_seq(dif["falta"], lambda i: i["tipo"])
+        envio_id = _novo_envio(con, modo=XML, metodo="XML", itens=itens, por=por, agora=agora,
+                               situacao=GERADO, resultado_inicial=NO_ARQUIVO)
+        _fechar_envio(con, envio_id, situacao=GERADO, agora=agora,
+                      mensagem=f"Arquivo com {len(itens)} registro(s) para «Importar Arquivo XML» no portal.")
+    return envio_id, PGV.xml_do_lote(itens)
+
+
+# ------------------------------------------------------------------ o envio contínuo
+
+
+def _pegar_da_fila(con, *, cns: Any, agora: str, limite: int, por: str) -> tuple[list[dict], dict]:
+    """Escolhe o que vai nesta rodada e marca ENVIANDO. ESCREVE (na transação de quem chama).
+
+    Devolve `(itens com "fila_ids", contagem do que saiu sem ir)`.
+    """
+    bd = banco(con)
+    bd.travar("ri_pgv_cnm_fila")
+    preso = _agora_menos(agora, MINUTOS_PRESO)
+    bd.escrever("UPDATE ri_pgv_cnm_fila SET estado = %s WHERE estado = %s AND COALESCE(tocado_em, '') < %s",
+                (PENDENTE, ESTADO_ENVIANDO, preso))
+    linhas = bd.ler(
+        """SELECT f.id, f.matricula_id, m.id AS mid, m.numero, m.livro, m.livro_norm, m.cnm,
+                  m.situacao, m.encerrada
+             FROM ri_pgv_cnm_fila f LEFT JOIN ri_matriculas m ON m.id = f.matricula_id
+            WHERE f.estado = %s ORDER BY f.id""", (PENDENTE,))
+    la = registrados(con)
+    por_matricula: dict[int, dict] = {}
+    resolvidas: set[int] = set()
+    sem_ir = {"descartadas": 0, "em_dia": 0}
+    for r in linhas:
+        mid = int(r["matricula_id"])
+        if mid in por_matricula:
+            por_matricula[mid]["fila_ids"].append(int(r["id"]))
+            continue
+        if mid in resolvidas or len(por_matricula) >= limite:
+            continue
+        resolvidas.add(mid)
+        if r["mid"] is None:
+            bd.escrever("UPDATE ri_pgv_cnm_fila SET estado = %s, ultimo_erro = %s, resolvido_em = %s "
+                        "WHERE matricula_id = %s AND estado = %s",
+                        (DESCARTADO, "a matrícula não existe mais", agora, mid, PENDENTE))
+            sem_ir["descartadas"] += 1
+            continue
+        ficha = {k: r[k] for k in ("numero", "livro", "livro_norm", "cnm", "situacao", "encerrada")}
+        ficha["id"] = mid
+        avaliado = PGV.avaliar(ficha, cns)
+        if "item" not in avaliado:
+            motivo = avaliado.get("pendencia") or "não é do livro 2"
+            bd.escrever("UPDATE ri_pgv_cnm_fila SET estado = %s, ultimo_erro = %s, resolvido_em = %s "
+                        "WHERE matricula_id = %s AND estado = %s",
+                        (DESCARTADO, motivo[:500], agora, mid, PENDENTE))
+            sem_ir["descartadas"] += 1
+            continue
+        item = avaliado["item"]
+        conhecido = la.get(int(item["num"]))
+        if not precisa_ir(item, conhecido) and conhecido and conhecido.get("situacao") is not None:
+            bd.escrever("UPDATE ri_pgv_cnm_fila SET estado = %s, ultimo_erro = NULL, resolvido_em = %s "
+                        "WHERE matricula_id = %s AND estado = %s",
+                        (ENVIADO, agora, mid, PENDENTE))
+            sem_ir["em_dia"] += 1
+            continue
+        por_matricula[mid] = {**item, "tipo": tipo_para(item, conhecido), "fila_ids": [int(r["id"])]}
+    itens = list(por_matricula.values())
+    ids = [f for i in itens for f in i["fila_ids"]]
+    if ids:
+        bd.escrever("UPDATE ri_pgv_cnm_fila SET estado = %s, tocado_em = %s WHERE id = ANY(%s)",
+                    (ESTADO_ENVIANDO, agora, ids))
+    return itens, sem_ir
+
+
+def _fila_ids(itens: Iterable[dict]) -> list[int]:
+    return [f for i in itens for f in i.get("fila_ids") or []]
+
+
+def _devolver(con, itens: list[dict], *, erro: str, agora: str, envio_id: Any) -> tuple[int, int]:
+    """Falha que não é do dado: volta a PENDENTE até `MAXIMO_DE_TENTATIVAS`, depois FALHA."""
+    ids = _fila_ids(itens)
+    if not ids:
+        return 0, 0
+    bd = banco(con)
+    bd.escrever(
+        """UPDATE ri_pgv_cnm_fila SET tentativas = tentativas + 1, ultimo_erro = %s, envio_id = %s,
+               tocado_em = %s,
+               estado = CASE WHEN tentativas + 1 >= %s THEN %s ELSE %s END
+           WHERE id = ANY(%s)""",
+        (erro[:1000], envio_id, agora, MAXIMO_DE_TENTATIVAS, FALHA, PENDENTE, ids))
+    falhas = int(bd.valor("SELECT COUNT(*) FROM ri_pgv_cnm_fila WHERE id = ANY(%s) AND estado = %s",
+                          (ids, FALHA)))
+    return len(ids) - falhas, falhas
+
+
+def _resolver(con, itens: list[dict], *, estado: str, agora: str, envio_id: Any, erro: str | None = None) -> None:
+    ids = _fila_ids(itens)
+    if ids:
+        banco(con).escrever(
+            "UPDATE ri_pgv_cnm_fila SET estado = %s, ultimo_erro = %s, envio_id = %s, tocado_em = %s, "
+            "resolvido_em = %s WHERE id = ANY(%s)",
+            (estado, (erro or None) and erro[:1000], envio_id, agora, agora, ids))
+
+
+def _uma_volta(db, cliente: PGV.Cliente, itens: list[dict], *, por: str, agora: str) -> dict:
+    """Um `apiRegistraCNM` com estes itens: grava antes, chama, anota depois."""
+    numerados = [{**i, "seq": n} for n, i in enumerate(itens, start=1)]
+    with db.transaction() as con:
+        envio_id = _novo_envio(con, modo=FILA, metodo="apiRegistraCNM", itens=numerados, por=por, agora=agora)
+    try:
+        resultado = cliente.registrar(numerados)
+    except PGV.PgvCnmError as erro:
+        with db.transaction() as con:
+            _fechar_envio(con, envio_id, situacao=SEM_RESPOSTA if erro.transporte else ERRO,
+                          agora=agora, mensagem=str(erro))
+            voltaram, falharam = _devolver(con, numerados, erro=str(erro), agora=agora, envio_id=envio_id)
+        return {"envio_id": envio_id, "erro": str(erro), "voltaram": voltaram, "falharam": falharam,
+                "ok": [], "refazer_como_a": [], "refazer_como_i": [], "transitorios": [], "falhas": []}
+    with db.transaction() as con:
+        efeito = aplicar_resultado(con, envio_id, numerados, resultado, agora=agora, por=por)
+        _resolver(con, efeito["ok"], estado=ENVIADO, agora=agora, envio_id=envio_id)
+        for f in efeito["falhas"]:
+            _resolver(con, [f], estado=FALHA, agora=agora, envio_id=envio_id, erro=f.get("erro"))
+        voltaram, falharam = 0, 0
+        for t in efeito["transitorios"]:
+            v, f = _devolver(con, [t], erro=t.get("erro") or "sem resposta para o item",
+                             agora=agora, envio_id=envio_id)
+            voltaram, falharam = voltaram + v, falharam + f
+        _fechar_envio(con, envio_id, situacao=CONCLUIDO, agora=agora, status_onr=resultado["status"],
+                      qtde_registros=resultado["qtde_registros"], qtde_falhas=resultado["qtde_falhas"],
+                      mensagem=f"{len(efeito['ok'])} certo(s), {len(efeito['falhas'])} recusado(s).")
+    return {"envio_id": envio_id, "erro": "", "voltaram": voltaram, "falharam": falharam, **efeito}
+
+
+def processar_fila(db, cliente: PGV.Cliente, *, cns: Any, por: str, agora: str,
+                   limite: int = LIMITE_POR_RODADA) -> dict:
+    """Manda o que está na fila. Uma volta, e no máximo uma segunda para os que trocam de tipo.
+
+    Inserção que volta «já registrado» e é de matrícula encerrada vira
+    atualização na segunda volta; atualização que volta «não localizado» vira
+    inserção. O que falhar na segunda volta fica FALHA, na tela.
+    """
+    limite = max(1, min(int(limite), PGV.LIMITE_DO_LOTE))
+    with db.transaction() as con:
+        itens, sem_ir = _pegar_da_fila(con, cns=cns, agora=agora, limite=limite, por=por)
+    saida = {"enviados": 0, "registrados": 0, "falhas": 0, "voltaram": 0, "erro": "", "envios": [], **sem_ir}
+    if not itens:
+        return saida
+    primeira = _uma_volta(db, cliente, itens, por=por, agora=agora)
+    voltas = [primeira]
+    refazer = primeira["refazer_como_a"] + primeira["refazer_como_i"]
+    if refazer and not primeira["erro"]:
+        voltas.append(_uma_volta(db, cliente, refazer, por=por, agora=agora))
+        segunda = voltas[-1]
+        # Quem trocou de tipo duas vezes não troca de novo: fica na tela.
+        with db.transaction() as con:
+            for x in segunda["refazer_como_a"] + segunda["refazer_como_i"]:
+                _resolver(con, [x], estado=FALHA, agora=agora, envio_id=segunda["envio_id"],
+                          erro="A ONR recusou a inserção e a atualização desta matrícula.")
+    saida["enviados"] = len(itens)
+    saida["registrados"] = sum(len(v["ok"]) for v in voltas)
+    saida["falhas"] = sum(len(v["falhas"]) + v["falharam"] for v in voltas)
+    saida["voltaram"] = sum(v["voltaram"] for v in voltas)
+    saida["erro"] = "; ".join(v["erro"] for v in voltas if v["erro"])
+    saida["envios"] = [v["envio_id"] for v in voltas]
+    return saida
+
+
+# ------------------------------------------------------------------ o que a tela manda refazer
+
+
+def reenviar_fila(con, fila_id: int, *, agora: str) -> None:
+    """A linha que FALHOU volta à fila, com as tentativas zeradas. ESCREVE, não envia."""
+    feito = banco(con).escrever(
+        "UPDATE ri_pgv_cnm_fila SET estado = %s, tentativas = 0, tocado_em = %s, resolvido_em = NULL "
+        "WHERE id = %s AND estado = %s RETURNING id", (PENDENTE, agora, int(fila_id), FALHA))
+    if not feito:
+        raise EnvioError("Essa linha da fila não está em falha.")
+
+
+def reenviar_falhas_do_envio(con, envio_id: int, *, agora: str, por: str) -> int:
+    """As matrículas recusadas ou sem resposta de um envio entram na fila (REENVIO). Não envia."""
+    linhas = banco(con).ler(
+        "SELECT DISTINCT matricula_id FROM ri_pgv_cnm_itens WHERE envio_id = %s AND matricula_id IS NOT NULL "
+        "AND resultado NOT IN (%s, %s, %s)", (int(envio_id), PGV.OK, PGV.JA_REGISTRADO, NO_ARQUIVO))
+    return sum(1 for r in linhas if _enfileirar_se_nao_estiver(con, r["matricula_id"], agora=agora, por=por))
+
+
+def _enfileirar_se_nao_estiver(con, matricula_id: Any, *, agora: str, por: str) -> bool:
+    ja = banco(con).um("SELECT 1 FROM ri_pgv_cnm_fila WHERE matricula_id = %s AND estado IN (%s, %s)",
+                       (int(matricula_id), PENDENTE, ESTADO_ENVIANDO))
+    if ja:
+        return False
+    return enfileirar(con, matricula_id, REENVIO, agora=agora, por=por)
+
+
+def enfileirar_o_que_falta(con, *, cns: Any, agora: str, por: str) -> int:
+    """Põe na fila toda matrícula que a diferença diz que falta. POR CLIQUE. Não envia."""
+    return sum(1 for i in diferenca(con, cns)["falta"]
+               if _enfileirar_se_nao_estiver(con, i["matricula_id"], agora=agora, por=por))
+
+
+def conferir_na_onr(db, cliente: PGV.Cliente, *, cns: Any, agora: str, por: str, limite: int = 200) -> dict:
+    """Consulta (`apiConsultaCNM`) o que está lá sem situação conferida. Só LÊ na ONR.
+
+    Grava aqui a situação que a ONR mostra. O que divergir passa a aparecer em
+    «falta enviar», e vai pela fila quando alguém mandar.
+    """
+    with db.connect() as con:
+        lote = {i["num"]: i for i in PGV.montar_lote(con, cns)["itens"]}
+        alvos = banco(con).ler(
+            "SELECT num, cnm FROM ri_pgv_cnm_registrados WHERE livro = %s AND situacao IS NULL "
+            "ORDER BY num LIMIT %s", (PGV.LIVRO_2, int(limite)))
+    conferidos, divergentes, erros = 0, 0, []
+    for a in alvos:
+        try:
+            dados = cliente.consultar(str(a["cnm"]))
+        except PGV.PgvCnmError as erro:
+            erros.append(f"{a['num']}: {erro}")
+            if erro.status != 422:
+                break
+            continue
+        codigo = dados.get("situacao_codigo")
+        if codigo is None:
+            erros.append(f"{a['num']}: situação «{dados.get('situacao')}» desconhecida")
+            continue
+        with db.transaction() as con:
+            _anotar_registrado(con, {"livro": PGV.LIVRO_2, "num": a["num"], "cnm": a["cnm"]},
+                               situacao=int(codigo), origem=POR_CONSULTA, envio_id=None, agora=agora)
+        conferidos += 1
+        daqui = lote.get(int(a["num"]))
+        if daqui and int(daqui["situacao"]) != int(codigo):
+            divergentes += 1
+    return {"conferidos": conferidos, "divergentes": divergentes, "erros": erros, "restavam": len(alvos)}
+
+
+# ------------------------------------------------------------------ a tela
+
+
+def resumo(con, cns: Any) -> dict:
+    """Os números do painel. Só lê."""
+    bd = banco(con)
+    dif = diferenca(con, cns)
+    fila = {r["estado"]: int(r["n"]) for r in bd.ler(
+        "SELECT estado, COUNT(*) AS n FROM ri_pgv_cnm_fila GROUP BY estado")}
+    sabidos = bd.um(
+        "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE situacao IS NULL) AS sem_situacao "
+        "FROM ri_pgv_cnm_registrados WHERE livro = %s", (PGV.LIVRO_2,)) or {}
+    return {
+        "total": dif["total"], "validas": dif["validas"], "em_dia": dif["em_dia"],
+        "falta": len(dif["falta"]),
+        "falta_insercao": sum(1 for i in dif["falta"] if i["tipo"] == PGV.INSERCAO),
+        "falta_atualizacao": sum(1 for i in dif["falta"] if i["tipo"] == PGV.ATUALIZACAO),
+        "falta_encerradas": sum(1 for i in dif["falta"] if int(i["situacao"]) == PGV.ENCERRADA),
+        "pendencias": dif["pendencias"],
+        "registrados": int(sabidos.get("n") or 0),
+        "sem_situacao": int(sabidos.get("sem_situacao") or 0),
+        "fila": fila,
+        "carga_aberta": carga_aberta(con),
+        "amostra_falta": dif["falta"][:50],
+    }
+
+
+def envios(con, limite: int = 30) -> list[dict]:
+    return banco(con).ler("SELECT * FROM ri_pgv_cnm_envios ORDER BY id DESC LIMIT %s", (int(limite),))
+
+
+def falhas_da_fila(con, limite: int = 200) -> list[dict]:
+    return banco(con).ler(
+        """SELECT f.*, m.numero FROM ri_pgv_cnm_fila f LEFT JOIN ri_matriculas m ON m.id = f.matricula_id
+            WHERE f.estado IN (%s, %s, %s) ORDER BY f.id DESC LIMIT %s""",
+        (FALHA, PENDENTE, ESTADO_ENVIANDO, int(limite)))
+
+
+def itens_com_falha(con, limite: int = 200) -> list[dict]:
+    """Os itens recusados do último resultado de cada matrícula (a carga e a fila)."""
+    return banco(con).ler(
+        """SELECT i.*, e.modo FROM ri_pgv_cnm_itens i JOIN ri_pgv_cnm_envios e ON e.id = i.envio_id
+            WHERE i.resultado NOT IN (%s, %s, %s, %s)
+              AND NOT EXISTS (SELECT 1 FROM ri_pgv_cnm_itens j
+                               WHERE j.livro = i.livro AND j.num = i.num AND j.id > i.id
+                                 AND j.resultado <> %s)
+            ORDER BY i.id DESC LIMIT %s""",
+        (PGV.OK, PGV.JA_REGISTRADO, AGUARDANDO, NO_ARQUIVO, NO_ARQUIVO, int(limite)))
+
+
+# ------------------------------------------------------------------ o processo da central
+
+
+CATALOGO = ({
+    "codigo": CODIGO,
+    "nome": "PGV-CNM — envio contínuo das matrículas abertas e encerradas (nasce desligado)",
+    "descricao": "ESTE ENVIA ao PGV-CNM da ONR, com «pode agir»: as matrículas que o ato pôs na fila "
+                 "(abertura vai como inserção, ativa; encerramento como atualização, encerrada). "
+                 "Também lê o resultado da carga inicial que estiver na fila da ONR. A carga inicial "
+                 "em si NUNCA sai daqui: só pelo clique do titular na tela do PGV-CNM.",
+    "setor": "RI", "funcao": "ri_pgv_cnm_envios.rodar",
+    "robo_oficial": "CARGAS_RI",
+    "agenda": {"dias": [0, 1, 2, 3, 4, 5], "intervalo_min": 30, "janela": ["07:00", "19:00"]},
+    "timeout_s": 600,
+    "parametros": {"limite_por_rodada": LIMITE_POR_RODADA},
+},)
+
+
+def rodar(ctx) -> dict:
+    """A rodada na central. Sem «pode agir», só mede."""
+    agora = ctx.agora.replace(microsecond=0).isoformat(timespec="seconds")
+    cns = ctx.setting("ri_cns").strip()
+    with ctx.db.connect() as con:
+        pendentes = int(banco(con).valor(
+            "SELECT COUNT(*) FROM ri_pgv_cnm_fila WHERE estado IN (%s, %s)", (PENDENTE, ESTADO_ENVIANDO)) or 0)
+        aberta = carga_aberta(con)
+    medida = f"{pendentes} na fila" + (f"; carga inicial {aberta['id']} em andamento" if aberta else "")
+
+    def fim(situacao, texto, acoes=(), **extra):
+        return {"situacao": situacao, "relato": f"PGV-CNM: {texto}"[:3000],
+                "achados": [{"fila": pendentes, "carga_aberta": aberta["id"] if aberta else None}],
+                "acoes": list(acoes), **extra}
+
+    if not ctx.pode_agir:
+        return fim(SCH.OK, f"sem «pode agir»: só medi. {medida}.")
+    if not pendentes and not aberta:
+        return fim(SCH.OK, "nada na fila.")
+    if not cns:
+        return fim(SCH.AVISO, "o CNS da serventia (ri_cns) não está cadastrado. Nada foi enviado.",
+                   erro="CNS não cadastrado")
+    try:
+        cliente = PGV.Cliente(PGV.credencial_guardada(ctx.pasta_dados))
+    except PGV.PgvCnmError as erro:
+        return fim(SCH.AVISO, f"{erro} Nada foi enviado.", erro="credencial não cadastrada")
+    acoes = []
+    if aberta:
+        for c in consultar_cargas_abertas(ctx.db, cliente, agora=agora, por="processo PGV-CNM"):
+            acoes.append({"carga": c["id"], **{k: v for k, v in c.items() if k != "id"}})
+    limite = PGV.LIMITE_DO_LOTE
+    try:
+        limite = max(1, min(int(ctx.parametros.get("limite_por_rodada") or LIMITE_POR_RODADA), limite))
+    except (TypeError, ValueError):
+        limite = LIMITE_POR_RODADA
+    feito = processar_fila(ctx.db, cliente, cns=cns, por="processo PGV-CNM", agora=agora, limite=limite)
+    if feito["enviados"]:
+        acoes.append({"fila": {k: feito[k] for k in ("enviados", "registrados", "falhas", "voltaram", "envios")}})
+    texto = (f"{feito['enviados']} matrícula(s) enviada(s), {feito['registrados']} registrada(s), "
+             f"{feito['falhas']} com falha, {feito['voltaram']} de volta à fila.")
+    if feito["erro"]:
+        return fim(SCH.ERRO, f"{texto} A ONR não respondeu bem: {feito['erro']}", acoes,
+                   erro=feito["erro"][:500])
+    if feito["falhas"]:
+        return fim(SCH.AVISO, f"{texto} As falhas estão na tela do PGV-CNM, para reenviar.", acoes)
+    return fim(SCH.OK, texto, acoes)
+

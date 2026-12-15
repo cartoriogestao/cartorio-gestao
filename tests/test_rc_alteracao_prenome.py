@@ -252,13 +252,27 @@ def test_o_oficio_sai_por_orgao_pelo_papel_da_casa(balcao):
     c = balcao["cliente"]
     ficha = c.get(f"/rcpn/{assento_id}").get_data(as_text=True)
     token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', ficha).group(1)
+    # O NÚMERO SAI DA SÉRIE DA CASA (14/12/2026), e não do formulário: um por
+    # destino, e reimprimir devolve o mesmo.
     r = c.post(f"/rcpn/alteracao-prenome/{alt_id}/oficio", data={
         "csrf_token": token, "destino": "TSE", "formato": "odt",
         "oficio_numero": "7/2026"})
     assert r.status_code == 200, _avisos(r.get_data(as_text=True))
     with zipfile.ZipFile(io.BytesIO(r.data)) as z:
         xml = z.read("content.xml").decode("utf-8")
-    assert "7/2026" in xml and "LUANA EXEMPLO DOS SANTOS" in xml
+    serie = _ler_serie(balcao)
+    assert [(x["origem"], x["origem_id"], x["destinatario"]) for x in serie] == [
+        ("rc_alteracoes_prenome/TSE", alt_id, "Justiça Eleitoral (título de eleitor)")]
+    numero = serie[0]["numero"]
+    assert re.fullmatch(r"\d{3}/\d{4}", numero) and serie[0]["hash"]
+    assert numero in xml and "7/2026" not in xml and "LUANA EXEMPLO DOS SANTOS" in xml
+    de_novo = c.post(f"/rcpn/alteracao-prenome/{alt_id}/oficio", data={
+        "csrf_token": token, "destino": "TSE", "formato": "odt"})
+    assert de_novo.status_code == 200 and len(_ler_serie(balcao)) == 1
+    c.post(f"/rcpn/alteracao-prenome/{alt_id}/oficio", data={
+        "csrf_token": token, "destino": "RECEITA", "formato": "odt"})
+    assert [x["origem"] for x in _ler_serie(balcao)] == [
+        "rc_alteracoes_prenome/TSE", "rc_alteracoes_prenome/RECEITA"]
     assert "PEDRO EXEMPLO DOS SANTOS" in xml and CPF in xml
     assert "revisão dos seus dados eleitorais" in xml
     assert "Justiça Eleitoral" in xml
@@ -270,6 +284,12 @@ def test_o_oficio_sai_por_orgao_pelo_papel_da_casa(balcao):
         "csrf_token": token, "destino": "PUBLICACAO", "formato": "odt"},
         follow_redirects=True)
     assert "não sai por ofício" in _avisos(r.get_data(as_text=True))
+    assert len(_ler_serie(balcao)) == 2                  # a recusa não gasta número
+
+
+def _ler_serie(balcao) -> list[dict]:
+    with balcao["db"].connect() as con:
+        return banco(con).ler("SELECT * FROM oficios_expedidos ORDER BY sequencial")
 
 
 # ------------------------------------------- a averbação antiga, pela ficha

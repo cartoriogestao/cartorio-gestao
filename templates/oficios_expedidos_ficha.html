@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}Ofício n.º {{ o.numero }}{% endblock %}
+{% block heading %}<h1>Ofício n.º {{ o.numero }}</h1>{% endblock %}
+{% block content %}
+<section class="panel">
+  <p><a href="{{ url_for('oficios_expedidos', ano=o.ano) }}">Ofícios expedidos de {{ o.ano }}</a></p>
+  {% if o.cancelado_em %}
+  <p><span class="badge danger">Cancelado</span> em {{ o.cancelado_em[:16] }} por {{ o.cancelado_por or '—' }}:
+     {{ o.cancelado_motivo }}. O número continua ocupado na série.</p>
+  {% elif o.falta %}
+  <p><span class="badge warning">Falta {{ o.falta|join(' e ') }}</span></p>
+  {% else %}
+  <p><span class="badge success">Assinado e enviado</span></p>
+  {% endif %}
+  <div class="table-wrap"><table>
+    <tr><th>Assunto</th><td>{{ o.assunto }}</td></tr>
+    <tr><th>Destinatário</th><td>{{ o.destinatario or '—' }}</td></tr>
+    <tr><th>Processo ou referência</th><td>{{ o.referencia or '—' }}</td></tr>
+    <tr><th>Data do ofício</th><td>{{ o.data_do_oficio or '—' }}</td></tr>
+    <tr><th>Origem</th><td>{{ o.origem_nome }}{% if link_da_origem %} — <a href="{{ link_da_origem }}">abrir o documento (reimprimir por lá)</a>{% endif %}</td></tr>
+    <tr><th>Numerado</th><td>{{ o.numerado_em[:16] }} por {{ o.numerado_por or '—' }}</td></tr>
+    {% if o.impresso_em %}<tr><th>Última impressão pelo sistema</th><td>{{ o.impresso_em[:16] }} <span class="small muted">sha256 {{ o.hash }}</span></td></tr>{% endif %}
+    {% if o.observacao %}<tr><th>Observação</th><td>{{ o.observacao }}</td></tr>{% endif %}
+    <tr><th>PDF assinado</th><td>{% if anexo %}<a href="{{ url_for('attachment_view', attachment_id=anexo.id) }}">{{ anexo.original_name }}</a>
+        · <a href="{{ url_for('attachment_download', attachment_id=anexo.id) }}">baixar</a><br>
+        <span class="small muted">sha256 {{ o.assinado_sha256 }} — {{ o.assinado_em[:16] }} por {{ o.assinado_por or '—' }}</span>
+        {% else %}—{% endif %}</td></tr>
+    <tr><th>Envio</th><td>{% if o.enviado_em %}{{ o.enviado_em }} — {{ o.enviado_meio }}{% if o.enviado_referencia %} ({{ o.enviado_referencia }}){% endif %}
+        <br><span class="small muted">anotado em {{ o.envio_registrado_em[:16] }} por {{ o.envio_registrado_por or '—' }}</span>{% else %}—{% endif %}</td></tr>
+  </table></div>
+</section>
+
+{% if not o.cancelado_em and pode_registrar %}
+{% if not o.assinado_anexo_id %}
+<section class="panel">
+  <h2>PDF assinado</h2>
+  <form method="post" action="{{ url_for('oficios_expedidos_assinado', oficio_id=o.id) }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>O ofício assinado, em PDF <input type="file" name="arquivo" accept="application/pdf,.pdf" required></label>
+    <button class="button" type="submit">Guardar</button>
+  </form>
+  <p class="small muted">O hash do arquivo fica na série. O PDF assinado não se troca: se subiu o errado, cancele o ofício.</p>
+</section>
+{% endif %}
+<section class="panel">
+  <h2>{% if o.enviado_em %}Corrigir o envio{% else %}Anotar o envio{% endif %}</h2>
+  <form method="post" action="{{ url_for('oficios_expedidos_envio', oficio_id=o.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Data do envio <input type="date" name="enviado_em" max="{{ hoje }}" value="{{ o.enviado_em or hoje }}" required></label>
+    <label>Por onde <input type="text" name="meio" maxlength="200" list="meios-de-envio" value="{{ o.enviado_meio or '' }}" required></label>
+    <datalist id="meios-de-envio"><option value="Malote Digital"><option value="Digidoc"><option value="PJe"><option value="E-mail"><option value="Correios (AR)"><option value="Entregue em mãos"></datalist>
+    <label>Protocolo ou comprovante <input type="text" name="referencia" maxlength="200" value="{{ o.enviado_referencia or '' }}"></label>
+    <button class="button" type="submit">Anotar</button>
+  </form>
+</section>
+{% endif %}
+
+{% if not o.cancelado_em and pode_cancelar %}
+<section class="panel">
+  <h2>Cancelar o ofício</h2>
+  <form method="post" action="{{ url_for('oficios_expedidos_cancelar', oficio_id=o.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Motivo <input type="text" name="motivo" minlength="{{ minimo_do_motivo }}" maxlength="500" required></label>
+    <button class="button danger" type="submit">Cancelar o ofício</button>
+  </form>
+  <p class="small muted">O número não volta à série. O documento de origem, se gerar de novo, recebe número novo.</p>
+</section>
+{% endif %}
+{% endblock %}

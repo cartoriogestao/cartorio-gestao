@@ -16,8 +16,28 @@ UM DOCUMENTO, UM NÚMERO
     (`numerar` é idempotente). Um número dado não volta à série: o ofício que
     não seguir se cancelará com o motivo (colunas `cancelado_*`), e o número
     continuará ocupado. Assim o controle da correspondência expedida não tem
-    buraco nem repetição. A lista da série e o cancelamento vêm com a tela dos
-    ofícios expedidos, junto com os outros ofícios do sistema.
+    buraco nem repetição.
+
+A TELA (14/12/2026, «sistema tem que ter um meio de controle dos ofícios
+expedidos», o titular)
+    `oficios_expedidos_web`: a lista da série do ano com busca, o cancelamento
+    com motivo (`cancelar`), o PDF assinado (`anexar_assinado`, com o hash) e o
+    envio (`registrar_envio`). O ofício numerado sem PDF assinado ou sem envio
+    aparece em «O que ficou pelo caminho» (`inacabados`, OFICIO_EXPEDIDO).
+
+O OFÍCIO FEITO FORA DO SISTEMA (`registrar_avulso`)
+    O ofício escrito no editor de texto pega o número da MESMA série. A origem
+    é `AVULSO`, e o `origem_id` é a chave que o formulário trouxe ao abrir
+    (`nova_chave`): o duplo clique no «Registrar» devolve o mesmo número, como
+    a reimpressão de um ofício do sistema.
+
+O PONTO DE PARTIDA DO ANO (`informar_inicio`)
+    Em 2026 a casa já tinha expedido ofícios no papel, sem controle. O oficial
+    informa uma vez por ano o último número já usado fora do sistema, e a
+    série continua dali (`proximo`). O valor não se presume: sem ele, o
+    registro avulso recusa (`exige_inicio`), porque número repetido em ofício
+    que já saiu não se conserta. Os ofícios que o próprio sistema gera
+    continuam numerando, para não parar o balcão, e a tela avisa.
 
 QUEM USA
     Hoje, o ofício da averiguação oficiosa de paternidade
@@ -27,12 +47,43 @@ QUEM USA
 from __future__ import annotations
 
 import re
+import secrets
+import unicodedata
+from datetime import date
 from typing import Any
 
 from bd_nativo import banco
 
 #: Os algarismos do número, antes da barra e do ano.
 ALGARISMOS = 3
+
+#: A origem do ofício feito fora do sistema (`registrar_avulso`).
+AVULSO = "avulso"
+
+#: O tipo do anexo do PDF assinado (`attachments.entity_type`); abre pela ficha.
+ANEXO = "OFICIO_EXPEDIDO"
+
+#: O rótulo de cada origem na lista. A origem que não está aqui aparece crua.
+ORIGENS = {
+    AVULSO: "Registro avulso (feito fora do sistema)",
+    "rc_termos_paternidade": "RCPN — averiguação oficiosa de paternidade",
+    "rc_alteracoes_prenome": "RCPN — comunicação de alteração de prenome",
+}
+
+
+def nome_da_origem(origem: Any) -> str:
+    """O rótulo da origem na lista. «tabela/parte» leva a parte junto. Só calcula."""
+    texto = _limpo(origem)
+    if texto in ORIGENS:
+        return ORIGENS[texto]
+    base, _, parte = texto.partition("/")
+    return f"{ORIGENS[base]} ({parte})" if base in ORIGENS and parte else texto
+
+#: O motivo do cancelamento tem de dizer alguma coisa.
+MINIMO_DO_MOTIVO = 10
+
+#: A chave do avulso cabe no `bigint` e não se adivinha.
+_TETO_DA_CHAVE = 2 ** 62
 
 SCHEMA = """
 -- OS OFÍCIOS EXPEDIDOS (06/12/2026, decisão do titular na RC014): uma série
@@ -58,7 +109,32 @@ CREATE TABLE IF NOT EXISTS oficios_expedidos (
 );
 
 CREATE INDEX IF NOT EXISTS ix_oficios_expedidos_origem
-    ON oficios_expedidos(origem, origem_id)
+    ON oficios_expedidos(origem, origem_id);
+
+-- A TELA E O REGISTRO AVULSO (14/12/2026). Colunas novas por ALTER: a tabela
+-- pode já existir onde a RC014 foi instalada.
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS referencia TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS data_do_oficio TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS observacao TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS assinado_anexo_id bigint;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS assinado_sha256 TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS assinado_em TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS assinado_por TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS enviado_em TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS enviado_meio TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS enviado_referencia TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS envio_registrado_em TEXT;
+ALTER TABLE oficios_expedidos ADD COLUMN IF NOT EXISTS envio_registrado_por TEXT;
+
+-- O PONTO DE PARTIDA DO ANO: o último número que a casa usou fora do sistema
+-- naquele ano, informado pelo oficial. A série continua dele.
+CREATE TABLE IF NOT EXISTS oficios_expedidos_inicio (
+    ano INTEGER PRIMARY KEY,
+    ultimo_no_papel INTEGER NOT NULL,
+    observacao TEXT,
+    informado_em TEXT NOT NULL,
+    informado_por TEXT
+)
 """
 
 
@@ -92,15 +168,72 @@ def do_documento(con: Any, origem: str, origem_id: int) -> dict | None:
     return dict(linha) if linha else None
 
 
+def inicio_do_ano(con: Any, ano: int) -> dict | None:
+    """O ponto de partida informado para o ano, ou None. Só lê."""
+    linha = banco(con).um("SELECT * FROM oficios_expedidos_inicio WHERE ano=%s",
+                          (int(ano),))
+    return dict(linha) if linha else None
+
+
+def proximo(con: Any, ano: int) -> int:
+    """O sequencial que o próximo ofício do ano receberá. Só lê.
+
+    O maior entre o último dado pelo sistema e o último usado no papel, mais
+    um: o início informado depois de números já dados não faz a série voltar.
+    """
+    bd = banco(con)
+    ultimo = bd.valor("SELECT max(sequencial) FROM oficios_expedidos WHERE ano=%s",
+                      (int(ano),))
+    inicio = inicio_do_ano(con, ano)
+    return max(int(ultimo or 0), int(inicio["ultimo_no_papel"]) if inicio else 0) + 1
+
+
+def informar_inicio(con: Any, ano: Any, ultimo_no_papel: Any, *, agora: str,
+                    usuario: str | None, observacao: Any = None) -> dict:
+    """Grava o último número que a casa usou no papel naquele ano. ESCREVE.
+
+    Zero quer dizer «nenhum ofício fora do sistema». Pode ser corrigido; a
+    série nunca volta (`proximo`). Devolve a linha e, em `colidem`, os ofícios
+    vivos do sistema cujo número fica dentro do que o papel já usou: esses
+    repetem número e precisam ser cancelados e gerados de novo.
+    """
+    try:
+        ano = int(str(ano).strip())
+        ultimo = int(str(ultimo_no_papel).strip())
+    except (TypeError, ValueError):
+        raise OficioError("Informe o ano e o último número usado, em algarismos.") from None
+    if not 2000 <= ano <= 2100:
+        raise OficioError("O ano do início da série não confere.")
+    if ultimo < 0:
+        raise OficioError("O último número usado não pode ser negativo.")
+    if ano > int(str(agora)[:4]):
+        raise OficioError("O início se informa no ano dele, e não antes.")
+    bd = banco(con)
+    bd.travar("oficios_expedidos.numero")
+    bd.escrever("DELETE FROM oficios_expedidos_inicio WHERE ano=%s", (ano,))
+    bd.escrever(
+        "INSERT INTO oficios_expedidos_inicio "
+        "(ano, ultimo_no_papel, observacao, informado_em, informado_por) "
+        "VALUES (%s,%s,%s,%s,%s)",
+        (ano, ultimo, _limpo(observacao) or None, agora, usuario))
+    colidem = [dict(x) for x in bd.ler(
+        "SELECT * FROM oficios_expedidos WHERE ano=%s AND sequencial<=%s "
+        "AND cancelado_em IS NULL ORDER BY sequencial", (ano, ultimo))]
+    return inicio_do_ano(con, ano) | {"colidem": colidem}
+
+
 def numerar(con: Any, *, origem: str, origem_id: int, assunto: Any,
             destinatario: Any = None, agora: str,
-            usuario: str | None = None) -> dict:
+            usuario: str | None = None, exige_inicio: bool = False) -> dict:
     """O número do ofício deste documento. ESCREVE na primeira vez.
 
     Se o documento já tem um ofício vivo, devolve o mesmo (reimprimir não
     gasta número). Senão, pega o próximo da série do ano de `agora`, sob a
     trava da transação: dois balcões gerando juntos não repetem número.
     Devolve a linha, com `novo` dizendo se o número nasceu agora.
+
+    `exige_inicio` recusa numerar antes de o oficial informar o ponto de
+    partida do ano (`informar_inicio`).
     """
     if not _limpo(origem) or not origem_id:
         raise OficioError("O ofício precisa do documento de origem.")
@@ -113,9 +246,12 @@ def numerar(con: Any, *, origem: str, origem_id: int, assunto: Any,
     if existente:
         return existente | {"novo": False}
     ano = int(str(agora)[:4])
-    ultimo = bd.valor("SELECT max(sequencial) FROM oficios_expedidos WHERE ano=%s",
-                      (ano,))
-    sequencial = int(ultimo or 0) + 1
+    if exige_inicio and inicio_do_ano(con, ano) is None:
+        raise OficioError(
+            f"Antes do primeiro número de {ano}, o oficial informa nesta tela o "
+            f"último número de ofício já usado fora do sistema em {ano} (zero, "
+            "se nenhum). Sem isso o número poderia repetir um que já saiu.")
+    sequencial = proximo(con, ano)
     linha = bd.escrever(
         """INSERT INTO oficios_expedidos
                (ano, sequencial, numero, origem, origem_id, assunto, destinatario,
@@ -133,3 +269,223 @@ def anotar_impressao(con: Any, oficio_id: int, *, hash_do_texto: str,
     banco(con).escrever(
         "UPDATE oficios_expedidos SET impresso_em=%s, hash=%s WHERE id=%s",
         (agora, hash_do_texto, int(oficio_id)))
+
+
+# ------------------------------------------------- o ofício feito fora do sistema
+
+def nova_chave() -> int:
+    """A chave do formulário do registro avulso. Só calcula."""
+    return secrets.randbelow(_TETO_DA_CHAVE - 1) + 1
+
+
+def _chave(valor: Any) -> int:
+    try:
+        chave = int(str(valor).strip())
+    except (TypeError, ValueError):
+        chave = 0
+    if not 0 < chave < _TETO_DA_CHAVE:
+        raise OficioError("O formulário expirou. Abra a tela de novo e registre.")
+    return chave
+
+
+def _data(valor: Any, *, campo: str) -> str:
+    texto = _limpo(valor)[:10]
+    try:
+        return date.fromisoformat(texto).isoformat()
+    except ValueError:
+        raise OficioError(f"A {campo} não confere: use dia, mês e ano.") from None
+
+
+def registrar_avulso(con: Any, *, chave: Any, assunto: Any, destinatario: Any,
+                     referencia: Any = None, data_do_oficio: Any = None,
+                     observacao: Any = None, agora: str,
+                     usuario: str | None) -> dict:
+    """Dá número ao ofício feito fora do sistema. ESCREVE na primeira vez.
+
+    O mesmo formulário enviado de novo (`chave`) devolve o mesmo número. O
+    número é da série do ano de hoje; a data do ofício tem de ser desse ano.
+    """
+    chave = _chave(chave)
+    destinatario = _limpo(destinatario)
+    if not destinatario:
+        raise OficioError("Escreva o destinatário do ofício.")
+    hoje = str(agora)[:10]
+    data_do_oficio = _data(data_do_oficio or hoje, campo="data do ofício")
+    if data_do_oficio[:4] != hoje[:4]:
+        raise OficioError(
+            f"O número é da série de {hoje[:4]}: a data do ofício tem de ser "
+            f"deste ano.")
+    oficio = numerar(con, origem=AVULSO, origem_id=chave, assunto=assunto,
+                     destinatario=destinatario, agora=agora, usuario=usuario,
+                     exige_inicio=True)
+    if oficio["novo"]:
+        banco(con).escrever(
+            "UPDATE oficios_expedidos SET referencia=%s, data_do_oficio=%s, "
+            "observacao=%s WHERE id=%s",
+            (_limpo(referencia) or None, data_do_oficio,
+             _limpo(observacao) or None, oficio["id"]))
+        oficio = um(con, oficio["id"]) | {"novo": True}
+    return oficio
+
+
+# --------------------------------------------------------- a vida do ofício
+
+def um(con: Any, oficio_id: Any) -> dict:
+    """O ofício pelo id; erro de balcão se não existe. Só lê."""
+    try:
+        oficio_id = int(oficio_id)
+    except (TypeError, ValueError):
+        raise OficioError("Não achei esse ofício.") from None
+    linha = banco(con).um("SELECT * FROM oficios_expedidos WHERE id=%s", (oficio_id,))
+    if not linha:
+        raise OficioError("Não achei esse ofício.")
+    return dict(linha)
+
+
+def _vivo(con: Any, oficio_id: Any) -> dict:
+    oficio = um(con, oficio_id)
+    if oficio.get("cancelado_em"):
+        raise OficioError(f"O ofício {oficio['numero']} está cancelado.")
+    return oficio
+
+
+def cancelar(con: Any, oficio_id: Any, *, motivo: Any, agora: str,
+             usuario: str | None) -> dict:
+    """Cancela o ofício, com o motivo. ESCREVE. O número continua ocupado."""
+    motivo = _limpo(motivo)
+    if len(motivo) < MINIMO_DO_MOTIVO:
+        raise OficioError("Diga por que o ofício se cancela (o motivo fica na série).")
+    oficio = _vivo(con, oficio_id)
+    banco(con).escrever(
+        "UPDATE oficios_expedidos SET cancelado_em=%s, cancelado_por=%s, "
+        "cancelado_motivo=%s WHERE id=%s AND cancelado_em IS NULL",
+        (agora, usuario, motivo, oficio["id"]))
+    return um(con, oficio["id"])
+
+
+def aceita_o_assinado(oficio: dict) -> None:
+    """Recusa o PDF assinado do ofício cancelado ou que já tem um. Só calcula."""
+    if oficio.get("cancelado_em"):
+        raise OficioError(f"O ofício {oficio['numero']} está cancelado.")
+    if oficio.get("assinado_anexo_id"):
+        raise OficioError(
+            f"O ofício {oficio['numero']} já tem o PDF assinado "
+            f"(sha256 {str(oficio.get('assinado_sha256') or '')[:12]}…).")
+
+
+def anexar_assinado(con: Any, oficio_id: Any, *, anexo_id: int, sha256: Any,
+                    agora: str, usuario: str | None) -> dict:
+    """Prende ao ofício o PDF assinado e o hash dele. ESCREVE.
+
+    O PDF assinado não se troca: se o que subiu está errado, cancela-se o
+    ofício com o motivo, e o certo sai com número novo.
+    """
+    oficio = um(con, oficio_id)
+    aceita_o_assinado(oficio)
+    sha256 = _limpo(sha256).lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise OficioError("O hash do PDF não confere.")
+    banco(con).escrever(
+        "UPDATE oficios_expedidos SET assinado_anexo_id=%s, assinado_sha256=%s, "
+        "assinado_em=%s, assinado_por=%s WHERE id=%s",
+        (int(anexo_id), sha256, agora, usuario, oficio["id"]))
+    return um(con, oficio["id"])
+
+
+def registrar_envio(con: Any, oficio_id: Any, *, enviado_em: Any, meio: Any,
+                    referencia: Any = None, agora: str,
+                    usuario: str | None) -> dict:
+    """Anota quando e por onde o ofício saiu. ESCREVE. Corrige-se reenviando."""
+    oficio = _vivo(con, oficio_id)
+    meio = _limpo(meio)
+    if not meio:
+        raise OficioError("Diga por onde o ofício foi enviado (Malote Digital, "
+                          "e-mail, protocolo no fórum…).")
+    data = _data(enviado_em, campo="data do envio")
+    if data > str(agora)[:10]:
+        raise OficioError("A data do envio não pode ser futura.")
+    banco(con).escrever(
+        "UPDATE oficios_expedidos SET enviado_em=%s, enviado_meio=%s, "
+        "enviado_referencia=%s, envio_registrado_em=%s, envio_registrado_por=%s "
+        "WHERE id=%s",
+        (data, meio, _limpo(referencia) or None, agora, usuario, oficio["id"]))
+    return um(con, oficio["id"])
+
+
+# --------------------------------------------------------------- a lista
+
+def falta(oficio: dict) -> list[str]:
+    """O que falta ao ofício vivo para o controle fechar. Só calcula."""
+    if oficio.get("cancelado_em"):
+        return []
+    saida = []
+    if not oficio.get("assinado_anexo_id"):
+        saida.append("PDF assinado")
+    if not oficio.get("enviado_em"):
+        saida.append("envio")
+    return saida
+
+
+def _sem_acento(texto: Any) -> str:
+    base = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(c for c in base if not unicodedata.combining(c)).casefold()
+
+
+#: As colunas em que a busca procura.
+CAMPOS_DA_BUSCA = ("numero", "assunto", "destinatario", "origem", "referencia",
+                   "observacao", "enviado_referencia")
+
+
+def lista(con: Any, *, ano: int, busca: Any = "", situacao: str = "") -> list[dict]:
+    """A série do ano, do mais novo ao mais velho. Só lê.
+
+    `busca` procura em número, assunto, destinatário, origem e referência,
+    sem distinguir acento nem maiúscula. `situacao`: «pendentes» (vivos sem
+    PDF assinado ou sem envio), «cancelados», ou vazio para todos.
+    """
+    linhas = [dict(x) for x in banco(con).ler(
+        "SELECT * FROM oficios_expedidos WHERE ano=%s ORDER BY sequencial DESC",
+        (int(ano),))]
+    for x in linhas:
+        x["origem_nome"] = nome_da_origem(x["origem"])
+        x["falta"] = falta(x)
+    termos = _sem_acento(busca).split()
+    if termos:
+        def acha(x: dict) -> bool:
+            texto = " ".join(_sem_acento(x.get(c)) for c in CAMPOS_DA_BUSCA)
+            texto += " " + _sem_acento(x["origem_nome"])
+            return all(t in texto for t in termos)
+        linhas = [x for x in linhas if acha(x)]
+    if situacao == "pendentes":
+        linhas = [x for x in linhas if x["falta"]]
+    elif situacao == "cancelados":
+        linhas = [x for x in linhas if x.get("cancelado_em")]
+    return linhas
+
+
+def anos(con: Any, *, hoje: str) -> list[int]:
+    """Os anos que têm série, mais o de hoje. Só lê."""
+    achados = {int(x["ano"]) for x in banco(con).ler(
+        "SELECT DISTINCT ano FROM oficios_expedidos")}
+    return sorted(achados | {int(str(hoje)[:4])}, reverse=True)
+
+
+#: O maior PDF assinado que a tela aceita.
+LIMITE_DO_PDF = 25 * 1024 * 1024
+
+
+def conferir_pdf(nome: Any, conteudo: bytes) -> bool:
+    """Recusa o que não é PDF; devolve se ele traz assinatura digital. Só calcula.
+
+    A recusa é pelo conteúdo. A assinatura embutida (PAdES) deixa o
+    `/ByteRange` no arquivo: só se DETECTA; a validade é do validador do ITI.
+    """
+    if not _limpo(nome).lower().endswith(".pdf"):
+        raise OficioError("O ofício assinado tem de vir em PDF.")
+    if not conteudo:
+        raise OficioError("O PDF veio vazio.")
+    if len(conteudo) > LIMITE_DO_PDF:
+        raise OficioError(f"O PDF passa de {LIMITE_DO_PDF // 1024 // 1024} MB.")
+    if b"%PDF-" not in conteudo[:1024]:
+        raise OficioError("O arquivo não é um PDF de verdade.")
+    return b"/ByteRange" in conteudo

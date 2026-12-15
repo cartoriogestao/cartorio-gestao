@@ -3360,6 +3360,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         # O PDF DA BAIXA DA BARRA FIXA (01/12/2026): abre na lista de quem
         # marcou pago, que é só do ADMIN.
         "NU_AVISO_BAIXA": ("nu_avisos_admin_lista",),
+        # O PDF ASSINADO DO OFÍCIO EXPEDIDO (14/12/2026): abre pela ficha do ofício.
+        "OFICIO_EXPEDIDO": ("oficios_expedidos_ficha",),
     }
     app.extensions["tela_do_anexo"] = TELA_DO_ANEXO
 
@@ -3762,6 +3764,10 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     onr_ir_inteiro_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
     import onr_ir_lotes_web
     onr_ir_lotes_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
+    # O PGV-CNM DA ONR (RI028, 14/12/2026): a carga inicial do CNM, por clique do titular,
+    # e a fila do envio contínuo que a abertura e o encerramento alimentam.
+    import ri_pgv_cnm_web
+    ri_pgv_cnm_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
 
     import ri_onr_web
     ri_onr_web.registrar_rotas(app, db, login_required, roles_required, audit,
@@ -3799,6 +3805,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     # Correições, Diário Auxiliar e Controle de Depósito Prévio.
     import livros_administrativos_web
     livros_administrativos_web.registrar_rotas(app, db, login_required, roles_required, audit)
+
+    # OS OFÍCIOS EXPEDIDOS (14/12/2026, «sistema tem que ter um meio de
+    # controle dos ofícios expedidos», o titular): a série da casa, o registro
+    # avulso, o início do ano, o PDF assinado, o envio e o cancelamento.
+    import oficios_expedidos_web
+    oficios_expedidos_web.registrar_rotas(app, db, login_required, roles_required, audit)
 
     # AS CERTIDÕES PEDIDAS PELO ONR (Ofício Eletrônico, Certidoes.asmx) —
     # buscar, guardar o arquivo assinado, enviar, finalizar ou devolver.

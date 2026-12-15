@@ -99,6 +99,7 @@ from ri_odt import (MIOLO_DA_CERTIDAO,
 import ri_cnib as CNIB
 import ri_requisitos_ir as RIREQ  # o que a matricula nova precisa para o Indicador Real (RI018)
 import ri_georref as GEO  # a conferencia do georreferenciamento no ato (RI011, art. 343-F, II)
+import ri_pgv_cnm_envios as PGVENV  # a fila do PGV-CNM: abertura e encerramento (RI028)
 import ri_geo_mapa as RMAPA  # o mapa no topo da ficha (RI025): planta do poligono conferido + QR do Mapa
 import nome_humano as NOMEHUM
 import cpf_cnpj as CPFCNPJ
@@ -2011,14 +2012,21 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 # pagou. Ligação trocada (o Total bate com outro item do
                 # protocolo) não abre: retificador não resolve.
                 if _item_do_selo and _bd.tem_tabela("sd_selos"):
+                    _ato_por_id = {int(x["id"]): dict(x) for x in atos}
                     for r in _bd.ler(
                             """SELECT ato_id, numero, texto FROM sd_selos
                                 WHERE tabela = 'ri_atos' AND ato_id = ANY(%s)
                                   AND cancelado_em IS NULL AND caminho LIKE %s
                                 ORDER BY id""",
                             (list(_item_do_selo), "%com-valor%")):
+                        # O 16.36 (T073): o Total que é os 50% da faixa 16.3
+                        # da base do ato é selo certo — o item é que está
+                        # errado (`selo_certo`), e o quadro diz isso.
+                        _ato = _ato_por_id.get(int(r["ato_id"])) or {}
                         _d = AS.total_do_selo_contra_o_item(
-                            _cr, r["texto"], _item_do_selo.get(int(r["ato_id"])))
+                            _cr, r["texto"], _item_do_selo.get(int(r["ato_id"])),
+                            codigo_tj=_ato.get("codigo_tj"),
+                            base_centavos=_ato.get("base_calculo_centavos"))
                         if _d and not _d["trocado"]:
                             _alerta_total.setdefault(
                                 int(r["ato_id"]), _d | {"numero": r["numero"]})
@@ -4757,6 +4765,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         bd.escrever(
             "UPDATE ri_partes SET proprietario_ativo=0 WHERE matricula_id=%s",
             (int(matricula_id),))
+        # O PGV-CNM (RI028): o encerramento vai como atualização, situação 2. Só
+        # uma linha na fila, dentro de um SAVEPOINT: nunca derruba nem atrasa o ato.
+        PGVENV.enfileirar(con, matricula_id, PGVENV.ENCERRAMENTO, agora=db.now())
 
     # ---------------------------------------- o georreferenciamento no ato (RI011)
 
@@ -8339,6 +8350,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 bd.escrever(
                     "UPDATE ri_partes SET proprietario_ativo=0 WHERE matricula_id=%s",
                     (matricula_id,))
+                PGVENV.enfileirar(con, matricula_id, PGVENV.ENCERRAMENTO, agora=db.now())
             audit("RI_MATRICULA_REENCERRADA", "RI_MATRICULA", matricula_id,
                   {"numero": m["numero"], "encerrada_em": m["data_encerramento"]})
             flash(f"Matrícula {m['numero']} fechada de novo, pelo encerramento "
@@ -8559,6 +8571,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                    reaberta_em=%s, reaberta_por=%s, motivo_reabertura=%s,
                    atualizado_em=%s WHERE id=%s""",
                 (agora, quem, motivo, agora, matricula_id))
+            # O PGV-CNM (RI028): a reabertura volta a situação para 0 (ativa).
+            PGVENV.enfileirar(con, matricula_id, PGVENV.REABERTURA, agora=agora, por=quem)
 
         audit("RI_MATRICULA_REABERTA", "RI_MATRICULA", matricula_id,
               {"numero": m["numero"], "motivo": motivo,
@@ -8836,6 +8850,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  "criado_em": db.now()},
             )[0]["id"]
             novo_id = int(novo_id)
+            # O PGV-CNM (RI028): a matrícula NOVA vai como inserção, situação 0. A
+            # ficha do acervo não entra na fila: ela vai com a carga inicial, que só
+            # o titular dispara. Uma linha na fila, em SAVEPOINT: não atrasa a abertura.
+            if not e_acervo:
+                PGVENV.enfileirar(bd, novo_id, PGVENV.ABERTURA, agora=db.now())
             # PROPRIETARIO DA ABERTURA — 23/09/2026 (Beatriz 4018/4019).
             # Sem isto a ficha nasce sem ri_partes com ato_id IS NULL e
             # ri_selar_abertura recusa. Acervo nao pede: abertura historica.

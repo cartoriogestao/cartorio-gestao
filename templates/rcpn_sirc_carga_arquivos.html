@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}SIRC — arquivos da carga{% endblock %}
+{% block content %}
+<h1>SIRC — arquivos da carga</h1>
+<p>O <code>.mrc</code> de cada lote da carga por arquivo é o que prova o que está no SIRC: a alteração do acervo
+   compara com ele. O lote registrado na tela da carga já guarda o arquivo dele. O que subiu antes se importa
+   aqui, <strong>uma vez</strong> · <a class="small" href="{{ url_for('rcpn_sirc_alteracao_acervo_lista') }}">alterações do acervo por mandar</a></p>
+
+<div class="card">
+  <h2 style="margin-top:0">Importar</h2>
+  <p class="small">Cada arquivo se confere sozinho: o MD5 tem de começar pelo hash anotado no protocolo de um lote
+     registrado em Envios às Centrais; o arquivo tem de abrir com o CNS da casa, ter só inclusões e ter dentro a
+     matrícula de todos os assentos que entraram com aquele lote. O que não bate é recusado. O que passa fica
+     guardado no banco, cifrado; nada vai a disco nem ao SIRC.</p>
+  <p class="small">O assento cuja matrícula foi refeita <strong>depois</strong> do envio (termo corrigido, com a
+     correção em «Editar informações») vale pela matrícula de antes, se ela está no arquivo uma vez só: o arquivo
+     passa, e o assento fica marcado. A alteração dele não vai pela tela; o acerto é a exclusão e nova inclusão no
+     SIRC-Web, ato do titular.</p>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="file" name="mrc" accept=".mrc" multiple>
+    <button class="button">Conferir e guardar</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Os lotes registrados ({{ lotes|length }}; sem arquivo guardado: {{ faltam }})</h2>
+  {% if lotes %}
+  <div class="table-wrap"><table class="tabela">
+    <thead><tr><th>Carga</th><th>Hash anotado</th><th>Assentos</th><th>Arquivo</th></tr></thead>
+    <tbody>
+    {% for x in lotes %}
+      <tr><td class="small">{{ x.carga }}</td><td class="small"><code>{{ x.hash[:8] }}</code></td>
+          <td class="small">{{ x.assentos|length }}</td>
+          <td class="small">{% if x.guardado %}guardado ({{ 'registro do lote' if x.guardado.origem == 'REGISTRO DO LOTE' else 'importado' }},
+            {{ (x.guardado.registrado_em or '')[:16] }}, {{ x.guardado.registrado_por }}; {{ x.guardado.quantos or '—' }} registro(s)){% if x.guardado.matricula_mudada %}
+            <br><span class="danger">{{ x.guardado.matricula_mudada|length }} pela matrícula de antes (refeita depois do envio):</span>
+            {% for m in x.guardado.matricula_mudada %}<a href="{{ url_for('rcpn_sirc_alteracao_acervo', assento_id=m.assento) }}">assento {{ m.assento }}</a>
+            ({{ (m.em or '')[:10] }}){{ ', ' if not loop.last else '' }}{% endfor %}{% endif %}{% else %}<span class="danger">falta</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="muted">Nenhum lote da carga por arquivo registrado.</p>
+  {% endif %}
+</div>
+{% endblock %}

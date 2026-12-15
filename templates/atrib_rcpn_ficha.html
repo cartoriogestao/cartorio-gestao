@@ -361,7 +361,7 @@
               action="{{ url_for('rcpn_alteracao_prenome_oficio', alteracao_id=alt.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="destino" value="{{ d.chave }}">
-          <input name="oficio_numero" placeholder="n.º do ofício" size="8">
+          {# O número sai da série da casa (Ofícios expedidos), um por destino; reimprimir não gasta outro. #}
           <input name="oficio_destinatario" placeholder="destinatário (em branco: o órgão)" size="24">
           <select name="formato"><option value="pdf">PDF</option><option value="odt">ODT</option></select>
           <button class="button">Gerar o ofício</button>

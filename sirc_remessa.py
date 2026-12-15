@@ -1891,6 +1891,29 @@ CHAVE_DOS_SEGURADOS = "sirc_carga_segurados"
 MINIMO_DO_MOTIVO_DE_SEGURAR = 10
 MAXIMO_DO_MOTIVO_DE_SEGURAR = 300
 
+# **A FICHA DA IMPORTAÇÃO COM GÊMEA FORA DA CARGA SE LIBERA PELO ADMIN — etapa
+# 7A, decisão do titular de 14/12/2026.** A ficha da importação cuja matrícula
+# é a mesma de um assento que veio do E-Ofício fica retida por
+# `MATRICULA_REPETIDA`. Segurar a gêmea não adiantava: ela não é da carga
+# (`ORIGENS_DA_CARGA_DO_ACERVO`), `assento_da_carga` a recusa, e a rota
+# devolvia a tela sem gravar nada. Agora o ADMIN libera a ficha da importação,
+# assento por assento e com o motivo: «mande esta; a gêmea fica de fora».
+#   · NÃO É AUTOMÁTICO: há ficha com gêmea que já está no SIRC, e soltá-la
+#     mandaria o registro duas vezes. Quem confere no SIRC-Web é o ADMIN.
+#   · Só a ficha que ainda falta na carga, e só quando TODAS as gêmeas estão
+#     fora do escopo da carga (`gemeas_fora_da_carga`). Gêmea que também é da
+#     carga não se libera por aqui.
+#   · Solta só da regra da matrícula repetida, e só das gêmeas daquele momento
+#     (`gemeos`): o resto da limpeza vale igual, e gêmea nova volta a reter.
+#   · A gêmea fica de fora: se um dia entrar no escopo da carga, sai retida com
+#     `GEMEA_FICA_DE_FORA`.
+# A marca mora na configuração `CHAVE_DAS_GEMEAS_LIBERADAS` (JSON
+# `{"<assento_id>": {"motivo", "gemeos", "por", "em"}}`; só a rota grava nela),
+# com quem decidiu e quando; a rota deixa a auditoria. Desfaz-se pelo mesmo
+# caminho, também com o motivo.
+CHAVE_DAS_GEMEAS_LIBERADAS = "sirc_carga_gemeas_liberadas"
+GEMEA_FICA_DE_FORA = "gêmea de ficha liberada pelo ADMIN"
+
 # **OS ÓBITOS FICAM SEGUROS ATÉ A CONFERÊNCIA — plano da fase 7, 10/12/2026.**
 # O SIRC-Web tem 516 óbitos desta serventia de 2010 a 08/2026, a maior parte
 # digitada à mão em 2016–2018, às vezes com matrícula diferente da nossa: os
@@ -1941,6 +1964,47 @@ def cpf_incerto(texto: Any) -> bool:
     return bool(_texto(texto)) and not cpf_do_texto(texto)
 
 
+# **O NASCIMENTO COM CPF INCERTO SOBE SEM O CPF — etapa 7A, decisão do titular
+# de 14/12/2026.** Retido, o registro inteiro ficava fora do SIRC por causa de
+# um campo. Agora sobe com `cpfIgnorado` true, e o CPF vai depois pela
+# alteração do acervo, quando a escrevente confirmar o número no livro.
+# EXCEÇÃO — vai COM o CPF quando: o número é uma palavra só, com os 11 dígitos;
+# o dígito verificador confere; e a marca de transcrição está em OUTRA palavra
+# da averbação, e não no número (`cpf_da_averbacao_com_marca`). Só o
+# nascimento: o CPF do óbito segue a régua de sempre. A DNV anotada continua
+# retida — sem ela o arquivo diria `dnvInexistente`, o que seria falso.
+_NUMERO_DO_CPF = re.compile(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}")
+#: A marca no registro que a carga põe no nascimento de CPF incerto; só
+#: `carga_do_acervo` a põe, e só `_registro` a lê.
+CPF_INCERTO_NA_CARGA = "_cpf_incerto_na_carga"
+
+
+def cpf_da_averbacao_com_marca(texto: Any) -> str:
+    """Os 11 dígitos do CPF com marca de transcrição FORA do número, ou vazio.
+    Só calcula. Ver o comentário acima: uma palavra só com dígito, na forma do
+    CPF, dígito que confere, e a marca em outra palavra."""
+    bruto = _texto(texto)
+    if not _MARCA_NO_NUMERO.search(bruto):
+        return ""
+    com_digito = [p for p in bruto.split() if any(c.isdigit() for c in p)]
+    if len(com_digito) != 1 or not _NUMERO_DO_CPF.fullmatch(com_digito[0]):
+        return ""
+    numero = "".join(c for c in com_digito[0] if c.isdigit())
+    return numero if _cpf_valido(numero) else ""
+
+
+def cpf_da_carga(texto: Any) -> str:
+    """O CPF que a carga do acervo manda no nascimento de CPF incerto: os 11
+    dígitos da exceção, ou vazio (sai `cpfIgnorado` true). Só calcula."""
+    return cpf_do_texto(texto) or cpf_da_averbacao_com_marca(texto)
+
+
+def cpf_vai_ignorado_na_carga(texto: Any) -> bool:
+    """Se a carga manda este nascimento com `cpfIgnorado` true por CPF
+    incerto. Só calcula."""
+    return cpf_incerto(texto) and not cpf_da_averbacao_com_marca(texto)
+
+
 def dnv_anotada(texto: Any) -> bool:
     return bool(_MARCA_NO_NUMERO.search(_texto(texto)))
 
@@ -1987,7 +2051,10 @@ def motivos_da_limpeza(r: dict,
     """(categoria, texto) do que a limpeza da v2 deixa de fora. Só calcula.
     Na ordem em que o campo aparece no arquivo, como a v2 relatava."""
     motivos: list[tuple[str, str]] = []
-    if cpf_incerto(r.get("cpf_registrado")):
+    # O nascimento de CPF incerto não fica mais de fora (etapa 7A): sobe sem o
+    # CPF (`cpf_da_carga`). Nas outras espécies, a régua de antes.
+    if (cpf_incerto(r.get("cpf_registrado"))
+            and _texto(r.get("tipo")).upper() != "NASCIMENTO"):
         motivos.append((V2_CPF, (
             "o CPF do registrado não se pode afirmar (marca de transcrição, "
             "número incompleto ou dígito que não confere) — corrija pelo "
@@ -2100,6 +2167,96 @@ def obito_da_carga(con, assento_id: int) -> dict | None:
     return None
 
 
+def gemeas_liberadas(valor: Any) -> dict[int, dict]:
+    """Assento → `{motivo, gemeos, por, em}`, como a configuração
+    `CHAVE_DAS_GEMEAS_LIBERADAS` os guarda. Só calcula. Valor vazio ou ilegível
+    é «nenhuma liberada»; liberação sem gêmea não vale."""
+    try:
+        bruto = json.loads(_texto(valor) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(bruto, dict):
+        return {}
+    saida: dict[int, dict] = {}
+    for chave, dado in bruto.items():
+        if not str(chave).isdigit() or not isinstance(dado, dict):
+            continue
+        gemeos = sorted({int(g) for g in dado.get("gemeos") or []
+                         if str(g).isdigit()})
+        if gemeos:
+            saida[int(chave)] = {"motivo": _texto(dado.get("motivo")),
+                                 "gemeos": gemeos, "por": _texto(dado.get("por")),
+                                 "em": _texto(dado.get("em"))}
+    return saida
+
+
+def motivo_da_gemea(motivo: Any) -> str:
+    """O motivo de liberar a ficha (ou de desfazer) com os espaços arrumados, ou
+    `SircError`: as mesmas medidas do motivo de segurar. Só calcula."""
+    texto = " ".join(_texto(motivo).split())
+    if sum(1 for c in texto if c.isalpha()) < MINIMO_DO_MOTIVO_DE_SEGURAR:
+        raise SircError(
+            f"Escreva o motivo, com ao menos {MINIMO_DO_MOTIVO_DE_SEGURAR} "
+            f"letras (por exemplo: «conferido no SIRC-Web: a matrícula não "
+            f"está lá»).")
+    if len(texto) > MAXIMO_DO_MOTIVO_DE_SEGURAR:
+        raise SircError(f"O motivo passa de {MAXIMO_DO_MOTIVO_DE_SEGURAR} "
+                        f"caracteres.")
+    return texto
+
+
+def com_a_gemea_liberada(valor: Any, assento_id: int, *, gemeos: list[int],
+                         motivo: Any, por: Any, em: Any) -> str:
+    """O novo valor da configuração com a ficha liberada contra a matrícula
+    repetida daquelas `gemeos`. Só calcula; quem grava é a rota, com a
+    auditoria. Motivo que não serve levanta `SircError`."""
+    if not gemeos:
+        raise SircError("Não há gêmea a deixar de fora.")
+    liberadas = gemeas_liberadas(valor)
+    liberadas[int(assento_id)] = {
+        "motivo": motivo_da_gemea(motivo),
+        "gemeos": sorted({int(g) for g in gemeos}),
+        "por": _texto(por), "em": _texto(em)}
+    return json.dumps({str(k): liberadas[k] for k in sorted(liberadas)},
+                      ensure_ascii=False)
+
+
+def sem_a_gemea_liberada(valor: Any, assento_id: int) -> str:
+    """O novo valor da configuração sem a liberação daquele assento (o
+    desfazer). Só calcula."""
+    liberadas = gemeas_liberadas(valor)
+    liberadas.pop(int(assento_id), None)
+    return json.dumps({str(k): liberadas[k] for k in sorted(liberadas)},
+                      ensure_ascii=False)
+
+
+def gemeas_fora_da_carga(con, assento_id: int) -> tuple[dict, list[int]]:
+    """A ficha da carga retida pela matrícula repetida, e as gêmeas dela; ou
+    `SircError` com a frase da tela. Só lê.
+
+    Só se libera a ficha que ainda falta na carga (`assento_da_carga`) e cujas
+    gêmeas estão TODAS fora do escopo da carga — o E-Ofício, o `ARQUIVO` que
+    não é transcrito. Com uma gêmea também na carga, as duas podem subir, e
+    liberar uma por aqui não impediria a outra."""
+    r = assento_da_carga(con, assento_id)
+    if r is None:
+        raise SircError("Esse assento não falta na carga do acervo do SIRC (não "
+                        "é do acervo, ou já foi enviado).")
+    gemeos = [i for i in matriculas_repetidas(con).get(
+        _so_digitos_da_matricula(r.get("matricula")), []) if i != int(assento_id)]
+    if not gemeos:
+        raise SircError("A matrícula deste assento não é a de outro assento "
+                        "ativo: não há gêmea a deixar de fora.")
+    na_carga = {x.get("assento_id") for x in pendentes_de_carga_do_acervo(con)}
+    dentro = [i for i in gemeos if i in na_carga]
+    if dentro:
+        raise SircError(
+            "A gêmea " + ", ".join(str(i) for i in dentro) + " também é da "
+            "carga do acervo: esta liberação é só para a gêmea que a carga não "
+            "manda (a do E-Ofício). Confira as duas no livro.")
+    return r, gemeos
+
+
 def _ordem_na_carga(r: dict) -> tuple:
     return (ORDEM_DA_CARGA.get(_texto(r.get("tipo")).upper(), len(ORDEM_DA_CARGA)),
             _data_iso(r.get("data_ato")) or "9999", r.get("assento_id") or 0)
@@ -2121,13 +2278,17 @@ def resumo_da_carga(con) -> dict:
 
 
 def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
-                    segurados: Any = "") -> dict:
+                    segurados: Any = "", gemeas: Any = "") -> dict:
     """A carga do acervo em lotes, e quem fica de fora com o motivo. Só lê.
 
     `obitos_conferidos` é o valor da configuração
     `CHAVE_DOS_OBITOS_CONFERIDOS`; `segurados`, o de `CHAVE_DOS_SEGURADOS` (o
     segurado pelo ADMIN fica de fora, com o motivo dele em primeiro lugar, e
-    sai também em `segurados`). Devolve o que `montar` devolve (os lotes já
+    sai também em `segurados`); `gemeas`, o de `CHAVE_DAS_GEMEAS_LIBERADAS` (a
+    ficha liberada não fica de fora pela matrícula repetida daquelas gêmeas, e
+    as gêmeas ficam; sai em `gemeas_liberadas`). O retido pela matrícula
+    repetida com as gêmeas todas fora da carga traz `gemeos_fora_da_carga`: é
+    o que o ADMIN pode liberar. Devolve o que `montar` devolve (os lotes já
     na ordem da carga, cada um com a `assinatura`), e mais: `escopo`,
     `ja_enviados`, `faltam`, `prontos` (os registros dos lotes),
     `obitos_a_conferir`, `obitos_liberados` (os marcados «pode mandar» que
@@ -2139,6 +2300,11 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
     seguros_do_admin = segurados_da_carga(segurados)
     repetidas = matriculas_repetidas(con)
     nomes = _nomes_da_carga(con, {r.get("assento_id") for r in faltam})
+    # A FICHA LIBERADA PELO ADMIN E A GÊMEA QUE FICA DE FORA (etapa 7A).
+    fichas_liberadas = gemeas_liberadas(gemeas)
+    gemea_de = {g: aid for aid, d in fichas_liberadas.items()
+                for g in d["gemeos"]}
+    no_escopo = {r.get("assento_id") for r in escopo}
 
     candidatos: list[dict] = []
     de_fora: list[dict] = []
@@ -2148,15 +2314,25 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
         motivos = motivos_da_limpeza(r, nomes.get(aid, []))
         outros = [i for i in repetidas.get(
             _so_digitos_da_matricula(r.get("matricula")), []) if i != aid]
+        if aid in fichas_liberadas:
+            outros = [i for i in outros
+                      if i not in fichas_liberadas[aid]["gemeos"]]
         if outros:
             motivos.append((MATRICULA_REPETIDA, (
                 "a matrícula é a mesma do assento "
                 + ", ".join(str(i) for i in outros)
                 + " (ativo) — confira no SIRC-Web qual está lá antes de "
                 "mandar")))
+        if aid in gemea_de:
+            motivos.append((GEMEA_FICA_DE_FORA, (
+                f"o ADMIN liberou o assento {gemea_de[aid]}, da mesma "
+                "matrícula, no lugar deste: este fica fora da carga")))
         segurar = (_texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR
                    and aid not in liberados)
         if not motivos and not segurar and aid not in seguros_do_admin:
+            if (_texto(r.get("tipo")).upper() == "NASCIMENTO"
+                    and cpf_incerto(r.get("cpf_registrado"))):
+                r = {**r, CPF_INCERTO_NA_CARGA: True}
             candidatos.append(r)
             continue
         faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
@@ -2172,7 +2348,10 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
                         "data_ato": r.get("data_ato"),
                         "categoria": motivos[0][0],
                         "categorias": [c for c, _ in motivos],
-                        "faltas": [t for _, t in motivos]})
+                        "faltas": [t for _, t in motivos],
+                        "gemeos_fora_da_carga": (
+                            outros if outros and not any(
+                                i in no_escopo for i in outros) else [])})
 
     montado = montar(con, candidatos, cns=cns)
     por_id = {r.get("assento_id"): r for r in candidatos}
@@ -2201,6 +2380,12 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
                                  in ESPECIES_A_CONFERIR],
             "segurados": [{"assento_id": aid, "motivo": motivo}
                           for aid, motivo in sorted(seguros_do_admin.items())],
+            "gemeas_liberadas": [{"assento_id": aid, **d}
+                                 for aid, d in sorted(fichas_liberadas.items())],
+            "cpf_incerto_sem_cpf": [r.get("assento_id") for r in candidatos
+                                    if r.get(CPF_INCERTO_NA_CARGA)
+                                    and r.get("assento_id") not in retidos_ids
+                                    and cpf_vai_ignorado_na_carga(r.get("cpf_registrado"))],
             "por_motivo": por_motivo}
 
 
@@ -2818,9 +3003,13 @@ def _registro(con, r: dict) -> str:
     cpf = _texto(reg.get("cpf")) or _texto(r.get("cpf_registrado"))
     # **O CPF COM NOTA SAI SÓ COM OS 11 DÍGITOS** (10/12/2026, PRJ-06 fase 7):
     # «123.456.789-09 (averbado)» ia inteiro para `<cpf>`; a v2 da carga
-    # mandou só os dígitos. O incerto segue como estava — a carga o retém
-    # (`motivos_da_limpeza`).
-    cpf = cpf_do_texto(cpf) or cpf
+    # mandou só os dígitos. O incerto segue como estava na remessa do dia; na
+    # carga do acervo (etapa 7A) ele sai «ignorado», salvo a exceção de
+    # `cpf_da_averbacao_com_marca`.
+    if r.get(CPF_INCERTO_NA_CARGA):
+        cpf = cpf_da_carga(cpf)
+    else:
+        cpf = cpf_do_texto(cpf) or cpf
     # **`dnv` É `string11` NO XSD — 11 CARACTERES, NO MÁXIMO.** Achado
     # conferindo o primeiro lote real: o valor guardado vem com hífens
     # (`30-94275444-3`, 13 caracteres) e estourava o limite. É a mesma

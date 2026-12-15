@@ -58,6 +58,8 @@
       {% if user.role == 'ADMIN' %}<a class="button primary" href="{{ url_for('onr_ir_lotes') }}">Indicador Real (.json): lotes</a>
       {% else %}<span class="muted">Indicador Real (.json)</span>{% endif %}
       <div class="small muted">Sai em lotes validados, para o oficial importar no Ofício Eletrônico.</div>
+      {# O PGV-CNM (RI028): o registro nacional do CNM, carga inicial e envio contínuo. #}
+      <a class="button" href="{{ url_for('ri_pgv_cnm') }}" style="margin-top:8px">PGV-CNM: registro do CNM</a>
     </div>
     {# O INDICADOR REAL EM XML (revisão de telas, 30/10/2026): o conteúdo é o que iria
        pela API, no modelo de arquivo do manual do ONR. Só vai a ficha completa. #}

@@ -1,0 +1,199 @@
+{% extends 'base.html' %}
+{% block title %}ONR: PGV-CNM{% endblock %}
+{% block heading %}<h1>ONR: PGV-CNM — registro do Código Nacional de Matrícula</h1>{% endblock %}
+{% block content %}
+
+<p class="notice">
+  O PGV-CNM é o cadastro nacional dos CNMs, mantido pela ONR (Prov. CNJ 143/2023; CNN, arts. 331 a 335).
+  O sistema calcula o CNM de cada matrícula; esta tela <strong>registra</strong> esse CNM lá.
+  A <strong>carga inicial</strong> do acervo só sai pelo botão abaixo. Depois dela, cada abertura e cada encerramento
+  vão sozinhos pela fila — quando o processo <strong>PGV-CNM — envio contínuo</strong> estiver ligado na central de automação.
+</p>
+
+{% if not cns_ok %}<p class="notice warning">O CNS da serventia (<code>ri_cns</code>) não está em Configurações: sem ele o CNM não se monta e nada vai.</p>{% endif %}
+{% if not tem_credencial %}<p class="notice warning">A credencial do PGV-CNM ainda não foi colada. Sem ela nada se envia — o XML do portal continua disponível.</p>{% endif %}
+
+<section class="cards">
+  <div class="stat"><strong>{{ r.total }}</strong><small>fichas no livro 2</small></div>
+  <div class="stat"><strong>{{ r.em_dia }}</strong><small>em dia no PGV-CNM, pelo que a ONR respondeu</small></div>
+  <div class="stat"><strong>{{ r.falta }}</strong><small>faltam enviar ({{ r.falta_insercao }} inserção, {{ r.falta_atualizacao }} atualização; {{ r.falta_encerradas }} encerradas)</small></div>
+  <div class="stat"><strong>{{ r.pendencias|length }}</strong><small>pendências: não vão</small></div>
+  <div class="stat"><strong>{{ r.fila.get('PENDENTE', 0) + r.fila.get('ENVIANDO', 0) }}</strong><small>na fila do envio contínuo</small></div>
+  <div class="stat"><strong>{{ r.fila.get('FALHA', 0) }}</strong><small>falhas na fila</small></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span>Credencial da API</span><small>gravada fora do banco, como a das outras Centrais</small></div>
+  <div style="padding:14px">
+    <p class="small muted">O titular gera o par no portal <code>https://cnm.onr.org.br</code>, menu <strong>Integrações</strong>
+      («Gerar Novas Credenciais» se não houver), e cola aqui. O <code>hash</code> nunca volta para esta tela.</p>
+    <p>Situação: {% if tem_credencial %}<strong>informada</strong> — clientId <code>{{ client_id }}</code>{% else %}<span class="muted">não informada</span>{% endif %}</p>
+    {% if user.role == 'ADMIN' %}
+    <form method="post" action="{{ url_for('ri_pgv_cnm_credencial') }}" class="linha-credencial">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input name="client_id" placeholder="clientId" autocomplete="off" value="{{ client_id }}" aria-label="clientId">
+      <input name="hash" type="password" placeholder="hash" autocomplete="new-password" aria-label="hash">
+      <button class="button primary" name="acao" value="gravar">Guardar</button>
+      {% if tem_credencial %}<button class="button" name="acao" value="apagar">Retirar</button>{% endif %}
+    </form>
+    {% if tem_credencial %}
+    <form method="post" action="{{ url_for('ri_pgv_cnm_testar') }}" style="margin-top:8px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="button" type="submit">Testar a credencial</button>
+      <span class="small muted">consulta o CNM de uma matrícula pelo apiValidaCNM; não registra nada</span>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span>Carga inicial</span><small>só por clique do titular</small></div>
+  <div style="padding:14px">
+    <p class="small">Vão <strong>{{ r.falta }}</strong> matrícula(s), todas pelo <code>apiUploadCargaInicial</code> (tipo <code>RegistraCNM</code>),
+      cada uma com o CNM calculado e conferido e a situação certa (ativa 0, encerrada 2).
+      As que já estão no PGV-CNM voltam «CNM já registrado» e <strong>não se duplicam</strong>: contam como presentes, e as que aqui
+      estão encerradas entram na fila como atualização (situação 2).</p>
+    {% if r.carga_aberta %}
+    <p class="notice warning">Carga {{ r.carga_aberta.id }} em andamento: {{ nome_situacao.get(r.carga_aberta.situacao, r.carga_aberta.situacao) }}
+      — hash <code>{{ r.carga_aberta.hash_importacao or '—' }}</code>.</p>
+    {% if user.role == 'ADMIN' and r.carga_aberta.hash_importacao %}
+    <form method="post" action="{{ url_for('ri_pgv_cnm_carga_consultar', envio_id=r.carga_aberta.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="button primary" type="submit">Consultar o andamento</button>
+    </form>
+    {% endif %}
+    {% elif user.role == 'ADMIN' %}
+    <form method="post" action="{{ url_for('ri_pgv_cnm_carga') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="checkbox-label"><input type="checkbox" name="confirmo" value="1">
+        Confirmo: mandar agora ao PGV-CNM as {{ r.falta }} matrícula(s) que faltam</label>
+      <div class="actions" style="margin-top:8px">
+        <button class="button primary" type="submit" {% if not r.falta or not tem_credencial or not cns_ok %}disabled{% endif %}>Fazer a carga inicial</button>
+      </div>
+    </form>
+    {% endif %}
+    {% if user.role == 'ADMIN' %}
+    <form method="post" action="{{ url_for('ri_pgv_cnm_xml') }}" style="margin-top:10px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="button" type="submit" {% if not r.falta or not cns_ok %}disabled{% endif %}>Baixar o mesmo lote em XML</button>
+      <span class="small muted">para «Importar Arquivo XML» no portal, à mão. Gerar não é entregar: nada passa a contar como registrado.</span>
+    </form>
+    {% endif %}
+    {% if r.amostra_falta %}
+    <details style="margin-top:10px">
+      <summary>As primeiras {{ r.amostra_falta|length }} que faltam</summary>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Matrícula</th><th>CNM</th><th>Tipo</th><th>Situação</th></tr></thead>
+        <tbody>{% for i in r.amostra_falta %}
+          <tr><td><a href="{{ url_for('ri_ficha', matricula_id=i.matricula_id) }}">{{ i.num }}</a></td>
+              <td><code>{{ i.cnm }}</code></td><td>{{ 'Inserção' if i.tipo == 'I' else 'Atualização' }}</td>
+              <td>{{ nome_situacao_pgv[i.situacao] }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+    </details>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span>Envio contínuo</span><small>abertura e encerramento, pela fila</small></div>
+  <div style="padding:14px">
+    {% if processo %}
+    <p>Processo <strong>PGV-CNM — envio contínuo</strong> na central de automação:
+      {% if processo.ativo and processo.pode_agir %}<strong>ligado</strong>, com «pode agir».
+      {% elif processo.ativo %}ligado, mas <strong>sem «pode agir»</strong>: só mede.
+      {% else %}<strong>desligado</strong> (é o padrão até o titular ligar).{% endif %}
+      <a href="{{ url_for('automacao_processo', processo_id=processo.id) }}">Abrir o processo</a></p>
+    {% else %}
+    <p class="muted">O processo ainda não foi semeado na central de automação.</p>
+    {% endif %}
+    <p class="small muted">A abertura de matrícula nova põe na fila uma inserção (ativa); o encerramento, uma atualização (encerrada);
+      a reabertura, uma atualização (ativa). O ato não espera a ONR. Inserção que volta «já registrado» vira atualização,
+      e atualização que volta «não localizado» vira inserção, na mesma rodada.</p>
+    {% if user.role == 'ADMIN' %}
+    <div class="actions">
+      <form method="post" action="{{ url_for('ri_pgv_cnm_fila_enviar') }}" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button" type="submit" {% if not tem_credencial %}disabled{% endif %}>Enviar a fila agora</button>
+      </form>
+      <form method="post" action="{{ url_for('ri_pgv_cnm_conferir') }}" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button" type="submit" {% if not tem_credencial or not r.sem_situacao %}disabled{% endif %}>Conferir na ONR as que já estavam lá ({{ r.sem_situacao }})</button>
+      </form>
+    </div>
+    <form method="post" action="{{ url_for('ri_pgv_cnm_falta_enfileirar') }}" style="margin-top:8px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="checkbox-label"><input type="checkbox" name="confirmo" value="1">
+        Pôr na fila as {{ r.falta }} que faltam (depois da carga inicial, para o que ficou para trás)</label>
+      <button class="button" type="submit" {% if not r.falta %}disabled{% endif %}>Pôr na fila</button>
+    </form>
+    {% endif %}
+    {% if fila %}
+    <div class="table-wrap" style="margin-top:10px"><table>
+      <thead><tr><th>Matrícula</th><th>Evento</th><th>Estado</th><th>Tentativas</th><th>Erro</th><th>Desde</th><th></th></tr></thead>
+      <tbody>{% for f in fila %}
+        <tr><td>{% if f.numero %}<a href="{{ url_for('ri_ficha', matricula_id=f.matricula_id) }}">{{ f.numero }}</a>{% else %}{{ f.matricula_id }}{% endif %}</td>
+            <td>{{ nome_evento.get(f.evento, f.evento) }}</td><td>{{ f.estado }}</td><td>{{ f.tentativas }}</td>
+            <td class="small">{{ f.ultimo_erro or '' }}</td><td class="small">{{ fmt_date(f.criado_em) }}</td>
+            <td>{% if f.estado == 'FALHA' and user.role == 'ADMIN' %}
+              <form method="post" action="{{ url_for('ri_pgv_cnm_fila_reenviar', fila_id=f.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="button" type="submit">Reenviar</button></form>{% endif %}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+  </div>
+</section>
+
+{% if recusados %}
+<section class="panel">
+  <div class="panel-head"><span>Recusados pela ONR</span><small>o último resultado de cada matrícula</small></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Matrícula</th><th>CNM</th><th>Envio</th><th>Resultado</th><th>O que a ONR disse</th></tr></thead>
+    <tbody>{% for i in recusados %}
+      <tr><td>{% if i.matricula_id %}<a href="{{ url_for('ri_ficha', matricula_id=i.matricula_id) }}">{{ i.num }}</a>{% else %}{{ i.num }}{% endif %}</td>
+          <td><code>{{ i.cnm }}</code></td><td>{{ i.envio_id }} ({{ nome_modo.get(i.modo, i.modo) }})</td>
+          <td>{{ nome_resultado.get(i.resultado, i.resultado) }}</td><td class="small">{{ i.erro or '' }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% if r.pendencias %}
+<section class="panel">
+  <div class="panel-head"><span>Pendências: não vão ao PGV-CNM</span><small>{{ r.pendencias|length }} ficha(s)</small></div>
+  <p class="small muted" style="padding:0 14px">Número que não é só dígitos, número a partir de {{ limite_do_numero }} (provisório),
+    CNM gravado diferente do calculado, ou o mesmo número em duas fichas. Corrija a ficha e ela entra na próxima conta.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Ficha</th><th>Motivo</th></tr></thead>
+    <tbody>{% for p in r.pendencias %}
+      <tr><td><a href="{{ url_for('ri_ficha', matricula_id=p.matricula_id) }}">{{ p.numero }}</a></td><td class="small">{{ p.motivo }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><span>Envios</span><small>os últimos {{ historico|length }}</small></div>
+  {% if historico %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Envio</th><th>Modo</th><th>Quando</th><th>Itens</th><th>Situação</th><th>Hash da importação</th><th>A ONR disse</th><th></th></tr></thead>
+    <tbody>{% for e in historico %}
+      <tr><td>{{ e.id }}</td><td>{{ nome_modo.get(e.modo, e.modo) }}<div class="small muted">{{ e.metodo }}</div></td>
+          <td class="small">{{ fmt_date(e.criado_em) }}<div class="muted">{{ e.por }}</div></td>
+          <td>{{ e.qtde }}{% if e.qtde_falhas %}<div class="small">{{ e.qtde_falhas }} falha(s)</div>{% endif %}</td>
+          <td>{{ nome_situacao.get(e.situacao, e.situacao) }}{% if e.status_onr %}<div class="small muted">{{ e.status_onr }}</div>{% endif %}</td>
+          <td class="small" style="word-break:break-all">{{ e.hash_importacao or '' }}</td>
+          <td class="small">{{ e.mensagem or '' }}</td>
+          <td>{% if user.role == 'ADMIN' and e.modo != 'XML' and e.situacao in ('CONCLUIDO', 'ERRO', 'SEM_RESPOSTA') %}
+            <form method="post" action="{{ url_for('ri_pgv_cnm_envio_reenviar', envio_id=e.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="button" type="submit">Falhas de volta à fila</button></form>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}
+  <p class="small muted" style="padding:14px">Nenhum envio ainda.</p>
+  {% endif %}
+</section>
+{% endblock %}

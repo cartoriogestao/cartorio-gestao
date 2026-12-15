@@ -247,6 +247,21 @@
                 <input type="hidden" name="acao" value="liberar">
                 <button class="button secondary">Liberar</button>
               </form>
+              {% endif %}
+              {# Etapa 7A: a ficha com gêmea fora da carga, liberada pelo ADMIN
+                 com o motivo. Ver `SIRC.CHAVE_DAS_GEMEAS_LIBERADAS`. #}
+              {% if x.gemeos_fora_da_carga and user and user.role == 'ADMIN' %}
+              <form method="post" class="small"
+                    action="{{ url_for('rcpn_sirc_carga_gemea') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="assento_id" value="{{ x.assento_id }}">
+                <input type="hidden" name="acao" value="liberar">
+                <label>Motivo <input type="text" name="motivo"
+                       minlength="{{ norma.MINIMO_DO_MOTIVO_DE_SEGURAR }}"
+                       maxlength="{{ norma.MAXIMO_DO_MOTIVO_DE_SEGURAR }}" required
+                       placeholder="conferido no SIRC-Web: não está lá"></label>
+                <button class="button secondary">Mandar esta; a gêmea {{ x.gemeos_fora_da_carga|join(', ') }} fica de fora</button>
+              </form>
               {% endif %}</td>
         </tr>
       {% endfor %}
@@ -300,6 +315,28 @@
         <input type="hidden" name="assento_id" value="{{ s.assento_id }}">
         <input type="hidden" name="acao" value="liberar">
         <button class="button secondary">Liberar</button>
+      </form></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if montado_carga.gemeas_liberadas %}
+  <p class="small"><strong>{{ montado_carga.gemeas_liberadas|length }} ficha(s)
+     liberada(s) pelo ADMIN contra a matrícula repetida</strong>: entram na carga
+     (se não houver outra falta), e a gêmea fica de fora.</p>
+  <ul class="small">
+    {% for g in montado_carga.gemeas_liberadas %}
+    <li>assento {{ g.assento_id }} (gêmea {{ g.gemeos|join(', ') }} fica de fora)
+      — {{ g.motivo }} — por {{ g.por or '—' }}, em {{ (g.em or '')[:16] }}
+      <form method="post" style="display:inline"
+            action="{{ url_for('rcpn_sirc_carga_gemea') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="assento_id" value="{{ g.assento_id }}">
+        <input type="hidden" name="acao" value="desfazer">
+        <input type="text" name="motivo" required
+               minlength="{{ norma.MINIMO_DO_MOTIVO_DE_SEGURAR }}"
+               maxlength="{{ norma.MAXIMO_DO_MOTIVO_DE_SEGURAR }}"
+               placeholder="motivo de desfazer" aria-label="Motivo de desfazer">
+        <button class="button secondary">Desfazer</button>
       </form></li>
     {% endfor %}
   </ul>
@@ -505,10 +542,12 @@
     <button class="button" formaction="{{ url_for('rcpn_sirc_inexistencia') }}">Gerar a declaração</button>
     <button class="button secondary" formaction="{{ url_for('rcpn_sirc_inexistencia_enviar') }}">Enviar agora pela API</button>
   </form>
-  <p class="small muted">A mandada pela API fica registrada em Envios às
-     Centrais sozinha. <strong>Subiu à mão no SIRC-Web?</strong> Registre aqui o
-     protocolo (o recibo) que ele devolveu — é esse registro que fecha a
-     cobrança.</p>
+  <p class="small muted">A mandada pela API só fica registrada em Envios às
+     Centrais sozinha quando o SIRC responde que a aceitou; qualquer outra
+     resposta aparece aqui como veio, e a declaração segue cobrada.
+     <strong>Subiu à mão no SIRC-Web, ou a API não confirmou e ela está
+     lá?</strong> Registre aqui o protocolo (o recibo) que o SIRC-Web mostra —
+     é esse registro que fecha a cobrança.</p>
   <form method="post" action="{{ url_for('rcpn_sirc_inexistencia_registrar') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>De que mês

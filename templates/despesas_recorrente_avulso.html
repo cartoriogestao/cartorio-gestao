@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}Pagamento avulso{% endblock %}
+{% block heading %}<h1>Pagamento avulso a {{ r.beneficiario_nome }}</h1>{% endblock %}
+{% block content %}
+<div class="actions"><a class="button" href="{{ url_for('despesas_recorrentes') }}">&larr; Recorrentes</a></div>
+<div class="notice">Para o 13º, as férias, a rescisão ou outro pagamento fora do mês. O favorecido, o CPF/CNPJ,
+  a chave Pix, a categoria ({{ categorias[r.categoria][0] if r.categoria in categorias else r.categoria }})
+  e a forma ({{ formas.get(r.forma, r.forma) }}) vêm da recorrente <em>{{ r.descricao }}</em>.
+  O salário do mês continua a se carregar à parte. A despesa espera a autorização do oficial.</div>
+<form method="post" enctype="multipart/form-data" class="panel">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Descrição (o que é e a que se refere) <input name="descricao" value="{{ f.descricao or '' }}" size="70" placeholder="13º salário, 2ª parcela — competência 12/2026" required></label>
+  <label>Valor (R$) <input name="valor" value="{{ f.valor or '' }}" size="12" required></label>
+  <label>Vencimento <input type="date" name="vencimento" value="{{ f.vencimento or '' }}" required></label>
+  <label>Documento que comprova (espécie) <input name="documento_especie" value="{{ f.documento_especie or '' }}" placeholder="Recibo de pagamento" size="30" required></label>
+  <label>Número do documento <input name="documento_numero" value="{{ f.documento_numero or '' }}" size="30"></label>
+  <label>Arquivo do documento (PDF ou imagem) <input type="file" name="documento" accept=".pdf,image/*"></label>
+  <button type="submit">Cadastrar</button>
+</form>
+{% endblock %}

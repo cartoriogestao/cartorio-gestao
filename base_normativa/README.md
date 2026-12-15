@@ -11,7 +11,7 @@ parte do repositório do github que é clonado»). Esta pasta é a primeira
 etapa — **a seleção e a ingestão**. O índice e a ferramenta `consultar_norma`
 permitem ler artigos completos. A ligação comum aos dois transportes de IA e
 a retomada da qualificação foram acrescentadas em 06/11/2026, a pedido do oficial.
-O acervo instalado contém 40 normas e 7.003 artigos; isso não representa toda
+O acervo instalado contém 40 normas e 7.009 artigos; isso não representa toda
 a legislação brasileira nem certifica atualização permanente das fontes.
 
 As análises recebem somente os artigos pertinentes, com limite de contexto.
@@ -162,3 +162,48 @@ Procurados na fonte oficial os provimentos que alteraram o Código depois de
   28 (ato 521432) antes de citar.
 - Nenhum outro provimento COGEX posterior a 23/04/2026 que altere o Código foi
   achado. Os provimentos do CNJ de 2026 alteram o Código Nacional, e não este.
+
+## Atualização pelas fontes oficiais (11/12/2026)
+
+A comparação com o projeto público `rag-juridico-extrajudicial` (ver
+`docs/avaliacao-rag-juridico.md`) mostrou trechos desatualizados. Cada um foi
+lido na fonte oficial e corrigido aqui. O texto do projeto serviu só de alerta:
+nada foi copiado dele.
+
+- **Código Nacional (CNN):** a página do CNJ (ato 5243) foi convertida de novo
+  e comparada artigo por artigo com este arquivo, ignorando espaços, pontuação
+  e títulos de seção. Entraram:
+  - do **Provimento CN nº 259, de 05/11/2026** (Livro Diário Auxiliar e
+    fiscalização da escrituração e da conformidade tributária):
+    - arts. 191-A, 193-A e 195-A a 195-D, novos;
+    - art. 193, com a nova redação (o parágrafo único antigo, sobre o reexame
+      da exclusão de despesa, saiu do texto vigente);
+    - art. 195, com o parágrafo único novo;
+  - do **Provimento nº 258, de 22/10/2026:** a revogação do art. 235, § 3º;
+  - quatro espaços que a página do CNJ já corrigiu (arts. 57, 228-E, 550 e
+    553: «a rt.» → «art.», «Civi l» → «Civil»);
+  - as aspas soltas que a página traz antes do art. 193-A e no fim do art. 193,
+    retiradas.
+
+  Depois disso, as duas versões batem nos 912 artigos.
+- **Código Civil:**
+  - os arts. 757 a 802 (seguro) e o art. 206, § 1º, II, ficaram como
+    «Revogado pela Lei nº 15.040, de 9/12/2024»;
+  - entrou o art. 206, § 6º, da Lei nº 15.579/2026.
+
+  Conferido na página compilada do Planalto.
+- **LGPD:** arts. 5º, VIII e XIX, 55-A, 55-C (V-A, V-B, VI) e o título do
+  Capítulo IX, com a redação da Lei nº 15.352/2026: a ANPD passou a ser
+  «Agência Nacional de Proteção de Dados». Conferido no Planalto.
+- **LRP:** art. 53, §§ 3º e 4º (nome do natimorto), da Lei nº 15.139/2025.
+  Conferido no Planalto. No mesmo dia, a página da LRP não citava nenhuma outra
+  lei de 2025 ou 2026.
+
+O Planalto recusa conexão automatizada desta máquina. O texto foi lido na
+página pelo navegador e digitado aqui com as anotações no estilo do arquivo.
+**As demais leis federais continuam sem conferência integral**: a mesma
+comparação apontou possíveis erros de conversão na Lei 9.492/1997 (art. 5º
+«ordem lógica», no Planalto «cronológica»; art. 17, § 3º, «Tomada», no Planalto
+«Tornada»; art. 21, § 3º, «retirar», no Planalto «retiver»; art. 28,
+«harmonia», no Planalto «homonímia») e em artigos da LRP. Eles ainda não foram
+corrigidos.

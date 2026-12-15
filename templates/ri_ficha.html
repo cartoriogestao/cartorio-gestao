@@ -2563,8 +2563,23 @@ document.addEventListener('DOMContentLoaded',abrir);window.addEventListener('has
         {% if _alerta %}
         <p style="margin:6px 0"><strong>O selo {{ _alerta.numero }} declarou Total de
           R$ {{ _alerta.declarado|centavos_reais }}, e o item que o pagou é de
-          R$ {{ _alerta.pago|centavos_reais }}.</strong> Confira a base de cálculo: se a
+          R$ {{ _alerta.pago|centavos_reais }}.</strong>
+          {% set _certo = _alerta.selo_certo %}
+          {% if _certo %}
+          {# O 16.36 (T073, 14/12/2026): o Total do selo é os 50% do valor da faixa
+             16.3 da base do ato — o selo está certo e o item do caixa é que está
+             errado. Retificador aqui trocaria um selo certo por outro igual. #}
+          O selo parece certo: o {{ _certo.codigo }} (usucapião) é 50% do valor do
+          registro, e a faixa {{ _certo.faixa or '?' }} da tabela 16.3, para a base de
+          R$ {{ _certo.base|centavos_reais }}, é de R$ {{ (_certo.total_da_faixa or 0)|centavos_reais }}
+          — a metade, R$ {{ _certo.total|centavos_reais }}, é o que o selo declarou.
+          <strong>O errado é o item do caixa:</strong> acerte o item {{ _certo.codigo }} no
+          protocolo (caixa «Tabela», com o valor do imóvel). Não emita selo retificador
+          por isso.</p>
+          {% else %}
+          Confira a base de cálculo: se a
           base do selo está errada, emita o selo retificador abaixo.</p>
+          {% endif %}
         {% endif %}
         <form method="post" class="form-grid" style="margin-top:6px"
               action="{{ url_for('ri_selo_retificador', ato_id=a.id) }}">

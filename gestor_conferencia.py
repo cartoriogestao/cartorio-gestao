@@ -675,13 +675,34 @@ def alteracoes_de_cpf_ja_na_inclusao(con) -> list[str]:
     TODOS os atos pendentes são de CPF (`_e_de_cpf`) e de data até a da inclusão
     do assento pela carga por arquivo: o CPF estava na ficha quando o registro
     subiu inteiro. É o que a dispensa em lote de «Envios às Centrais» marca —
-    ela não decide, só propõe; quem dispensa é o ADMIN, com o motivo. Só lê."""
+    ela não decide, só propõe; quem dispensa é o ADMIN, com o motivo. Só lê.
+
+    O NASCIMENTO QUE A CARGA MANDOU SEM O CPF NÃO ENTRA (D5 da T075): se o
+    `.mrc` guardado da inclusão diz o CPF «ignorado», a averbação do CPF é
+    alteração de verdade, ainda que de data até a da inclusão
+    (`_cpf_ignorado_na_carga`). Sem o arquivo guardado, vale a régua das datas,
+    como antes."""
     saida = []
+    abertos: dict = {}
     for g in _alteracoes_do_acervo(con):
         if (g["incluido"] and g["carga"]
-                and all(a["cpf"] and a["data"] <= g["carga"] for a in g["pendentes"])):
+                and all(a["cpf"] and a["data"] <= g["carga"] for a in g["pendentes"])
+                and not _cpf_ignorado_na_carga(con, g, abertos)):
             saida.append(_chave_da_alteracao(g))
     return saida
+
+
+def _cpf_ignorado_na_carga(con, g: dict, abertos: dict) -> bool:
+    """Se o `.mrc` guardado da inclusão do nascimento levou o CPF «ignorado»
+    (`sirc_alteracao_acervo.cpf_foi_ignorado_na_inclusao`). Sem saber (sem o
+    arquivo, ou ele não abre), False: segue a régua das datas. Só lê."""
+    if str(g.get("especie") or "").upper() != "NASCIMENTO":
+        return False
+    try:
+        import sirc_alteracao_acervo as ALTA
+    except ImportError:                      # instalação sem a tela do #778
+        return False
+    return ALTA.cpf_foi_ignorado_na_inclusao(con, g["assento_id"], abertos) is True
 
 
 def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int) -> date | None:
@@ -1203,28 +1224,39 @@ def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
                                  WHERE r.selo_antigo = s.numero
                                    AND r.situacao IN ('EMITINDO',
                                        'A_RETIFICAR_NO_PORTAL', 'RETIFICADO'))"""
+    # O 16.36 (T073): o item e a base do ATO dizem se o selo é os 50% da faixa
+    # 16.3 — o selo certo, com o item do caixa errado.
+    do_ato, junta_o_ato = "NULL AS ato_codigo_tj, NULL AS ato_base_centavos", ""
+    if all(bd.tem_coluna("ri_atos", c) for c in ("codigo_tj", "base_calculo_centavos")):
+        do_ato = "a.codigo_tj AS ato_codigo_tj, a.base_calculo_centavos AS ato_base_centavos"
+        junta_o_ato = ("LEFT JOIN ri_atos a ON s.tabela = 'ri_atos' "
+                       "AND a.id = s.ato_id")
     saida = []
     for r in bd.ler(
             f"""SELECT s.numero, s.texto, s.tabela, s.ato_id, s.obtido_em,
                        i.id AS item_id, i.codigo_ato, i.valor_total, i.quantidade,
-                       i.protocolo_id
+                       i.protocolo_id, i.base_calculo, {do_ato}
                   FROM sd_selos s
                   JOIN cx_selo_coberturas c ON c.referencia = s.referencia
                   JOIN cx_protocolo_atos i ON i.id = c.item_id
+                  {junta_o_ato}
                  WHERE s.cancelado_em IS NULL AND s.atribuicao = 'IMOVEL'
                    AND s.caminho LIKE %s AND s.obtido_em >= %s{em_retificacao}
                  ORDER BY s.id""", ("%com-valor%", IMPLANTACAO)):
         item = {k: r[k] for k in ("codigo_ato", "valor_total", "quantidade",
-                                  "protocolo_id")} | {"id": r["item_id"]}
+                                  "protocolo_id", "base_calculo")} | {"id": r["item_id"]}
         # A comparação mora em `ato_selado.total_do_selo_contra_o_item` (a
         # ficha usa a mesma): o cabeçalho de R$ 0,00 conta pela faixa irmã, e
         # o Total que bate com OUTRO item do protocolo é ligação trocada
         # (revisão do #685, atos 4815/4817) — retificador não resolve.
-        diverge = AS.total_do_selo_contra_o_item(con, r["texto"], item)
+        diverge = AS.total_do_selo_contra_o_item(
+            con, r["texto"], item, codigo_tj=r["ato_codigo_tj"],
+            base_centavos=r["ato_base_centavos"])
         if not diverge:
             continue
         declarado, pago, trocado = (diverge["declarado"], diverge["pago"],
                                     diverge["trocado"])
+        certo = diverge.get("selo_certo")
         if trocado:
             o_que_fazer = (
                 f"O Total do selo bate com outro item do mesmo protocolo "
@@ -1232,6 +1264,19 @@ def regra_selo_total_diverge_do_cobrado(con, hoje: date) -> list[dict]:
                 f"{reais(AS.valor_do_item_por_selo(trocado))}): confira a ligação do "
                 f"pagamento (qual item cobre qual ato). O selo parece certo; não "
                 f"emita retificador por isso.")
+        elif certo:
+            # O 16.36 (T073, 14/12/2026): o Total é os 50% da faixa 16.3 da base
+            # do ato. O alarme fica — o caixa não cobrou o que o selo declarou —,
+            # mas o conserto é o item, e o retificador trocaria um selo certo.
+            o_que_fazer = (
+                f"O selo parece certo: o {certo['codigo']} (usucapião) é 50% do "
+                f"valor do registro, e a faixa {certo['faixa'] or '?'} da tabela "
+                f"16.3, para a base de R$ {reais(certo['base'])}, é de R$ "
+                f"{reais(certo.get('total_da_faixa') or 0)} — a metade, R$ "
+                f"{reais(certo['total'])}, é o que o selo declarou. O errado é o "
+                f"item do caixa: acerte o item {certo['codigo']} no protocolo "
+                f"(caixa «Tabela», com o valor do imóvel). Não emita selo "
+                f"retificador por isso.")
         else:
             o_que_fazer = (
                 "Confira a base de cálculo do ato e o item do caixa. Se a base do "

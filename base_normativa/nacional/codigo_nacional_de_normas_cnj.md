@@ -118,6 +118,10 @@ Provimento n. 246, de 28 de julho de 2026
 
 Provimento n. 253, de 18 de agosto de 2026
 
+Provimento n. 258, de 22 de outubro de 2026
+
+Provimento n. 259, de 5 de novembro de 2026
+
 Lei n. 4.504, de 30 de novembro de 1964
 
 Lei n. 5.172, de 25 de outubro de 1966
@@ -912,7 +916,7 @@ Das Disposições Finais
 
 **Art. 56.** Será vedado aos serviços notariais e de registro estabelecer, em documentos por eles expedidos, cláusula compromissória de conciliação ou de mediação extrajudicial.
 
-**Art. 57.** Aplica-se o disposto no a rt. 132, caput e § 1.º, do Código Civil brasileiro à contagem dos prazos.
+**Art. 57.** Aplica-se o disposto no art. 132, caput e § 1.º, do Código Civil brasileiro à contagem dos prazos.
 
 ## TÍTULO II — DA ORGANIZAÇÃO NA PRESTAÇÃO DOS SERVIÇOS
 
@@ -2592,11 +2596,49 @@ Parágrafo único. Considerando a natureza dinâmica do Livro de Controle de Dep
 
 **Art. 191.** É vedada a prática de cobrança parcial ou de não cobrança de emolumentos, ressalvadas as hipóteses de isenção, não incidência ou diferimento previstas na legislação específica.
 
+**Art. 191-A.** As despesas serão escrituradas no Livro Diário Auxiliar até o encerramento do mês em que se efetivarem, com indicação da respectiva data e dos elementos necessários à sua identificação e comprovação, e deverão guardar relação com a prestação do serviço delegado. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 1º Poderão ser lançadas, entre outras, as despesas relativas a: (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+I – locação de bens móveis e imóveis utilizados na prestação do serviço ou na guarda do acervo; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+II – obras, adaptações, conservação e manutenção dos imóveis utilizados pela serventia; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+III – limpeza, segurança e outros serviços terceirizados vinculados ao funcionamento da unidade; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+IV – aquisição, locação e manutenção de móveis, equipamentos, sistemas, programas e serviços de tecnologia da informação; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+V – formação, manutenção, preservação e segurança do acervo físico ou eletrônico; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+VI – materiais, insumos e demais bens necessários ao funcionamento da serventia; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+VII – despesas trabalhistas e previdenciárias relativas aos prepostos, inclusive remuneração, encargos e benefícios; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+VIII – planos coletivos de assistência médica ou odontológica destinados aos prepostos e seus dependentes, admitida a inclusão do delegatário e de seus dependentes no mesmo plano coletivo; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+IX – cursos, capacitações e atividades de aperfeiçoamento profissional relacionados à prestação do serviço; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+X – Imposto Sobre Serviços (ISS) incidente sobre a atividade, quando devido; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+XI – serviços de assessoria jurídica relacionados à prestação do serviço; e (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+XII – serviços técnicos especializados necessários à atividade, inclusive de engenharia e arquitetura. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 2º Não poderão ser lançadas despesas de natureza exclusivamente pessoal ou estranhas à prestação do serviço delegado. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 3º Os documentos comprobatórios das despesas serão conservados pelo prazo mínimo de 5 (cinco) anos, sem prejuízo de prazo superior previsto em lei, admitida sua conservação em meio eletrônico, desde que asseguradas sua integridade, autenticidade e disponibilidade. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
 **Art. 192.** Ao final de cada mês serão somadas, em separado, as receitas e as despesas da unidade de serviço extrajudicial, com a apuração do saldo líquido positivo ou negativo do período.
 
-**Art. 193.** Ao final de cada exercício será feito o balanço anual da unidade de serviço extrajudicial, com a indicação da receita, da despesa e do líquido mês a mês, se entender conveniente.
+**Art. 193.** Ao final de cada exercício será elaborado o balanço anual da unidade de serviço extrajudicial, com indicação das receitas, das despesas e do resultado líquido. (redação dada pelo Provimento CN n. 259, de 5.11.2026)
 
-Parágrafo único. O requerimento de reexame da decisão que determina exclusão de lançamento de despesa deverá ser formulado no prazo de recurso administrativo previsto na Lei de Organização Judiciária local ou, caso inexista, no prazo de 15 dias contados de sua ciência pelo delegatário.
+**Art. 193-A.** As informações constantes do Livro Diário Auxiliar poderão ser utilizadas para subsidiar a escrituração e a apuração tributária, observada a legislação aplicável. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 1º A utilização prevista no caput não altera a natureza administrativa e correicional do Livro Diário Auxiliar nem o converte em escrituração fiscal, quando esta for exigida em forma própria. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 2º Quando as informações do Livro Diário Auxiliar forem utilizadas para fins tributários, deverão ser identificadas as despesas que recebam tratamento fiscal distinto daquele adotado para fins administrativos e correicionais. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 3º As informações constantes do Livro Diário Auxiliar poderão igualmente subsidiar a apuração de tributos incidentes sobre a prestação do serviço extrajudicial, observada a legislação do ente tributante competente. (incluído pelo Provimento CN n. 259, de 5.11.2026)
 
 **Art. 194.** As normas impostas por este Capítulo aos delegatários de serviços notariais e registrais aplicam-se aos designados para responder interinamente por serventias vagas, observadas as seguintes peculiaridades:
 
@@ -2617,6 +2659,50 @@ VI — a periodicidade de recolhimento do valor da renda líquida excedente a 90
 I — o controle dos recolhimentos relativos à taxa de fiscalização, ao selo ou a outro valor que constituir receita devida ao Estado, ao Distrito Federal, ao Tribunal de Justiça, ao Município, a outras entidades de direito e aos fundos de renda mínima e de custeio de atos gratuitos; e
 
 II — o dia da prática do ato notarial ou registral, quanto aos serviços de Registro de Distribuição e de Registro de Contratos Marítimos, eventualmente existentes.
+
+Parágrafo único. Permanecem aplicáveis, no que forem compatíveis com este Código, as normas editadas pelas Corregedorias-Gerais da Justiça e pelas autoridades judiciárias competentes relativas à escrituração e à fiscalização dos livros administrativos das serventias extrajudiciais. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+#### Seção II
+
+Da fiscalização da escrituração e da conformidade tributária
+
+(incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+**Art. 195-A.** As Corregedorias-Gerais da Justiça dos Estados e do Distrito Federal verificarão, no exercício da fiscalização dos serviços notariais e de registro, a regularidade da escrituração das receitas e despesas e o cumprimento das obrigações tributárias diretamente relacionadas ao exercício da atividade delegada, sem prejuízo das competências próprias da administração tributária e do disposto no art. 195 deste Código. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+Parágrafo único. A fiscalização prevista no caput alcança os delegatários e, no que couber, os responsáveis interinos e interventores, observadas as peculiaridades do respectivo regime jurídico e financeiro. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+**Art. 195-B.** As Corregedorias-Gerais da Justiça incluirão em suas rotinas de correição e inspeção a verificação da regularidade da escrituração e da conformidade tributária, podendo utilizar o Manual de Orientações Tributárias dos Cartórios da Secretaria Especial da Receita Federal do Brasil como referência técnica. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 1º A autoridade competente examinará: (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+I – a regularidade da escrituração das receitas e despesas da serventia e a respectiva documentação comprobatória; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+II – em relação ao delegatário, a regular apuração e o recolhimento mensal do imposto sobre a renda sujeito ao regime de recolhimento mensal obrigatório, inclusive o carnê-leão, quando aplicável; e (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+III – a compatibilidade entre as informações constantes da escrituração administrativa e aquelas utilizadas para fins tributários. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 2º A fiscalização prevista neste artigo não pressupõe identidade entre o Livro Diário Auxiliar e a escrituração mantida para fins tributários, devendo ser consideradas as diferenças de finalidade, critérios de escrituração e tratamento jurídico aplicáveis a cada uma. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 3º A fiscalização poderá ser realizada por amostragem e abrangerá, como regra, os 12 (doze) meses anteriores à correição ou inspeção, sem prejuízo da ampliação do período ou do universo examinado quando identificados indícios relevantes de irregularidade. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+**Art. 195-C.** Constatada irregularidade na escrituração, na documentação ou no cumprimento de obrigação submetida à fiscalização correicional, a autoridade competente registrará o fato, solicitará os esclarecimentos necessários e determinará, quando cabível, sua correção ou regularização, sem prejuízo da apuração de eventual responsabilidade disciplinar. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 1º Identificados indícios relevantes de irregularidade tributária cuja apuração seja de competência da administração tributária, o fato será comunicado ao órgão competente, preferencialmente pelos canais institucionais estabelecidos para essa finalidade. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 2º A atuação correicional não compreende: (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+I – a constituição do crédito tributário; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+II – a aplicação de penalidade de natureza tributária; (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+III – a definição definitiva do montante do tributo devido; ou (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+IV – a solução definitiva de controvérsia acerca de incidência, base de cálculo, enquadramento ou dedutibilidade fiscal. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+§ 3º A correção da escrituração, o recolhimento posterior do tributo ou a regularização da obrigação perante a administração tributária não afastam, por si sós, a apuração de eventual responsabilidade disciplinar decorrente da conduta constatada. (incluído pelo Provimento CN n. 259, de 5.11.2026)
+
+**Art. 195-D.** As Corregedorias-Gerais da Justiça poderão estabelecer procedimentos complementares destinados à execução dos procedimentos previstos nesta Seção, inclusive critérios de amostragem, análise de risco e intercâmbio de informações com a administração tributária, observadas as normas aplicáveis de proteção de dados, segurança da informação e sigilo. (incluído pelo Provimento CN n. 259, de 5.11.2026)
 
 ## TÍTULO II — DA CONSERVAÇÃO DE DOCUMENTOS
 
@@ -3428,7 +3514,7 @@ Da Infraestrutura de Chaves Públicas do Registro Civil (ICP-RC)
 
 (incluído pelo Provimento n. 157, de 13.11.2023)
 
-**Art. 228-E.** A ICP-RC será utilizada para a gestão do ciclo de vida de chaves públicas de assinaturas eletrônicas avançadas, em conformidade com o disposto no a rt. 38 da Lei n. 11.977, de 7 de julho de 2009 , e art. 4º, II, da Lei n. 14.063, de 23 de setembro de 2020 . (incluído pelo Provimento n. 157, de 13.11.2023)
+**Art. 228-E.** A ICP-RC será utilizada para a gestão do ciclo de vida de chaves públicas de assinaturas eletrônicas avançadas, em conformidade com o disposto no art. 38 da Lei n. 11.977, de 7 de julho de 2009 , e art. 4º, II, da Lei n. 14.063, de 23 de setembro de 2020 . (incluído pelo Provimento n. 157, de 13.11.2023)
 
 § 1º A ICP-RC não integra a cadeia hierárquica da ICP-Brasil. (incluído pelo Provimento n. 157, de 13.11.2023)
 
@@ -3782,7 +3868,7 @@ Parágrafo único. Qualquer alteração nos registros informados à CRC deverá 
 
 § 2.º O prazo para o fornecimento das informações previstas neste artigo será de seis meses para cada cinco anos de registros lavrados, iniciando-se a contagem desse prazo a partir de um ano da vigência do Provimento 46/2015 .
 
-§ 3.º O prazo do parágrafo anterior poderá ser reduzido ou prorrogado uma vez, mediante ato da competente Corregedoria-Geral da Justiça (CGJ), fundamentado nas peculiares condições das serventias locais, comunicando-se à Corregedoria Nacional de Justiça e ao ON-RCPN. (redação dada pelo Provimento n. 180, de 16.8.2024)
+(revogado pelo Provimento n. 258, de 22.10.2026)
 
 **Art. 236.** As comunicações previstas no art. 106 e art. 107 da Lei n. 6.015/73 deverão ser enviadas obrigatoriamente pela Central de Informações de Registro Civil das Pessoas Naturais (CRC).
 
@@ -8968,7 +9054,7 @@ b) no pacto antenupcial ou na declaração de que trata o § 2.º deste artigo. 
 
 II — o regime da comunhão parcial de bens nas demais hipóteses.
 
-§ 6.º Para efeito do art. 1.657 do Código Civi l , o título a ser registrado em livro especial no Registro de Imóveis do domicílio do cônjuge será o pacto antenupcial ou, se este não houver na forma do § 1.º deste artigo, será um dos títulos admitidos neste Código para registro ou averbação em conjunto com a certidão da conversão da união estável em casamento. (redação dada pelo Provimento CN n. 182, de 17.9.2024)
+§ 6.º Para efeito do art. 1.657 do Código Civil , o título a ser registrado em livro especial no Registro de Imóveis do domicílio do cônjuge será o pacto antenupcial ou, se este não houver na forma do § 1.º deste artigo, será um dos títulos admitidos neste Código para registro ou averbação em conjunto com a certidão da conversão da união estável em casamento. (redação dada pelo Provimento CN n. 182, de 17.9.2024)
 
 **Art. 551.** A conversão extrajudicial da união estável em casamento é facultativa e não obrigatória, cabendo sempre a via judicial, por exercício da autonomia privada das partes.
 
@@ -8980,7 +9066,7 @@ Parágrafo único. Para efeito deste artigo, considera-se em termos o pedido qua
 
 Do Procedimento de Certificação Eletrônica da União Estável
 
-**Art. 553.** O procedimento de certificação eletrônica de união estável realizado perante oficial de registro civil autoriza a indicação das datas de início e, se for o caso, de fim da união estável no registro e é de natureza facultativa ( a rt. 70-A, § 6.º, Lei n. 6.015, de 1973 ).
+**Art. 553.** O procedimento de certificação eletrônica de união estável realizado perante oficial de registro civil autoriza a indicação das datas de início e, se for o caso, de fim da união estável no registro e é de natureza facultativa (art. 70-A, § 6.º, Lei n. 6.015, de 1973).
 
 § 1.º O procedimento inicia-se com pedido expresso dos companheiros para que conste do registro as datas de início ou de fim da união estável, pedido que poderá ser eletrônico ou não.
 

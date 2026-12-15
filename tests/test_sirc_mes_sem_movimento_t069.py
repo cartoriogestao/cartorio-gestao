@@ -13,6 +13,12 @@ O QUE ESTES TESTES GUARDAM
     * FECHA: a declaração registrada em Envios às Centrais — mandada pela API ou
       subida à mão no SIRC-Web e registrada na tela — fecha a cobrança; sumir
       da conferência sem ela não fecha;
+    * SÓ O ACEITE EXPLÍCITO REGISTRA (titular, 14/12/2026): a mandada pela API
+      só vai a Envios às Centrais com o relatório do SIRC dizendo sucesso; texto
+      solto, forma desconhecida, resposta vazia e queda no meio da chamada não
+      registram, e a tela manda conferir no SIRC-Web antes de mandar de novo;
+    * A DISPENSA FECHA: a dispensa com motivo, em Envios às Centrais, fecha a
+      cobrança do mês e guarda quem dispensou e por quê;
     * APARECE: no painel das comunicações do Registro Civil e na tela do SIRC,
       e o erro de medida aparece como «não deu para medir», nunca zero.
 
@@ -306,24 +312,34 @@ def test_o_mes_corrente_nao_se_declara(casa):
     assert "ainda não acabou" in _liso(r.get_data(as_text=True))
 
 
+#: O aceite que o sistema sabe ler: o `relatorioProcessamento` com
+#: `operacaoSucesso` `true` (`sirc_cliente.ler_relatorio`). A forma da resposta
+#: à declaração NÃO foi medida: a `operacao` e a `mensagem` daqui são inventadas.
+_RELATORIO_DE_SUCESSO = (
+    "<relatorioProcessamento><item><matricula></matricula>"
+    "<mensagem>Declaração recebida</mensagem><operacao>DECLARACAO</operacao>"
+    "<operacaoSucesso>true</operacaoSucesso></item></relatorioProcessamento>")
+
+
 def test_declaracao_pela_api_fica_registrada_e_fecha(casa, monkeypatch):
     import sirc_cliente as SC
     recebido = {}
 
     def _fake(conteudo, *, cns, prazo=120, pasta=None):
         recebido["conteudo"] = conteudo
-        return "Recebido com sucesso"
+        return _RELATORIO_DE_SUCESSO
 
     monkeypatch.setattr(SC, "declarar_inexistencia", _fake)
     con = casa["con"]
     _movimento_em_setembro_e_outubro(con)
     r = _post(casa, "/rcpn/sirc/inexistencia/enviar", competencia="2026-11")
-    assert "mandada pela API" in _liso(r.get_data(as_text=True))
+    assert ("Registrada em Envios às Centrais a declaração mandada pela API"
+            in _liso(r.get_data(as_text=True)))
     assert "<competencia>11/2026</competencia>" in recebido["conteudo"]
     linhas = _declaracoes(con, "2026-11")
     assert len(linhas) == 1
     assert linhas[0]["canal"] == "API" and linhas[0]["origem"] == "SISTEMA"
-    assert "Recebido com sucesso" in linhas[0]["mensagem"]
+    assert "<operacaoSucesso>true</operacaoSucesso>" in linhas[0]["mensagem"]
     assert GC.regra_sirc_mes_sem_movimento(con, HOJE) == []
     # já registrada: não manda de novo
     recebido.clear()
@@ -356,6 +372,145 @@ def test_relatorio_com_recusa_nao_registra(casa, monkeypatch):
     assert "O SIRC recusou a declaração de 10/2026" in texto
     assert "Competência já declarada" in texto
     assert _declaracoes(casa["con"], "2026-10") == []
+
+
+# ======================= só o aceite explícito registra (titular, 14/12/2026, «3b»)
+
+@pytest.mark.parametrize("resposta", [
+    "Recebido com sucesso",                                       # texto solto
+    "Declaração em processamento",                                # «em processamento»
+    "",                                                           # vazia
+    "<resposta><status>OK</status></resposta>",                   # forma desconhecida
+    ("<relatorioProcessamento><item><mensagem>Recebida</mensagem>"
+     "<operacao>DECLARACAO</operacao></item></relatorioProcessamento>"),  # sem a marca
+    ("<relatorioProcessamento><item><matricula>12345</matricula>"
+     "<mensagem>ok</mensagem><operacao>INSERCAO</operacao>"
+     "<operacaoSucesso>true</operacaoSucesso></item></relatorioProcessamento>"),  # de registro
+])
+def test_resposta_sem_aceite_explicito_nao_registra_e_mostra_como_veio(
+        casa, monkeypatch, resposta):
+    import sirc_cliente as SC
+    monkeypatch.setattr(SC, "declarar_inexistencia", lambda *a, **k: resposta)
+    con = casa["con"]
+    _movimento_em_setembro_e_outubro(con)
+    r = _post(casa, "/rcpn/sirc/inexistencia/enviar", competencia="2026-11")
+    texto = _liso(r.get_data(as_text=True))
+    assert "NÃO diz que ela foi aceita" in texto
+    assert "NÃO ficou registrada em Envios às Centrais e segue cobrada" in texto
+    assert "ANTES de mandar de novo" in texto
+    assert "Registrar a declaração subida no SIRC-Web" in texto
+    from markupsafe import escape
+    assert f"Resposta do SIRC, como veio: {_liso(str(escape(resposta))) or '(vazia)'}" in texto
+    assert "O SIRC aceitou a declaração" not in texto
+    assert _declaracoes(con, "2026-11") == []
+    assert _chaves(GC.regra_sirc_mes_sem_movimento(con, HOJE)) == [
+        "SIRC_SEM_MOVIMENTO:2026-11"]
+
+
+def test_sem_aceite_o_registro_a_mao_com_o_protocolo_fecha(casa, monkeypatch):
+    """O caminho que a tela aponta: conferido no SIRC-Web, registra-se à mão."""
+    import sirc_cliente as SC
+    monkeypatch.setattr(SC, "declarar_inexistencia",
+                        lambda *a, **k: "Recebido com sucesso")
+    con = casa["con"]
+    _movimento_em_setembro_e_outubro(con)
+    _post(casa, "/rcpn/sirc/inexistencia/enviar", competencia="2026-11")
+    assert _declaracoes(con, "2026-11") == []
+    r = _post(casa, "/rcpn/sirc/inexistencia/registrar", competencia="2026-11",
+              protocolo="RECIBO-FICTICIO-55")
+    assert "Registrada em Envios às Centrais" in _liso(r.get_data(as_text=True))
+    assert [d["protocolo"] for d in _declaracoes(con, "2026-11")] == ["RECIBO-FICTICIO-55"]
+    assert GC.regra_sirc_mes_sem_movimento(con, HOJE) == []
+
+
+def test_queda_no_meio_da_chamada_nao_registra_e_manda_conferir(casa, monkeypatch):
+    """INCERTO: a declaração pode ter chegado. Nada se registra, e a tela não diz
+    «tente de novo»: diz para conferir no SIRC-Web antes."""
+    import centrais_http
+    import sirc_cliente as SC
+
+    def _cai(conteudo, *, cns, prazo=120, pasta=None):
+        try:
+            raise centrais_http.CentralHttpError("O prazo de resposta estourou.")
+        except centrais_http.CentralHttpError as erro:
+            raise SC.SircClienteError(
+                "Não consegui falar com o SIRC: o prazo estourou. Tente de novo; "
+                "nada foi considerado enviado.") from erro
+
+    monkeypatch.setattr(SC, "declarar_inexistencia", _cai)
+    con = casa["con"]
+    _movimento_em_setembro_e_outubro(con)
+    r = _post(casa, "/rcpn/sirc/inexistencia/enviar", competencia="2026-11")
+    texto = _liso(r.get_data(as_text=True))
+    assert "Não dá para saber se ela chegou" in texto
+    assert "O prazo de resposta estourou." in texto
+    assert "ANTES de mandar de novo" in texto
+    assert "Tente de novo" not in texto
+    assert _declaracoes(con, "2026-11") == []
+    assert _chaves(GC.regra_sirc_mes_sem_movimento(con, HOJE)) == [
+        "SIRC_SEM_MOVIMENTO:2026-11"]
+
+
+def test_erro_antes_da_chamada_segue_como_era(casa, monkeypatch):
+    """O erro que não é queda de conexão (o minuto entre envios, a credencial)
+    continua com a frase dele."""
+    import sirc_cliente as SC
+
+    def _minuto(conteudo, *, cns, prazo=120, pasta=None):
+        raise SC.SircClienteError("Espere mais 30 segundo(s) e tente de novo; "
+                                  "nada foi enviado agora.")
+
+    monkeypatch.setattr(SC, "declarar_inexistencia", _minuto)
+    r = _post(casa, "/rcpn/sirc/inexistencia/enviar", competencia="2026-10")
+    texto = _liso(r.get_data(as_text=True))
+    assert "Espere mais 30 segundo(s)" in texto
+    assert "Não dá para saber se ela chegou" not in texto
+    assert _declaracoes(casa["con"], "2026-10") == []
+
+
+# ======================= a dispensa fecha a cobrança (titular, 14/12/2026, «4a»)
+
+def test_a_dispensa_do_admin_com_motivo_fecha_a_cobranca_do_mes(casa):
+    con = casa["con"]
+    _movimento_em_setembro_e_outubro(con)
+    chave = "SIRC_SEM_MOVIMENTO:2026-11"
+    _gravar(con, GC.regra_sirc_mes_sem_movimento(con, HOJE))
+    assert _aberto(con, chave)
+    motivo = "Declaração feita por outro meio; conferida no SIRC-Web."
+    html = casa["cliente"].get("/administrativo/gestor/envios").get_data(as_text=True)
+    r = casa["cliente"].post("/administrativo/gestor/envios/registrar", data={
+        "csrf_token": _token(html), "acao": "dispensar", "chave": chave,
+        "motivo": motivo}, follow_redirects=True)
+    assert "dispensada(s), com o motivo" in _liso(r.get_data(as_text=True))
+    linhas = _declaracoes(con, "2026-11")
+    assert len(linhas) == 1
+    d = linhas[0]
+    assert d["situacao"] == GE.DISPENSADO and d["canal"] == GE.CANAL_DA_DISPENSA
+    assert d["registrado_por"] == "MARIO EXEMPLO DOS SANTOS"
+    assert d["mensagem"] == motivo
+    assert not d["protocolo"]
+    # a cobrança fecha: a regra não a gera mais, e o achado aberto se resolve
+    assert GC.regra_sirc_mes_sem_movimento(con, HOJE) == []
+    _gravar(con, GC.regra_sirc_mes_sem_movimento(con, HOJE))
+    assert _aberto(con, chave) is None
+    # e a tela do SIRC não deixa mandar nem registrar de novo o mês dispensado
+    r = _post(casa, "/rcpn/sirc/inexistencia/registrar", competencia="2026-11",
+              protocolo="RECIBO-FICTICIO-77")
+    assert "já está registrada" in _liso(r.get_data(as_text=True))
+    assert len(_declaracoes(con, "2026-11")) == 1
+
+
+def test_a_dispensa_sem_motivo_nao_fecha(casa):
+    con = casa["con"]
+    _movimento_em_setembro_e_outubro(con)
+    chave = "SIRC_SEM_MOVIMENTO:2026-11"
+    html = casa["cliente"].get("/administrativo/gestor/envios").get_data(as_text=True)
+    r = casa["cliente"].post("/administrativo/gestor/envios/registrar", data={
+        "csrf_token": _token(html), "acao": "dispensar", "chave": chave,
+        "motivo": "não"}, follow_redirects=True)
+    assert "escreva o motivo" in _liso(r.get_data(as_text=True))
+    assert _declaracoes(con, "2026-11") == []
+    assert _chaves(GC.regra_sirc_mes_sem_movimento(con, HOJE)) == [chave]
 
 
 # ================================================ aparece: painel e tela

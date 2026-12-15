@@ -209,6 +209,7 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
              _i("Exportação ONR", "ri_onr", AM),
              _i("Indicador Real: o arquivo inteiro", "onr_ir", AM, antigo="Indicador Real — o arquivo inteiro", termos="xml acervo onr"),
              _i("Indicador Real: lotes para o portal", "onr_ir_lotes", A, termos="livro 4 json oficio eletronico importar"),
+             _i("ONR: PGV-CNM", "ri_pgv_cnm", AM, termos="cnm codigo nacional de matricula provimento 143 carga inicial"),
              _i("Carga do Next Cloud SAS", "ri_onr_next_cloud", AM),
              _i("CNIB", "ri_cnib", antigo="CNIB — indisponibilidade", termos="indisponibilidade"),
              _i("CNIB: o que espera seu okay", "ri_cnib_pendentes", antigo="CNIB — o que espera seu okay"),
@@ -396,6 +397,9 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
              _i("Processos", "processos_lista", termos="tarefa expediente malote"),)),
          ("Inspeções", (
              _i("Inspeções", "inspections", termos="correicao"),)),
+         ("Ofícios expedidos", (
+             _i("Ofícios expedidos", "oficios_expedidos", QUATRO,
+                termos="oficio numero correspondencia expedida"),)),
          ("O que ficou pelo caminho", (
              _i("O que ficou pelo caminho", "inacabados_lista", termos="inacabado parado"),)),
          ("Rascunhos", (
@@ -635,6 +639,7 @@ PAI: dict[str, tuple[str, str]] = {
     "rcpn_sirc_alteracao_acervo_lista": ("RCPN", "Comunicações"),
     "rcpn_sirc_data_do_motivo": ("RCPN", "Comunicações"),  # a data da sentença (SIRC, 09/12/2026)
     "rcpn_sirc_fundamento_do_ato": ("RCPN", "Comunicações"),  # o fundamento que falta (SIRC, T061)
+    "rcpn_sirc_carga_arquivos": ("RCPN", "Comunicações"),  # o .mrc da carga guardado (SIRC, T075)
     "rcpn_acervo_transcrito_lote": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_sequencia": ("RCPN", "Assento lavrado"),
     "rcpn_assento_editar": ("RCPN", "Assento lavrado"),
@@ -736,6 +741,8 @@ PAI: dict[str, tuple[str, str]] = {
     # Processos
     "checklist_run": ("MALOTE", "Checklists"),
     "inspection_detail": ("MALOTE", "Inspeções"),
+    # A ficha do ofício expedido abre na seção da lista (14/12/2026).
+    "oficios_expedidos_ficha": ("MALOTE", "Ofícios expedidos"),
     "inacabados_anotar": ("MALOTE", "O que ficou pelo caminho"),
     "recurrence_detail": ("MALOTE", "Obrigações recorrentes"),
     "expediente_detail": ("MALOTE", "Processos"),
@@ -760,6 +767,7 @@ PAI: dict[str, tuple[str, str]] = {
     "despesas_conferencia": ("FIN", "Despesas"),
     "despesas_ficha": ("FIN", "Despesas"),
     "despesas_recorrente": ("FIN", "Despesas"),
+    "despesas_recorrente_avulso": ("FIN", "Despesas"),
     "despesas_recorrentes": ("FIN", "Despesas"),
     "despesas_relatorio": ("FIN", "Despesas"),
     "despesas_portal_selo": ("FIN", "Despesas"),

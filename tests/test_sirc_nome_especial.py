@@ -149,6 +149,83 @@ def test_sem_nome_nao_sai_nome_especial():
     assert SIRC._tag_nome_especial(None) == ""
 
 
+# ------------------------------------------------ T080: a chave curta inteira
+#
+# De 09/12 a 15/12/2026 toda chave era procurada dentro da palavra, e PAI, MAE
+# e AVO marcavam sobrenome comum. Decisão do titular (T080): chave com menos
+# de 6 letras só como palavra inteira (com o plural -S/-ES); a de 6 ou mais
+# continua achada também colada, como nos métodos i a iv do manual (4.1).
+
+# Sobrenome/prenome (inventados) com chave curta DENTRO da palavra: false.
+CHAVE_CURTA_DENTRO = [
+    "ANA PAIXÃO FICTICIA",          # PAI
+    "TEREZA SAMPAIO INVENTADA",     # PAI no meio
+    "JOSE AVOLINE INVENTADO",       # AVO
+    "LUCIA MAEDALA EXEMPLO",        # MAE
+    "RITA FICTICIA ROMAEL",         # MAE no meio
+    "VIVALDINO FICTICIO ROCHA",     # VIVA, 4 letras
+    "MARCOS NUNCARIO EXEMPLO",      # NUNCA, 5 letras
+]
+# Chave curta como PALAVRA INTEIRA, e o plural: true.
+CHAVE_CURTA_INTEIRA = [
+    "PAI", "MÃE", "AVÔ", "AVÓ",
+    "JOSE PAI FICTICIO", "ANA MÃE FICTICIA", "AVÓ FICTICIA",
+    "PAIS FICTICIOS", "MÃES FICTICIAS", "AVÓS FICTICIOS",   # plural -S
+    "JUIZES FICTICIOS",                                     # plural -ES
+    "ORDENS FICTICIAS",                                     # radical muda
+    "Pai-Fictício Rocha",               # hífen separa a palavra
+]
+# Métodos de pesquisa do manual (4.1, i a v), com a chave de 6+ letras: true.
+CHAVE_LONGA_COLADA = [
+    "FALECIDAMARIA DA SILVA",           # i. no início
+    "MARIAFALECIDA DA SILVA",           # ii. no fim
+    "MARIAFALECIDAJOSE DA SILVA",       # iii/iv. no meio
+    "MARIA FALECIDA DA SILVA",          # v. como expressão
+    "MARIA DA SILVA FALECIDA",          # v.
+    "RECEMNASCIDO FICTICIO",            # RECEM (5) não; NASCIDO (7) sim
+    "JUDICIALMENTE FICTICIO",           # JUDICIAL, 8
+]
+APOSTROFO_E_TRES_LETRAS = [
+    "JOANA D' FICTICIA",                # apóstrofo seguido de espaço
+    "MARIA FICTICIA D'",                # apóstrofo terminando o nome
+    "JOSE FICTICIO D'.",
+    "JOSEEE FICTICIO",                  # letra três vezes
+    "MARIAAA SOUZA",
+]
+
+
+@pytest.mark.parametrize("nome", CHAVE_CURTA_DENTRO)
+def test_t080_chave_curta_dentro_do_sobrenome_nao_e_especial(nome):
+    assert not SIRC.nome_especial(nome)
+    assert SIRC._tag_nome_especial(nome) == "<nomeEspecial>false</nomeEspecial>"
+
+
+@pytest.mark.parametrize("nome", CHAVE_CURTA_INTEIRA)
+def test_t080_chave_curta_inteira_ou_plural_e_especial(nome):
+    assert SIRC.nome_especial(nome)
+
+
+@pytest.mark.parametrize("nome", CHAVE_LONGA_COLADA)
+def test_t080_chave_longa_colada_continua_especial(nome):
+    assert SIRC.nome_especial(nome)
+
+
+@pytest.mark.parametrize("nome", APOSTROFO_E_TRES_LETRAS)
+def test_t080_apostrofo_e_letra_tres_vezes_continuam(nome):
+    assert SIRC.nome_especial(nome)
+
+
+def test_t080_o_corte_e_de_6_letras_e_toda_chave_curta_tem_plural():
+    """O corte é o que a nota T080 diz, e a régua usa a lista do manual
+    inteira: toda chave, longa ou curta, vale inteira e no plural."""
+    assert SIRC.TAMANHO_MINIMO_DENTRO_DA_PALAVRA == 6
+    for chave in SIRC.PALAVRAS_ESPECIAIS_SIRC:
+        for forma in (chave, chave + "S", chave + "ES"):
+            assert SIRC.nome_especial(f"JOSE {forma} FICTICIO"), forma
+        colada = SIRC.nome_especial(f"JOSE X{chave}X FICTICIO")
+        assert colada == (len(chave) >= 6), chave
+
+
 # ------------------------------------------------ a guarda: todo ponto
 
 

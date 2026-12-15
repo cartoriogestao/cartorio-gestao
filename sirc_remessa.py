@@ -1398,11 +1398,38 @@ def campo(nome: str, valor: Any = "") -> str:
 #
 #   2. **O nome de gente tem palavra especial?** 4.1, «Regras especiais»: as
 #      palavras de `PALAVRAS_ESPECIAIS_SIRC` («considerar masculino, feminino
-#      e plural»), procuradas como palavra solta E colada dentro de outra
+#      e plural»), procuradas como palavra solta e — só as de 6 letras ou
+#      mais, ver a nota T080 abaixo — também colada dentro de outra
 #      («FALECIDAMARIA», «MARIAFALECIDA», «MARIAFALECIDAJOSE» — os métodos
 #      de pesquisa do manual), letra repetida três vezes, e o apóstrofo
 #      seguido de espaço ou terminando o nome. Achou: `nomeEspecial` true
 #      (7.6, exemplos 1 e 2); não achou: false. → `nome_especial()`.
+#
+# **A PALAVRA-CHAVE CURTA SÓ VALE INTEIRA (T080, 12/2026).** De 09/12 a
+# 15/12/2026 esta régua procurava TODAS as chaves dentro da palavra, e PAI,
+# MAE e AVO acham pedaço de sobrenome comum («PAIXÃO», «SAMPAIO»...). Medido
+# na réplica: todo `true` que foi ao SIRC só por pedaço de palavra era PAI,
+# AVO ou MAE dentro de sobrenome, e os `true` legítimos eram todos de
+# apóstrofo. Decisão do titular (T080): chave curta só como PALAVRA INTEIRA,
+# com o plural em -S/-ES («PAIS», «MAES», «AVOS»). A chave de 6 letras ou
+# mais continua procurada também dentro da palavra, como nos métodos i a iv
+# do manual — cujos exemplos são todos com «FALECIDA», de 8 letras.
+#   · POR QUE 6: em todo o acervo (cerca de 147 mil nomes, 12/2026) as chaves
+#     de 3 a 5 letras só aparecem dentro de palavra maior em sobrenome ou
+#     prenome de gente (PAI, MAE, AVO, NAO, VIVA, NOME, NUNCA, RECEM); a
+#     única de 6 ou mais que aparece é «JUDICIAL» em «JUDICIALMENTE», texto
+#     que não é nome e que vai especial mesmo.
+#   · O QUE OS LOTES SEM TAG NÃO PROVAM: os lotes 001 a 066 da carga do
+#     acervo (04/12/2026) foram sem `nomeEspecial` nenhum, com centenas de
+#     nomes com PAI, MAE, AVO ou VIVA dentro de sobrenome, e o SIRC só
+#     recusou 3 registros, todos por matrícula repetida. Mas aceitou também,
+#     sem a tag, nomes com chave INTEIRA: no arquivo sem a tag ele não
+#     conferiu nada. Isso mostra que nada quebrou — não mostra como ele
+#     procura.
+#   · O 6 é régua nossa, não do manual. Se o SIRC recusar um nome com chave
+#     curta dentro de palavra («O nome deve ser marcado como especial»), a
+#     recusa aparece no envio e a régua se revê; o `true` a mais, ao
+#     contrário, passava calado e marcava o nome da pessoa no SIRC.
 #
 # **SEM ACENTO DOS DOIS LADOS, DE PROPÓSITO.** O livro traz «NAO» e «NÃO»; o
 # SIRC acusou «NÃO» com til. Procurar sem acento acha tudo o que ele acha —
@@ -1410,8 +1437,8 @@ def campo(nome: str, valor: Any = "") -> str:
 # manual, enquanto deixar `false` um que ele acusa é a recusa desta nota.
 
 # Manual do SIRC, 4.1, «a. Nomes Especiais», na ordem dele — com o feminino
-# onde existe. O plural em -S/-ES já é achado pela busca dentro da palavra
-# («FALECIDOS» contém «FALECIDO»); entram só os que mudam o radical.
+# onde existe. O plural em -S/-ES é achado pela régua («FALECIDOS», «PAIS»,
+# «JUIZES»); entram só os que mudam o radical («ORDENS», T080).
 PALAVRAS_ESPECIAIS_SIRC: tuple[str, ...] = (
     "AVO", "CADAVER", "CADAVERICO", "CADAVERICA", "CANCELADO", "CANCELADA",
     "CANCELAMENTO", "CELEBRANTE", "COMPANHEIRO", "COMPANHEIRA",
@@ -1427,8 +1454,8 @@ PALAVRAS_ESPECIAIS_SIRC: tuple[str, ...] = (
     "MARIDO", "MATERNO", "MATERNA", "MESMO", "MESMA", "MORTO", "MORTA",
     "MULHER", "NAO", "NASCIDO", "NASCIDA", "NATIMORTO", "NATIMORTA", "NOIVO",
     "NOIVA", "NOME", "NUBENTE", "NUMERAL", "NUMERAIS", "NUMERO", "NUNCA",
-    "OMITIDO", "OMITIDA", "ORDEM", "PAI", "PATERNO", "PATERNA", "RECEM",
-    "REGISTRADO", "REGISTRADA", "REGISTRO", "TESTANDO", "TESTE",
+    "OMITIDO", "OMITIDA", "ORDEM", "ORDENS", "PAI", "PATERNO", "PATERNA",
+    "RECEM", "REGISTRADO", "REGISTRADA", "REGISTRO", "TESTANDO", "TESTE",
     "TESTEMUNHA", "VIVO", "VIVA",
 )
 
@@ -1465,6 +1492,23 @@ def nome_ausente(valor: Any) -> bool:
     return RCA.e_declarado_ausente(valor) or bool(_AUSENCIA.fullmatch(t))
 
 
+# A chave com menos letras que isto só vale como palavra inteira (T080 — ver
+# a nota acima): «PAI», «PAIS», sim; «PAIXÃO», não.
+TAMANHO_MINIMO_DENTRO_DA_PALAVRA = 6
+_CHAVE_INTEIRA = frozenset(
+    chave + plural for chave in PALAVRAS_ESPECIAIS_SIRC
+    for plural in ("", "S", "ES"))
+_CHAVE_DENTRO = tuple(chave for chave in PALAVRAS_ESPECIAIS_SIRC
+                      if len(chave) >= TAMANHO_MINIMO_DENTRO_DA_PALAVRA)
+
+
+def _palavra_especial(palavra: str) -> bool:
+    """A palavra (já sem acento) é uma chave do 4.1, inteira ou no plural
+    -S/-ES, ou traz colada uma chave de 6 letras ou mais."""
+    return (palavra in _CHAVE_INTEIRA
+            or any(chave in palavra for chave in _CHAVE_DENTRO))
+
+
 def nome_especial(valor: Any) -> bool:
     """O nome cai numa «regra especial» do manual do SIRC (4.1) — e então
     vai com `nomeEspecial` true. Nome sem nada disso: false."""
@@ -1472,9 +1516,8 @@ def nome_especial(valor: Any) -> bool:
     t = _letras(bruto)
     if not t:
         return False
-    for palavra in t.split():
-        if any(chave in palavra for chave in PALAVRAS_ESPECIAIS_SIRC):
-            return True
+    if any(_palavra_especial(palavra) for palavra in t.split()):
+        return True
     if re.search(r"([A-Z])\1\1", t):
         return True
     return bool(re.search(r"\w'(?:\s|\.|$)", bruto))

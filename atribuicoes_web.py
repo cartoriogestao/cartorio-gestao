@@ -9954,7 +9954,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             obitos_conferidos=db.get_setting(
                 SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, ""),
             segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""),
-            gemeas=db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, ""))
+            gemeas=db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, ""),
+            incluidos=db.get_setting(SIRC.CHAVE_DOS_INCLUIDOS, ""))
 
     def _lote_da_carga(lote: int):
         """O lote pedido, ou `None` com o aviso. **Confere a assinatura**: os
@@ -10338,6 +10339,90 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                    "liberada_por": ja["por"], "liberada_em": ja["em"]})
             flash("Desfeito: a ficha volta a ficar retida pela matrícula "
                   "repetida.", "success")
+        return _volta_para_a_carga()
+
+    # ------------- a ficha de origem ARQUIVO incluída na carga pelo ADMIN (T090)
+    #
+    # **Decisão do titular de 15/12/2026**: a ficha de origem ARQUIVO que está
+    # fora da carga só entra quando o ADMIN — o ADMIN mesmo, nem o TI nem robô —
+    # a inclui, uma a uma, com o motivo e digitando o número dela de novo.
+    # Nenhuma entra sozinha. Se outra ficha do mesmo número já foi ao SIRC, a
+    # tela avisa (não recusa): o registro dela sai do SIRC-Web antes. Tira-se da
+    # lista enquanto não foi ao SIRC. Ver `SIRC.CHAVE_DOS_INCLUIDOS`.
+    def _admin_de_verdade() -> bool:
+        uid = session.get("user_id")
+        return bool(uid) and SIRC.admin_de_verdade(db.get_user(int(uid)))
+
+    @app.route("/rcpn/sirc/carga/incluir", methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_incluir():
+        """«Só conferir» (`acao=conferir`: não grava nada), «Incluir na carga»
+        (`acao=incluir`, com `assento_id`, `motivo` e `confirmacao`, o número
+        digitado de novo) ou «Tirar da lista» (`acao=tirar`). Grava só a marca
+        na configuração (com quem e quando) e a auditoria."""
+        if not _admin_de_verdade():
+            abort(403)
+        try:
+            assento_id = int(request.form.get("assento_id") or "")
+        except ValueError:
+            flash("Informe o número da ficha.", "danger")
+            return _volta_para_a_carga()
+        acao = request.form.get("acao") or "conferir"
+        antes = db.get_setting(SIRC.CHAVE_DOS_INCLUIDOS, "")
+        ja = SIRC.incluidos_pelo_admin(antes).get(assento_id)
+        if acao == "tirar":
+            if ja is None:
+                flash("Essa ficha não está na lista dos incluídos pelo ADMIN.",
+                      "warning")
+                return _volta_para_a_carga()
+            with db.connect() as con:
+                envios = SIRC.envios_da_ficha(con, assento_id)
+            if envios:
+                flash("Essa ficha já foi ao SIRC: ela fica na lista, como "
+                      "histórico.", "danger")
+                return _volta_para_a_carga()
+            db.set_settings({SIRC.CHAVE_DOS_INCLUIDOS:
+                             SIRC.sem_o_assento_incluido(antes, assento_id)})
+            audit("SIRC_CARGA_FICHA_TIRADA_DA_LISTA", "rc_assentos", assento_id,
+                  {"acao": "tirada da lista dos incluidos pelo ADMIN",
+                   "motivo_da_inclusao": ja["motivo"], "incluida_por": ja["por"],
+                   "incluida_em": ja["em"]})
+            flash(f"Tirada da lista: a ficha {assento_id} volta a ficar fora "
+                  "da carga.", "success")
+            return _volta_para_a_carga()
+        try:
+            with db.connect() as con:
+                ficha = SIRC.para_incluir_na_carga(
+                    con, assento_id,
+                    segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""),
+                    incluidos=antes)
+            avisos = [x["aviso"] for x in ficha["irmas"]]
+            if acao != "incluir":
+                flash(f"A ficha {assento_id} passa nas conferências da carga e "
+                      "pode ser incluída. Nada foi gravado.", "info")
+                for aviso in avisos:
+                    flash("Atenção: " + aviso + ".", "warning")
+                return _volta_para_a_carga()
+            if (request.form.get("confirmacao") or "").strip() != str(assento_id):
+                raise SIRC.SircError(
+                    "Para confirmar, digite de novo o número da ficha.")
+            novo = SIRC.com_o_assento_incluido(
+                antes, assento_id, motivo=request.form.get("motivo"),
+                por=usuario_nome() or "sistema", em=db.now())
+        except SIRC.SircError as erro:
+            flash(str(erro), "danger")
+            return _volta_para_a_carga()
+        db.set_settings({SIRC.CHAVE_DOS_INCLUIDOS: novo})
+        motivo = SIRC.incluidos_pelo_admin(novo)[assento_id]["motivo"]
+        audit("SIRC_CARGA_FICHA_INCLUIDA", "rc_assentos", assento_id,
+              {"acao": "incluida na carga pelo ADMIN", "motivo": motivo,
+               "referencia": SIRC.referencia_do_envio(ficha),
+               "irmas_no_sirc": [{"assento_id": x["assento_id"],
+                                  "lote": x["lote"]} for x in ficha["irmas"]]})
+        flash(f"Incluída: a ficha {assento_id} entra na próxima montagem da "
+              "carga (se não houver outra falta).", "success")
+        for aviso in avisos:
+            flash("Atenção: " + aviso + ".", "warning")
         return _volta_para_a_carga()
 
     @app.route("/rcpn/sirc/inexistencia", methods=["POST"])

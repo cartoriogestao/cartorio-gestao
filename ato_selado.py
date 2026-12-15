@@ -5750,6 +5750,14 @@ def _cobrir_com_item_proprio(bd, *, tabela: Any, ato_id: Any, dados: Any,
             "faltam": quadro.get("faltam") or []}
 
 
+#: As tabelas do RI cujo ato grava o subitem escolhido em `codigo_tj`, com a
+#: leitura de cada uma (SQL fixo por tabela: o nome nunca vem de fora).
+_SQL_DO_SUBITEM_ESCOLHIDO = {
+    "ri_atos": "SELECT codigo_tj FROM ri_atos WHERE id = %s",
+    "ra_atos": "SELECT codigo_tj FROM ra_atos WHERE id = %s",
+}
+
+
 def subitem_escolhido_do_ato(con, *, tabela: Any, ato_id: Any, codigo: Any,
                              referencia: Any = None) -> str | None:
     """A faixa do caixa (16.9.30) que o ato do RI escolheu, quando o envelope
@@ -5760,11 +5768,16 @@ def subitem_escolhido_do_ato(con, *, tabela: Any, ato_id: Any, codigo: Any,
     não diz qual delas o ato usa. O subitem vem da referência do selo
     (`ri_atos:{id}:{codigo}:{n}`, a fila de vários selos, que leva o código
     antes da redução) ou, no selo único, do `codigo_tj` gravado no ato. Só o
-    RI, e só o subitem cuja faixa é o código do envelope; senão None.
+    RI (Livro 2 e Livro 3), e só o subitem cuja faixa é o código do envelope;
+    senão None.
+
+    T089 (15/12/2026): o Livro 3 (`ra_atos`, referência `ra_atos:{id}`) também
+    manda o item ao TJ, e o subitem vem do `ra_atos.codigo_tj`.
     """
     import caixa_protocolo as CXP
     codigo = str(codigo or "").strip()
-    if (tabela != "ri_atos" or codigo not in CXP.CODIGOS_TJ_DE_FAIXA
+    sql = _SQL_DO_SUBITEM_ESCOLHIDO.get(str(tabela or ""))
+    if (sql is None or codigo not in CXP.CODIGOS_TJ_DE_FAIXA
             or not str(ato_id if ato_id is not None else "").strip().isdigit()):
         return None
     partes = [p.strip() for p in str(referencia or "").split(":")]
@@ -5772,10 +5785,9 @@ def subitem_escolhido_do_ato(con, *, tabela: Any, ato_id: Any, codigo: Any,
         sub = partes[2]
     else:
         bd = banco(con)
-        if not bd.tem_coluna("ri_atos", "codigo_tj"):
+        if not bd.tem_coluna(str(tabela), "codigo_tj"):
             return None
-        sub = str(bd.valor("SELECT codigo_tj FROM ri_atos WHERE id = %s",
-                           (int(ato_id),)) or "").strip()
+        sub = str(bd.valor(sql, (int(ato_id),)) or "").strip()
     return sub if CXP.subitem_da_faixa(sub) == codigo else None
 
 

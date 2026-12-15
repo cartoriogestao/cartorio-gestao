@@ -418,7 +418,7 @@ def atos_do_assento(con, assento_id: int) -> list[dict]:
                    else "NULL AS data_motivo")
     return bd.ler(
         f"""SELECT id, tipo, data_ato, fundamento, origem, natureza, teor,
-                  {data_motivo} FROM rc_atos
+                  criado_por, origem_chave, {data_motivo} FROM rc_atos
             WHERE assento_id = %s AND tipo IN ('AVERBACAO','ANOTACAO','RETIFICACAO')
          ORDER BY data_ato NULLS FIRST, id""", (int(assento_id),))
 
@@ -676,6 +676,69 @@ def cpf_dos_atos(especie: str, pendentes: list[dict],
     return saida
 
 
+# ------------------------------------------------ a cópia da margem em dobro (T084)
+#
+# Os scripts da margem («lancar_margem», ordem do oficial de 10/11/2026, e o
+# «atos_a_margem_do_acervo», de 09/11) copiaram para a ficha, como ato, as
+# etiquetas da margem do livro de papel: origem IMPORTACAO,
+# `origem_chave` ACERVO_TRANSCRITO:MARGEM:…, sem selo. Em algumas fichas a
+# averbação de CPF já estava lavrada aqui, e a alteração, que leva TODOS os atos
+# do assento, mandou ao SIRC duas «Anotação de CPF». A cópia de CPF que repete
+# a lavrada sai da ALTERAÇÃO (o banco não muda): mesmo CPF (só os dígitos), ou
+# cópia sem número nenhum quando há CPF lavrado. CPF diferente, número que não
+# se lê inteiro e cópia de outra natureza ficam. A tela diz o que saiu.
+CRIADO_PELO_SCRIPT_DA_MARGEM = "lancar_margem"
+CHAVE_DA_MARGEM = "ACERVO_TRANSCRITO:MARGEM:"
+_CPF_NO_TEOR = re.compile(
+    r"(?<![\dA-Za-z])(?<!\d[\s.\-–!])\d(?:[\s.\-–!]{0,2}\d){10}(?![\dA-Za-z])")
+_ALGUM_NUMERO = re.compile(r"\d(?:[\s.\-–!]{0,2}\d){7,}")
+_O_ATO = {"AVERBACAO": "averbação", "ANOTACAO": "anotação"}
+
+
+def eh_copia_da_margem(ato: dict) -> bool:
+    """O ato que um script da margem copiou do livro (ver acima). Só calcula."""
+    return (_texto(ato.get("criado_por")).startswith(CRIADO_PELO_SCRIPT_DA_MARGEM)
+            or _texto(ato.get("origem_chave")).startswith(CHAVE_DA_MARGEM))
+
+
+def cpfs_do_teor(teor: Any) -> set[str]:
+    """Os números de 11 dígitos do teor, só os dígitos (sem conferir o dígito
+    verificador: a cópia da margem traz o número como o livro o escreveu)."""
+    return {_so_digitos(m) for m in _CPF_NO_TEOR.findall(_texto(teor))}
+
+
+def copias_da_margem_repetidas(atos: list[dict]) -> list[dict]:
+    """As cópias da margem que repetem a averbação de CPF lavrada (ver acima),
+    cada uma `{ato, lavrado}` (o ato lavrado que é o mesmo). Só calcula."""
+    lavrados = [a for a in atos if not eh_copia_da_margem(a) and eh_ato_de_cpf(a)]
+    saida = []
+    for a in atos if lavrados else []:
+        natureza = _texto(a.get("natureza")).lower()
+        if not eh_copia_da_margem(a) or not eh_ato_de_cpf(a) or (
+                natureza and natureza != SIRC.NATUREZA_DO_CPF):
+            continue
+        numeros = cpfs_do_teor(a.get("teor"))
+        if numeros:
+            mesmo = next((x for x in lavrados
+                          if numeros <= cpfs_do_teor(x.get("teor"))), None)
+        elif _ALGUM_NUMERO.search(_texto(a.get("teor"))):
+            mesmo = None                  # número que não se lê inteiro: fica
+        else:
+            mesmo = lavrados[0]           # «CPF n.» sem número
+        if mesmo is not None:
+            saida.append({"ato": a, "lavrado": mesmo})
+    return saida
+
+
+def nota_da_copia_omitida(omitida: dict) -> str:
+    """O que a tela mostra da cópia que não vai."""
+    lavrado = omitida["lavrado"]
+    return (f"cópia da margem omitida: a "
+            f"{_O_ATO.get(_texto(lavrado.get('tipo')).upper(), 'averbação')} "
+            f"lavrada nº {lavrado.get('id')} é a mesma (a cópia é o ato "
+            f"{omitida['ato'].get('id')}; fica na ficha e não vai ao SIRC)")
+
+
 def _ultimo_envio_da_alteracao(enviados: set[str], assento_id: int):
     """A data do ato mais novo já enviado como alteração daquele assento.
 
@@ -721,12 +784,13 @@ def elegibilidade(con, assento_id: int) -> dict:
     """Se este assento pode ter a alteração mandada por esta tela. Só lê.
 
     Devolve `assento`, `recusas`, `inclusao` (a linha e `{carga, hash}`),
-    `atos`, `pendentes`, `tentativas` (as linhas desta tela), `incerto` (a
-    tentativa sem desfecho) e `avisos`.
+    `atos` (os que vão), `omitidas` (as cópias da margem que não vão, T084),
+    `pendentes`, `tentativas` (as linhas desta tela), `incerto` (a tentativa
+    sem desfecho) e `avisos`.
     """
     saida: dict = {"assento": None, "recusas": [], "inclusao": None, "atos": [],
-                   "pendentes": [], "tentativas": [], "incerto": None,
-                   "avisos": []}
+                   "omitidas": [], "pendentes": [], "tentativas": [],
+                   "incerto": None, "avisos": []}
     a = _assento(con, assento_id)
     if a is None:
         saida["recusas"].append("o assento não existe")
@@ -740,7 +804,12 @@ def elegibilidade(con, assento_id: int) -> dict:
                        "acervo: a alteração dele vai pela remessa do dia")
     if _texto(a.get("situacao") or "ATIVO").upper() != "ATIVO":
         recusas.append("o assento não está ativo")
-    saida["atos"] = atos_do_assento(con, aid)
+    # A cópia da margem que repete o CPF lavrado não vai (T084): a tela avisa.
+    todos = atos_do_assento(con, aid)
+    saida["omitidas"] = copias_da_margem_repetidas(todos)
+    fora = {int(x["ato"]["id"]) for x in saida["omitidas"]}
+    saida["atos"] = [x for x in todos if int(x["id"]) not in fora]
+    saida["avisos"].extend(nota_da_copia_omitida(x) for x in saida["omitidas"])
     saida["pendentes"] = _pendentes(con, aid, saida["atos"])
     if not saida["pendentes"]:
         recusas.append("não há averbação, anotação ou retificação lavrada aqui "

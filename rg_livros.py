@@ -586,14 +586,29 @@ def quantos_no_livro(con, livro: dict, atribuicao: int) -> int | None:
     return None
 
 
-def lugar_do_livro(con, serie: str | None) -> dict | None:
-    """O livro aberto daquela série, para a aba dizer onde o próximo ato cai. Só LÊ."""
+def lugar_do_livro(con, serie: str | None, dia: str | None = None) -> dict | None:
+    """Onde o próximo ato da série cai, para a aba dizer. Só LÊ.
+
+    Sai de `escrituracao.previsao`, a mesma regra da reserva (RC018,
+    15/12/2026): `folha_atual` sozinho dizia «folha 301 de 300» no livro
+    esgotado e não sabia que o Livro A do RCPJ transborda nem que o protocolo
+    é do dia. Na série diária, `dia` é o de hoje.
+    """
     if not serie:
         return None
-    linha = banco(con).um(
-        """SELECT id, numero, folha_atual, folhas, dia FROM nu_livros
-            WHERE serie=%s AND COALESCE(encerrado,0)=0 ORDER BY id DESC LIMIT 1""", (serie,))
-    return dict(linha) if linha else None
+    try:
+        if not ESC.serie_de(serie).diario:
+            dia = None
+        p = ESC.previsao(con, serie, dia=dia)
+    except LN.LivroError:
+        return None
+    folhas = None
+    if p["livro_id"]:
+        linha = banco(con).um("SELECT folhas FROM nu_livros WHERE id=%s", (p["livro_id"],))
+        folhas = int(linha["folhas"]) if linha and linha["folhas"] else None
+    return {"id": p["livro_id"], "numero": p["livro_numero"], "folha": p["rotulo"],
+            "folhas": folhas, "dia": dia, "livro_novo": p["livro_novo"],
+            "aviso": p["aviso"]}
 
 
 # ----------------------------------------------------- as partes e os bens

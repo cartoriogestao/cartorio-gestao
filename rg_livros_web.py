@@ -160,7 +160,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                              f'attachment; filename="livro-{atribuicao}-{livro["chave"]}.odt"'})
             dados = _linhas(con, livro, atribuicao, de=de, ate=ate, busca=busca, ordem=ordem, pagina=pagina)
             abas = [{**x, "quantos": RGL.quantos_no_livro(con, x, atribuicao)} for x in RGL.livros_de(atribuicao)]
-            lugar = RGL.lugar_do_livro(con, livro["serie"])
+            lugar = RGL.lugar_do_livro(con, livro["serie"], dia=hoje)
             pendentes = dias_abertos = None
             if livro["tipo"] == RGL.PROTOCOLO:
                 pendentes = RGL.pendentes_ao_fim_do_dia(con, atribuicao, hoje)

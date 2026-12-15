@@ -569,8 +569,47 @@ def _texto(v: Any) -> str:
     return str(v).strip()
 
 
+# O TEXTO AO SIRC EM LATIN-1 — decisão D1 do titular, 15/12/2026 (T087).
+#
+#   O arquivo vai em UTF-8 (`CODIFICACAO`), mas o SIRC guarda o texto em
+#   Latin-1: nos envios de 15/12/2026 o «—» das anotações virou «¿» lá. A
+#   decisão: «trocar «—», «–», aspas curvas e «…» por equivalentes Latin-1
+#   antes de qualquer envio ao SIRC.»
+#   · UM LUGAR SÓ: `_tag`, por onde passa todo texto que este módulo escreve no
+#     XML — a remessa do dia, a carga do acervo (.mrc) e a alteração (a tela A
+#     e o robô montam por `montar`).
+#   · O QUÊ: primeiro a forma NFC (a letra com o acento solto vira a letra
+#     acentuada, que é Latin-1); depois «—» e «–» viram «-», «“» e «”» viram
+#     «"», «‘» e «’» viram «'», e «…» vira «...».
+#   · O RESTO que não é Latin-1 (seta, letra grega, «ỹ», «ẽ»...) vai como
+#     está: a decisão é só sobre esses. Medido na réplica em 15/12/2026: estão
+#     quase todos no teor e no `dados_json`, que não vão ao SIRC; nos nomes,
+#     54 assentos e 94 pessoas.
+#   · O BANCO NÃO MUDA, nem o `.mrc` já guardado (`sirc_carga_arquivo`, que se
+#     confere pelo MD5 do arquivo): muda só o XML que se monta daqui em diante.
+#   · A alteração do acervo compara a inclusão antiga (que pode ter o «—») com
+#     a alteração já trocada: lá a comparação passa os dois lados por esta
+#     mesma função (`sirc_alteracao_acervo.comparar`).
+#   · O `nomeEspecial` continua decidido sobre o nome da ficha, como antes.
+_PARA_O_LATIN1 = str.maketrans({
+    "\u2014": "-",      # — travessão
+    "\u2013": "-",      # – meia-risca
+    "\u201c": '"',      # “
+    "\u201d": '"',      # ”
+    "\u2018": "'",      # ‘
+    "\u2019": "'",      # ’
+    "\u2026": "...",    # …
+})
+
+
+def texto_para_o_sirc(valor: Any) -> str:
+    """O texto como vai ao SIRC: NFC, e os sinais da D1 trocados pelos de
+    Latin-1 (ver acima). Só calcula; o resto fica como está."""
+    return unicodedata.normalize("NFC", _texto(valor)).translate(_PARA_O_LATIN1)
+
+
 def _tag(nome: str, valor: Any = "") -> str:
-    return f"<{nome}>{escape(_texto(valor))}</{nome}>"
+    return f"<{nome}>{escape(texto_para_o_sirc(valor))}</{nome}>"
 
 
 def em_lotes(registros: list, tamanho: int = MAXIMO_DE_REGISTROS) -> list[list]:

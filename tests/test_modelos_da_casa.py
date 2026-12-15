@@ -1803,6 +1803,114 @@ _LH05_TARDIO = {
 MUDOU_DEPOIS_DO_OURO["RC_TERMO_NASCIMENTO"] = {
     k: MUDOU_DEPOIS_DO_OURO["RC_TERMO_NASCIMENTO"][k] + _LH05_TARDIO[k]
     for k in ("texto", "papel")}
+# A FICHA DO LIVRO 3 COM A FORMA DA DO LIVRO 2 — RI029 (o oficial, 15/12/2026: «arrumar o
+# modelo do livro 3 para ficar formatado e bonitinho, condizente com o livro 2»). Os mesmos claros e
+# o mesmo texto de cada peça, rearrumados: os dados do registro em parágrafo corrido com o rótulo à
+# frente (o motor põe o rótulo em negrito), sem o «TEOR:» e o «ATOS:» soltos — o `{teor}` é o corpo
+# do R, desenhado com a cabeça do ato (`ra_ficha_odt.corpo_em_html`) — e o rodapé numa linha só. A
+# troca é do texto inteiro, declarada aqui por inteiro; o texto de antes é o ouro, byte a byte.
+_RI029_FICHA_ANTES = (
+    'REGISTRO Nº {numero}{folha}\n'
+    'SITUAÇÃO: {situacao}\n'
+    'NATUREZA: {natureza}\n'
+    '\n'
+    'TÍTULO: {titulo_tipo}, nº {titulo_numero}\n'
+    'DATA DO TÍTULO: {data_titulo}\n'
+    'VALOR: {valor}\n'
+    'PARCELAS: {parcelas}\n'
+    'VENCIMENTO INICIAL: {vencimento_inicial}\n'
+    'VENCIMENTO FINAL: {vencimento}\n'
+    'JUROS: {juros}\n'
+    'PRENOTAÇÃO: {prenotacao}\n'
+    'CNM: {cnm}\n'
+    '\n'
+    'PARTES:\n'
+    '{partes}\n'
+    '\n'
+    'TEOR:\n'
+    '{teor}\n'
+    '\n'
+    'GARANTIA:\n'
+    '{garantia}\n'
+    '\n'
+    'CONDIÇÕES:\n'
+    '{condicoes}\n'
+    '\n'
+    'ATOS:\n'
+    '{atos}\n'
+    '\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em {impresso_em}. Este papel reproduz a ficha\n'
+    'como ela está no sistema; ele não é certidão e não certifica nada.\n')
+_RI029_FICHA_DEPOIS = (
+    'REGISTRO Nº {numero}{folha}. NATUREZA: {natureza}. SITUAÇÃO: {situacao}.\n'
+    'TÍTULO: {titulo_tipo}, nº {titulo_numero}. DATA DO TÍTULO: {data_titulo}. VALOR: {valor}. PARCELAS: {parcelas}. VENCIMENTO INICIAL: {vencimento_inicial}. VENCIMENTO FINAL: {vencimento}. JUROS: {juros}. PRENOTAÇÃO: {prenotacao}. CNM: {cnm}.\n'
+    'PARTES: {partes}\n'
+    'GARANTIA: {garantia}\n'
+    'CONDIÇÕES: {condicoes}\n'
+    '{teor}\n'
+    '{atos}\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em {impresso_em}. Este papel reproduz a ficha como ela está no sistema; ele não é certidão e não certifica nada.\n')
+_RI029_PREVIA_ANTES = (
+    'REGISTRO Nº 1243, FLS. 042\n'
+    'SITUAÇÃO: ATIVO\n'
+    'NATUREZA: HIPOTECA\n'
+    '\n'
+    'TÍTULO: CÉDULA DE CRÉDITO RURAL, nº 2026/001\n'
+    'DATA DO TÍTULO: 15/08/2026\n'
+    'VALOR: R$ 150.000,00\n'
+    'PARCELAS: 12\n'
+    'VENCIMENTO INICIAL: 15/09/2026\n'
+    'VENCIMENTO FINAL: 15/08/2027\n'
+    'JUROS: 1,2% a.m.\n'
+    'PRENOTAÇÃO: 12.345\n'
+    'CNM: 000000 03 55 2026 1 00001 243 0001243 45\n'
+    '\n'
+    'PARTES:\n'
+    '  BANCO DO BRASIL S/A — credor (00.000.010/0001-27)\n'
+    '  JOÃO DE EXEMPLO — devedor (000.000.000-00)\n'
+    '\n'
+    'TEOR:\n'
+    'Cédula de crédito rural hipotecária, emitida por JOÃO DE EXEMPLO, com garantia real sobre imóvel rural situado em Cidade Exemplo/MA.\n'
+    '\n'
+    'GARANTIA:\n'
+    'Hipoteca de primeiro grau sobre o imóvel descrito no título.\n'
+    '\n'
+    'CONDIÇÕES:\n'
+    'Vencimento antecipado na hipótese de mora superior a 30 dias.\n'
+    '\n'
+    'ATOS:\n'
+    '  R-1 – 15/08/2026 – selo SELO000000EX124301\n'
+    '@@CARIMBO_L3_0@@\n'
+    '\n'
+    '  AV-1 – 22/09/2026 – selo SELO000000EX124302\n'
+    '@@CARIMBO_L3_1@@\n'
+    '  Averbação de cancelamento integral da cédula, por quitação comprovada.\n'
+    '\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em 26 de setembro de 2026. Este papel reproduz a ficha\n'
+    'como ela está no sistema; ele não é certidão e não certifica nada.\n')
+_RI029_PREVIA_DEPOIS = (
+    'REGISTRO Nº 1243, FLS. 042. NATUREZA: HIPOTECA. SITUAÇÃO: ATIVO.\n'
+    'TÍTULO: CÉDULA DE CRÉDITO RURAL, nº 2026/001. DATA DO TÍTULO: 15/08/2026. VALOR: R$ 150.000,00. PARCELAS: 12. VENCIMENTO INICIAL: 15/09/2026. VENCIMENTO FINAL: 15/08/2027. JUROS: 1,2% a.m.. PRENOTAÇÃO: 12.345. CNM: 000000 03 55 2026 1 00001 243 0001243 45.\n'
+    'PARTES:   BANCO DO BRASIL S/A — credor (00.000.010/0001-27)\n'
+    '  JOÃO DE EXEMPLO — devedor (000.000.000-00)\n'
+    'GARANTIA: Hipoteca de primeiro grau sobre o imóvel descrito no título.\n'
+    'CONDIÇÕES: Vencimento antecipado na hipótese de mora superior a 30 dias.\n'
+    'Cédula de crédito rural hipotecária, emitida por JOÃO DE EXEMPLO, com garantia real sobre imóvel rural situado em Cidade Exemplo/MA.\n'
+    '  R-1 – 15/08/2026 – selo SELO000000EX124301\n'
+    '@@CARIMBO_L3_0@@\n'
+    '\n'
+    '  AV-1 – 22/09/2026 – selo SELO000000EX124302\n'
+    '@@CARIMBO_L3_1@@\n'
+    '  Averbação de cancelamento integral da cédula, por quitação comprovada.\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em 26 de setembro de 2026. Este papel reproduz a ficha como ela está no sistema; ele não é certidão e não certifica nada.\n')
+MUDOU_DEPOIS_DO_OURO["RI_LIVRO3_FICHA"] = {
+    "texto": ((_RI029_FICHA_ANTES, _RI029_FICHA_DEPOIS),),
+    "papel": ((_RI029_PREVIA_ANTES, _RI029_PREVIA_DEPOIS),),
+}
 # QUEM PRESIDIU O ATO (ensaio de atos, item 5 — decisão do oficial, 02/11/2026): o termo de casamento
 # ganhou `{frase_do_presidente}` («por FULANO, Juiz de Paz,», depois da celebração) e
 # `{frase_presidente_assina}` («o presidente do ato, », no fecho) — CC art. 1.536, caput; LRP art. 70,

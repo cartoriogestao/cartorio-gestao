@@ -2520,7 +2520,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
         return _andar(dict(mudancas or {}))
 
-    def _pessoas_do_formulario(especie: str) -> list[dict]:
+    def _pessoas_do_formulario(especie: str, *,
+                               calcula_idade: bool = True) -> list[dict]:
         """As pessoas digitadas, no papel que a espécie manda. Só LÊ o pedido.
 
         O PAPEL SAI DA ESPÉCIE, E NÃO DO FORMULÁRIO. É a mesma regra da série:
@@ -2577,10 +2578,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             #
             #   Onde falta uma das duas datas, `idade_na_data` devolve None e
             #   o campo continua como veio — que é o comportamento de antes.
-            if not campos.get("idade_no_fato"):
+            #
+            #   ZERO NÃO SE ESCREVE (T081, 15/12/2026): no nascimento o
+            #   registrado nasce na data do fato, a conta dá 0, e a tela
+            #   «Editar informações» gravava «0» na idade dele (auditoria:
+            #   null → "0"). Campo vazio continua vazio.
+            #
+            #   NA CORREÇÃO NÃO SE CALCULA (`calcula_idade=False`): salvar a
+            #   ficha sem mexer não muda dado (T061) — a idade vazia do acervo
+            #   não vira número que ninguém digitou.
+            if calcula_idade and not campos.get("idade_no_fato"):
                 anos = RC.idade_na_data(campos.get("data_nascimento"),
                                         _campo("data_fato"))
-                if anos is not None:
+                if anos:
                     campos["idade_no_fato"] = str(anos)
             item = {"papel": papel,
                     **{c: v for c, v in campos.items() if v}}
@@ -7419,7 +7429,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         k: (_campo(k) or "")
                         for k in campos_termo
                     },
-                    pessoas=_pessoas_do_formulario(especie),
+                    pessoas=_pessoas_do_formulario(especie,
+                                                   calcula_idade=False),
                 )
               except RC.RcError as erro:
                 # Só o local ou as marcas mudaram: «Nada foi alterado» é dos

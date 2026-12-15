@@ -349,10 +349,10 @@
       <small>corrija nomes e naturalidade</small></div>
     <div class="grid2" style="padding:14px">
       {% if assento.especie in ('NASCIMENTO', 'NATIMORTO') %}
-        {{ pessoa('pessoa', 'Registrado', '', false, form, true, 'completo') }}
+        {{ pessoa('pessoa', 'Registrado', '', false, form, true, 'completo', na_correcao=true) }}
         {% if cg_passos %}{{ outra_parte('filiacao', 'Filiação') }}{% endif %}
-        {{ pessoa('filiacao1', 'Filiação 1 — mãe', '', false, form, false, 'completo', false, true, pode_retirar=true, estado_civil_de_conferencia='F') }}
-        {{ pessoa('filiacao2', 'Filiação 2 — pai', '', false, form, false, 'completo', false, true, pode_retirar=true, estado_civil_de_conferencia='M') }}
+        {{ pessoa('filiacao1', 'Filiação 1 — mãe', '', false, form, false, 'completo', false, true, pode_retirar=true, estado_civil_de_conferencia='F', na_correcao=true) }}
+        {{ pessoa('filiacao2', 'Filiação 2 — pai', '', false, form, false, 'completo', false, true, pode_retirar=true, estado_civil_de_conferencia='M', na_correcao=true) }}
         {% if assento.especie == 'NASCIMENTO' %}
           {{ progenitores('prog1f1', 'prog2f1',
                           'Progenitores da filiação 1 — avós maternos',
@@ -374,13 +374,13 @@
         {{ pessoa('testemunha2', 'Segunda testemunha', '', false, form, pode_retirar=true) }}
         {% endif %}
       {% elif assento.especie in ('CASAMENTO', 'CASAMENTO_RELIGIOSO') %}
-        {{ pessoa('nubente1', 'Primeiro nubente', '', true, form, true, 'completo') }}
-        {{ pessoa('nubente2', 'Segundo nubente', '', true, form, true, 'completo') }}
+        {{ pessoa('nubente1', 'Primeiro nubente', '', true, form, true, 'completo', na_correcao=true) }}
+        {{ pessoa('nubente2', 'Segundo nubente', '', true, form, true, 'completo', na_correcao=true) }}
         {% if cg_passos %}{{ outra_parte('filiacao', 'Filiação') }}{% endif %}
-        {{ pessoa('filiacao1n1', 'Filiação 1 do primeiro nubente', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
-        {{ pessoa('filiacao2n1', 'Filiação 2 do primeiro nubente', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
-        {{ pessoa('filiacao1n2', 'Filiação 1 do segundo nubente', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
-        {{ pessoa('filiacao2n2', 'Filiação 2 do segundo nubente', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
+        {{ pessoa('filiacao1n1', 'Filiação 1 do primeiro nubente', '', false, form, false, 'completo', false, true, pode_retirar=true, na_correcao=true) }}
+        {{ pessoa('filiacao2n1', 'Filiação 2 do primeiro nubente', '', false, form, false, 'completo', false, true, pode_retirar=true, na_correcao=true) }}
+        {{ pessoa('filiacao1n2', 'Filiação 1 do segundo nubente', '', false, form, false, 'completo', false, true, pode_retirar=true, na_correcao=true) }}
+        {{ pessoa('filiacao2n2', 'Filiação 2 do segundo nubente', '', false, form, false, 'completo', false, true, pode_retirar=true, na_correcao=true) }}
         {% if cg_passos %}{{ outra_parte('declarante', 'Testemunhas') }}{% endif %}
         {{ pessoa('testemunha', 'Testemunha', '', false, form, pode_retirar=true) }}
         {# A SEGUNDA TESTEMUNHA também se corrige — termo 1214, 23/10/2026:
@@ -388,10 +388,10 @@
            da primeira. #}
         {{ pessoa('testemunha2', 'Segunda testemunha', '', false, form, pode_retirar=true) }}
       {% elif assento.especie == 'OBITO' %}
-        {{ pessoa('pessoa', 'Falecido', '', false, form, true, 'completo') }}
+        {{ pessoa('pessoa', 'Falecido', '', false, form, true, 'completo', na_correcao=true) }}
         {% if cg_passos %}{{ outra_parte('filiacao', 'Filiação') }}{% endif %}
-        {{ pessoa('filiacao1', 'Filiação 1 — mãe', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
-        {{ pessoa('filiacao2', 'Filiação 2 — pai', '', false, form, false, 'completo', false, true, pode_retirar=true) }}
+        {{ pessoa('filiacao1', 'Filiação 1 — mãe', '', false, form, false, 'completo', false, true, pode_retirar=true, na_correcao=true) }}
+        {{ pessoa('filiacao2', 'Filiação 2 — pai', '', false, form, false, 'completo', false, true, pode_retirar=true, na_correcao=true) }}
         {% if cg_passos %}{{ outra_parte('declarante', 'Declarante e testemunhas') }}{% endif %}
         {{ pessoa('declarante', 'Declarante', '', false, form, pode_retirar=true) }}
         {{ pessoa('testemunha', 'Testemunha', '', false, form, pode_retirar=true) }}

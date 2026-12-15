@@ -1914,6 +1914,38 @@ MAXIMO_DO_MOTIVO_DE_SEGURAR = 300
 CHAVE_DAS_GEMEAS_LIBERADAS = "sirc_carga_gemeas_liberadas"
 GEMEA_FICA_DE_FORA = "gêmea de ficha liberada pelo ADMIN"
 
+# **A FICHA DE ORIGEM `ARQUIVO` SÓ ENTRA NA CARGA QUANDO O ADMIN A INCLUI — T090,
+# decisão do titular de 15/12/2026.** O `ARQUIVO` de teor colado fica fora da
+# carga (`ORIGENS_DA_CARGA_DO_ACERVO`): parte dele pode já estar no SIRC. Mas há
+# ficha que só vale ali — a gêmea errada subiu pela importação e foi cancelada
+# por correção de ofício, e a certa é a do `ARQUIVO`. Agora o ADMIN (o ADMIN
+# mesmo: nem o TI nem robô, `admin_de_verdade`) a inclui, ficha por ficha, com o
+# motivo (no mínimo `MINIMO_DO_MOTIVO_DE_INCLUIR` letras) e digitando o número
+# da ficha de novo para confirmar.
+#   · NÃO É AUTOMÁTICO: nenhuma ficha `ARQUIVO` de fora entra sozinha.
+#   · Só entra a ficha ATIVA, de origem `ARQUIVO`, de espécie da carga, que
+#     ainda não é da carga, nunca foi ao SIRC, não está segurada e passa por
+#     todas as conferências da carga naquele momento (`para_incluir_na_carga`).
+#   · AVISA, e não recusa, quando outra ficha da mesma espécie e número (e do
+#     mesmo livro, pela matrícula), ativa ou cancelada, já foi ao SIRC
+#     (`irmas_no_sirc`): o registro dela tem de sair do SIRC-Web ANTES, ou
+#     ficarão dois registros.
+#   · Incluída, ela segue o caminho de toda ficha da carga (`escopo_da_carga`):
+#     as mesmas conferências a cada montagem, a mesma ordem e os mesmos limites
+#     dos lotes, e sai da montagem quando o lote é registrado
+#     (`sem_os_ja_enviados`). O óbito incluído espera a conferência, como os
+#     outros.
+#   · Tira-se da lista enquanto não foi ao SIRC; depois, ela fica na lista como
+#     histórico.
+# A marca mora na configuração `CHAVE_DOS_INCLUIDOS` (JSON
+# `{"<assento_id>": {"motivo", "por", "em"}}`; só a rota grava nela), e a rota
+# deixa a auditoria.
+CHAVE_DOS_INCLUIDOS = "sirc_carga_incluidos_pelo_admin"
+ORIGENS_QUE_O_ADMIN_INCLUI = ("ARQUIVO",)
+ESPECIES_DA_CARGA = ("NASCIMENTO", "NATIMORTO", "CASAMENTO",
+                     "CASAMENTO_RELIGIOSO", "OBITO")
+MINIMO_DO_MOTIVO_DE_INCLUIR = 20
+
 # **OS ÓBITOS FICAM SEGUROS ATÉ A CONFERÊNCIA — plano da fase 7, 10/12/2026.**
 # O SIRC-Web tem 516 óbitos desta serventia de 2010 a 08/2026, a maior parte
 # digitada à mão em 2016–2018, às vezes com matrícula diferente da nossa: os
@@ -2148,19 +2180,22 @@ def com_o_assento_segurado(valor: Any, assento_id: int,
                       ensure_ascii=False)
 
 
-def assento_da_carga(con, assento_id: int) -> dict | None:
+def assento_da_carga(con, assento_id: int,
+                     incluidos: Any = None) -> dict | None:
     """O assento do acervo que ainda falta no SIRC pela carga, ou `None`. Só
-    lê. Só ele se segura."""
-    for r in sem_os_ja_enviados(con, pendentes_de_carga_do_acervo(con)):
+    lê. Só ele se segura. `incluidos`: ver `escopo_da_carga`."""
+    for r in sem_os_ja_enviados(con, escopo_da_carga(con, incluidos)):
         if r.get("assento_id") == int(assento_id):
             return r
     return None
 
 
-def obito_da_carga(con, assento_id: int) -> dict | None:
+def obito_da_carga(con, assento_id: int,
+                   incluidos: Any = None) -> dict | None:
     """O óbito (ou natimorto) da carga que ainda falta no SIRC, ou `None`.
-    Só lê. As duas ações da conferência só valem para ele."""
-    for r in sem_os_ja_enviados(con, pendentes_de_carga_do_acervo(con)):
+    Só lê. As duas ações da conferência só valem para ele. `incluidos`: ver
+    `escopo_da_carga`."""
+    for r in sem_os_ja_enviados(con, escopo_da_carga(con, incluidos)):
         if (r.get("assento_id") == int(assento_id)
                 and _texto(r.get("tipo")).upper() in ESPECIES_A_CONFERIR):
             return r
@@ -2247,7 +2282,7 @@ def gemeas_fora_da_carga(con, assento_id: int) -> tuple[dict, list[int]]:
     if not gemeos:
         raise SircError("A matrícula deste assento não é a de outro assento "
                         "ativo: não há gêmea a deixar de fora.")
-    na_carga = {x.get("assento_id") for x in pendentes_de_carga_do_acervo(con)}
+    na_carga = {x.get("assento_id") for x in escopo_da_carga(con)}
     dentro = [i for i in gemeos if i in na_carga]
     if dentro:
         raise SircError(
@@ -2255,6 +2290,265 @@ def gemeas_fora_da_carga(con, assento_id: int) -> tuple[dict, list[int]]:
             "carga do acervo: esta liberação é só para a gêmea que a carga não "
             "manda (a do E-Ofício). Confira as duas no livro.")
     return r, gemeos
+
+
+# ------------------------------------ a ficha ARQUIVO incluída pelo ADMIN (T090)
+
+
+def admin_de_verdade(usuario: Any) -> bool:
+    """Se quem está logado é ADMIN de verdade: o papel real ADMIN (o TI passa
+    onde o ADMIN passa, mas não aqui), ativo e pessoa — não robô. Só calcula."""
+    import papeis as PAP
+    from database import ROBO_QUE_ADMINISTRA
+    if not usuario:
+        return False
+    try:
+        chaves = set(usuario.keys())
+    except (AttributeError, TypeError):
+        return False
+
+    def campo(nome: str) -> Any:
+        return usuario[nome] if nome in chaves else None
+
+    ativo = campo("active")
+    return (PAP.papel_de(usuario) == "ADMIN"
+            and (ativo is None or str(ativo) in ("1", "True", "true"))
+            and not campo("eh_robo")
+            and _texto(campo("username")) != ROBO_QUE_ADMINISTRA)
+
+
+def incluidos_pelo_admin(valor: Any) -> dict[int, dict]:
+    """Assento → `{motivo, por, em}`, como a configuração `CHAVE_DOS_INCLUIDOS`
+    os guarda. Só calcula. Valor vazio ou ilegível é «nenhuma incluída»."""
+    try:
+        bruto = json.loads(_texto(valor) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(bruto, dict):
+        return {}
+    saida: dict[int, dict] = {}
+    for chave, dado in bruto.items():
+        if str(chave).isdigit() and isinstance(dado, dict):
+            saida[int(chave)] = {"motivo": _texto(dado.get("motivo")),
+                                 "por": _texto(dado.get("por")),
+                                 "em": _texto(dado.get("em"))}
+    return saida
+
+
+def incluidos_gravados(con) -> str:
+    """O valor de `CHAVE_DOS_INCLUIDOS` guardado no banco, ou vazio. Só lê."""
+    bd = banco(con)
+    if not bd.tem_tabela("settings"):
+        return ""
+    linha = bd.um("SELECT value FROM settings WHERE key=%s",
+                  (CHAVE_DOS_INCLUIDOS,))
+    return _texto(linha["value"]) if linha else ""
+
+
+def motivo_de_incluir(motivo: Any) -> str:
+    """O motivo de incluir a ficha com os espaços arrumados, ou `SircError`:
+    menos de `MINIMO_DO_MOTIVO_DE_INCLUIR` letras, ou mais de
+    `MAXIMO_DO_MOTIVO_DE_SEGURAR` caracteres. Só calcula."""
+    texto = " ".join(_texto(motivo).split())
+    if sum(1 for c in texto if c.isalpha()) < MINIMO_DO_MOTIVO_DE_INCLUIR:
+        raise SircError(
+            f"Escreva o motivo de incluir a ficha na carga, com ao menos "
+            f"{MINIMO_DO_MOTIVO_DE_INCLUIR} letras (por exemplo: «a gêmea da "
+            f"importação foi cancelada; esta é a do livro»).")
+    if len(texto) > MAXIMO_DO_MOTIVO_DE_SEGURAR:
+        raise SircError(f"O motivo passa de {MAXIMO_DO_MOTIVO_DE_SEGURAR} "
+                        f"caracteres.")
+    return texto
+
+
+def com_o_assento_incluido(valor: Any, assento_id: int, *, motivo: Any,
+                           por: Any, em: Any) -> str:
+    """O novo valor da configuração com a ficha incluída. Só calcula; quem
+    grava é a rota, depois de `para_incluir_na_carga`, com a auditoria."""
+    incluidos = incluidos_pelo_admin(valor)
+    incluidos[int(assento_id)] = {"motivo": motivo_de_incluir(motivo),
+                                  "por": _texto(por), "em": _texto(em)}
+    return json.dumps({str(k): incluidos[k] for k in sorted(incluidos)},
+                      ensure_ascii=False)
+
+
+def sem_o_assento_incluido(valor: Any, assento_id: int) -> str:
+    """O novo valor da configuração sem a ficha (o «tirar da lista»). Só
+    calcula."""
+    incluidos = incluidos_pelo_admin(valor)
+    incluidos.pop(int(assento_id), None)
+    return json.dumps({str(k): incluidos[k] for k in sorted(incluidos)},
+                      ensure_ascii=False)
+
+
+def _fichas_incluidas(con, ids) -> list[dict]:
+    """O registro das fichas incluídas que ainda podem ir pela carga — ATIVAS,
+    de origem `ARQUIVO` e de espécie da carga —, montado como
+    `pendentes_de_carga_do_acervo` o monta. Só lê."""
+    ids = sorted({int(i) for i in ids})
+    if not ids:
+        return []
+    marcas_ids = ",".join(["%s"] * len(ids))
+    marcas_origem = ",".join(["%s"] * len(ORIGENS_QUE_O_ADMIN_INCLUI))
+    marcas_especie = ",".join(["%s"] * len(ESPECIES_DA_CARGA))
+    return [{**r, "onde": "rc_assentos"} for r in banco(con).ler(
+        f"""SELECT id, id AS assento_id, especie AS tipo, numero, nome,
+                  data_ato, data_fato, matricula, hora_fato, dnv,
+                  cpf_registrado, regime_bens
+             FROM rc_assentos
+            WHERE id IN ({marcas_ids})
+              AND especie IN ({marcas_especie})
+              AND COALESCE(situacao,'ATIVO') = 'ATIVO'
+              AND COALESCE(origem,'') IN ({marcas_origem})""",
+        (*ids, *ESPECIES_DA_CARGA, *ORIGENS_QUE_O_ADMIN_INCLUI))]
+
+
+def escopo_da_carga(con, incluidos: Any = None) -> list[dict]:
+    """O escopo da carga: `pendentes_de_carga_do_acervo` e mais as fichas que
+    o ADMIN incluiu (T090) e que ainda podem ir. Só lê. `incluidos` é o valor
+    de `CHAVE_DOS_INCLUIDOS`; `None` o lê do banco. Na ordem da data do
+    registro, como a outra lista."""
+    escopo = pendentes_de_carga_do_acervo(con)
+    ids = set(incluidos_pelo_admin(
+        incluidos_gravados(con) if incluidos is None else incluidos))
+    if not ids:
+        return escopo
+    ja = {r.get("assento_id") for r in escopo}
+    extra = _fichas_incluidas(con, ids - ja)
+    if not extra:
+        return escopo
+    return sorted(escopo + extra,
+                  key=lambda x: (_texto(x.get("data_ato")), x.get("id") or 0))
+
+
+def envios_da_ficha(con, assento_id: int) -> list[dict]:
+    """Os envios ao SIRC desta ficha que não foram recusados (`ENVIADO`,
+    `JA_NO_SIRC` e o que ainda não se sabe), pela referência
+    `rc_assentos:<id>` (com ou sem a data) ou `rc_atos:<id>:…`. Só lê."""
+    aid = int(assento_id)
+    try:
+        return [dict(r) for r in banco(con).ler(
+            """SELECT referencia, situacao, protocolo FROM ge_envios
+                WHERE central = %s AND situacao <> 'REJEITADO'
+                  AND (referencia = %s OR referencia LIKE %s
+                       OR referencia LIKE %s)
+             ORDER BY id""",
+            ("SIRC", f"rc_assentos:{aid}", f"rc_assentos:{aid}:%",
+             f"rc_atos:{aid}:%"))]
+    except sqlite3.OperationalError:
+        return []
+
+
+def _onde_foi(envios: list[dict]) -> str:
+    """O lote da carga (`carga-acervo-NNN`), ou o protocolo, do primeiro envio."""
+    protocolo = _texto(envios[0].get("protocolo")) if envios else ""
+    achado = _NUMERO_DA_CARGA.search(protocolo)
+    if achado:
+        return f"carga-acervo-{achado.group(1)}"
+    return protocolo or _texto(envios[0].get("situacao") if envios else "")
+
+
+def _livro_da_matricula(matricula: Any) -> str:
+    try:
+        p = RCM.partes(_so_digitos_da_matricula(matricula))
+    except RCM.MatriculaError:
+        return ""
+    return p["livro_tipo"] + p["livro"]
+
+
+def irmas_no_sirc(con, assento_id: int) -> list[dict]:
+    """As outras fichas da mesma espécie e número — e do mesmo livro, quando as
+    duas matrículas dizem o livro —, ativas ou canceladas, que já foram ao
+    SIRC. Cada uma com `assento_id`, `situacao`, `lote` e o `aviso` da tela. Só
+    lê. **É aviso, e não recusa**: o ADMIN exclui o registro dela no SIRC-Web
+    antes de mandar a ficha incluída."""
+    bd = banco(con)
+    a = bd.um("SELECT id, especie, numero, matricula FROM rc_assentos "
+              "WHERE id=%s", (int(assento_id),))
+    if not a or not _texto(a["numero"]):
+        return []
+    livro = _livro_da_matricula(a["matricula"])
+    saida: list[dict] = []
+    for r in bd.ler("""SELECT id, situacao, matricula FROM rc_assentos
+                        WHERE id <> %s AND especie = %s AND numero = %s
+                     ORDER BY id""",
+                    (int(assento_id), a["especie"], a["numero"])):
+        outro = _livro_da_matricula(r["matricula"])
+        if livro and outro and outro != livro:
+            continue
+        envios = envios_da_ficha(con, r["id"])
+        if not envios:
+            continue
+        situacao = _texto(r["situacao"]).upper() or "ATIVO"
+        estado = {"ATIVO": "ativa", "CANCELADO": "cancelada"}.get(
+            situacao, situacao.lower())
+        lote = _onde_foi(envios)
+        saida.append({
+            "assento_id": int(r["id"]), "situacao": situacao, "lote": lote,
+            "aviso": (f"a ficha {r['id']} ({estado}) foi ao SIRC no lote "
+                      f"{lote}; exclua o registro dela no SIRC-Web ANTES de "
+                      f"mandar esta, ou ficarão dois registros")})
+    return saida
+
+
+def para_incluir_na_carga(con, assento_id: int, *, segurados: Any = "",
+                          incluidos: Any = "") -> dict:
+    """A ficha que o ADMIN pode incluir na carga, com `irmas` (o aviso, ver
+    `irmas_no_sirc`); ou `SircError` com a frase da tela. Só lê.
+
+    Recusa a ficha que não existe, que não está ATIVA, que não é de espécie da
+    carga, que não é de origem `ARQUIVO`, que já está na lista, que já é da
+    carga, que já foi ao SIRC, que está segurada, ou que não passa em alguma
+    conferência da carga (as de `montar`, a limpeza da v2 e a matrícula
+    repetida)."""
+    aid = int(assento_id)
+    bd = banco(con)
+    a = bd.um("""SELECT id, especie, situacao, origem, origem_chave, dados_json
+                   FROM rc_assentos WHERE id=%s""", (aid,))
+    if not a:
+        raise SircError(f"Não há ficha nº {aid}.")
+    situacao = _texto(a["situacao"]).upper() or "ATIVO"
+    if situacao != "ATIVO":
+        raise SircError(f"A ficha {aid} não está ativa ({situacao}): ficha "
+                        "cancelada não vai ao SIRC.")
+    if _texto(a["especie"]).upper() not in ESPECIES_DA_CARGA:
+        raise SircError(f"A ficha {aid} é de {_texto(a['especie']).lower()}, "
+                        "que a carga do acervo não leva.")
+    origem = _texto(a["origem"]).upper()
+    if origem not in ORIGENS_QUE_O_ADMIN_INCLUI:
+        raise SircError(
+            f"A ficha {aid} é de origem «{origem or 'vazia'}»: só a ficha de "
+            "origem ARQUIVO que está fora da carga se inclui por aqui.")
+    if aid in incluidos_pelo_admin(incluidos):
+        raise SircError(f"A ficha {aid} já está na lista dos incluídos pelo "
+                        "ADMIN.")
+    if e_papel_transcrito(dict(a)):
+        raise SircError(f"A ficha {aid} já é da carga do acervo (livro "
+                        "transcrito): não precisa ser incluída.")
+    envios = envios_da_ficha(con, aid)
+    if envios:
+        raise SircError(f"A ficha {aid} já tem envio ao SIRC registrado "
+                        f"({_onde_foi(envios)}): não vai de novo pela carga.")
+    if aid in segurados_da_carga(segurados):
+        raise SircError(f"A ficha {aid} está segurada fora da carga pelo ADMIN. "
+                        "Libere-a antes, se for o caso.")
+    achados = _fichas_incluidas(con, {aid})
+    if not achados:
+        raise SircError(f"A ficha {aid} não pode ir pela carga.")
+    r = achados[0]
+    faltas = o_que_falta(con, r) + faltas_so_da_remessa(con, r)
+    faltas += [t for _, t in motivos_da_limpeza(
+        r, _nomes_da_carga(con, {aid}).get(aid, []))]
+    outros = [i for i in matriculas_repetidas(con).get(
+        _so_digitos_da_matricula(r.get("matricula")), []) if i != aid]
+    if outros:
+        faltas.append("a matrícula é a mesma do assento "
+                      + ", ".join(str(i) for i in outros) + " (ativo)")
+    if faltas:
+        raise SircError(f"A ficha {aid} não passa nas conferências da carga: "
+                        + "; ".join(faltas) + ". Corrija pela ficha antes de "
+                        "incluir.")
+    return {**r, "irmas": irmas_no_sirc(con, aid)}
 
 
 def _ordem_na_carga(r: dict) -> tuple:
@@ -2269,16 +2563,18 @@ def assinatura_do_lote(lote: dict) -> str:
                           .encode("utf-8")).hexdigest()[:12]
 
 
-def resumo_da_carga(con) -> dict:
-    """As contagens da abertura da tela, sem montar nada. Só lê."""
-    escopo = pendentes_de_carga_do_acervo(con)
+def resumo_da_carga(con, incluidos: Any = None) -> dict:
+    """As contagens da abertura da tela, sem montar nada. Só lê.
+    `incluidos`: ver `escopo_da_carga`."""
+    escopo = escopo_da_carga(con, incluidos)
     faltam = len(sem_os_ja_enviados(con, escopo))
     return {"escopo": len(escopo), "ja_enviados": len(escopo) - faltam,
             "faltam": faltam}
 
 
 def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
-                    segurados: Any = "", gemeas: Any = "") -> dict:
+                    segurados: Any = "", gemeas: Any = "",
+                    incluidos: Any = None) -> dict:
     """A carga do acervo em lotes, e quem fica de fora com o motivo. Só lê.
 
     `obitos_conferidos` é o valor da configuração
@@ -2293,8 +2589,15 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
     `ja_enviados`, `faltam`, `prontos` (os registros dos lotes),
     `obitos_a_conferir`, `obitos_liberados` (os marcados «pode mandar» que
     ainda faltam) e `por_motivo` (quantos ficaram de fora por categoria — a
-    primeira de cada um)."""
-    escopo = pendentes_de_carga_do_acervo(con)
+    primeira de cada um).
+
+    `incluidos` é o valor de `CHAVE_DOS_INCLUIDOS` (`None` o lê do banco): a
+    ficha `ARQUIVO` incluída pelo ADMIN entra no escopo e segue o caminho das
+    outras (T090); sai também em `incluidos_pelo_admin`, com o `estado` e os
+    `avisos` de `irmas_no_sirc`."""
+    if incluidos is None:
+        incluidos = incluidos_gravados(con)
+    escopo = escopo_da_carga(con, incluidos)
     faltam = sorted(sem_os_ja_enviados(con, escopo), key=_ordem_na_carga)
     liberados = obitos_liberados(obitos_conferidos)
     seguros_do_admin = segurados_da_carga(segurados)
@@ -2382,11 +2685,44 @@ def carga_do_acervo(con, *, cns: str, obitos_conferidos: Any = "",
                           for aid, motivo in sorted(seguros_do_admin.items())],
             "gemeas_liberadas": [{"assento_id": aid, **d}
                                  for aid, d in sorted(fichas_liberadas.items())],
+            "incluidos_pelo_admin": _estado_dos_incluidos(
+                con, incluidos, escopo=escopo, faltam=faltam,
+                candidatos=candidatos, retidos=retidos),
             "cpf_incerto_sem_cpf": [r.get("assento_id") for r in candidatos
                                     if r.get(CPF_INCERTO_NA_CARGA)
                                     and r.get("assento_id") not in retidos_ids
                                     and cpf_vai_ignorado_na_carga(r.get("cpf_registrado"))],
             "por_motivo": por_motivo}
+
+
+def _estado_dos_incluidos(con, incluidos: Any, *, escopo, faltam, candidatos,
+                          retidos) -> list[dict]:
+    """A lista dos incluídos pelo ADMIN para a tela: cada ficha com o `estado`
+    na carga de agora, os `avisos` das irmãs no SIRC (enquanto ela não foi) e
+    `pode_tirar`. Só lê."""
+    no_escopo = {r.get("assento_id") for r in escopo}
+    falta = {r.get("assento_id") for r in faltam}
+    retida = {x.get("assento_id"): x for x in retidos}
+    pronta = {r.get("assento_id") for r in candidatos} - set(retida)
+    saida = []
+    for aid, d in sorted(incluidos_pelo_admin(incluidos).items()):
+        envios = envios_da_ficha(con, aid)
+        if envios:
+            estado = f"já foi ao SIRC ({_onde_foi(envios)})"
+        elif aid not in no_escopo:
+            estado = ("fora da carga: a ficha não está mais ativa, ou não é "
+                      "mais de origem ARQUIVO")
+        elif aid in pronta:
+            estado = "pronta: entra no lote da espécie dela"
+        elif aid in retida:
+            estado = "retida: " + "; ".join(retida[aid].get("faltas") or [])
+        else:
+            estado = "na carga" if aid in falta else "já foi ao SIRC"
+        saida.append({"assento_id": aid, **d, "estado": estado,
+                      "avisos": ([] if envios else
+                                 [x["aviso"] for x in irmas_no_sirc(con, aid)]),
+                      "pode_tirar": not envios})
+    return saida
 
 
 #: As colunas da «Lista para conferir» — sem nome e sem CPF: é para cruzar à

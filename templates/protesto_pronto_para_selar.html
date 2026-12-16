@@ -1,0 +1,266 @@
+{% extends 'base.html' %}
+{% block title %}Pronto para selar{% endblock %}
+{% block heading %}<h1>Pronto para selar</h1>{% endblock %}
+{% block content %}
+{# A FILA DE SELAR (PR012, fase 5). Só lê: os botões postam nas rotas de selar
+   de sempre, com voltar=fila. A conta de robô não vê botão, e a rota a recusa. #}
+{% include '_serventia.html' %}
+<div class="actions">
+  <a class="button" href="{{ url_for('protesto_titulos') }}">&larr; Títulos</a>
+  <a class="button" href="{{ url_for('protesto_a_protestar') }}">A protestar</a>
+  <a class="button" href="{{ url_for('protesto_avisos') }}">Avisos e editais</a>
+</div>
+
+<div class="notice">
+  O robô lavra e prepara; <strong>quem sela é gente</strong>, com a própria conta.
+  Aqui estão juntos os protestos, as intimações e os desfechos pagos que esperam o
+  selo. Cada clique sela no máximo o limite da fila. Confira o ato antes de clicar.
+  Situação de {{ agora }}.
+</div>
+
+<section class="cards" data-fila-de-selar>
+  <div class="stat"><strong>{{ total_selavel }}</strong><small>prontos para selar</small></div>
+  <div class="stat"><strong>{{ vencidos }}</strong><small>segurando retorno vencido</small></div>
+  <div class="stat"><strong>{{ excecoes.de_fora|length }}</strong><small>fora das filas</small></div>
+  <div class="stat"><strong>{{ excecoes.esperando_o_caixa|length }}</strong><small>esperando o caixa</small></div>
+  <div class="stat"><strong>{{ instrumentos.a_assinar|length }}</strong><small>instrumentos esperando o A3</small></div>
+  <div class="stat"><strong>{{ certidoes|length }}</strong><small>certidões pedidas pela CENPROT</small></div>
+</section>
+
+{% if excecoes.segurando_o_retorno %}
+<section class="panel" id="segurando-o-retorno" data-segurando-o-retorno>
+  <div class="panel-head">
+    <span>Sem selo, segurando o retorno à CRA</span>
+    <small>{{ excecoes.segurando_o_retorno|length }}</small>
+  </div>
+  <p style="padding:14px 14px 0"><small>
+    O retorno só leva ato <strong>selado</strong>, e o ato tem de estar na CRA até as
+    11h30 do dia útil seguinte. Estes estão vencidos ou vencem hoje.
+  </small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Título</th><th>Ato</th><th>Prazo da CRA</th><th>Onde está</th></tr></thead>
+    <tbody>
+    {% for f in excecoes.segurando_o_retorno %}
+      <tr data-segurando="{{ f.ato_id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=f.titulo_id) }}"
+              >{{ f.numero_titulo or f.protocolo or f.titulo_id }}</a></td>
+        <td><small>{{ f.ato_id }}{% if f.tipo %} · {{ f.tipo|lower }}{% endif %}</small></td>
+        <td><small>{% if f.vencido %}<strong>vencido</strong> ({{ f.prazo }}){% else %}hoje, {{ f.prazo[-5:] }}{% endif %}</small></td>
+        <td><small>{{ f.motivo or 'na fila abaixo' }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% if excecoes.de_fora or excecoes.esperando_o_caixa %}
+<section class="panel" id="fora-das-filas" data-fora-das-filas>
+  <div class="panel-head">
+    <span>Fora das filas — o botão não sela estes</span>
+    <small>{{ excecoes.de_fora|length + excecoes.esperando_o_caixa|length }}</small>
+  </div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Título</th><th>Ato</th><th>Fila</th><th>Por quê</th></tr></thead>
+    <tbody>
+    {% for f in excecoes.de_fora + excecoes.esperando_o_caixa %}
+      <tr data-fora="{{ f.ato_id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=f.titulo_id) }}"
+              >{{ f.numero_titulo or f.protocolo or f.titulo_id }}</a></td>
+        <td><small>{{ f.ato_id }}</small></td>
+        <td><small>{{ f.fila }}</small></td>
+        <td><small>{{ f.motivo }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% for fila in filas %}
+<section class="panel" id="fila-{{ fila.chave }}" data-fila="{{ fila.chave }}">
+  <div class="panel-head">
+    <span>{{ fila.nome }}</span>
+    <small>{{ fila.selaveis|length }}</small>
+  </div>
+  {% if fila.selaveis %}
+  <p style="padding:14px 14px 0"><small>{{ fila.frase }} Até
+    <strong>{{ fila.limite }}</strong> por clique.</small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr>
+      <th>Título</th><th>Devedor</th><th>Ato</th><th>Itens</th><th>Data</th>
+      <th>Prazo da CRA</th><th>Lavrado por</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for p in fila.selaveis %}
+      <tr data-pronto="{{ p.ato_id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=p.titulo_id) }}"
+              >{{ p.numero_titulo or p.protocolo or p.titulo_id }}</a></td>
+        <td>{{ p.devedor or '—' }}</td>
+        <td><small>{{ p.ato_id }}{% if p.tipo %} · {{ p.tipo|lower }}{% endif %}</small></td>
+        <td><small>{% for i in p.itens %}{{ i.codigo_tj or i.servico }}{% if i.descricao %} — {{ i.descricao }}{% endif %}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</small></td>
+        <td><small>{{ p.data_ato or '—' }}</small></td>
+        <td><small>{% if p.vencido %}<strong>vencido</strong> ({{ p.prazo }}){% elif p.prazo %}{{ p.prazo }}{% else %}—{% endif %}</small></td>
+        <td><small>{% if p.da_automacao %}automação{% else %}balcão{% endif %}</small></td>
+        <td>
+          {% if user and not user.eh_robo %}
+          <form method="post" action="{{ url_for(fila.rota) }}" data-selar-um>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="ato_id" value="{{ p.ato_id }}">
+            <input type="hidden" name="voltar" value="fila">
+            <button class="button primary">Selar este</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if user and not user.eh_robo and fila.selaveis|length > 1 %}
+  <form method="post" action="{{ url_for(fila.rota) }}" data-selar-lote
+        style="padding:0 14px 14px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="voltar" value="fila">
+    <button class="button primary">Selar os próximos {{ [fila.selaveis|length, fila.limite]|min }} desta fila</button>
+  </form>
+  {% endif %}
+  {% else %}
+  <p style="padding:14px"><small>Nada esperando selo nesta fila.</small></p>
+  {% endif %}
+</section>
+{% endfor %}
+
+{# A CERTIDÃO PEDIDA PELA CENPROT (PR15). A busca vem pronta; emitir e selar são
+   o clique da pessoa em «Certidão de protesto», no mesmo POST de sempre. #}
+<section class="panel" id="certidoes-pedidas" data-certidoes-pedidas>
+  <div class="panel-head">
+    <span>Certidões pedidas pela CENPROT</span>
+    <small>{{ certidoes|length }}</small>
+  </div>
+  {% if certidoes %}
+  <p style="padding:14px 14px 0"><small>
+    A busca já foi feita pela mesma regra da tela de certidão. Confira, abra e
+    emita: a certidão sai com o selo no mesmo clique. Depois, responda o pedido
+    na pendência da CENPROT.
+  </small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr>
+      <th>Pedido</th><th>Data</th><th>Titular</th><th>O que cabe</th>
+      <th>Na Central</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for c in certidoes %}
+      <tr data-certidao-pedida="{{ c.pendencia_id }}">
+        <td><a href="{{ url_for('protesto_pendencia', pendencia_id=c.pendencia_id) }}"
+              >{{ c.codigo or c.pendencia_id }}</a></td>
+        <td><small>{{ c.pedido_em or '—' }}</small></td>
+        <td>{{ c.nome or '—' }}{% if c.documento_formatado %}<br><small>{{ c.documento_formatado }}</small>{% endif %}</td>
+        <td><small>{% if c.falta %}{{ c.falta }}{% elif c.cabivel %}<strong>{{ c.cabivel|lower }}</strong>{% if c.achados %} — {{ c.achados }} protesto(s){% endif %}{% else %}—{% endif %}</small></td>
+        <td><small>{{ c.status or c.situacao|lower }}</small></td>
+        <td>
+          {% if c.emitida %}
+            <small>emitida n.º {{ c.emitida.numero }}/{{ c.emitida.ano }}{% if not c.emitida.selo %} (sem selo){% endif %};
+            <a href="{{ url_for('protesto_pendencia', pendencia_id=c.pendencia_id) }}">responder na pendência</a></small>
+          {% elif not c.falta and user and not user.eh_robo %}
+            <a class="button primary" data-buscar-e-emitir
+               href="{{ url_for('protesto_certidoes', nome=c.nome, documento=c.documento) }}"
+              >Abrir a busca e emitir</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p style="padding:14px"><small>Nenhum pedido de certidão da CENPROT esperando resposta.</small></p>
+  {% endif %}
+</section>
+
+{# DEPOIS DO SELO, O INSTRUMENTO (PR14). O selo do protesto dado aqui já emite o
+   instrumento; o que não saiu, ou foi selado em outra tela, aparece abaixo. #}
+<section class="panel" id="selados-sem-instrumento" data-selados-sem-instrumento>
+  <div class="panel-head">
+    <span>Protestos selados sem instrumento</span>
+    <small>{{ instrumentos.a_emitir|length }}</small>
+  </div>
+  {% if instrumentos.a_emitir %}
+  <p style="padding:14px 14px 0"><small>
+    O selo já foi dado; falta emitir o instrumento, que gasta o número do
+    exercício e vai para a assinatura com o A3.
+  </small></p>
+  <form method="post" action="{{ url_for('protesto_instrumentos_emitir_lote') }}"
+        data-emitir-depois-do-selo>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="voltar" value="{{ url_for('protesto_pronto_para_selar') }}">
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Título</th><th>Protocolo</th><th>Devedor</th></tr></thead>
+      <tbody>
+      {% for t in instrumentos.a_emitir[:instrumentos.limite] %}
+        <tr data-sem-instrumento="{{ t.titulo_id }}">
+          <td><input type="hidden" name="titulo_id" value="{{ t.titulo_id }}">
+              <a href="{{ url_for('protesto_titulo', titulo_id=t.titulo_id) }}"
+                >{{ t.numero_titulo or t.titulo_id }}</a></td>
+          <td><small>{{ t.protocolo or '—' }}</small></td>
+          <td>{{ t.devedor or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% if user and not user.eh_robo %}
+    <p style="padding:0 14px 14px">
+      <button class="button primary">Emitir o instrumento destes {{ [instrumentos.a_emitir|length, instrumentos.limite]|min }}</button>
+    </p>
+    {% endif %}
+  </form>
+  {% else %}
+  <p style="padding:14px"><small>Todo protesto selado já tem instrumento.</small></p>
+  {% endif %}
+</section>
+
+<section class="panel" id="esperando-o-a3" data-esperando-o-a3>
+  <div class="panel-head">
+    <span>Instrumentos esperando a assinatura com o A3</span>
+    <small>{{ instrumentos.a_assinar|length }}</small>
+  </div>
+  {% if instrumentos.a_assinar %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Instrumento</th><th>Protocolo</th><th>Emitido em</th></tr></thead>
+    <tbody>
+    {% for i in instrumentos.a_assinar[:30] %}
+      <tr data-a-assinar="{{ i.id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=i.titulo_id) }}"
+              >{{ i.numero }}/{{ i.ano }}</a></td>
+        <td><small>{{ i.protocolo or '—' }}</small></td>
+        <td><small>{{ (i.emitido_em or '')[:16]|replace('T', ' ') }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p style="padding:0 14px 14px">
+    <a class="button primary" href="{{ url_for('protesto_instrumentos') }}#a-assinar"
+      >Assinar com o A3 em Instrumentos</a>
+  </p>
+  {% else %}
+  <p style="padding:14px"><small>Nenhum instrumento esperando o A3.</small></p>
+  {% endif %}
+</section>
+
+<section class="panel" id="quem-sela" data-quem-sela>
+  <div class="panel-head"><span>Quem sela</span></div>
+  <p style="padding:14px 14px 0"><small>
+    Ordem do titular (02/12/2026). O sistema não tem cadastro de falta: a tela
+    mostra a ordem e não adivinha quem faltou.
+  </small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Papel</th><th>Pessoa</th><th>O que faz</th></tr></thead>
+    <tbody>
+    {% for q in quem_sela %}
+      <tr><td>{{ q.papel }}</td><td>{{ q.nome or 'não cadastrado' }}</td>
+          <td><small>{{ q.o_que_faz }}</small></td></tr>
+    {% else %}
+      <tr><td colspan="3"><small>Os responsáveis dos setores ainda não foram cadastrados.</small></td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

@@ -22,6 +22,10 @@ O QUE ESTE MÓDULO FAZ — SÓ LÊ
       - **as exceções no topo**: o que segura o retorno vencido ou vencendo
         hoje, o que ficou de fora de cada fila (com o motivo dela) e o
         desfecho que espera o caixa;
+      - **o instrumento** (PR14): o protesto selado sem instrumento e o
+        instrumento que espera o A3. O selo do protesto dado pela fila já
+        emite o instrumento (a rota `/protesto/selar-pendentes` com
+        `voltar=fila`); o que falhou ou foi selado por outra tela aparece aqui;
       - **quem sela** (D6): o responsável do setor do Protesto, o substituto
         dele e, sem os dois, a Gestão, que só avisa o titular. A tela mostra a
         ordem; não há cadastro de falta, e ela não adivinha quem faltou.
@@ -124,6 +128,35 @@ def quem_sela(con) -> list[dict]:
     return saida
 
 
+def instrumentos(con) -> dict:
+    """O que vem depois do selo do protesto (PR14): o instrumento. SÓ LÊ.
+
+    `a_emitir` é o protesto selado sem instrumento (a régua é a da rotina do
+    instrumento, `protesto_instrumento_automacao.medir`); `a_assinar`, o
+    instrumento emitido que espera o A3 (`protesto_instrumento.a_assinar`).
+    Quem assina é gente, com o A3, em Protesto → Instrumentos.
+    """
+    import protesto_instrumento as PI
+    import protesto_instrumento_automacao as PIA
+    bd = banco(con)
+    vazio = {"a_emitir": [], "a_assinar": [], "limite": PI.LIMITE_DO_LOTE_DE_EMISSAO}
+    if not bd.tem_tabela("pt_instrumentos"):
+        return vazio
+    ids = PIA.medir(con)["a_emitir"]
+    a_emitir = []
+    if ids:
+        marcas = ", ".join(["%s"] * len(ids))
+        a_emitir = [dict(l) for l in bd.ler(
+            f"""SELECT t.id AS titulo_id, t.numero_titulo, t.protocolo,
+                       (SELECT d.nome FROM pt_devedores d WHERE d.titulo_id = t.id
+                         ORDER BY d.id LIMIT 1) AS devedor
+                  FROM pt_titulos t WHERE t.id IN ({marcas}) ORDER BY t.id""",
+            tuple(ids))]
+    a_assinar = ([dict(l) for l in PI.a_assinar(con)]
+                 if bd.tem_tabela("as_documentos") else [])
+    return {**vazio, "a_emitir": a_emitir, "a_assinar": a_assinar}
+
+
 def _marcar(fichas: list[dict], *, prazos: dict[int, datetime],
             robo: set[int], agora: datetime) -> list[dict]:
     """Prazo, vencido e quem lavrou em cada ficha; o vencido primeiro."""
@@ -177,6 +210,7 @@ def quadro(con, *, agora: datetime, feriados: set | None = None) -> dict:
         "excecoes": {"segurando_o_retorno": segurando, "de_fora": de_fora,
                      "esperando_o_caixa": esperando},
         "quem_sela": quem_sela(con),
+        "instrumentos": instrumentos(con),
         "total_selavel": sum(len(f["selaveis"]) for f in filas),
         "vencidos": sum(1 for f in segurando if f["vencido"]),
         "agora": agora.strftime("%d/%m/%Y %H:%M"),

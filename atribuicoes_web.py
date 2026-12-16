@@ -4501,12 +4501,56 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if selados:
             flash(f"{len(selados)} protesto(s) selado(s). O emolumento ficou "
                   f"devido e não entrou no caixa.", "success")
+        # O INSTRUMENTO DEPOIS DO SELO, PELA FILA DE SELAR (PR012, fase 5,
+        # PR14): o clique de selar já emite o instrumento de cada protesto que
+        # o selo alcançou, e ele entra na fila de assinatura com o A3. Pela
+        # mesma `emitir_lote` de «Instrumentos», com a conta de quem clicou;
+        # o que não sair fica na fila de selar, em «Selados sem instrumento».
+        if selados and _campo("voltar") == "fila":
+            _instrumento_depois_do_selo([int(p["titulo_id"]) for p in selados])
         for texto in falhas:
             flash(texto, "danger")
         if not preparado["prontos"]:
             flash("Nenhum protesto lavrado sem selo para selar neste clique.",
                   "warning")
         return voltar_daqui()
+
+    def _instrumento_depois_do_selo(titulo_ids: list[int]) -> None:
+        """Emite o instrumento dos protestos que acabaram de ser selados. ESCREVE.
+
+        A pessoa que selou é quem emite (`usuario_nome()`); a rota de selar já
+        recusou o robô. Falha não desfaz o selo: vira aviso, e o protesto fica
+        em «Selados sem instrumento» na fila de selar.
+        """
+        s_ = sv()
+        serventia = (s_.get("unit_name") or "").strip() or "Serventia"
+
+        def _modelo(con):
+            try:
+                import modelos_da_casa as MODELOS
+                return MODELOS.corpo_de(con, "PT_INSTRUMENTO_PROTESTO") or None
+            except Exception:                    # noqa: BLE001 — padrão
+                return None
+
+        try:
+            r = PI.emitir_lote(db.transaction, titulo_ids, serventia=serventia,
+                               agora=agora(), usuario=usuario_nome(),
+                               modelo_de=_modelo, robo=False)
+        except PI.InstrumentoError as erro:
+            flash(f"O instrumento não saiu: {erro}", "warning")
+            return
+        for feito in r["feitos"]:
+            audit("PROTESTO_INSTRUMENTO", "pt_instrumentos", feito.get("id"),
+                  {"titulo_id": feito["titulo_id"], "numero": feito.get("numero"),
+                   "ano": feito.get("ano"), "depois_do_selo": True})
+        if r["feitos"]:
+            numeros = ", ".join(f"{f['numero']}/{f['ano']}" for f in r["feitos"])
+            flash(f"{len(r['feitos'])} instrumento(s) emitido(s): {numeros}. Eles "
+                  f"esperam a assinatura com o A3 em Protesto → Instrumentos.",
+                  "success")
+        for falha in r["falharam"]:
+            flash(f"O instrumento do título {falha['titulo_id']} não saiu: "
+                  f"{falha['motivo']}", "warning")
 
     def _selar_os_prontos(prontos, *, tipo: str, acao: str,
                           frase_ok: str) -> tuple[list, list]:

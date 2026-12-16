@@ -643,6 +643,8 @@ PAI: dict[str, tuple[str, str]] = {
     "rcpn_acervo_transcrito_lote": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_sequencia": ("RCPN", "Assento lavrado"),
     "rcpn_assento_editar": ("RCPN", "Assento lavrado"),
+    "rcpn_ato_tirar_do_script": ("RCPN", "Assento lavrado"),  # o ato do script da margem (T088)
+    "rcpn_atos_tirados_do_script": ("RCPN", "Assento lavrado"),
     "rcpn_anotar": ("RCPN", "Assento lavrado"),
     "rcpn_averbar": ("RCPN", "Assento lavrado"),
     "rcpn_averbacao_modelo": ("RCPN", "Assento lavrado"),

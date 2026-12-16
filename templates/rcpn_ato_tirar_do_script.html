@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{#
+  TIRAR DA FICHA O ATO QUE O SCRIPT DA MARGEM GRAVOU POR ENGANO (T088, 15/12/2026).
+  Só o oficial. O ato aparece antes; o que impede trava o botão; o que avisa
+  fica escrito. Confirma-se com o motivo e com o número do ato digitado.
+  As regras moram em `rc_ato_do_script`.
+#}
+{% block title %}Tirar o ato {{ c.ato.id }} gravado pelo script{% endblock %}
+{% block content %}
+<h1>Tirar o ato {{ c.ato.id }}, gravado pelo script da margem</h1>
+<div class="actions">
+  <a class="button" href="{{ url_for('rcpn_assento', assento_id=c.ato.assento_id) }}#averbacoes">&larr; Voltar à ficha</a>
+  <a class="button" href="{{ url_for('rcpn_atos_tirados_do_script', assento_id=c.ato.assento_id) }}">Atos tirados deste assento</a>
+</div>
+
+<section class="panel" data-ato-do-script="{{ c.ato.id }}">
+  <div class="panel-head"><span>O ato</span><small>assento {{ c.ato.assento_id }}</small></div>
+  <table class="table">
+    <tbody>
+      <tr><th>Tipo</th><td>{{ c.ato.tipo }}</td></tr>
+      <tr><th>Natureza</th><td>{{ c.ato.natureza or '—' }}</td></tr>
+      <tr><th>Data do ato</th><td>{{ c.ato.data_br }}</td></tr>
+      <tr><th>Teor</th><td>{{ c.ato.teor_resumido or '—' }}</td></tr>
+      <tr><th>Fundamento</th><td>{{ c.ato.fundamento or '—' }}</td></tr>
+      <tr><th>Gravado por</th><td>{{ c.ato.criado_por or '—' }} <small>em {{ (c.ato.criado_em or '')[:16]|replace('T', ' ') }}</small></td></tr>
+      <tr><th>Origem</th><td><small>{{ c.ato.origem or '—' }} · {{ c.ato.origem_chave or '—' }}</small></td></tr>
+      <tr><th>Selo</th><td>{{ c.ato.selo or 'sem selo' }}</td></tr>
+    </tbody>
+  </table>
+</section>
+
+{% if c.avisos %}
+<div class="notice" data-avisos-do-ato>
+  <strong>Atenção:</strong>
+  <ul>{% for a in c.avisos %}<li>{{ a }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if recusa_de_quem or c.recusas %}
+<div class="notice error" data-recusas-do-ato>
+  <strong>Este ato não sai por aqui:</strong>
+  <ul>
+    {% if recusa_de_quem %}<li>{{ recusa_de_quem }}</li>{% endif %}
+    {% for r in c.recusas %}<li>{{ r }}</li>{% endfor %}
+  </ul>
+</div>
+{% else %}
+<section class="panel">
+  <div class="panel-head"><span>Tirar da ficha</span></div>
+  <form method="post" class="grid2" style="padding:14px"
+        action="{{ url_for('rcpn_ato_tirar_do_script', ato_id=c.ato.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <p style="grid-column:1/-1;margin:0"><small>O ato sai da ficha, da certidão, da tela do
+      SIRC e do robô. A linha inteira fica guardada na auditoria e pode ser devolvida,
+      com o mesmo número, em «Atos tirados deste assento».</small></p>
+    <label style="grid-column:1/-1">Motivo <small>(pelo menos {{ minimo }} letras)</small>
+      <textarea name="motivo" rows="3" required minlength="{{ minimo }}"
+                placeholder="ex.: conferido na imagem do termo: obs da lavratura, não averbação"
+                style="width:100%"></textarea></label>
+    <label>Para confirmar, digite o número do ato ({{ c.ato.id }})
+      <input name="confirmacao" required inputmode="numeric" autocomplete="off"></label>
+    <div class="actions" style="align-self:end"><button class="button">Tirar o ato {{ c.ato.id }}</button></div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

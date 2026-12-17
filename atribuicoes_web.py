@@ -9485,6 +9485,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         um pelo outro faria o assento cumprir a remessa do IBGE e descumprir a
         lei.
         """
+        if request.method == "POST" and (request.form.get("acao") or "") == "marcar":
+            # Assento já lavrado com `ibge_gemeo` vazio não entra na lista.
+            # A marca é o código do IBGE (1, 2 ou 3), com motivo; a ordem
+            # continua no formulário de baixo.
+            assento_id = numero_digitado(request.form.get("assento_id") or 0)
+            codigo = numero_digitado(request.form.get("ibge_gemeo") or 0,
+                                     maximo=9)
+            try:
+                if assento_id is None or codigo is None:
+                    raise ValueError("número que não é número")
+                with db.transaction() as con:
+                    marcado = GEMEOS.marcar_parto(
+                        con, assento_id, codigo=codigo,
+                        motivo=request.form.get("motivo") or "")
+            except (ValueError, TypeError) as erro:
+                flash(str(erro) if isinstance(erro, GEMEOS.GemeosError)
+                      else "Informe o assento e a marca.", "danger")
+                return redirect(url_for("rcpn_gemeos"))
+            audit("RCPN_GEMEO_MARCA", "rc_assentos", assento_id, {
+                "motivo": marcado["motivo"],
+                "antes": {"ibge_gemeo": marcado["antes"]},
+                "depois": {"ibge_gemeo": marcado["depois"]},
+            })
+            flash("Marca de gêmeo registrada.", "success")
+            return redirect(url_for("rcpn_gemeos"))
+
         if request.method == "POST":
             # O QUE NÃO É NÚMERO É O «INFORME» DO TEXTO (LD13). O `except`
             # já pegava o «abc»; a ordem de 18 ou 30 dígitos passava pelo

@@ -1,9 +1,10 @@
 """A caixa GÊMEO da certidão de nascimento (@nomegemeos).
 
 O molde da casa não tem @possuigemeos. A caixa pede o nome e a matrícula
-do(s) gêmeo(s). O vínculo é `gemeo_irmao_id`, nos dois sentidos. Sem ele, e
-com o código 2 ou 3, a caixa diz SIM — não os traços. Sem gêmeo, os traços
-de antes. Nomes e matrículas daqui são fictícios.
+do(s) gêmeo(s): nome em maiúsculas, hífen, MATRÍCULA e os dígitos sem
+espaço. O vínculo é `gemeo_irmao_id`, nos dois sentidos. Sem ele, e com o
+código 2 ou 3, a caixa diz SIM — mesmo que o blob tenha um nome antigo.
+Sem gêmeo, os traços de antes. Nomes e matrículas daqui são fictícios.
 """
 from __future__ import annotations
 
@@ -58,19 +59,21 @@ def test_sim_nao_vira_traco_e_sem_gemeo_continua_traco():
 
 
 def test_o_vinculo_num_sentido_traz_nome_e_matricula(cg_casa):
-    """Amarrar só um lado já cita o irmão nos dois assentos."""
+    """Amarrar só um lado já cita o irmão nos dois assentos.
+
+    Formato aprovado em 17/12/2026: nome em maiúsculas, hífen, MATRÍCULA
+    e os 32 dígitos sem espaço.
+    """
     con = _con(cg_casa)
     with con:
-        b = _nasc(con, nome="BRUNO DE EXEMPLO", numero=2, matricula=MAT_B,
+        b = _nasc(con, nome="Bruno de Exemplo", numero=2, matricula=MAT_B,
                   ordem=2)
         a = _nasc(con, nome="ANA DE EXEMPLO", numero=1, matricula=MAT_A,
                   irmao=b, ordem=1)
-    mat_b = RCQ.formatar_matricula(MAT_B)
-    mat_a = RCQ.formatar_matricula(MAT_A)
     caixa_a = _caixa(con, a)
     caixa_b = _caixa(con, b)
-    assert caixa_a == f"BRUNO DE EXEMPLO, matrícula {mat_b}"
-    assert caixa_b == f"ANA DE EXEMPLO, matrícula {mat_a}"
+    assert caixa_a == f"BRUNO DE EXEMPLO - MATRÍCULA {MAT_B}"
+    assert caixa_b == f"ANA DE EXEMPLO - MATRÍCULA {MAT_A}"
     assert TRACOS not in caixa_a
 
 
@@ -86,17 +89,16 @@ def test_trigemeos_os_dois_irmaos_aparecem(cg_casa):
         con.execute(
             "UPDATE rc_assentos SET gemeo_irmao_id=? WHERE id=?", (b, a))
     caixa = _caixa(con, a)
-    assert "BRUNO DE EXEMPLO" in caixa
-    assert "CAIO DE EXEMPLO" in caixa
-    assert RCQ.formatar_matricula(MAT_B) in caixa
-    assert RCQ.formatar_matricula(MAT_C) in caixa
-    assert caixa.count("matrícula") == 2
+    assert caixa == (
+        f"BRUNO DE EXEMPLO - MATRÍCULA {MAT_B}; "
+        f"CAIO DE EXEMPLO - MATRÍCULA {MAT_C}")
 
 
 def test_gemeo_sem_vinculo_sai_sim(cg_casa):
     con = _con(cg_casa)
     with con:
-        gemeo = _nasc(con, nome="SOZINHO DE EXEMPLO", numero=1, ibge=2)
+        gemeo = _nasc(con, nome="SOZINHO DE EXEMPLO", numero=1, ibge=2,
+                      dados='{"strNomeGemeo": "NOME ANTIGO DE EXEMPLO"}')
         tri = _nasc(con, nome="TRES DE EXEMPLO", numero=2, ibge=3)
     assert _caixa(con, gemeo) == "SIM"
     assert _caixa(con, tri) == "SIM"

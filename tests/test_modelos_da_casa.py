@@ -5002,10 +5002,11 @@ def _so_o_estilo_da_do(depois) -> bool:
 
 
 MUDARAM_DE_PROPOSITO["certidoes"]["odt.arquivo_da_certidao(OBITO).content.xml"] = _so_o_estilo_da_do
-# A caixa @nomegemeos de «odt.valores(so filiacao texto, 1 selo antigo)» no
-# ouro passou de traços para «SIM» (17/12/2026). A chamada já mandava
-# gemeo="SIM"; o mapeamento deixou de trocar isso por traço. O predicado não
-# cabe: a regra do LD01 reescreve todo odt.valores(*).
+# A caixa @nomegemeos (17/12/2026). «odt.valores(so filiacao texto, 1 selo
+# antigo)» já mandava gemeo="SIM" e o mapeamento trocava isso por traço.
+# O nascimento do ouro tem ibge_gemeo 2 e um nome no blob, sem vínculo:
+# a caixa agora diz SIM (quadro, valores e a célula NascGemeo). O predicado
+# não cabe: a regra do LD01 reescreve todo odt.valores(*).
 
 
 def _ouro_com_as_mudancas_explicadas(grupo: str, funcoes: dict) -> dict:

@@ -225,6 +225,52 @@ def amarrar(con: sqlite3.Connection, assento_id: int, *, irmao_id: int,
             WHERE id=%s""", (int(ordem), int(irmao_id), int(assento_id)))
 
 
+# O que a tela oferece ao marcar um assento já lavrado. O 9 é «ignorado»
+# no catálogo do IBGE — não se marca por esta tela, porque seria afirmar
+# que não se perguntou.
+MARCAS_DO_PARTO = (1, 2, 3)
+
+
+def marcar_parto(con: sqlite3.Connection, assento_id: int, *, codigo: Any,
+                 motivo: str) -> dict:
+    """Grava `ibge_gemeo` num nascimento já lavrado. GRAVA.
+
+    A lista de `/rcpn/gemeos` só enxerga quem já tem 2 ou 3. Assento do
+    acervo com o campo vazio não entrava nela, e a marca acabava no SQL.
+    Não mexe na ordem nem no vínculo: isso continua sendo o `amarrar`.
+
+    Devolve o antes e o depois para a auditoria. O motivo fica no retorno;
+    quem grava a trilha é a tela.
+    """
+    texto = _texto(motivo)
+    if len(texto) < 10:
+        raise GemeosError(
+            "Diga o motivo da marca, com o que se leu no assento.")
+    try:
+        codigo_n = int(codigo)
+    except (TypeError, ValueError):
+        raise GemeosError(
+            "A marca é 1 (não é gêmeo), 2 (gêmeo) ou 3 (trigêmeo ou mais).") from None
+    if codigo_n not in MARCAS_DO_PARTO:
+        raise GemeosError(
+            "A marca é 1 (não é gêmeo), 2 (gêmeo) ou 3 (trigêmeo ou mais).")
+    bd = banco(con)
+    row = bd.um(
+        """SELECT id, especie, situacao, ibge_gemeo
+             FROM rc_assentos WHERE id=%s""", (int(assento_id),))
+    if not row:
+        raise GemeosError(f"O assento {assento_id} não existe.")
+    if str(row["especie"] or "").upper() != "NASCIMENTO":
+        raise GemeosError("A marca de gêmeo é do assento de nascimento.")
+    if str(row["situacao"] or "ATIVO").upper() == "CANCELADO":
+        raise GemeosError("Assento cancelado não se marca.")
+    antes = row["ibge_gemeo"]
+    bd.escrever(
+        "UPDATE rc_assentos SET ibge_gemeo=%s WHERE id=%s",
+        (codigo_n, int(assento_id)))
+    return {"antes": antes, "depois": codigo_n, "motivo": texto}
+
+
 def artigos_citados() -> tuple[str, ...]:
     """Para o oficial conferir contra o Código de Normas."""
     return ("art. 54 da Lei nº 6.015/1973", "art. 233, III", "art. 234",

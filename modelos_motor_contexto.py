@@ -246,6 +246,15 @@ def contexto_de_assento(
         quadro["municipio_nascimento"] = mun
         quadro["municipio_nascimento_uf"] = mun_uf
         g = _gemeo_canonic(assento, dados)
+        # O quadro, com banco, já leu o vínculo (nome e matrícula). O
+        # canônico do blob não apaga essa frase: senão a prévia do motor
+        # voltaria a citar só `strNomeGemeo`, ou «SIM», e perderia a matrícula.
+        texto = str(quadro.get("gemeo") or "").strip()
+        if texto and texto.upper() not in ("SIM", "S"):
+            g["gemeo"] = texto
+            g["nomegemeos"] = texto
+            g["possuigemeos"] = "SIM"
+            g["gemeo_caixa"] = "SIM"
         quadro.update(g)
 
     if especie == "OBITO":

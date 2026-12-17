@@ -79,6 +79,38 @@ def _nome_existe(nome: str) -> bool:
     return True
 
 
+def texto_dos_irmaos(con, assento_id: Any) -> str:
+    """Nome e matrícula de cada irmão ligado, nos dois sentidos. Só lê.
+
+    A caixa do Anexo IV pede o nome e a matrícula do(s) gêmeo(s), no formato
+    que o oficial aprovou em 17/12/2026: nome em maiúsculas, hífen,
+    «MATRÍCULA» e os dígitos juntos. A ligação é a de `rc_gemeos.irmaos`:
+    quem aponta para este assento e o assento para o qual este aponta.
+    Trigêmeos entram todos, na ordem de nascimento, separados por «; ».
+    Sem `con` ou sem id (o ouro do molde monta o quadro assim) não há busca.
+    """
+    if con is None or assento_id in (None, ""):
+        return ""
+    try:
+        aid = int(assento_id)
+    except (TypeError, ValueError):
+        return ""
+    if aid <= 0:
+        return ""
+    import rc_gemeos as GEMEOS
+    partes: list[str] = []
+    for ir in GEMEOS.irmaos(con, aid):
+        nome = str(ir.get("nome") or "").strip().upper()
+        mat = so_digitos(ir.get("matricula") or "")
+        if nome and mat:
+            partes.append(f"{nome} - MATRÍCULA {mat}")
+        elif nome:
+            partes.append(nome)
+        elif mat:
+            partes.append(f"MATRÍCULA {mat}")
+    return "; ".join(partes)
+
+
 def quadro_da_certidao(con, certidao: dict, sv: dict) -> dict:
     """Monta as células da impressão. SÓ CALCULA."""
     aid = int(certidao["assento_id"])
@@ -206,13 +238,16 @@ def quadro_da_certidao(con, certidao: dict, sv: dict) -> dict:
             mun_nasc, mun_uf = "", ""
         mae = quem.get("MAE") or {}
         pai = quem.get("PAI") or {}
+        # A CAIXA PEDE NOME E MATRÍCULA. O vínculo (`gemeo_irmao_id`, nos
+        # dois sentidos) é a fonte: nome em maiúsculas, hífen, a palavra
+        # MATRÍCULA e os dígitos sem espaço. Sem vínculo, o código 2 ou 3
+        # diz «SIM». Código 1, ou vazio e sem vínculo: a caixa fica vazia
+        # e o molde põe os traços.
+        import rc_gemeos as GEMEOS
         gemeo_n = a.get("ibge_gemeo")
-        gemeo = ""
-        if gemeo_n not in (None, "") and int(gemeo_n) > 1:
-            gemeo = str(dados.get("strNomeGemeo") or "SIM")
-        elif dados.get("bitGemeos") and str(dados.get("bitGemeos")) not in (
-                "0", "false", "False", "NÃO", "NAO"):
-            gemeo = str(dados.get("strNomeGemeo") or "").strip()
+        gemeo = texto_dos_irmaos(con, a.get("id"))
+        if not gemeo and GEMEOS.e_parto_multiplo(gemeo_n):
+            gemeo = "SIM"
         q.update({
             "nome": str(a.get("nome") or "").strip().upper(),
             "hora": _hora(a.get("hora_fato") or dados.get("strHoraNascimento")),

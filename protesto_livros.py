@@ -114,6 +114,14 @@ def livro_de_pagamentos(con, *, de: str | None = None,
                          if ident else _p("pago", forma=forma))
         if r["origem"] == "EOFICIO":
             ocorr.append(_p("eoficio"))
+        # O LUGAR DADO DEPOIS (inspeção 0000524, recomendação 5): o pagamento
+        # do E-Ofício que ficou sem lugar o ganha pela fila de correções de
+        # ofício (`PT_PAGAMENTO_NO_LIVRO`), no fim do livro e com número de
+        # ordem de hoje — e o livro diz quando e por qual correção.
+        tardio = d.get("lugar_no_livro")
+        if isinstance(tardio, dict) and tardio.get("correcao_de_oficio"):
+            ocorr.append(_p("lugar_tardio", data=_br(tardio.get("em")),
+                            numero=tardio["correcao_de_oficio"]))
         linhas.append({
             "ato_id": int(r["id"]),
             "ordem": r["numero_ordem"],

@@ -1,0 +1,149 @@
+{% extends 'base.html' %}
+{% block title %}Pronto para selar{% endblock %}
+{% block heading %}<h1>Pronto para selar</h1>{% endblock %}
+{% block content %}
+{# A FILA DE SELAR (PR012, fase 5). Só lê: os botões postam nas rotas de selar
+   de sempre, com voltar=fila. A conta de robô não vê botão, e a rota a recusa. #}
+{% include '_serventia.html' %}
+<div class="actions">
+  <a class="button" href="{{ url_for('protesto_titulos') }}">&larr; Títulos</a>
+  <a class="button" href="{{ url_for('protesto_a_protestar') }}">A protestar</a>
+  <a class="button" href="{{ url_for('protesto_avisos') }}">Avisos e editais</a>
+</div>
+
+<div class="notice">
+  O robô lavra e prepara; <strong>quem sela é gente</strong>, com a própria conta.
+  Aqui estão juntos os protestos, as intimações e os desfechos pagos que esperam o
+  selo. Cada clique sela no máximo o limite da fila. Confira o ato antes de clicar.
+  Situação de {{ agora }}.
+</div>
+
+<section class="cards" data-fila-de-selar>
+  <div class="stat"><strong>{{ total_selavel }}</strong><small>prontos para selar</small></div>
+  <div class="stat"><strong>{{ vencidos }}</strong><small>segurando retorno vencido</small></div>
+  <div class="stat"><strong>{{ excecoes.de_fora|length }}</strong><small>fora das filas</small></div>
+  <div class="stat"><strong>{{ excecoes.esperando_o_caixa|length }}</strong><small>esperando o caixa</small></div>
+</section>
+
+{% if excecoes.segurando_o_retorno %}
+<section class="panel" id="segurando-o-retorno" data-segurando-o-retorno>
+  <div class="panel-head">
+    <span>Sem selo, segurando o retorno à CRA</span>
+    <small>{{ excecoes.segurando_o_retorno|length }}</small>
+  </div>
+  <p style="padding:14px 14px 0"><small>
+    O retorno só leva ato <strong>selado</strong>, e o ato tem de estar na CRA até as
+    11h30 do dia útil seguinte. Estes estão vencidos ou vencem hoje.
+  </small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Título</th><th>Ato</th><th>Prazo da CRA</th><th>Onde está</th></tr></thead>
+    <tbody>
+    {% for f in excecoes.segurando_o_retorno %}
+      <tr data-segurando="{{ f.ato_id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=f.titulo_id) }}"
+              >{{ f.numero_titulo or f.protocolo or f.titulo_id }}</a></td>
+        <td><small>{{ f.ato_id }}{% if f.tipo %} · {{ f.tipo|lower }}{% endif %}</small></td>
+        <td><small>{% if f.vencido %}<strong>vencido</strong> ({{ f.prazo }}){% else %}hoje, {{ f.prazo[-5:] }}{% endif %}</small></td>
+        <td><small>{{ f.motivo or 'na fila abaixo' }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% if excecoes.de_fora or excecoes.esperando_o_caixa %}
+<section class="panel" id="fora-das-filas" data-fora-das-filas>
+  <div class="panel-head">
+    <span>Fora das filas — o botão não sela estes</span>
+    <small>{{ excecoes.de_fora|length + excecoes.esperando_o_caixa|length }}</small>
+  </div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Título</th><th>Ato</th><th>Fila</th><th>Por quê</th></tr></thead>
+    <tbody>
+    {% for f in excecoes.de_fora + excecoes.esperando_o_caixa %}
+      <tr data-fora="{{ f.ato_id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=f.titulo_id) }}"
+              >{{ f.numero_titulo or f.protocolo or f.titulo_id }}</a></td>
+        <td><small>{{ f.ato_id }}</small></td>
+        <td><small>{{ f.fila }}</small></td>
+        <td><small>{{ f.motivo }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% for fila in filas %}
+<section class="panel" id="fila-{{ fila.chave }}" data-fila="{{ fila.chave }}">
+  <div class="panel-head">
+    <span>{{ fila.nome }}</span>
+    <small>{{ fila.selaveis|length }}</small>
+  </div>
+  {% if fila.selaveis %}
+  <p style="padding:14px 14px 0"><small>{{ fila.frase }} Até
+    <strong>{{ fila.limite }}</strong> por clique.</small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr>
+      <th>Título</th><th>Devedor</th><th>Ato</th><th>Itens</th><th>Data</th>
+      <th>Prazo da CRA</th><th>Lavrado por</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for p in fila.selaveis %}
+      <tr data-pronto="{{ p.ato_id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=p.titulo_id) }}"
+              >{{ p.numero_titulo or p.protocolo or p.titulo_id }}</a></td>
+        <td>{{ p.devedor or '—' }}</td>
+        <td><small>{{ p.ato_id }}{% if p.tipo %} · {{ p.tipo|lower }}{% endif %}</small></td>
+        <td><small>{% for i in p.itens %}{{ i.codigo_tj or i.servico }}{% if i.descricao %} — {{ i.descricao }}{% endif %}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</small></td>
+        <td><small>{{ p.data_ato or '—' }}</small></td>
+        <td><small>{% if p.vencido %}<strong>vencido</strong> ({{ p.prazo }}){% elif p.prazo %}{{ p.prazo }}{% else %}—{% endif %}</small></td>
+        <td><small>{% if p.da_automacao %}automação{% else %}balcão{% endif %}</small></td>
+        <td>
+          {% if user and not user.eh_robo %}
+          <form method="post" action="{{ url_for(fila.rota) }}" data-selar-um>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="ato_id" value="{{ p.ato_id }}">
+            <input type="hidden" name="voltar" value="fila">
+            <button class="button primary">Selar este</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if user and not user.eh_robo and fila.selaveis|length > 1 %}
+  <form method="post" action="{{ url_for(fila.rota) }}" data-selar-lote
+        style="padding:0 14px 14px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="voltar" value="fila">
+    <button class="button primary">Selar os próximos {{ [fila.selaveis|length, fila.limite]|min }} desta fila</button>
+  </form>
+  {% endif %}
+  {% else %}
+  <p style="padding:14px"><small>Nada esperando selo nesta fila.</small></p>
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="panel" id="quem-sela" data-quem-sela>
+  <div class="panel-head"><span>Quem sela</span></div>
+  <p style="padding:14px 14px 0"><small>
+    Ordem do titular (02/12/2026). O sistema não tem cadastro de falta: a tela
+    mostra a ordem e não adivinha quem faltou.
+  </small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Papel</th><th>Pessoa</th><th>O que faz</th></tr></thead>
+    <tbody>
+    {% for q in quem_sela %}
+      <tr><td>{{ q.papel }}</td><td>{{ q.nome or 'não cadastrado' }}</td>
+          <td><small>{{ q.o_que_faz }}</small></td></tr>
+    {% else %}
+      <tr><td colspan="3"><small>Os responsáveis dos setores ainda não foram cadastrados.</small></td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

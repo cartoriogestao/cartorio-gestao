@@ -678,6 +678,7 @@ PAI: dict[str, tuple[str, str]] = {
     "protesto_titulo": ("PROTESTO", "Títulos"),
     "protesto_titulo_novo": ("PROTESTO", "Títulos"),
     "protesto_titulos_irmaos": ("PROTESTO", "Títulos"),
+    "protesto_pronto_para_selar": ("PROTESTO", "Títulos"),  # a fila de selar abre de «Títulos»
     "protesto_certidao": ("PROTESTO", "Balcão"),
     "protesto_devedor": ("PROTESTO", "Balcão"),
     "protesto_pix_lista": ("PROTESTO", "Balcão"),

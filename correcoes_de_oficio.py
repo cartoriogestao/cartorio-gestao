@@ -80,6 +80,11 @@ Em 10/12/2026 (T061) entraram a cor ou raça do assento e o documento da pessoa:
 a tela «Editar informações» apagava a cor do acervo e gravava «CPF» sem número,
 e o que ela estragou volta por aqui.
 
+O PAGAMENTO SEM LUGAR NO LIVRO DE PAGAMENTOS (18/12/2026, inspeção 0000524,
+recomendação 5): o pagamento vindo do E-Ofício depois do corte, sem número de
+ordem nem folha, ganha o próximo lugar livre do livro aberto pela mesma reserva
+de `protesto.lancar_pagamento` (`PT_PAGAMENTO_NO_LIVRO`).
+
 A NATUREZA DA AVERBAÇÃO DO ACERVO (10/12/2026, T061): a averbação transcrita
 com a natureza errada, ou sem ela, ganha a certa. A natureza é o que diz à
 certidão o que não se transcreve (`rc_assento.NATUREZAS_SIGILOSAS`).
@@ -1893,6 +1898,354 @@ class PagamentoConformeACentral(Tipo):
             problemas.append("o pagamento não ficou amarrado aos retornos do "
                              "E-Ofício: sairia de novo no próximo retorno à CRA")
         return problemas + _conferir_situacoes(bd, depois)
+
+
+# -------------------- 5c. o pagamento sem lugar no Livro de Pagamentos (Protesto)
+
+#: A série do Livro de Registro de Pagamentos — a de `protesto.lancar_pagamento`
+#: (120 por folha, sem verso: `livro_nucleo`).
+SERIE_DO_LIVRO_DE_PAGAMENTOS = "PT_PAGAMENTO"
+#: De onde vem o pagamento que ficou sem lugar: o que o E-Ofício gravou e o
+#: sistema trouxe. O que se lança aqui (`lancar_pagamento`) já nasce com lugar.
+ORIGENS_DO_PAGAMENTO_SEM_LUGAR = ("EOFICIO",)
+#: A chave que o ato ganha no `detalhe_json`: o livro a lê e diz, nas
+#: ocorrências, quando e por qual correção o lugar foi dado.
+CHAVE_DO_LUGAR_TARDIO = "lugar_no_livro"
+#: Quantos pagamentos uma proposta leva, no máximo.
+LIMITE_DE_PAGAMENTOS_SEM_LUGAR = 50
+
+
+def _pagamento_sem_lugar(bd, aid: int, *, travar: bool) -> dict | None:
+    """O ato como a regra o vê, e o lugar dele no núcleo. Só LÊ (e prende a
+    linha do ato, com `travar`)."""
+    trava = " FOR UPDATE OF a" if travar else ""
+    principal = ("a.ato_principal_id" if bd.tem_coluna("pt_atos", "ato_principal_id")
+                 else "NULL")
+    a = bd.um(
+        f"""SELECT a.id, a.titulo_id, a.tipo, a.data_ato, a.origem, a.cancelado,
+                   a.livro_id, a.folha, a.verso, a.numero_ordem, a.rotulo,
+                   a.detalhe_json, {principal} AS ato_principal_id, t.protocolo
+              FROM pt_atos a LEFT JOIN pt_titulos t ON t.id = a.titulo_id
+             WHERE a.id = %s{trava}""", (aid,))
+    if a is None:
+        return None
+    copia_de = None
+    if a["ato_principal_id"] is not None:
+        valido = bd.valor("SELECT COUNT(*) FROM pt_atos WHERE id = %s "
+                          "AND COALESCE(cancelado, 0) = 0", (int(a["ato_principal_id"]),))
+        copia_de = int(a["ato_principal_id"]) if int(valido or 0) else None
+    lugar = bd.um("SELECT livro_id, rotulo, numero_ordem FROM nu_lugares "
+                  "WHERE tabela = 'pt_atos' AND referencia = %s AND inicio = 1", (aid,))
+    return {"titulo_id": int(a["titulo_id"]), "protocolo": _txt(a["protocolo"]),
+            "tipo": str(a["tipo"] or ""), "data_ato": str(a["data_ato"] or ""),
+            "origem": str(a["origem"] or ""), "cancelado": int(a["cancelado"] or 0),
+            "livro_id": a["livro_id"], "folha": a["folha"],
+            "numero_ordem": a["numero_ordem"], "rotulo": _txt(a["rotulo"]),
+            "detalhe_json": str(a["detalhe_json"] or ""), "copia_de": copia_de,
+            "lugar": ({"livro_id": int(lugar["livro_id"]), "rotulo": lugar["rotulo"],
+                       "numero_ordem": lugar["numero_ordem"]} if lugar else None)}
+
+
+def _rotulo_do_pagamento(aid: Any, a: dict | None) -> str:
+    if not a:
+        return f"pagamento {aid}"
+    return (f"pagamento {aid} (protocolo {a['protocolo'] or '—'}, "
+            f"de {_data_br(a['data_ato'])})")
+
+
+def _ordem_dos_pagamentos(atos: dict[str, dict]) -> list[str]:
+    """Na ordem em que entram no livro: a data do pagamento, e o número do ato
+    no desempate. Só calcula."""
+    return sorted(atos, key=lambda aid: (_data_iso(str(atos[aid]["data_ato"])[:10]) or "",
+                                         int(aid)))
+
+
+class PagamentoNoLivro(Tipo):
+    """Dá número de ordem e folha no Livro de Registro de Pagamentos ao
+    pagamento vindo do E-Ofício que ficou sem lugar.
+
+    O CASO (inspeção ordinária da COGEX 0000524, recomendação 5): o
+    livro gerado em 16/12/2026 como anexo da petição traz 4 pagamentos do
+    E-Ofício, de 15/09 a 13/10/2026 — depois do corte de 10/09/2026 —, sem
+    número de ordem nem folha. A conferência do Protesto os aponta todo dia
+    (`gestor_protesto`, regra PROTESTO_PAGAMENTO_SEM_LIVRO). Não havia função
+    do sistema que os numerasse; desde a decisão de 29/10/2026 a escrita é do
+    sistema, pela fila.
+
+    O EFEITO: cada pagamento ganha o próximo lugar livre do livro aberto da
+    série PT_PAGAMENTO, pela MESMA reserva de `protesto.lancar_pagamento`
+    (`escrituracao.reservar`, 120 por folha, sem verso), na ordem da data do
+    pagamento. O número de ordem e a folha só se sabem na execução: entre a
+    proposta e a aprovação o balcão continua lançando pagamentos, e a fila
+    não segura o livro. O lugar é o de HOJE, depois do último lançado — livro
+    não se escreve no meio —, e o ato guarda no `detalhe_json` quando e por
+    qual correção o lugar foi dado: o livro o diz nas ocorrências.
+
+    O QUE NÃO MUDA: a data do ato, a situação do título, o selo, o caixa e a
+    CRA. Só o lugar.
+
+    O QUE SE RECUSA: o ato que não é PAGAMENTO, o sem efeito, o que não veio
+    do E-Ofício, o de antes do corte (é do livro do acervo), o que já tem
+    lugar, a cópia no devedor seguinte (o grupo ocupa um lugar só — T049), o
+    pagamento lançado conforme a CRA (não houve recebimento aqui), e o livro
+    sem folha para todos.
+
+    O MOTIVO CITA A PROVA: o comprovante de cada pagamento (no arquivo do
+    Protesto, pasta dos títulos pagos), que vai anexado à proposta.
+    """
+
+    chave = "PT_PAGAMENTO_NO_LIVRO"
+    atribuicao = ATRIBUICAO_PROTESTO
+    rotulo = "Dar lugar no Livro de Pagamentos ao pagamento do E-Ofício"
+    descricao = ("Pagamento vindo do E-Ofício, depois do corte, que ficou sem número "
+                 "de ordem e folha no Livro de Registro de Pagamentos: ganha o próximo "
+                 "lugar livre do livro aberto, na ordem da data do pagamento. Não muda "
+                 "a data, a situação, o selo nem o caixa. O motivo cita o comprovante "
+                 "de cada pagamento, que vai anexado.")
+    alvo_tabela = "pt_atos"
+    campos = (
+        ("ato_ids", "Os pagamentos (número do ato no sistema)", "ids",
+         "os números dos atos PAGAMENTO, separados por vírgula — os que a "
+         "conferência do Protesto aponta em «pagamentos sem lugar no Livro de "
+         "Pagamentos» (PT_PAGTO_LIVRO:<número>)"),
+    )
+
+    def normalizar(self, pedido):
+        ids, ruins = _ids(pedido.get("ato_ids"))
+        recusas = []
+        if ruins:
+            recusas.append("Não são números de ato: " + ", ".join(ruins) + ".")
+        if not ids:
+            recusas.append("Informe pelo menos um pagamento, pelo número do ato.")
+        elif len(ids) > LIMITE_DE_PAGAMENTOS_SEM_LUGAR:
+            recusas.append(f"São {len(ids)} pagamentos: o limite é "
+                           f"{LIMITE_DE_PAGAMENTOS_SEM_LUGAR} por proposta.")
+        return {"ato_ids": ids}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        import escrituracao as ESC
+        atos = {str(aid): _pagamento_sem_lugar(bd, int(aid), travar=travar)
+                for aid in parametros["ato_ids"]}
+        livro = ESC.livro_da_vez(bd, SERIE_DO_LIVRO_DE_PAGAMENTOS)
+        return {"atos": atos,
+                "livro": ({"id": int(livro["id"]), "numero": str(livro["numero"])}
+                          if livro else None)}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        import escrituracao as ESC
+        from gestor_conferencia import IMPLANTACAO
+        recusas, avisos = [], []
+        for aid in parametros["ato_ids"]:
+            a = antes["atos"][str(aid)]
+            if a is None:
+                recusas.append(f"O ato {aid} não existe.")
+                continue
+            rot = _rotulo_do_pagamento(aid, a)
+            if a["tipo"] != "PAGAMENTO":
+                recusas.append(f"O ato {aid} é {a['tipo']}, e não PAGAMENTO: só o "
+                               "pagamento vai ao Livro de Registro de Pagamentos.")
+                continue
+            if a["cancelado"]:
+                recusas.append(f"O {rot} está sem efeito: não ocupa lugar no livro.")
+            if a["origem"] not in ORIGENS_DO_PAGAMENTO_SEM_LUGAR:
+                recusas.append(
+                    f"O {rot} é de origem {a['origem'] or '—'}: esta correção é só "
+                    "para o pagamento vindo do E-Ofício. O que se lança no sistema "
+                    "já nasce com o lugar.")
+            dia = _data_iso(a["data_ato"][:10])
+            if dia is None:
+                recusas.append(f"A data do {rot} não se lê: confira o ato antes de "
+                               "propor.")
+            elif dia < IMPLANTACAO:
+                recusas.append(
+                    f"O {rot} é de antes do corte ({_data_br(IMPLANTACAO)}): ele é do "
+                    "livro do acervo, e não do livro aberto.")
+            if a["livro_id"] or a["folha"] or a["numero_ordem"] or a["lugar"]:
+                onde = a["lugar"] or {}
+                recusas.append(
+                    f"O {rot} já tem lugar no livro (folha "
+                    f"{onde.get('rotulo') or a['rotulo'] or a['folha'] or '—'}, nº "
+                    f"{onde.get('numero_ordem') or a['numero_ordem'] or '—'}): um ato "
+                    "tem um lugar e não dois.")
+            if a["copia_de"]:
+                recusas.append(
+                    f"O {rot} é a cópia do pagamento {a['copia_de']} no devedor "
+                    "seguinte: o grupo ocupa um lugar só, o do pagamento do "
+                    "principal — proponha aquele.")
+            if _ler_json(a["detalhe_json"], {}).get("pagamento_conforme_a_central"):
+                recusas.append(
+                    f"O {rot} foi lançado conforme a CRA, sem recebimento aqui "
+                    "(PT_PAGAMENTO_CONFORME_A_CENTRAL): não vai ao livro de quem "
+                    "recebeu.")
+        livro = antes["livro"]
+        if livro is None:
+            recusas.append("Não há Livro de Registro de Pagamentos aberto: abra-o "
+                           "pela tela dos livros antes de propor.")
+        elif not recusas:
+            vivo = ESC.livro_da_vez(bd, SERIE_DO_LIVRO_DE_PAGAMENTOS)
+            livres = _lugares_livres(bd, vivo)
+            if livres < len(parametros["ato_ids"]):
+                recusas.append(
+                    f"O Livro nº {livro['numero']} de Registro de Pagamentos tem "
+                    f"{livres} lugar(es) livre(s), e são {len(parametros['ato_ids'])} "
+                    "pagamentos: encerre-o e abra o seguinte pela tela dos livros, "
+                    "e proponha de novo.")
+        if not recusas:
+            avisos.append(
+                f"Cada pagamento entra no próximo lugar livre do Livro nº "
+                f"{livro['numero']} de Registro de Pagamentos, na ordem da data do "
+                "pagamento, depois do último já lançado: o número de ordem e a folha "
+                "saem na aprovação. A data do ato, a situação do título, o selo e o "
+                "caixa não mudam.")
+            avisos.append("O livro dirá, nas ocorrências de cada um, que o lugar foi "
+                          "dado depois, por esta correção de ofício.")
+        return parametros, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        return {"serie": SERIE_DO_LIVRO_DE_PAGAMENTOS,
+                "livro_id": antes["livro"]["id"],
+                "livro_numero": antes["livro"]["numero"],
+                "ordem": [int(aid) for aid in _ordem_dos_pagamentos(antes["atos"])],
+                CHAVE_DO_LUGAR_TARDIO: {"correcao_de_oficio": numero}}
+
+    def alvos(self, parametros, antes):
+        ids = [int(aid) for aid in _ordem_dos_pagamentos(antes["atos"])]
+        titulos = sorted({int(antes["atos"][str(aid)]["titulo_id"]) for aid in ids})
+        return ids, titulos
+
+    def resumo(self, parametros, antes, depois):
+        n = len(depois["ordem"])
+        protocolos = ", ".join(antes["atos"][str(aid)]["protocolo"] or "—"
+                               for aid in depois["ordem"])
+        return (f"Dar número de ordem e folha no Livro nº {depois['livro_numero']} de "
+                f"Registro de Pagamentos a {n} pagamento{'s' if n != 1 else ''} do "
+                f"E-Ofício que ficou{'aram' if n != 1 else ''} sem lugar "
+                f"(ato{'s' if n != 1 else ''} "
+                f"{', '.join(str(a) for a in depois['ordem'])}; "
+                f"protocolo{'s' if n != 1 else ''} {protocolos}).")
+
+    def mudancas(self, antes, depois, resultado):
+        feitos = {str(x["ato_id"]): x for x in (resultado or {}).get("lugares", [])}
+        saida = []
+        for aid in depois["ordem"]:
+            a = antes["atos"][str(aid)]
+            f = feitos.get(str(aid))
+            if f:
+                fica = {"livro_id": f["livro_id"], "folha": f["folha"],
+                        "numero_ordem": f["numero_ordem"], "rotulo": f["rotulo"]}
+            else:
+                fica = {"livro": f"Livro nº {depois['livro_numero']} de Registro de "
+                                 "Pagamentos",
+                        "lugar": "o próximo livre, na aprovação"}
+            saida.append({"tabela": "pt_atos", "id": int(aid),
+                          "titulo_id": a["titulo_id"],
+                          "rotulo": _rotulo_do_pagamento(aid, a),
+                          "antes": {"livro_id": a["livro_id"], "folha": a["folha"],
+                                    "numero_ordem": a["numero_ordem"]},
+                          "depois": fica})
+        return saida
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        import escrituracao as ESC
+        from livro_nucleo import LivroError
+        lugares = []
+        dia = str(contexto["agora"])[:10]
+        for aid in depois["ordem"]:
+            livro = ESC.livro_da_vez(bd, SERIE_DO_LIVRO_DE_PAGAMENTOS)
+            if livro is None or int(livro["id"]) != int(depois["livro_id"]):
+                raise _Falha(f"o Livro nº {depois['livro_numero']} de Registro de "
+                             "Pagamentos deixou de ser o livro aberto — nada foi "
+                             "gravado")
+            if _lugares_livres(bd, livro) < 1:
+                raise _Falha(f"o Livro nº {depois['livro_numero']} de Registro de "
+                             "Pagamentos acabou no meio da execução — nada foi "
+                             "gravado; encerre-o, abra o seguinte e proponha de novo")
+            try:
+                # O livro nunca se abre nem se encerra daqui: os dois só com a
+                # folga conferida acima, e a falta dela é falha, e não livro novo.
+                lugar = ESC.reservar(bd, SERIE_DO_LIVRO_DE_PAGAMENTOS, "pt_atos",
+                                     int(aid), sv={}, agora=contexto["agora"],
+                                     data_extenso=_data_br(dia), paginas=1,
+                                     usuario=contexto["quem"], abrir_se_faltar=False)
+            except LivroError as erro:
+                raise _Falha(f"o livro recusou o lugar do pagamento {aid}: {erro}") \
+                    from erro
+            detalhe = _ler_json(antes["atos"][str(aid)]["detalhe_json"], {})
+            detalhe[CHAVE_DO_LUGAR_TARDIO] = {
+                "correcao_de_oficio": int(contexto["numero"]), "em": dia}
+            feito = bd.escrever(
+                """UPDATE pt_atos SET livro_id = %s, folha = %s, verso = %s,
+                          numero_ordem = %s, rotulo = %s, detalhe_json = %s
+                    WHERE id = %s AND livro_id IS NULL AND folha IS NULL
+                      AND numero_ordem IS NULL AND COALESCE(cancelado, 0) = 0
+                RETURNING id""",
+                (lugar["livro_id"], lugar["folha"], int(lugar["verso"]),
+                 lugar["numero_ordem"], lugar["rotulo"],
+                 json.dumps(detalhe, ensure_ascii=False), int(aid)))
+            if not feito:
+                raise _Falha(f"o pagamento {aid} mudou no meio da execução — nada "
+                             "foi gravado")
+            lugares.append({"ato_id": int(aid), "livro_id": lugar["livro_id"],
+                            "livro_numero": str(lugar["livro_numero"]),
+                            "folha": lugar["folha"], "rotulo": lugar["rotulo"],
+                            "numero_ordem": lugar["numero_ordem"]})
+        return {"lugares": lugares}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        problemas = []
+        anterior = 0
+        for f in resultado["lugares"]:
+            aid = int(f["ato_id"])
+            agora = _pagamento_sem_lugar(bd, aid, travar=False)
+            if agora is None:
+                problemas.append(f"o pagamento {aid} sumiu")
+                continue
+            lugar = agora["lugar"] or {}
+            if int(agora["livro_id"] or 0) != int(depois["livro_id"]) \
+                    or agora["numero_ordem"] != f["numero_ordem"] \
+                    or agora["rotulo"] != f["rotulo"] \
+                    or lugar.get("livro_id") != int(depois["livro_id"]) \
+                    or lugar.get("numero_ordem") != f["numero_ordem"]:
+                problemas.append(f"o pagamento {aid} não ficou no lugar que o livro "
+                                 "reservou")
+            if int(f["numero_ordem"] or 0) <= anterior:
+                problemas.append(f"o pagamento {aid} ficou fora da ordem da data")
+            anterior = int(f["numero_ordem"] or 0)
+            antigo = antes["atos"][str(aid)]
+            for chave in ("titulo_id", "tipo", "data_ato", "origem", "cancelado"):
+                if agora[chave] != antigo[chave]:
+                    problemas.append(f"o pagamento {aid} mudou em {chave} — só o "
+                                     "lugar mudaria")
+            marca = _ler_json(agora["detalhe_json"], {}).get(CHAVE_DO_LUGAR_TARDIO)
+            if not marca or marca.get("correcao_de_oficio") is None:
+                problemas.append(f"o pagamento {aid} ficou sem a marca do lugar "
+                                 "tardio: o livro não diria de onde veio o lugar")
+        if len(resultado["lugares"]) != len(depois["ordem"]):
+            problemas.append("nem todos os pagamentos ganharam lugar")
+        return problemas
+
+
+def _lugares_livres(bd, livro: dict | None) -> int:
+    """Quantos lugares o livro aberto ainda tem, contadas as faces
+    inutilizadas. Só LÊ. É a conta de `escrituracao._proxima_posicao` para a
+    série de vários por face: daqui o livro não se encerra nem se abre."""
+    import escrituracao as ESC
+    if not livro:
+        return 0
+    s = ESC.serie_de(SERIE_DO_LIVRO_DE_PAGAMENTOS)
+    inicio = int(livro["folha_inicial"] or 1)
+    faces = [(f, v) for f in range(inicio, ESC.ultima_folha(livro) + 1)
+             for v in ((0, 1) if s.usa_verso else (0,))]
+    inutilizadas = {(int(r["folha"]), int(r["verso"])) for r in bd.ler(
+        "SELECT folha, verso FROM nu_inutilizacoes WHERE livro_id = %s",
+        (int(livro["id"]),))}
+    piso = max(inicio, int(livro["folha_atual"] or inicio))
+    usados = {(int(r["folha"]), int(r["verso"])): int(r["n"]) for r in bd.ler(
+        """SELECT folha, verso, COUNT(*) AS n FROM nu_lugares
+            WHERE livro_id = %s GROUP BY folha, verso""", (int(livro["id"]),))}
+    return sum(s.por_face - usados.get(face, 0) for face in faces
+               if face[0] >= piso and face not in inutilizadas
+               and usados.get(face, 0) < s.por_face)
 
 
 # ------------------------------- 6. o registro repetido do acervo (RTD/PJ)
@@ -3716,7 +4069,8 @@ class NaturezaDaAverbacao(Tipo):
 #: O CATÁLOGO FECHADO. Tipo novo entra aqui, com a atribuição dele.
 CATALOGO: dict[str, Tipo] = {t.chave: t for t in (
     AtoSemEfeito(), SituacaoSustentada(), CadastroDoTitulo(), AtoDeCorrecao(),
-    TituloDevolvido(), PagamentoConformeACentral(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
+    TituloDevolvido(), PagamentoConformeACentral(), PagamentoNoLivro(),
+    RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
     TermoCanceladoNoLivro(), TermoCanceladoDesfeito(), AssentoRepetidoDoAcervo(),
     MatriculaDoAcervo(), DadosDoAssento(), NaturezaDaAverbacao())}
 

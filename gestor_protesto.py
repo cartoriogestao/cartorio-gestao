@@ -1128,7 +1128,11 @@ def _regras_do_sistema(con, hoje: date, feriados,
                     f"Pagamento de {_br(a['dia'])} sem lugar no Livro de Registro de "
                     f"Pagamentos — {rot}",
                     "A inspeção 0000524 cobrou o Livro de Registro de Pagamento "
-                    "(recomendação 5, 30 dias).", None, "CN-MA art. 737, IV"))
+                    "(recomendação 5, 30 dias). O pagamento vindo do E-Ofício ganha o "
+                    "lugar pela fila de correções de ofício (Administrativo → "
+                    "Correções de ofício, «Dar lugar no Livro de Pagamentos ao "
+                    f"pagamento do E-Ofício», ato {a['id']}).", None,
+                    "CN-MA art. 737, IV"))
 
     # a sustação revogada: um dia útil do RECEBIMENTO da revogação
     try:

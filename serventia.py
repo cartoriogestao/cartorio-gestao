@@ -203,6 +203,22 @@ def _digitos(valor: Any) -> str:
     return "".join(c for c in str(valor or "") if c.isdigit())
 
 
+def cns_formatado(valor: Any) -> str:
+    """O CNS como se escreve no papel: `000000` -> `00.000-0`.
+
+    O CNJ atribui o CNS com seis algarismos, o último verificador, e o escreve
+    `NN.NNN-N`. O termo de abertura do Livro de Protestos de 16/12/2026 saiu com
+    o CNS com os seis algarismos juntos. Valor que não tenha seis algarismos
+    volta como veio, sem espaços nas pontas: não se inventa máscara para um
+    número que não se reconhece.
+    """
+    texto = _texto(valor)
+    if re.fullmatch(r"\d{6}|\d{2}\.\d{3}-\d", texto):
+        d = _digitos(texto)
+        return f"{d[:2]}.{d[2:5]}-{d[5]}"
+    return texto
+
+
 def mascarar_documento(valor: Any) -> str:
     """CPF e CNPJ com o miolo escondido, para documento que sai do cartorio.
 

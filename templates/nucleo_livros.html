@@ -89,6 +89,11 @@
               {% endif %}
               <label>Folhas <input name="folhas" inputmode="numeric"
                                    placeholder="{{ l.folhas }}"></label>
+              {# O livro que já corria antes do termo (16/12/2026): o termo não diz «servirá»
+                 nem «todas por mim rubricadas», e declara que é de regularização. #}
+              <label title="O livro já estava em uso quando o termo é lavrado">
+                <input type="checkbox" name="regularizacao" value="1">
+                Termo de regularização (livro já em uso)</label>
               <div class="actions"><button class="button">Abrir livro</button></div>
             </form>
             {% elif not l.livro_id %}

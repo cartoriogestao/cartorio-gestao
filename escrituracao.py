@@ -46,6 +46,7 @@ import sqlite3
 from typing import Any
 
 import livro_nucleo as LN
+import serventia as SERV
 from bd_nativo import banco
 from livro_nucleo import LivroError, Serie, com_algarismos, rotulo_folha
 
@@ -213,20 +214,73 @@ def fixar_numeracao(con, serie: str, proximo: Any,
 # ---------------------------------------------------------------- os termos
 
 
+def livro_e_numero(serie: str, numero: Any) -> str:
+    """«Livro de Registro de Protestos, n. 8» — o nome da série e o número.
+
+    O NOME DA SÉRIE JÁ É O DO LIVRO (`Serie.nome` começa por «Livro»). Os
+    termos diziam «Este Livro n. 8, de Livro de Registro de Protestos» — o
+    «Livro» duas vezes —, e foi assim que saíram os termos do Livro de
+    Protestos preparados para a inspeção de 16/12/2026. Série cujo nome não
+    comece por «Livro» (nenhuma, hoje) cai na forma antiga, que nela é certa.
+    """
+    nome = serie_de(serie).nome
+    if nome.split(" ", 1)[0].lower() == "livro":
+        return f"{nome}, n. {numero}"
+    return f"Livro n. {numero}, de {nome}"
+
+
+def a_serventia(sv: dict) -> str:
+    """«nesta serventia, OFÍCIO ÚNICO DE …, CNS 00.000-0, Cidade-UF».
+
+    O NOME DA SERVENTIA É APOSTO, E NÃO O NÚCLEO. Os termos diziam «nesta
+    {unit_name}», e o pronome concordava com o que viesse: «nesta OFÍCIO
+    ÚNICO» (16/12/2026). «Serventia» é sempre feminino; o nome que a casa
+    cadastrou vem depois, como veio. O CNS sai com a máscara do CNJ.
+    """
+    partes = [str(sv.get("unit_name") or "").strip()]
+    cns = SERV.cns_formatado(sv.get("ri_cns"))
+    if cns:
+        partes.append(f"CNS {cns}")
+    partes.append(_cidade_uf(sv))
+    resto = ", ".join(p for p in partes if p)
+    return f"nesta serventia, {resto}" if resto else "nesta serventia"
+
+
+def _cidade_uf(sv: dict) -> str:
+    cidade = str(sv.get("ri_cidade") or "").strip()
+    uf = str(sv.get("ri_uf") or "").strip()
+    return "-".join(p for p in (cidade, uf) if p)
+
+
 def texto_termo_abertura(serie: str, numero: Any, folhas: int, sv: dict,
                          data_extenso: str, folha_inicial: int = 1,
-                         dia: str | None = None) -> str:
-    """O termo de abertura, na forma do art. 30, I, da Lei 8.935/1994."""
-    s = serie_de(serie)
+                         dia: str | None = None, *,
+                         regularizacao: bool = False) -> str:
+    """O termo de abertura, na forma do art. 30, I, da Lei 8.935/1994.
+
+    `regularizacao`: o termo é lavrado DEPOIS de começada a escrituração do
+    livro — o livro que já corria no papel ou no E-Ofício e só agora ganha
+    termo. Aí o termo não pode dizer que o livro «servirá», nem que as folhas
+    estão «todas por mim rubricadas», que é o que se afirma no dia em que o
+    livro se abre em branco. Diz o que o livro é e declara que o termo é de
+    regularização.
+    """
     ultima = int(folha_inicial) + int(folhas) - 1
-    cabeca = (
-        f"TERMO DE ABERTURA. Este Livro n. {numero}, de {s.nome}, contém "
-        f"{com_algarismos(folhas, feminino=True)} folhas, numeradas de "
+    folhas_txt = (
+        f"contém {com_algarismos(folhas, feminino=True)} folhas, numeradas de "
         f"{com_algarismos(folha_inicial, feminino=True)} a "
-        f"{com_algarismos(ultima, feminino=True)}, todas por mim rubricadas, e "
-        f"servirá para a escrituração dos atos de sua espécie nesta "
-        f"{sv.get('unit_name', '')}, CNS {sv.get('ri_cns', '')}, "
-        f"{sv.get('ri_cidade', '')}-{sv.get('ri_uf', '')}.")
+        f"{com_algarismos(ultima, feminino=True)}")
+    if regularizacao:
+        cabeca = (
+            f"TERMO DE ABERTURA. Este {livro_e_numero(serie, numero)}, "
+            f"{folhas_txt}, e destina-se à escrituração dos atos de sua "
+            f"espécie {a_serventia(sv)}. Termo lavrado em regularização, "
+            f"depois de iniciada a escrituração do livro.")
+    else:
+        cabeca = (
+            f"TERMO DE ABERTURA. Este {livro_e_numero(serie, numero)}, "
+            f"{folhas_txt}, todas por mim rubricadas, e servirá para a "
+            f"escrituração dos atos de sua espécie {a_serventia(sv)}.")
     if dia:
         cabeca += f" Escrituração do dia {dia}."
     return (
@@ -247,12 +301,12 @@ def texto_termo_encerramento(serie: str, numero: Any, folhas: int,
     A parte que costuma faltar e a ultima: dizer o que sobrou em branco. Folha
     em branco em livro encerrado e a porta aberta do art. 795, par. 2o.
     """
-    s = serie_de(serie)
     limite = int(folha_inicial) + int(folhas) - 1
     usada = _inteiro(ultima_usada)
     partes = [
-        f"TERMO DE ENCERRAMENTO. Fica encerrado o presente Livro n. {numero}, "
-        f"de {s.nome}, com {com_algarismos(folhas, feminino=True)} folhas."]
+        f"TERMO DE ENCERRAMENTO. Fica encerrado o presente "
+        f"{livro_e_numero(serie, numero)}, com "
+        f"{com_algarismos(folhas, feminino=True)} folhas."]
     if usada:
         partes.append(
             f"Foram utilizadas as folhas de "
@@ -284,10 +338,9 @@ def texto_termo_encerramento(serie: str, numero: Any, folhas: int,
 def texto_termo_inutilizacao(serie: str, numero_livro: Any, rotulo: str,
                              motivo: str, sv: dict, data_extenso: str) -> str:
     """O termo que se lanca NA face inutilizada, atravessado."""
-    s = serie_de(serie)
     return (
-        f"FOLHA INUTILIZADA. Fica inutilizada a folha {rotulo} do Livro n. "
-        f"{numero_livro}, de {s.nome}, nada nela podendo ser lançado. "
+        f"FOLHA INUTILIZADA. Fica inutilizada a folha {rotulo} do "
+        f"{livro_e_numero(serie, numero_livro)}, nada nela podendo ser lançado. "
         f"Motivo: {motivo.strip()}. "
         f"{sv.get('ri_cidade', '')}-{sv.get('ri_uf', '')}, {data_extenso}. "
         f"{sv.get('serventia_titular', '')} — {sv.get('serventia_titulo', '')}.")
@@ -382,11 +435,14 @@ def abrir_livro(con, serie: str, *, sv: dict, agora: str,
                 data_extenso: str, folhas: int | None = None,
                 complemento: str = "", descricao: str | None = None,
                 dia: str | None = None, usuario: str | None = None,
-                folha_inicial: int = 1) -> int:
+                folha_inicial: int = 1, regularizacao: bool = False) -> int:
     """Abre livro novo da serie, com termo de abertura. ESCREVE.
 
     Recusa abrir um segundo livro aberto na mesma serie: dois livros abertos
     e a receita para o mesmo numero de ordem sair em dois lugares.
+
+    `regularizacao`: o livro ja estava em uso quando o termo e lavrado — ver
+    `texto_termo_abertura`.
     """
     s = serie_de(serie)
     if s.diario and not dia:
@@ -398,7 +454,7 @@ def abrir_livro(con, serie: str, *, sv: dict, agora: str,
     if livro_da_vez(bd, serie, dia=dia):
         onde = f" do dia {dia}" if dia else ""
         raise LivroError(
-            f"Já existe livro aberto de {s.nome}{onde}. Encerre-o antes de "
+            f"Já existe {s.nome} aberto{onde}. Encerre-o antes de "
             f"abrir outro — dois livros abertos na mesma série fazem o mesmo "
             f"número de ordem sair em dois lugares.")
     quantas = _inteiro(folhas) or s.folhas
@@ -406,7 +462,8 @@ def abrir_livro(con, serie: str, *, sv: dict, agora: str,
         raise LivroError("O livro precisa de pelo menos uma folha.")
     numero = numero_do_proximo_livro(bd, serie)
     termo = texto_termo_abertura(serie, numero, quantas, sv, data_extenso,
-                                 folha_inicial=folha_inicial, dia=dia)
+                                 folha_inicial=folha_inicial, dia=dia,
+                                 regularizacao=regularizacao)
     novo = bd.escrever(
         """INSERT INTO nu_livros(serie, atribuicao, numero, complemento, descricao,
                                  folhas, folha_inicial, folha_atual, dia, abertura,
@@ -521,7 +578,7 @@ def reservar(con, serie: str, tabela: str, referencia: int,
     livro = livro_da_vez(bd, serie, dia=dia)
     if not livro:
         if not abrir_se_faltar:
-            raise LivroError(f"Não há livro aberto de {s.nome}.")
+            raise LivroError(f"Não há {s.nome} aberto.")
         abrir_livro(bd, serie, sv=sv, agora=agora, data_extenso=data_extenso,
                     dia=dia, usuario=usuario)
         livro = livro_da_vez(bd, serie, dia=dia)
@@ -570,7 +627,7 @@ def reservar(con, serie: str, tabela: str, referencia: int,
                  tabela, int(referencia), agora, usuario))
         except sqlite3.IntegrityError as erro:
             raise LivroError(
-                f"A folha {face} do Livro n. {livro['numero']} de {s.nome} já "
+                f"A folha {face} do {livro_e_numero(serie, livro['numero'])} já "
                 f"está ocupada. Nada foi lançado. ({erro})") from erro
 
     ultima = max(_face(f)[0] for f in faces)

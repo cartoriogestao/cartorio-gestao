@@ -113,7 +113,7 @@ def test_abrir_livro_grava_o_termo_de_abertura(s):
     assert linha["numero"] == "1"                 # o primeiro da série
     assert "TERMO DE ABERTURA" in linha["termo_abertura"]
     assert "Livro A — Registro de Nascimento" in linha["termo_abertura"]
-    assert "CNS 000000" in linha["termo_abertura"]
+    assert "CNS 00.000-0" in linha["termo_abertura"]
     assert int(linha["encerrado"]) == 0
 
 
@@ -137,6 +137,19 @@ def test_nao_se_abre_um_segundo_livro_aberto_na_mesma_serie(s):
     assert "Encerre-o antes" in html
     assert _con(s).execute(
         "SELECT COUNT(*) FROM nu_livros WHERE serie='RC_A'").fetchone()[0] == 1
+
+
+def test_o_livro_ja_em_uso_abre_com_termo_de_regularizacao(s):
+    # 18/12/2026: o termo lavrado depois de começada a escrituração não diz
+    # «servirá» nem «todas por mim rubricadas». A caixa está na tela.
+    assert 'name="regularizacao"' in s["c"].get("/nucleo/livros").get_data(as_text=True)
+    em_uso = _abrir(s, "PT_PROTESTO", regularizacao="1")
+    novo = _abrir(s, "RC_A")
+    termos = {r["id"]: r["termo_abertura"] for r in _con(s).execute(
+        "SELECT id, termo_abertura FROM nu_livros")}
+    assert "Termo lavrado em regularização" in termos[em_uso]
+    assert "servirá" not in termos[em_uso]
+    assert "servirá" in termos[novo] and "regularização" not in termos[novo]
 
 
 def test_livro_diario_exige_o_dia(s):

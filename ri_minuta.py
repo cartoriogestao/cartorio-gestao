@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import json
 
 from bd_nativo import banco
 
@@ -548,6 +549,13 @@ def voltar_do_ato(con, ato_id: int, *, agora: str, por: str | None = None,
     # prioridade para o ato relavrado.
     bd.escrever("UPDATE ri_protocolos SET ato_id=NULL WHERE ato_id=%s",
                 (int(ato_id),))
+    # A suspensão por falha no selo desfaz também o item provisório da DOI.
+    if bd.tem_tabela("ri_ctp_itens"):
+        itens = bd.ler("SELECT id, dados FROM ri_ctp_itens WHERE ato_id=%s FOR UPDATE",
+                       (int(ato_id),))
+        for item in itens:
+            if json.loads(item["dados"] or "{}").get("origem_lavratura"):
+                bd.escrever("DELETE FROM ri_ctp_itens WHERE id=%s", (item["id"],))
     bd.escrever("DELETE FROM ri_atos WHERE id=%s", (int(ato_id),))
     return {"minuta_id": minuta_id, "partes": quantas,
             "reaproveitou": reaproveitou, "rotulo": rotulo}

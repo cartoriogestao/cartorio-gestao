@@ -947,6 +947,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_nt_sinais_rec_origem
 
 # Colunas acrescentadas depois. Mesmo mecanismo do RI e do caixa.
 MIGRACOES: tuple[tuple[str, str, str], ...] = (
+    ("nt_atos", "doi_numero_predial", "TEXT"),
+    ("nt_atos", "doi_bairro", "TEXT"),
+    ("nt_atos", "doi_cep", "TEXT"),
+    ("nt_atos", "doi_tipo_logradouro", "TEXT"),
+    ("nt_ato_imoveis", "numero_predial", "TEXT"),
+    ("nt_ato_imoveis", "bairro", "TEXT"),
+    ("nt_ato_imoveis", "cep", "TEXT"),
+    ("nt_ato_imoveis", "tipo_logradouro", "TEXT"),
     # A PARTICIPACAO DE CADA PARTE NA OPERACAO, QUE A DOI EXIGE.
     #
     #   A Receita valida que a soma fique entre 99,00% e 100,00% e recusa o

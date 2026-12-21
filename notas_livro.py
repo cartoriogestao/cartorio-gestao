@@ -730,6 +730,16 @@ def lancar_ato(con, ato_id: int, sv: dict, agora: str,
     if not serie:
         raise LivroError(f"Tipo de ato sem livro definido: {tipo!r}.")
 
+    if tipo == "ESCRITURA" and ato.get("com_imovel"):
+        import notas_doi
+        # O ato está travado. Não aceite uma alteração concorrente nas partes ou nos imóveis.
+        partes = bd.ler("SELECT * FROM nt_ato_partes WHERE ato_id=%s ORDER BY id FOR UPDATE", (ato_id,))
+        bd.ler("SELECT id FROM nt_ato_imoveis WHERE ato_id=%s ORDER BY id FOR UPDATE", (ato_id,))
+        faltas = notas_doi.faltas_da_doi(con, dict(ato), sv.get("ri_cns", ""),
+                                         sv.get("ri_codigo_ibge", ""), partes=partes)
+        if faltas:
+            raise LivroError("DOI incompleta. " + ". ".join(x["motivo"] for x in faltas[:8]))
+
     paginas_texto = quantidade(paginas, "Páginas escritas") \
         or estimar_paginas(ato["teor"])
     folhas = folhas_de(paginas_texto)

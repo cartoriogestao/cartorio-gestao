@@ -249,7 +249,7 @@
                  placeholder="0,00" {% if fechada %}disabled{% endif %}>
         </label>
         <label class="small"><input type="checkbox" name="i{{ l.ato.id }}_doi_anterior"
-          value="1" {% if l.doi.doi_anterior %}checked{% endif %}
+          value="1" {% if l.doi.doi_anterior and l.doi.doi_anterior != '0' %}checked{% endif %}
           {% if fechada %}disabled{% endif %}> o título registrado diz «Emitida a DOI»</label>
         <label>Motivo, se faltar CPF/CNPJ de alguma parte
           <select name="i{{ l.ato.id }}_motivo_sem_ni" {% if fechada %}disabled{% endif %}>

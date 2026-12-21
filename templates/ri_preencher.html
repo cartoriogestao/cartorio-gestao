@@ -211,7 +211,10 @@
   <input type="hidden" name="protocolo_item_id" value="{{ i.id }}">
   {% endfor %}
   <input type="hidden" name="base_calculo" value="{{ base_calculo }}">
+  {% include '_ri_doi_lavratura.html' %}
   {% for pa in partes %}
+  <label>Participação na DOI de {{ pa.nome }} (%)
+    <input name="doi_fracao" placeholder="Até 4 casas ou NÃO CONSTA"></label>
   <input type="hidden" name="parte_nome" value="{{ pa.nome }}">
   <input type="hidden" name="parte_documento" value="{{ pa.documento_numero or '' }}">
   <input type="hidden" name="parte_papel" value="{{ pa.papel or '' }}">

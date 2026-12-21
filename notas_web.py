@@ -4631,7 +4631,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         """UPDATE nt_atos
                               SET com_imovel=%s, doi_transacao=%s,
                                   doi_tipo_imovel=%s, doi_matricula=%s,
-                                  doi_endereco=%s, doi_area=%s, doi_torna_dinheiro=%s
+                                  doi_endereco=%s, doi_area=%s, doi_torna_dinheiro=%s,
+                                  doi_numero_predial=%s, doi_bairro=%s, doi_cep=%s, doi_tipo_logradouro=%s
                             WHERE id=%s""",
                         (1 if com_imovel else 0,
                          operacao or None, tipo or None,
@@ -4639,6 +4640,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                          (request.form.get("doi_endereco") or "").strip() or None,
                          (request.form.get("doi_area") or "").strip() or None,
                          torna,
+                         (request.form.get("doi_numero_predial") or "").strip() or None,
+                         (request.form.get("doi_bairro") or "").strip() or None,
+                         (request.form.get("doi_cep") or "").strip() or None,
+                         (request.form.get("doi_tipo_logradouro") or "").strip() or None,
                          ato_id))
                     for parte_id, quanto in percentuais.items():
                         banco(con).escrever(
@@ -4723,6 +4728,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash(erro, "danger")
                     return redirect(url_for("notas_ato", ato_id=ato_id) + "#doi")
                 campos_im = {
+                    "numero_predial": (request.form.get("numero_predial") or "").strip() or None,
+                    "bairro": (request.form.get("bairro") or "").strip() or None,
+                    "cep": (request.form.get("cep") or "").strip() or None,
+                    "tipo_logradouro": (request.form.get("tipo_logradouro") or "").strip() or None,
                     "matricula": matricula, "rural": 1 if rural else 0,
                     "tipo_imovel": int(tipo_im) if tipo_im else None,
                     "denominacao": (request.form.get("denominacao") or "").strip() or None,
@@ -4947,8 +4956,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 try:
                     with db.transaction() as con:
                         feito = NL.lancar_ato(
-                            con, ato_id, _sv(), db.now(), _hoje_extenso(),
-                            paginas=paginas, usuario=usuario_nome())
+                            con, ato_id, dict(_sv(), ri_codigo_ibge=CTP.codigo_ibge_da_casa(db.get_setting)),
+                            db.now(), _hoje_extenso(), paginas=paginas, usuario=usuario_nome())
                         # A ANOTAÇÃO À MARGEM SAI NA MESMA TRANSAÇÃO.
                         #
                         # Revogação lançada no livro e procuração revogada

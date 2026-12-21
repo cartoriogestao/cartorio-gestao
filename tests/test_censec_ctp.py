@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,33 @@ def test_a_ctp_vai_so_na_carga_da_segunda_quinzena(casa):
     assert [a["id"] for a in q2["atos"]["CTP"]] == [ato]
     assert q2["corpo"]["declaracoes"][0]["tipoOperacaoImobiliaria"] == "CompraEVenda"
     assert CA.conferir_corpo(q2["corpo"]) == []
+
+
+def test_ctp_preserva_as_quatro_casas_das_participacoes(casa, monkeypatch):
+    db, con, ato = casa
+    con.execute("UPDATE nt_atos SET doi_transacao=67 WHERE id=?", (ato,))
+    con.execute("DELETE FROM nt_ato_partes WHERE ato_id=?", (ato,))
+    partes = (
+        ("Mario Exemplo dos Santos", "00000000191", "DOADOR(A)", "100,00"),
+        ("Beatriz Exemplo de Souza", "00000000272", "DONATÁRIO(A)", "14,2857"),
+        ("Carla Exemplo", "00000000353", "DONATÁRIO(A)", "14,2857"),
+        ("Pedro Exemplo dos Santos", "00000000604", "DONATÁRIO(A)", "42,8571"),
+        ("Mario Exemplo dos Santos", "00000001082", "DONATÁRIO(A)", "28,5714"),
+    )
+    con.executemany(
+        """INSERT INTO nt_ato_partes (ato_id, nome, documento, qualificacao,
+                 participacao, criado_em) VALUES (?,?,?,?,?,?)""",
+        ((ato, nome, doc, papel, percentual, AGORA) for nome, doc, papel, percentual in partes),
+    )
+    con.commit()
+
+    chamadas = _falsa_central(monkeypatch)
+    CA.enviar_quinzena(db, 2026, 9, 2, cns="999999", ambiente="PRODUCAO", por="X")
+
+    adquirentes = chamadas[0]["declaracoes"][0]["adquirentes"]
+    exportadas = [Decimal(str(parte["participacao"])) for parte in adquirentes]
+    assert exportadas == [Decimal("14.2857"), Decimal("14.2857"), Decimal("42.8571"), Decimal("28.5714")]
+    assert sum(exportadas) == Decimal("99.9999")
 
 
 def test_ctp_aceita_nao_vai_de_novo(casa, monkeypatch):

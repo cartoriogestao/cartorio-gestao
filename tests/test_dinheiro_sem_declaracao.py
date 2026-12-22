@@ -173,10 +173,10 @@ def test_a_tela_esconde_o_bloco_so_no_dinheiro(casa):
             for form, outro in ((lote, item), (item, lote)):
                 for forma in PEDEM:
                     form.locator('select[name="forma_pagamento"]').select_option(forma)
-                    assert form.locator(".cg-por-fora").is_visible(), forma
+                    assert form.locator(".declaracao-por-fora").is_visible(), forma
                 form.locator('select[name="forma_pagamento"]').select_option("DINHEIRO")
-                assert not form.locator(".cg-por-fora").is_visible()
-                assert outro.locator(".cg-por-fora").is_visible()
+                assert not form.locator(".declaracao-por-fora").is_visible()
+                assert outro.locator(".declaracao-por-fora").is_visible()
                 form.locator('select[name="forma_pagamento"]').select_option("PIX")
             nav.close()
     finally:

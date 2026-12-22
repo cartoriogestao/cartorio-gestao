@@ -1452,4 +1452,4 @@ html[data-escala]:not([data-layout=novo]) body{zoom:var(--cg-escala,1)}
 .selo-sinal-aviso .selo-sinal-escolha{display:flex;gap:8px;flex-wrap:wrap}
 /* O pagamento por fora da instituição (P015, 22/12/2026): em dinheiro não há declaração a preencher.
    Regra sozinha de propósito: o navegador sem :has() a ignora, e o bloco só fica à vista. */
-form:has(select[name="forma_pagamento"] option[value="DINHEIRO"]:checked) .cg-por-fora{display:none}
+form:has(select[name="forma_pagamento"] option[value="DINHEIRO"]:checked) .declaracao-por-fora{display:none}

@@ -42,6 +42,24 @@ OS AVISOS SE CALCULAM NA HORA; NÃO SE GRAVAM
     é uma lente sobre as tabelas onde a prenotação e o balcão já moram, e não
     uma coluna que envelheceria.
 
+A FICHA SE CONFERE DE NOVO; O XML CONGELADO FICA — 22/12/2026
+    Um título já averbado no ONR seguiu «a prenotar» aqui, e a escrevente foi
+    cobrada todo dia por ele. Duas causas, medidas na produção:
+    1. «Aguardando pagamento» (9), «Pagamento efetivado» (10) e «Prazo suspenso»
+       (100) falam de dinheiro e de prazo, e o manual 4.43 não diz se vêm antes
+       ou depois da prenotação. Quem diz que há prenotação é a FICHA
+       (`PrenotacaoNumero`: «quando prenotado», p. 116), e ela só era lida uma
+       vez, na chegada. Por isso esses status não tiram do andamento quem já
+       estava nele, e a ficha se relê quando o status muda.
+    2. A listagem só traz os pedidos em aberto e só os da janela de dias: o que
+       se registra, se devolve ou passa da janela SOME da lista, e quem só olha
+       a lista nunca sabe que ele fechou. Por isso cada leitura confere, pela
+       ficha, os abertos daqui que não vieram na lista e os que ainda não têm
+       número de prenotação (`pedidos_a_conferir`), com limite por leitura.
+    A conferência grava só o status, a prenotação e a situação
+    (`atualizar_da_ficha`): o XML, o SHA-256 e os dados da primeira leitura
+    continuam os que a casa viu.
+
 A REDE NUNCA ACONTECE DENTRO DE `db.transaction()`
     `ler` chama o ONR e, a cada resposta, abre uma transação curta para gravar
     o que veio. Uma ficha que falha não leva as outras.
@@ -155,6 +173,10 @@ SITUACOES = ("A_PRENOTAR", "EM_ANDAMENTO", "FECHADO_NO_ONR")
 ABERTAS = ("A_PRENOTAR", "EM_ANDAMENTO")
 STATUS_FECHADOS = frozenset({5, 7, 18, 19})
 STATUS_COM_PRENOTACAO = frozenset({3, 4, 6, 8})
+#: Aguardando pagamento, pagamento efetivado, prazo suspenso: podem vir antes ou
+#: depois da prenotação (o manual 4.43 não diz). Não provam que ela existe nem
+#: que falta — quem prova é o número na ficha.
+STATUS_QUE_NAO_DIZEM = frozenset({9, 10, 100})
 #: Leitura bem-sucedida: a LISTA veio. PARCIAL é lista lida com alguma ficha
 #: que falhou — a remessa foi verificada (CNN 325), a ficha volta na próxima.
 LEITURA_BOA = ("OK", "PARCIAL")
@@ -162,6 +184,11 @@ LEITURA_BOA = ("OK", "PARCIAL")
 #: «a cada hora, no máximo»).
 MINUTOS_SEM_LEITURA_PARA_AVISAR = 60
 ORIGEM_ROBO, ORIGEM_TELA = "ROBO", "TELA"
+#: A conferência pela ficha: quantas por leitura, e de quanto em quanto tempo o
+#: robô volta ao mesmo pedido (cada chamada custa um login). O botão da tela não
+#: espera o intervalo.
+CONFERENCIAS_POR_LEITURA = 10
+MINUTOS_ENTRE_CONFERENCIAS = 60
 CHAVE_DO_AMBIENTE = "onr_eprotocolo_ambiente"
 #: Decisão do titular, 24/11/2026: «vale a hora da prenotacao». Entre balcão e
 #: eletrônico, prioridade de quem foi prenotado primeiro; entre eletrônicos, a
@@ -180,12 +207,14 @@ class EProtocoloRIError(ValueError):
 COLUNAS_DA_P2A = (("prenotacao_id", "bigint"), ("prenotado_por", "bigint"),
                   ("prenotado_por_nome", "TEXT"), ("prenotado_em", "TEXT"),
                   ("pulo_id", "bigint"))
+#: Quando a ficha já lida foi conferida de novo no ONR (22/12/2026).
+COLUNAS_DA_CONFERENCIA = (("ficha_conferida_em", "TEXT"),)
 
 
 def init_schema(con) -> None:
     bd = banco(con)
     bd.escrever(SCHEMA)
-    for coluna, tipo in COLUNAS_DA_P2A:
+    for coluna, tipo in COLUNAS_DA_P2A + COLUNAS_DA_CONFERENCIA:
         if not bd.tem_coluna("onr_ep_pedidos", coluna):
             bd.escrever(f"ALTER TABLE onr_ep_pedidos ADD COLUMN IF NOT EXISTS {coluna} {tipo}")
 
@@ -274,6 +303,12 @@ def data_iso(texto: Any) -> str:
     return bruto
 
 
+def _data_da_prenotacao(texto: Any) -> str:
+    """Sem prenotação, o ONR manda «0001-01-01T00:00:00» (a data vazia do .NET)."""
+    data = data_iso(texto)
+    return "" if data.startswith("0001-") else data
+
+
 def resultado_cru(texto: str, metodo: str) -> str:
     """O `<Metodo>Result` exatamente como o ONR o mandou — é o que se congela."""
     m = re.search(rf"<(?:[\w.-]+:)?{re.escape(metodo)}Result\b[^>]*>.*?</(?:[\w.-]+:)?"
@@ -354,8 +389,8 @@ def ler_ficha(texto_ou_el: str | ET.Element) -> dict:
         "apresentante_nome": _texto(apres, "Nome"),
         "apresentante_documento": _texto(apres, "CPFCNPJ"),
         "prenotacao_numero": _texto(res, "PrenotacaoNumero"),
-        "prenotacao_data": data_iso(_texto(res, "PrenotacaoDataInclusao")),
-        "prenotacao_vencimento": data_iso(_texto(res, "PrenotacaoDataVencimento")),
+        "prenotacao_data": _data_da_prenotacao(_texto(res, "PrenotacaoDataInclusao")),
+        "prenotacao_vencimento": _data_da_prenotacao(_texto(res, "PrenotacaoDataVencimento")),
         "valor_servico": _texto(res, "ValorServico"),
         "tipo_cobranca": _inteiro(_texto(res, "TipoCobranca")),
         "tipo_isencao": _inteiro(_texto(res, "TipoIsencao")),
@@ -401,6 +436,21 @@ def situacao_do_status(id_status: int | None, prenotacao_numero: str = "") -> st
     return "A_PRENOTAR"
 
 
+def _nova_situacao(row: dict, id_status: int | None, prenotacao_numero: str) -> str:
+    """A situação de um pedido que JÁ ESTAVA aqui, com o status de agora."""
+    sit = situacao_do_status(id_status, prenotacao_numero)
+    if sit != "A_PRENOTAR":
+        return sit
+    if row["prenotacao_id"]:
+        # Prenotado AQUI (P2a) e o ONR ainda não sabe — o aviso é da P2b: o
+        # status de lá não devolve o título à fila.
+        return "EM_ANDAMENTO"
+    if row["situacao"] == "EM_ANDAMENTO" and id_status in STATUS_QUE_NAO_DIZEM:
+        # Já estava prenotado, e o cliente pagou: não volta a esperar prenotação.
+        return "EM_ANDAMENTO"
+    return sit
+
+
 def matricula_do_acervo(con, numero: str) -> int | None:
     """A matrícula desta casa com o número (normalizado). Medido em 24/11/2026:
     as 4.014 fichas da produção têm `numero` só com dígitos, sem zero à
@@ -415,12 +465,13 @@ def matricula_do_acervo(con, numero: str) -> int | None:
 def guardar_da_lista(con, amb: str, item: dict, agora: str) -> dict:
     """A linha da listagem: novo pedido entra; o que já estava muda só o status.
 
-    Devolve o que falta pedir ao ONR: a ficha (contrato novo e não fechado) e os
-    anexos de novo (status mudou num pedido já lido — exigência, reingresso)."""
+    Devolve o que falta pedir ao ONR: a ficha (contrato novo e não fechado) e a
+    releitura (status mudou num pedido já lido — a prenotação que pode ter
+    entrado, e os anexos de novo: exigência, reingresso)."""
     init_schema(con)
     bd = banco(con)
-    row = bd.um("SELECT id, id_status, ficha_lida, prenotacao_numero, prenotacao_id "
-                "FROM onr_ep_pedidos WHERE ambiente=%s AND id_contrato=%s",
+    row = bd.um("SELECT id, id_status, ficha_lida, prenotacao_numero, prenotacao_id, "
+                "situacao FROM onr_ep_pedidos WHERE ambiente=%s AND id_contrato=%s",
                 (amb, int(item["id_contrato"])))
     if row is None:
         sit = situacao_do_status(item["id_status"])
@@ -432,13 +483,9 @@ def guardar_da_lista(con, amb: str, item: dict, agora: str) -> dict:
              item["id_tipo_servico"], item["instituicao"], item["data_solicitacao"], sit,
              item["xml"], agora, agora, agora))
         return {"pedido_id": int(novo[0]["id"]), "novo": True, "mudou": False,
-                "ficha": sit != "FECHADO_NO_ONR", "anexos": False}
+                "ficha": sit != "FECHADO_NO_ONR", "reler": False}
     mudou = row["id_status"] != item["id_status"]
-    sit = situacao_do_status(item["id_status"], row["prenotacao_numero"] or "")
-    if sit == "A_PRENOTAR" and row["prenotacao_id"]:
-        # Prenotado AQUI (P2a) e o ONR ainda não sabe — o aviso é da P2b: o
-        # status de lá não devolve o título à fila.
-        sit = "EM_ANDAMENTO"
+    sit = _nova_situacao(row, item["id_status"], row["prenotacao_numero"] or "")
     if mudou:
         bd.escrever("UPDATE onr_ep_pedidos SET id_status=%s, situacao=%s, status_em=%s, "
                     "atualizado_em=%s WHERE id=%s",
@@ -446,7 +493,7 @@ def guardar_da_lista(con, amb: str, item: dict, agora: str) -> dict:
     aberto = sit != "FECHADO_NO_ONR"
     return {"pedido_id": int(row["id"]), "novo": False, "mudou": mudou,
             "ficha": aberto and not row["ficha_lida"],
-            "anexos": aberto and bool(row["ficha_lida"]) and mudou}
+            "reler": aberto and bool(row["ficha_lida"]) and mudou}
 
 
 def guardar_ficha(con, pedido_id: int, xml_ficha: str, agora: str) -> dict:
@@ -486,6 +533,57 @@ def guardar_ficha(con, pedido_id: int, xml_ficha: str, agora: str) -> dict:
     return {"ja_estava": False, "imoveis": len(f["imoveis"])}
 
 
+def atualizar_da_ficha(con, pedido_id: int, xml_ficha: str, agora: str) -> dict:
+    """A ficha de um pedido JÁ LIDO, vista de novo: grava só o status, a
+    prenotação e a situação. O XML, o SHA-256 e os dados da primeira leitura
+    ficam (`guardar_ficha`). Número que o ONR não repete não se apaga."""
+    init_schema(con)
+    bd = banco(con)
+    row = bd.um("SELECT id, id_status, situacao, prenotacao_numero, prenotacao_id "
+                "FROM onr_ep_pedidos WHERE id=%s FOR UPDATE", (int(pedido_id),))
+    if row is None:
+        raise EProtocoloRIError("Pedido do e-Protocolo não encontrado.")
+    f = ler_ficha(xml_ficha)
+    if f["id_status"] is None:
+        raise EProtocoloRIError("A ficha do ONR veio sem o status do pedido.")
+    numero = f["prenotacao_numero"] or row["prenotacao_numero"] or ""
+    sit = _nova_situacao(row, f["id_status"], numero)
+    mudou = f["id_status"] != row["id_status"]
+    bd.escrever(
+        "UPDATE onr_ep_pedidos SET id_status=%s, situacao=%s, prenotacao_numero=%s, "
+        "prenotacao_data=COALESCE(NULLIF(%s,''), prenotacao_data), "
+        "prenotacao_vencimento=COALESCE(NULLIF(%s,''), prenotacao_vencimento), "
+        "status_em=CASE WHEN %s=1 THEN %s ELSE status_em END, erro_ficha=NULL, "
+        "ficha_conferida_em=%s, atualizado_em=%s WHERE id=%s",
+        (f["id_status"], sit, numero, f["prenotacao_data"], f["prenotacao_vencimento"],
+         1 if mudou else 0, agora, agora, agora, int(pedido_id)))
+    return {"mudou": mudou, "situacao": sit}
+
+
+def pedidos_a_conferir(con, amb: str, *, listados: set[int], fora: set[int], limite: int,
+                       conferidos_ate: str | None) -> list[dict]:
+    """Os pedidos abertos AQUI que a lista não resolve: os que não vieram nela
+    (fecharam no ONR ou passaram da janela) e os que ainda não têm número de
+    prenotação. Primeiro os que esperam prenotação — são os que cobram alguém —,
+    e entre eles o conferido há mais tempo. SÓ LÊ.
+
+    `listados` são os ids que vieram na lista; `fora`, os que esta leitura já
+    trata; `conferidos_ate` deixa de lado o que se conferiu depois disso."""
+    init_schema(con)
+    vez = "COALESCE(ficha_conferida_em, ficha_em, recebido_em)"
+    filtro, args = "", [amb]
+    if conferidos_ate:
+        filtro = f"AND {vez} <= %s "
+        args.append(conferidos_ate)
+    linhas = banco(con).ler(
+        "SELECT id, id_contrato, protocolo, ficha_lida, prenotacao_numero FROM onr_ep_pedidos "
+        f"WHERE ambiente=%s AND situacao IN ('A_PRENOTAR','EM_ANDAMENTO') {filtro}"
+        f"ORDER BY (situacao <> 'A_PRENOTAR'), {vez}, id", tuple(args))
+    return [dict(x) for x in linhas if x["id"] not in fora
+            and (x["id"] not in listados or not (x["prenotacao_numero"] or "").strip())
+            ][:max(0, int(limite))]
+
+
 def guardar_anexos(con, pedido_id: int, xml_anexos: str, agora: str) -> int:
     """Os anexos com o nome e a URL. Os que já estavam ficam; só entra o novo.
     O ARQUIVO não se baixa nesta etapa."""
@@ -503,8 +601,12 @@ def guardar_anexos(con, pedido_id: int, xml_anexos: str, agora: str) -> int:
 
 
 def anotar_erro_da_ficha(con, pedido_id: int, erro: str, agora: str) -> None:
-    banco(con).escrever("UPDATE onr_ep_pedidos SET erro_ficha=%s, atualizado_em=%s WHERE id=%s",
-                        (str(erro)[:500], agora, int(pedido_id)))
+    """O erro também conta como conferência: a ficha que o ONR não devolve vai
+    para o fim da vez, e não segura as outras."""
+    init_schema(con)
+    banco(con).escrever("UPDATE onr_ep_pedidos SET erro_ficha=%s, ficha_conferida_em=%s, "
+                        "atualizado_em=%s WHERE id=%s",
+                        (str(erro)[:500], agora, agora, int(pedido_id)))
 
 
 # ------------------------------------------------------------ a leitura
@@ -544,8 +646,10 @@ def fechar_leitura(con, leitura_id: int, situacao: str, agora: str, *, listados=
 
 def ler(db, amb: str, *, hoje: date, agora: Callable[[], str], origem: str = ORIGEM_ROBO,
         dias: int = 30, fichas_por_leitura: int = 25, paginas_no_maximo: int = 20,
+        conferencias_por_leitura: int = CONFERENCIAS_POR_LEITURA,
         pasta=None, transporte=None, certificado: dict | None = None) -> dict:
-    """Uma leitura inteira do e-Protocolo: lista, fichas novas, anexos. SÓ LÊ.
+    """Uma leitura inteira do e-Protocolo: lista, fichas novas, anexos e a
+    conferência dos abertos que a lista não resolve (`pedidos_a_conferir`). SÓ LÊ.
 
     `db` tem `transaction()`; a rede acontece entre as transações. Cada chamada
     custa um login (o ONR devolve 1 token, medido em 09/10/2026), e por isso a
@@ -561,6 +665,7 @@ def ler(db, amb: str, *, hoje: date, agora: Callable[[], str], origem: str = ORI
                            certificado=certificado)
         de, ate = (hoje - timedelta(days=dias)).isoformat(), hoje.isoformat()
         pendentes: list[tuple[int, dict, str]] = []
+        listados: set[int] = set()
         pagina, paginas = 1, 1
         while pagina <= min(paginas, paginas_no_maximo):
             sessao.pedidos_do_eprotocolo(de=de, ate=ate, pagina=pagina)
@@ -568,10 +673,11 @@ def ler(db, amb: str, *, hoje: date, agora: Callable[[], str], origem: str = ORI
             with db.transaction() as con:
                 for item in itens:
                     r = guardar_da_lista(con, amb, item, agora())
+                    listados.add(r["pedido_id"])
                     numeros["listados"] += 1
                     numeros["novos"] += 1 if r["novo"] else 0
                     numeros["atualizados"] += 1 if r["mudou"] else 0
-                    if r["ficha"] or r["anexos"]:
+                    if r["ficha"] or r["reler"]:
                         pendentes.append((r["pedido_id"], r, item["protocolo"]))
             pagina += 1
     except (WS.WSOficioError, EProtocoloRIError, ValueError, OSError) as erro:
@@ -579,31 +685,60 @@ def ler(db, amb: str, *, hoje: date, agora: Callable[[], str], origem: str = ORI
         with db.transaction() as con:
             fechar_leitura(con, leitura_id, "ERRO", agora(), erro=motivo, **numeros)
         return {"situacao": "ERRO", "erro": motivo, "leitura_id": leitura_id, "falhas": [],
-                "sobraram": 0, **numeros}
+                "sobraram": 0, "conferidos": 0, **numeros}
     sobraram = max(0, len(pendentes) - fichas_por_leitura)
-    for pedido_id, r, protocolo in pendentes[:fichas_por_leitura]:
-        id_contrato = _id_contrato(db, pedido_id)
+
+    def buscar(pedido_id: int, id_contrato: int, protocolo: str, *, primeira: bool,
+               sempre_anexos: bool) -> dict | None:
+        """A ficha de um pedido (a primeira vez ou a conferência) e os anexos."""
+        r = {"mudou": False, "situacao": ""}
         try:
-            if r["ficha"]:
-                sessao.pedido_do_eprotocolo(id_contrato)
-                xml_ficha = resultado_cru(gravador.ultima["GetPedidoAC_V8"], "GetPedidoAC_V8")
-                with db.transaction() as con:
-                    guardar_ficha(con, pedido_id, xml_ficha, agora())
-                numeros["fichas"] += 1
-            sessao.anexos_do_eprotocolo(id_contrato)
+            sessao.pedido_do_eprotocolo(id_contrato)
+            xml_ficha = resultado_cru(gravador.ultima["GetPedidoAC_V8"], "GetPedidoAC_V8")
             with db.transaction() as con:
-                guardar_anexos(con, pedido_id, gravador.ultima["ListAnexosAC"], agora())
+                if primeira:
+                    guardar_ficha(con, pedido_id, xml_ficha, agora())
+                    numeros["fichas"] += 1
+                else:
+                    r = atualizar_da_ficha(con, pedido_id, xml_ficha, agora())
+            if sempre_anexos or (r["mudou"] and r["situacao"] in ABERTAS):
+                sessao.anexos_do_eprotocolo(id_contrato)
+                with db.transaction() as con:
+                    guardar_anexos(con, pedido_id, gravador.ultima["ListAnexosAC"], agora())
         except (WS.WSOficioError, EProtocoloRIError, ValueError, OSError) as erro:
             motivo = f"{type(erro).__name__}: {erro}"[:400]
             falhas.append(f"{protocolo or id_contrato}: {motivo}")
             with db.transaction() as con:
                 anotar_erro_da_ficha(con, pedido_id, motivo, agora())
+            return None
+        return r
+
+    for pedido_id, r, protocolo in pendentes[:fichas_por_leitura]:
+        buscar(pedido_id, _id_contrato(db, pedido_id), protocolo, primeira=r["ficha"],
+               sempre_anexos=True)
+    conferidos_ate = None
+    if origem != ORIGEM_TELA:
+        conferidos_ate = (datetime.fromisoformat(str(agora())[:19])
+                          - timedelta(minutes=MINUTOS_ENTRE_CONFERENCIAS)).isoformat()
+    with db.transaction() as con:
+        a_conferir = pedidos_a_conferir(con, amb, listados=listados, fora={p[0] for p in pendentes},
+                                   limite=conferencias_por_leitura,
+                                   conferidos_ate=conferidos_ate)
+    conferidos = 0
+    for p in a_conferir:
+        primeira = not p["ficha_lida"]
+        r = buscar(int(p["id"]), int(p["id_contrato"]), p["protocolo"], primeira=primeira,
+                   sempre_anexos=primeira)
+        if r is not None:
+            conferidos += 1
+            numeros["atualizados"] += 1 if r["mudou"] else 0
     situacao = "PARCIAL" if falhas else "OK"
     with db.transaction() as con:
         fechar_leitura(con, leitura_id, situacao, agora(),
                        erro=" | ".join(falhas) if falhas else None, **numeros)
     return {"situacao": situacao, "leitura_id": leitura_id, "falhas": falhas,
-            "sobraram": sobraram, "metodos": list(gravador.metodos), **numeros}
+            "sobraram": sobraram, "conferidos": conferidos,
+            "metodos": list(gravador.metodos), **numeros}
 
 
 def _id_contrato(db, pedido_id: int) -> int:
@@ -922,6 +1057,8 @@ def rodada(ctx) -> dict:
     r = ler(ctx.db, amb, hoje=ctx.hoje, agora=agora, origem=ORIGEM_ROBO,
             dias=int(par.get("dias", 30) or 30),
             fichas_por_leitura=max(1, min(100, int(par.get("fichas_por_leitura", 25) or 25))),
+            conferencias_por_leitura=max(0, min(50, int(par.get(
+                "conferencias_por_leitura", CONFERENCIAS_POR_LEITURA)))),
             pasta=ctx.pasta_dados)
     if r["situacao"] == "ERRO":
         return PROC._nao_mediu("os títulos do e-Protocolo do ONR", r["erro"])
@@ -930,6 +1067,8 @@ def rodada(ctx) -> dict:
     a_prenotar = [p for p in lista if p["situacao"] == "A_PRENOTAR"]
     perigo = [p for p in a_prenotar if any(a["nivel"] == "perigo" for a in p["alertas"])]
     partes = [f"{r['listados']} na lista do ONR, {r['novos']} novo(s), {r['fichas']} ficha(s) lida(s)"]
+    if r["conferidos"]:
+        partes.append(f"{r['conferidos']} conferido(s) de novo pela ficha")
     if a_prenotar:
         partes.append(f"{len(a_prenotar)} esperando prenotação")
     if perigo:

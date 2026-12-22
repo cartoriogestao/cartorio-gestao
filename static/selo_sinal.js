@@ -10,6 +10,10 @@
   duas saídas: resolver primeiro, ou lavrar assim mesmo. Quem decide é quem
   lavra; o servidor faz o que sempre fez (o selo sai depois do ato, ou o ato
   fica aguardando cobertura). Não grava nada no navegador.
+
+  A EXCEÇÃO É O DOCUMENTO DA PARTE (P011, 22/12/2026): com `data-impede` o
+  Tribunal recusaria o CPF/CNPJ e o servidor não pede o selo. O aviso manda
+  corrigir e não oferece «assim mesmo».
 */
 (function () {
   "use strict";
@@ -23,8 +27,13 @@
   }
 
   function corAtual(el) {
+    if (el.hidden) return "";       // sem resposta do servidor, não há sinal
     var corpo = el.querySelector("[data-cor]");
     return corpo ? corpo.getAttribute("data-cor") : "";
+  }
+
+  function impede(el) {
+    return !el.hidden && !!el.querySelector("[data-impede]");
   }
 
   function atualizar(el) {
@@ -82,15 +91,19 @@
     aviso.className = "selo-sinal-aviso";
     aviso.setAttribute("role", "alert");
     var p = document.createElement("p");
-    p.textContent = "O selo não vai sair assim. Se continuar agora, "
-      + (el.getAttribute("data-se-nao-sair") || "a tela mostra o que falta") + ".";
+    var preso = impede(el);
+    p.textContent = preso
+      ? "O Tribunal não sela com este documento. Corrija o CPF/CNPJ indicado "
+        + "acima e clique de novo."
+      : "O selo não vai sair assim. Se continuar agora, "
+        + (el.getAttribute("data-se-nao-sair") || "a tela mostra o que falta") + ".";
     aviso.appendChild(p);
     var escolha = document.createElement("div");
     escolha.className = "selo-sinal-escolha";
     var resolver = document.createElement("button");
     resolver.type = "button";
     resolver.className = "primary";
-    resolver.textContent = "Resolver primeiro";
+    resolver.textContent = preso ? "Entendi" : "Resolver primeiro";
     resolver.addEventListener("click", function () {
       aviso.remove();
       var primeiro = el.querySelector(".selo-sinal-botoes a");
@@ -106,7 +119,7 @@
       else botao.click();
     });
     escolha.appendChild(resolver);
-    escolha.appendChild(assim);
+    if (!preso) escolha.appendChild(assim);
     aviso.appendChild(escolha);
     el.appendChild(aviso);
     el.scrollIntoView({block: "center", behavior: "smooth"});
@@ -120,10 +133,10 @@
     form.addEventListener("change", function () { adiar(el, ESPERA_CAMPO); });
     form.addEventListener("input", function (ev) {
       var alvo = ev.target;
-      // Só os campos que mudam o selo (código, folhas, quantidade): o teor do
+      // Só os campos que mudam o selo (código, folhas, quantidade, documento): o teor do
       // ato e os nomes não refazem a conta a cada letra.
       if (alvo && alvo.tagName === "INPUT"
-          && (alvo.type === "number" || /codigo|folhas|qtd/.test(alvo.name || ""))) {
+          && (alvo.type === "number" || /codigo|folhas|qtd|documento/.test(alvo.name || ""))) {
         adiar(el, ESPERA_DIGITACAO);
       }
     });

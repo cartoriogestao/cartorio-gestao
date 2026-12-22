@@ -1247,7 +1247,8 @@ def _pedido_do_onr(casa, *, status="Em aberto", custas_em="2026-01-01T00:00:00",
                VALUES ('PRODUCAO','S99000000001D',%s,'2026-01-01T00:00:00','90.00','4',%s,
                        %s,%s,%s,%s,'<x/>','NOVO','90.00',%s,'mario',%s,%s) RETURNING id""",
             (tipo, status, COMPRADORA["nome"], str(PRIMEIRA_MATRICULA), mid,
-             json.dumps({"TIPO_COBRANCA": cobranca}), custas_em, db.now(), db.now()))[0]["id"]
+             json.dumps({"TIPO_COBRANCA": cobranca,
+                         "SOLICITANTE/CPFCNPJ": COMPRADORA["cpf_fmt"]}), custas_em, db.now(), db.now()))[0]["id"]
         AUTO.sincronizar(con, "PRODUCAO", db.now())
     return int(pid)
 
@@ -1286,6 +1287,8 @@ def test_o_pedido_do_onr_aprovado_emite_pela_rota_da_casa_e_sela_pago_no_onr(cas
     cert = _um(casa, "SELECT * FROM ri_certidoes WHERE id=%s", (a["certidao_id"],))
     assert cert["finalidade"] == "Pedido ONR S99000000001D" and not cert["cancelada"]
     assert cert["emitida_por_nome"] == ESCREVENTE["nome"]           # quem clicou
+    # o CPF do solicitante, que o TJ exige na certidão do RI (P011, 22/12/2026)
+    assert cert["requerente_documento"] == COMPRADORA["cpf"]
     cobertura = _um(casa, "SELECT forma FROM cx_selo_coberturas WHERE tabela='ri_certidoes' "
                           "AND ato_id=%s ORDER BY id LIMIT 1", (a["certidao_id"],))
     assert cobertura and cobertura["forma"] == "CENTRAL_ONR"

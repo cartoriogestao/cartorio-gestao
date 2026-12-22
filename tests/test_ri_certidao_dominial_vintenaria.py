@@ -146,7 +146,8 @@ def _emitir(casa, mid, tipo, **extra):
     tela = casa["c"].get(f"/registro-imoveis/{mid}").get_data(as_text=True)
     resposta = casa["c"].post(f"/registro-imoveis/{mid}/certidao", data={
         "csrf_token": _token(tela), "tipo": tipo, "fonte_corpo": "TEXTO",
-        "requerente": "FULANO DE TAL", **extra}, follow_redirects=True)
+        "requerente": "FULANO DE TAL",
+        "requerente_documento": "11144477735", **extra}, follow_redirects=True)
     con = _con(casa)
     linha = con.execute(
         "SELECT * FROM ri_certidoes ORDER BY id DESC LIMIT 1").fetchone()

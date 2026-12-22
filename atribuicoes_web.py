@@ -4470,6 +4470,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         titulo_volta = numero_digitado(request.form.get("titulo_id"))
 
         def voltar_daqui():
+            # A FILA DE SELAR (PR012, fase 5) manda `voltar=fila`: o clique
+            # volta para ela, e não para a tela de origem do botão.
+            if _campo("voltar") == "fila":
+                return redirect(url_for("protesto_pronto_para_selar"))
             if titulo_volta:
                 return redirect(url_for("protesto_titulo",
                                         titulo_id=titulo_volta))
@@ -4556,6 +4560,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         titulo_volta = numero_digitado(request.form.get("titulo_id"))
 
         def voltar_daqui():
+            # A FILA DE SELAR (PR012, fase 5) manda `voltar=fila`: o clique
+            # volta para ela, e não para a tela de origem do botão.
+            if _campo("voltar") == "fila":
+                return redirect(url_for("protesto_pronto_para_selar"))
             if titulo_volta:
                 return redirect(url_for("protesto_titulo",
                                         titulo_id=titulo_volta))
@@ -4593,6 +4601,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         titulo_volta = numero_digitado(request.form.get("titulo_id"))
 
         def voltar_daqui():
+            # A FILA DE SELAR (PR012, fase 5) manda `voltar=fila`: o clique
+            # volta para ela, e não para a tela de origem do botão.
+            if _campo("voltar") == "fila":
+                return redirect(url_for("protesto_pronto_para_selar"))
             if titulo_volta:
                 return redirect(url_for("protesto_titulo",
                                         titulo_id=titulo_volta))
@@ -15485,6 +15497,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         with db.connect() as con:
             quadro = PESS.listar(con)
         return render_template("protesto_encerrados_sem_selo.html", **quadro)
+
+    @app.route("/protesto/pronto-para-selar")
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_pronto_para_selar():
+        """A FILA DE SELAR (PR012, fase 5, 16/12/2026). SÓ LÊ.
+
+        As três filas de selo do Protesto num lugar só — protestos, intimações e
+        desfechos pagos —, com as exceções no topo (o que segura o retorno da
+        CRA, o que ficou de fora e o que espera o caixa) e quem sela (D6). Os
+        botões postam nas rotas de selar de sempre, com `voltar=fila`; elas
+        recusam a conta de robô. Esta rota não está em `rotas_do_robo`.
+        """
+        import protesto_fila_de_selar as PFS
+        from datetime import datetime as _dt
+        with db.connect() as con:
+            fila = PFS.quadro(con, agora=_dt.fromisoformat(agora()[:19]))
+        return render_template("protesto_pronto_para_selar.html", **fila)
 
     @app.route("/protesto/a-protestar")
     @roles_required("ADMIN", "MANAGER", "USER")

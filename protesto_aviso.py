@@ -53,7 +53,9 @@ O AVISO E O INSTRUMENTO; A INTIMACAO E O ATO
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -804,7 +806,7 @@ def publicar_edital(con: sqlite3.Connection, aviso_id: int, *, sv: dict,
     # (T040). `lancar_intimacao` recusaria de qualquer jeito; aqui a recusa
     # vem antes de o número do edital ser reservado.
     _recusar_se_desistencia_pendente(bd, int(aviso["titulo_id"]))
-    caminho = depois_da_nao_entrega(bd, aviso)
+    caminho = depois_da_nao_entrega(bd, aviso, hoje=hoje)
     if caminho["edital"] == "RECUSADO":
         raise AvisoError(caminho["frase"])
     porque = " ".join(str(justificativa or "").split())
@@ -1329,27 +1331,62 @@ ROTULO_DO_DESTAQUE = {
 #   § 6º, II): lavra-se a intimação digital, e edital não cabe;
 #   pagou — o devedor pagou pela plataforma: o caminho é a baixa na ficha;
 #   não deu — terminou sem intimar: o edital está liberado;
-#   entregue — a mensagem chegou e o devedor não a abriu (27/10/2026): os dois
-#   caminhos ficam abertos, e quem escolhe é o oficial — ver abaixo;
-#   o resto — está correndo: o edital espera, ou vai com o motivo escrito.
+#   entregue — a mensagem chegou e o devedor não confirmou: não vale como
+#   intimação (22/12/2026) — ver abaixo;
+#   o resto — está correndo: o edital espera o fim dos 3 dias úteis, ou vai
+#   com o motivo escrito.
 RESOLVE_CONFIRMOU = frozenset({"INTIMADO"})
 RESOLVE_PAGOU = frozenset({"PAGO"})
 RESOLVE_NAO_DEU = frozenset({"NAO_ENRIQUECIDO", "SEM_RESPOSTA", "REJEITADO",
                              "CANCELADO"})
-# A ENTREGA SEM LEITURA NÃO ESPERA PARA SEMPRE — 27/10/2026. Relato do oficial:
-# «não consegui mandar um título que foi pra intimação digital para edital».
-# `ENTREGUE` caía no «está correndo», e o edital ficava escondido atrás do
-# motivo escrito. O CN-MA, art. 919, § 1º, considera a intimação eletrônica
-# «cumprida quando comprovada por esse mesmo meio a entrega no referido
-# endereço» — então lavrar a digital é possível; mas a casa pode não ter a
-# entrega sem leitura por suficiente, e mandar ao edital. Os dois botões
-# aparecem lado a lado; o sistema não escolhe.
+# AS TRÊS REGRAS DO OFICIAL, 22/12/2026. Substituem a escolha de 27/10/2026,
+# em que a entrega sem leitura podia lavrar a digital ou ir ao edital, e o prazo
+# do CN-MA, art. 919, § 2º, não era regra aqui:
 #
-# E O § 2º NÃO VIROU REGRA AQUI, de propósito: ele fala da intimação «feita na
-# forma do caput» e manda refazê-la pelo art. 14 da Lei 9.492 — não diz que a
-# mensagem digital sem resposta em três dias libera o edital. Ler isso nele
-# seria a máquina decidindo o que a norma não decide.
+#   1. ESPERA-SE SÓ ATÉ O FIM DOS 3 DIAS ÚTEIS do envio (Lei 9.492/1997, art.
+#      14, § 4º; CNN art. 368, § 1º; CN-MA art. 919, § 2º). No dia útil
+#      seguinte o edital fica liberado, ainda que a plataforma não tenha
+#      encerrado. A intimação em papel que a norma manda fazer depois da
+#      eletrônica esta casa já fez ANTES: é o aviso não entregue.
+#   2. «ESGOTAR» (CN-MA art. 922) é uma ida ao endereço e a Resolve; quando o
+#      motivo foi «Ausente» ou «Fechado», mais uma SEGUNDA IDA, em outro dia.
+#   3. ENTREGUE SEM CONFIRMAÇÃO NÃO VALE COMO INTIMAÇÃO (Lei 9.492/1997, art.
+#      14, § 3º; CN-MA art. 921, § 6º, II): segue para o edital.
 RESOLVE_ENTREGUE = frozenset({"ENTREGUE"})
+DIAS_UTEIS_DA_RESOLVE = 3
+MOTIVOS_DA_SEGUNDA_IDA = frozenset({11, 12})        # Ausente, Fechado
+_LIMITE_DA_PLATAFORMA = re.compile(
+    r'"dataLimiteEsteira"\s*:\s*"(\d{4}-\d{2}-\d{2})')
+
+
+def limite_da_resolve(con: Any, ultima: dict) -> str | None:
+    """O último dia de espera daquela intimação (ISO). Só LÊ.
+
+    A própria plataforma grava a data (`dataLimiteEsteira`), e ela confere com
+    os 3 dias úteis do envio nas intimações medidas em 22/12/2026. Vale a MAIOR
+    das duas contas: feriado local que só uma conhece não encurta a espera.
+    """
+    from datetime import date as _date
+    from ri_schema import soma_dias_uteis
+    datas = _LIMITE_DA_PLATAFORMA.findall(str(ultima.get("historico") or ""))[:1]
+    try:
+        dia = _date.fromisoformat(str(ultima.get("enviada_em") or "")[:10])
+        datas.append(soma_dias_uteis(dia, DIAS_UTEIS_DA_RESOLVE,
+                                     _feriados(con)).isoformat())
+    except ValueError:
+        pass
+    return max(datas) if datas else None
+
+
+def falta_a_segunda_ida(con: Any, aviso: Any) -> bool:
+    """O devedor estava ausente, ou o lugar fechado, e só se foi lá num dia?
+    Só LÊ. Duas idas no mesmo dia contam como uma."""
+    aviso = dict(aviso)
+    if _inteiro(aviso.get("motivo")) not in MOTIVOS_DA_SEGUNDA_IDA:
+        return False
+    dias = {str(t.get("quando") or "")[:10]
+            for t in tentativas(con, int(aviso["id"])) if not t.get("entregue")}
+    return len(dias - {""}) < 2
 
 
 def _ultima_na_resolve(con: sqlite3.Connection, titulo_id: int) -> dict | None:
@@ -1360,7 +1397,7 @@ def _ultima_na_resolve(con: sqlite3.Connection, titulo_id: int) -> dict | None:
     import centrais_cred as CRED
     linha = bd.um(
         """SELECT id, identificador, intimacao_id, estado, estado_em,
-                  enviada_em
+                  enviada_em, consultado_em, historico
              FROM rs_intimacoes
             WHERE titulo_id = %s AND ambiente = %s
             ORDER BY id DESC LIMIT 1""",
@@ -1368,17 +1405,20 @@ def _ultima_na_resolve(con: sqlite3.Connection, titulo_id: int) -> dict | None:
     return dict(linha) if linha else None
 
 
-def depois_da_nao_entrega(con: sqlite3.Connection, aviso: Any) -> dict:
+def depois_da_nao_entrega(con: sqlite3.Connection, aviso: Any, *,
+                          hoje: str | None = None) -> dict:
     """O próximo passo do aviso que não foi entregue. Só LÊ.
 
-    Devolve `passo` (RESOLVE, AGUARDAR, LAVRAR_DIGITAL, ENTREGUE, PAGO ou
-    EDITAL),
-    `edital` (LIBERADO, JUSTIFICAR ou RECUSADO), a `frase` para a tela e o
-    `resumo` que vai escrito no ato da intimação por edital.
+    Devolve `passo` (RESOLVE, AGUARDAR, ATUALIZAR, SEGUNDA_IDA, LAVRAR_DIGITAL,
+    PAGO ou EDITAL), `edital` (LIBERADO, JUSTIFICAR ou RECUSADO), a `frase` para
+    a tela, o `resumo` que vai escrito no ato da intimação por edital,
+    `segunda_ida` (falta voltar ao endereço) e `limite` (o último dia de espera
+    da Resolve).
 
-    **NÃO JULGA PRAZO.** Quando a Resolve ainda está correndo, o edital não é
-    recusado: ele pede o motivo escrito. Quem decide se dá para esperar a
-    plataforma dentro do tríduo é o oficial — a regra de 24/08/2026.
+    **O PRAZO É O DAS TRÊS REGRAS de 22/12/2026** (no alto). Antes do fim dele,
+    ou sem a segunda ida, o edital não é recusado: pede o motivo escrito.
+    Vencido o prazo sem ninguém ter perguntado à plataforma DEPOIS dele, o passo
+    é ATUALIZAR: a confirmação pode ter chegado no último dia.
     """
     import resolve_intimacao as RS
     titulo_id = int(aviso["titulo_id"])
@@ -1393,6 +1433,8 @@ def depois_da_nao_entrega(con: sqlite3.Connection, aviso: Any) -> dict:
               else {"pode_ir": False, "porque_nao": "o título não existe"})
     ultima = _ultima_na_resolve(bd, titulo_id)
     estado = str((ultima or {}).get("estado") or "").strip().upper()
+    hoje = str(hoje or datetime.now().isoformat())[:10]
+    limite = limite_da_resolve(bd, ultima) if ultima else None
 
     if ultima is None and classe["pode_ir"]:
         passo, edital = "RESOLVE", "JUSTIFICAR"
@@ -1421,26 +1463,56 @@ def depois_da_nao_entrega(con: sqlite3.Connection, aviso: Any) -> dict:
         frase = (f"A Intimação Digital não deu certo (a Resolve diz "
                  f"«{estado}»). O caminho é o edital.")
         resumo = f"não deu ({ultima['identificador']}, {estado})"
-    elif estado in RESOLVE_ENTREGUE:
-        passo, edital = "ENTREGUE", "LIBERADO"
-        frase = ("A Resolve ENTREGOU a mensagem ao devedor, mas ele não a "
-                 "abriu. Pelo CN-MA art. 919, § 1º, a intimação eletrônica se "
-                 "considera cumprida com a entrega comprovada pelo mesmo meio "
-                 "— dá para lavrar a intimação digital. Se a casa não tiver a "
-                 "entrega sem leitura por suficiente, publique o edital. A "
-                 "escolha é do oficial.")
-        resumo = f"entregue sem leitura ({ultima['identificador']})"
     else:
-        passo, edital = "AGUARDAR", "JUSTIFICAR"
         enviada = str(ultima.get("enviada_em") or "")[:10]
-        frase = (f"A Intimação Digital foi enviada em {_br(enviada)} e está "
-                 f"«{estado or 'sem resposta ainda'}». Espere a confirmação "
-                 f"(atualize os estados) — se ela não vier a tempo, publique "
-                 f"o edital dizendo por quê.")
-        resumo = (f"em curso ({ultima['identificador']}, "
-                  f"{estado or 'sem resposta'})")
+        como = ("ENTREGUE, sem a confirmação do devedor"
+                if estado in RESOLVE_ENTREGUE else
+                f"«{estado or 'sem resposta ainda'}»")
+        frase = f"A Intimação Digital foi enviada em {_br(enviada)} e está {como}. "
+        if estado in RESOLVE_ENTREGUE:
+            frase += ("A entrega sem confirmação não vale como intimação (Lei "
+                      "9.492/1997, art. 14, § 3º; CN-MA art. 921, § 6º, II). ")
+        olhada = max(str(ultima.get("consultado_em") or ""),
+                     str(ultima.get("estado_em") or ""))[:10]
+        if limite is None or hoje <= limite:
+            passo, edital = "AGUARDAR", "JUSTIFICAR"
+            frase += ("Espere a confirmação"
+                      + (f" até {_br(limite)}, o fim dos 3 dias úteis" if limite
+                         else "")
+                      + "; depois disso o edital fica liberado.")
+            resumo = (f"em curso ({ultima['identificador']}, "
+                      f"{estado or 'sem resposta'})")
+        elif olhada <= limite:
+            passo, edital = "ATUALIZAR", "JUSTIFICAR"
+            frase += (f"Os 3 dias úteis terminaram em {_br(limite)}, e a Resolve "
+                      f"não foi consultada depois disso. Clique em «Atualizar "
+                      f"os estados na Resolve» antes de publicar o edital: a "
+                      f"confirmação pode ter chegado no último dia.")
+            resumo = (f"prazo vencido em {_br(limite)}, sem nova consulta "
+                      f"({ultima['identificador']}, {estado or 'sem resposta'})")
+        else:
+            passo, edital = "EDITAL", "LIBERADO"
+            frase += (f"Os 3 dias úteis terminaram em {_br(limite)} sem a "
+                      f"confirmação (Lei 9.492/1997, art. 14, § 4º). O caminho "
+                      f"é o edital.")
+            resumo = (f"sem confirmação até {_br(limite)}, 3 dias úteis do "
+                      f"envio ({ultima['identificador']}, "
+                      f"{estado or 'sem resposta'})")
+    # A SEGUNDA IDA (regra 2 de 22/12/2026) vale para todo caminho que termina
+    # em edital, com ou sem a Resolve. Não segura a Resolve: as duas correm
+    # juntas, nos mesmos 3 dias.
+    segunda = edital != "RECUSADO" and falta_a_segunda_ida(bd, aviso)
+    if segunda:
+        frase = frase.replace(" O caminho é o edital.", "")
+        frase += (f" Antes do edital, falta a segunda ida ao endereço: na primeira, o motivo foi "
+                  f"«{motivo_rotulo(dict(aviso).get('motivo'))}». Volte em outro "
+                  f"dia e em outro horário, e registre aqui.")
+        resumo += "; uma só ida ao endereço"
+        if passo == "EDITAL":
+            passo, edital = "SEGUNDA_IDA", "JUSTIFICAR"
     return {"passo": passo, "edital": edital, "frase": frase,
             "resumo": resumo, "resolve": ultima, "estado": estado,
+            "segunda_ida": segunda, "limite": limite,
             "pode_ir": bool(classe.get("pode_ir")),
             "porque_nao": classe.get("porque_nao") or ""}
 
@@ -1464,25 +1536,19 @@ def lavrar_intimacao_digital(con: sqlite3.Connection, aviso_id: int, *,
             f"O aviso {aviso['numero']}/{aviso['ano']} está "
             f"{aviso['situacao']}. A intimação digital entra no lugar do "
             f"aviso que não foi entregue.")
-    caminho = depois_da_nao_entrega(bd, aviso)
-    # A ENTREGA SEM LEITURA TAMBÉM LAVRA (27/10/2026), quando o oficial a tem
-    # por suficiente — CN-MA art. 919, § 1º. O comprovante diz qual das duas
-    # foi, porque o termo e a certidão vão ser lidos por quem não estava aqui.
-    if caminho["passo"] not in ("LAVRAR_DIGITAL", "ENTREGUE"):
+    caminho = depois_da_nao_entrega(bd, aviso, hoje=agora)
+    # A ENTREGA SEM CONFIRMAÇÃO NÃO LAVRA MAIS (regra 3 de 22/12/2026; de
+    # 27/10 até aqui lavrava, por escolha do oficial). A que já foi lavrada
+    # assim continua valendo como prova (`protesto_prova`).
+    if caminho["passo"] != "LAVRAR_DIGITAL":
         raise AvisoError(
             "A Resolve ainda não confirmou a intimação deste devedor. "
             + caminho["frase"])
-    so_entregue = caminho["passo"] == "ENTREGUE"
     ultima = caminho["resolve"] or {}
     quando = str(ultima.get("estado_em") or "")[:10]
-    if so_entregue:
-        como = (", entregue no endereço eletrônico do devedor pela plataforma"
-                + (f" em {_br(quando)}" if quando else "")
-                + ", sem leitura (CN-MA art. 919, § 1º)")
-    else:
-        como = (", confirmada pela plataforma"
-                + (f" em {_br(quando)}" if quando else "")
-                + " (CN-MA art. 921, § 6º, II)")
+    como = (", confirmada pela plataforma"
+            + (f" em {_br(quando)}" if quando else "")
+            + " (CN-MA art. 921, § 6º, II)")
     lavrado = PT.lancar_intimacao(
         con, int(aviso["titulo_id"]), modo="PESSOAL", digital=True,
         agora=agora, usuario=usuario,
@@ -1492,8 +1558,7 @@ def lavrar_intimacao_digital(con: sqlite3.Connection, aviso_id: int, *,
     bd.escrever("UPDATE pt_avisos SET ato_id=%s WHERE id=%s",
                 (lavrado["ato_id"], int(aviso_id)))
     return {"aviso_id": int(aviso_id), "ato_id": lavrado["ato_id"],
-            "identificador": ultima.get("identificador"),
-            "so_entregue": so_entregue}
+            "identificador": ultima.get("identificador")}
 
 
 # --------------------------------------- o comprovante da intimação entregue

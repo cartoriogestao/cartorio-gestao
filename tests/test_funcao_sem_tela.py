@@ -895,6 +895,9 @@ ACHADAS_EM_09_12_2026: dict[str, str] = {
     # O retorno da automação enviado à CRA (PR012, fase 4):
     # test_protesto_retorno_envio_automacao guarda.
     "enviar_os_retornos": f"protesto_retorno_envio_automacao — {_CATALOGO}",
+    # A Resolve sem o clique (PR012, fase 4, 22/12/2026):
+    # test_protesto_resolve_automacao guarda.
+    "intimar_pela_resolve": f"protesto_resolve_automacao — {_CATALOGO}",
 }
 
 

@@ -401,7 +401,7 @@ def test_o_edital_lavra_a_intimacao_por_EDITAL_com_codigo(con):
     # só existe como texto num campo não se confere depois.
     tid = titulo(con)
     r = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     ed = AV.publicar_edital(con, r["aviso_id"], sv=SV, hoje=HOJE, agora=AGORA,
                             usuario="tabeliao")
@@ -411,7 +411,7 @@ def test_o_edital_lavra_a_intimacao_por_EDITAL_com_codigo(con):
                       (ed["ato_id"],)).fetchone()
     assert '"modo": "EDITAL"' in ato["detalhe_json"]
     assert "ED-2026-0001" in ato["detalhe_json"]
-    assert "Ausente" in ato["detalhe_json"]     # o motivo vai no comprovante
+    assert "Endereço não encontrado" in ato["detalhe_json"]     # o motivo vai no comprovante
     assert AV.ler(con, r["aviso_id"])["situacao"] == "EDITAL"
     assert con.execute("SELECT situacao FROM pt_titulos WHERE id=?",
                        (tid,)).fetchone()[0] == "INTIMADO"
@@ -438,7 +438,7 @@ def test_edital_de_aviso_entregue_e_recusado(con):
 def test_o_teor_do_edital_traz_o_que_a_lei_manda_e_congela(con):
     tid = titulo(con)
     r = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     ed = AV.publicar_edital(con, r["aviso_id"], sv=SV, hoje=HOJE, agora=AGORA)
 
@@ -466,7 +466,7 @@ def test_o_teor_diz_A_CONFERIR_quando_nao_ha_protocolo(con):
     tid = titulo(con)
     con.execute("UPDATE pt_titulos SET protocolo=NULL WHERE id=?", (tid,))
     r = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     ed = AV.publicar_edital(con, r["aviso_id"], sv=SV, hoje=HOJE, agora=AGORA)
     assert "Protocolo: A CONFERIR" in ed["teor"]
@@ -482,7 +482,7 @@ def test_as_listas_mostram_o_que_esta_esperando(con):
     ra = AV.emitir(con, a, hoje=HOJE, agora=AGORA)
     rb = AV.emitir(con, b, hoje=HOJE, agora=AGORA)
     rc = AV.emitir(con, c, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, rb["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, rb["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     entregar_com_comprovante(con, rc["aviso_id"], agora=AGORA)
 
@@ -503,7 +503,7 @@ def test_a_folha_do_dia_junta_os_editais_publicados(con):
     for n in ("1/1", "2/1"):
         tid = titulo(con, numero=n)
         r = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-        AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=11,
+        AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=2,
                              agora=AGORA)
         AV.publicar_edital(con, r["aviso_id"], sv=SV, hoje=HOJE, agora=AGORA)
 
@@ -530,7 +530,7 @@ def test_o_edital_data_por_extenso_como_todo_papel_da_casa(con):
     """
     tid = titulo(con)
     r = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     ed = AV.publicar_edital(con, r["aviso_id"], sv=SV, hoje=HOJE, agora=AGORA,
                             data_extenso="vinte e cinco de agosto de 2026")
@@ -543,7 +543,7 @@ def test_sem_data_por_extenso_o_edital_sai_com_a_data_crua_e_nao_quebra(con):
     # data como veio, que é feio mas é verdadeiro.
     tid = titulo(con)
     r = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, r["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     ed = AV.publicar_edital(con, r["aviso_id"], sv=SV, hoje=HOJE, agora=AGORA)
     assert f"Cidade Exemplo/MA, {HOJE}." in ed["teor"]

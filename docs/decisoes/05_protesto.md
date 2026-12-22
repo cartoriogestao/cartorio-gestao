@@ -211,6 +211,12 @@ Decisões do módulo de Protesto que valem para qualquer serventia: modelo do t�
 **Fundamento.** Lei 14.711 (intimação eletrônica).
 **No código.** `resolve_api.py`, `rs_schema.py`, `resolve_intimacao.py`, `resolve_web.py`.
 
+### Entre a Resolve e o edital: 3 dias úteis, segunda ida e confirmação
+**Regra.** (1) A Intimação Digital se espera só até o fim dos 3 dias úteis do envio; no dia útil seguinte o edital fica liberado, desde que a Resolve tenha sido consultada depois do prazo. (2) Quando o aviso voltou por «Ausente» ou «Fechado», o edital pede também uma segunda ida ao endereço, em outro dia. (3) Mensagem ENTREGUE sem a confirmação do devedor não vale como intimação e segue para o edital. Fora disso, o edital só sai com o motivo escrito, que fica no ato. A intimação digital já lavrada pela entrega, antes de 22/12/2026, continua valendo como prova.
+**Por quê.** Decisão do oficial em 22/12/2026: não atrasar o protesto além do que a norma pede e chegar ao edital com a prova de que os meios se esgotaram.
+**Fundamento.** Lei 9.492/1997, art. 14, §§ 3º e 4º; CNN, art. 368, § 1º; CN-MA, arts. 919, § 2º, 921, § 6º, II, e 922.
+**No código.** `protesto_aviso.depois_da_nao_entrega`.
+
 ## O que o sistema deliberadamente não faz
 
 ### Não gera o boleto do aviso

@@ -74,6 +74,7 @@
           <td>
             {% if l.livro_id %}
               {{ l.folha_livre }} de {{ l.folhas }}
+              {% if l.aviso %}<div><small class="muted" data-aviso-do-livro>{{ l.aviso }}</small></div>{% endif %}
             {% else %}—{% endif %}
           </td>
           <td>{{ l.proximo_numero }}</td>

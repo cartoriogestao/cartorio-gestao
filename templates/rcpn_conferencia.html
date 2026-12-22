@@ -267,6 +267,10 @@ function imprimirRequerimentoTardio() {
       (papel impresso) é escolhida no bloco de baixo — são coisas diferentes.
     </small></p>
     {% if proximo_assento %}
+    {% if proximo_assento.aviso %}
+    <p class="notice warning" style="grid-column:1/-1" data-aviso-do-livro>
+      {{ proximo_assento.aviso }}</p>
+    {% endif %}
     <p><strong>Livro:</strong> {{ proximo_assento.serie }}
        n.º {{ proximo_assento.livro }}{% if proximo_assento.complemento %} {{ proximo_assento.complemento }}{% endif %}</p>
     <p><strong>Folha do livro:</strong> {{ proximo_assento.folha }}</p>

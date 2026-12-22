@@ -5453,14 +5453,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     "AND encerrado=0 ORDER BY id DESC LIMIT 1",
                     (serie,),
                 )
-                num_row = banco(con).um(
-                    "SELECT proximo FROM nu_numeracao WHERE serie=%s",
-                    (serie,),
-                )
+                # O LUGAR PREVISTO SAI DA MESMA REGRA DA RESERVA (RC018,
+                # 15/12/2026). Ler `folha_atual` mostrava «folha 301» num
+                # livro de 300 folhas; a lavratura encerra o livro esgotado e
+                # abre o seguinte na folha 1. Só lê.
+                try:
+                    import escrituracao as ESC
+                    lugar_previsto = (ESC.previsao(con, serie)
+                                      if serie else None)
+                except LN.LivroError:
+                    lugar_previsto = None
             livro_d = dict(livro) if livro else None
-            termo_previsto = int(num_row["proximo"]) if num_row else None
-            folha_prevista = (livro_d or {}).get("folha_atual") or ""
-            livro_num = (livro_d or {}).get("numero") or ""
+            lugar_previsto = lugar_previsto or {}
+            termo_previsto = lugar_previsto.get("termo")
+            folha_prevista = lugar_previsto.get("rotulo") or ""
+            livro_num = lugar_previsto.get("livro_numero") or ""
+            aviso_do_livro = lugar_previsto.get("aviso") or ""
             data_iso = hoje()
             data_br = ""
             if data_iso and len(data_iso) >= 10:
@@ -5501,14 +5509,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     "nome": valores_form.get("filiacao2_nome") or "",
                 })
             proximo_assento = None
-            if livro_d:
+            if lugar_previsto:
+                # O complemento é do livro aberto; o livro novo nasce sem.
                 proximo_assento = {
-                    "serie": livro_d.get("serie") or serie,
+                    "serie": serie,
                     "livro": livro_num,
-                    "complemento": livro_d.get("complemento") or "",
+                    "complemento": ("" if lugar_previsto.get("livro_novo")
+                                    else (livro_d or {}).get("complemento") or ""),
                     "folha": folha_prevista,
                     "termo": termo_previsto or "",
                     "data_registro": data_br,
+                    "aviso": aviso_do_livro,
                 }
             # A CONFERÊNCIA DOS DADOS (11/10/2026) — a mesma régua que a
             # lavratura aplica, mostrada antes, com o declarante na frente. O

@@ -51,7 +51,8 @@
 <section class="panel">
   <div class="panel-head"><span>{{ livro.nome }}</span><small>{{ livro.fonte }}</small></div>
   <p style="padding:10px 14px 0;margin:0">{{ livro.explica }}
-    {% if lugar %}<small class="muted">Livro aberto: n. {{ lugar.numero }}, folha {{ lugar.folha_atual }} de {{ lugar.folhas }}.</small>{% endif %}</p>
+    {% if lugar %}<small class="muted">Próximo ato: Livro n. {{ lugar.numero }}{% if lugar.folha %}, folha {{ lugar.folha }}{% if lugar.folhas %} de {{ lugar.folhas }}{% endif %}{% endif %}.</small>
+      {% if lugar.aviso %}<small class="muted" data-aviso-do-livro>{{ lugar.aviso }}</small>{% endif %}{% endif %}</p>
   <form method="get" class="rl-filtro">
     <input type="hidden" name="atribuicao" value="{{ atribuicao }}">
     <input type="hidden" name="livro" value="{{ livro.chave }}">

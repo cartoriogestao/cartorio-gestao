@@ -9,6 +9,7 @@ PG_CRC = PG feito pela CRC
 pago = pago {forma}
 pago_com_identificacao = pago {forma} — {identificacao}
 eoficio = pagamento registrado no E-Ofício (forma não consta)
+lugar_tardio = lugar dado em {data}, pela correção de ofício nº {numero}
 sem_forma = forma de pagamento não consta
 sem_emolumentos = não consta
 saldo = {valor} (saldo do título)

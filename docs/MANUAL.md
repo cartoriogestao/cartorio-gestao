@@ -532,6 +532,10 @@ o item continua a pagar, o selo fica travado e a ficha diz «parcial: falta
 R$ X». O **Quitar todos** grava uma forma só para o lote: para dividir entre
 formas, quite item a item.
 
+**Com a cobrança pela instituição de pagamento ligada**, o item pago em
+**dinheiro** se quita direto. Pix, cartão, transferência, depósito bancário ou
+boleto recebidos por fora dela pedem a afirmação do motivo e a ciência.
+
 **Quitação quando entra o valor completo** (titular, 09/12/2026): a rodada da
 cobrança (a cada 30 minutos) olha de novo os protocolos com depósito prévio de
 saldo. Quando o saldo dos depósitos do protocolo é **exatamente** o que falta

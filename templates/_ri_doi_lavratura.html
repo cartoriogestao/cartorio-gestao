@@ -1,0 +1,44 @@
+{% macro escolha(campo, rotulo, opcoes) %}
+  <label>{{ rotulo }}
+    <select name="doi_{{ campo }}">
+      <option value="">Selecione</option>
+      {% for k, v in opcoes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+    </select>
+  </label>
+{% endmacro %}
+<details class="panel span2" data-passo="partes" open>
+  <summary><strong>DOI e CTP • Conferência antes de lavrar</strong></summary>
+  <p>Confirme a incidência em cada registro. Se houver operação imobiliária, preencha os dados
+    do título e as participações das partes, mesmo quando já houver DOI da escritura.
+    Nas averbações sem operação, deixe o quadro em branco.</p>
+  <div class="form-grid">
+    {{ escolha('operacao','Operação imobiliária', tabelas_doi.operacoes) }}
+    <label>Se não houver operação, justifique pelo título
+      <input name="doi_justificativa" maxlength="220"></label>
+    <label>Descrição para outras operações<input name="doi_descricao_outras" maxlength="30"></label>
+    {{ escolha('natureza_titulo','Natureza do título', tabelas_doi.naturezas) }}
+    <label>Ficha do ato<input name="doi_folha_ato" maxlength="7" placeholder="Ex. 2-2v"></label>
+    {{ escolha('doi_anterior','O título menciona emissão anterior?', {'1':'Sim','0':'Não'}) }}
+    <label>Data do negócio<input type="date" name="doi_data_negocio"></label>
+    {{ escolha('tipo_imovel','Tipo do imóvel', tabelas_doi.imoveis) }}
+    {% if (m.rural_urbano or '').upper().startswith('R') %}
+      <label>Denominação rural<input name="doi_denominacao" maxlength="200"></label>
+      <label>Localização rural<input name="doi_localizacao" maxlength="200"></label>
+    {% else %}
+      <label>Tipo do logradouro<input name="doi_tipo_logradouro" maxlength="30" placeholder="Rua, avenida…"></label>
+      <p>Número predial de Editar cadastro • {{ m.numero_predial or 'pendente' }}</p>
+    {% endif %}
+    {{ escolha('tipo_parte','Unidade da parte transacionada', tabelas_doi.unidades) }}
+    <label>Parte transacionada<input name="doi_valor_parte" inputmode="decimal"></label>
+    {% for campo, titulo in [('valor_operacao','Valor da operação'), ('valor_base_itbi','Base do ITBI/ITCMD')] %}
+      <div><label>{{ titulo }} (R$)<input name="doi_{{ campo }}" inputmode="decimal"></label>
+        <label><input type="checkbox" name="doi_{{ campo }}_nao_consta" value="1"> Não consta no título</label></div>
+    {% endfor %}
+    {{ escolha('forma_pagamento','Pagamento', tabelas_doi.pagamentos) }}
+    {{ escolha('pagamento_dinheiro','Pagamento em espécie?', {'1':'Sim','0':'Não'}) }}
+    <label>Valor em espécie (R$)<input name="doi_valor_especie" inputmode="decimal"></label>
+    <label>A prazo • valor pago até o ato (R$)<input name="doi_valor_pago_ate_ato" inputmode="decimal"></label>
+    <label>A prazo • última parcela<input type="month" name="doi_ultima_parcela"></label>
+    <label><input type="checkbox" name="doi_alienacao_fiduciaria" value="1"> Alienação fiduciária</label>
+  </div>
+</details>

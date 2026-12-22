@@ -51,6 +51,7 @@ import io
 import json
 import re
 import sys
+import secrets
 import zipfile
 from datetime import date, datetime
 from html import unescape
@@ -66,7 +67,16 @@ sys.path.insert(0, str(RAIZ / "tests"))
 from bd_nativo import banco  # noqa: E402
 from caixa_schema import reais  # noqa: E402
 
-SENHA = "Senha#12345"
+from cpf_cnpj import cnpj_valido, formatar_cnpj, formatar_cpf  # noqa: E402
+from test_trava_doi_na_lavratura import cpf_de_teste  # noqa: E402
+
+
+def cnpj_de_teste(indice):
+    return next(n for dv in range(100) if cnpj_valido(n := f"{indice:08d}0001{dv:02d}"))
+
+
+PROTOCOLO_TESTE = f"S{secrets.randbelow(10**9):011d}D"
+SENHA = secrets.token_urlsafe(18) + "Aa1!"
 OFICIAL = {"login": "oficial", "nome": "MARIO EXEMPLO DOS SANTOS",
            "funcao": "Oficial Registrador", "papel": "ADMIN"}
 ESCREVENTE = {"login": "carla", "nome": "CARLA EXEMPLO",
@@ -76,7 +86,8 @@ ESCREVENTE = {"login": "carla", "nome": "CARLA EXEMPLO",
 # guarda. O que `conftest.SERVENTIA_DE_TESTE` já traz (nome, CNS, cidade,
 # registrador, substituta) não se repete aqui.
 SERVENTIA = {
-    "serventia_cnpj": "00.000.001/0000-55",
+    "ri_codigo_ibge": "2198765",
+    "serventia_cnpj": formatar_cnpj(cnpj_de_teste(1)),
     "serventia_telefone": "(99) 3000-0000",
     "serventia_endereco": "Rua Exemplo, 100, Centro",
     "serventia_cep": "65000-000",
@@ -88,13 +99,13 @@ SERVENTIA = {
 PRIMEIRA_MATRICULA = 4100      # o sistema lavra de 4.015 em diante
 
 # As partes: duas pessoas, documentos da lista dos fictícios.
-VENDEDOR = {"nome": "PEDRO EXEMPLO DOS SANTOS", "cpf": "00000000191",
-            "cpf_fmt": "000.000.001-91",
+VENDEDOR = {"nome": "PEDRO EXEMPLO DOS SANTOS", "cpf": cpf_de_teste(1),
+            "cpf_fmt": formatar_cpf(cpf_de_teste(1)),
             "qualificacao": ("brasileiro, solteiro, maior, lavrador, residente e "
                              "domiciliado na Rua Exemplo, 10, Centro, Cidade "
                              "Exemplo/MA")}
-COMPRADORA = {"nome": "BEATRIZ EXEMPLO DE SOUZA", "cpf": "00000000272",
-              "cpf_fmt": "000.000.002-72",
+COMPRADORA = {"nome": "BEATRIZ EXEMPLO DE SOUZA", "cpf": cpf_de_teste(2),
+              "cpf_fmt": formatar_cpf(cpf_de_teste(2)),
               "qualificacao": ("brasileira, solteira, maior, professora, "
                                "residente e domiciliada na Rua Exemplo, 20, "
                                "Centro, Cidade Exemplo/MA")}
@@ -573,6 +584,19 @@ def _lavrar(casa, matricula: dict, *, tipo: str, teor: str, natureza: str,
         "parte_qualificacao": [p["qualificacao"] for p, _ in partes],
         "parte_documento_tipo": ["CPF" for _ in partes],
         **extra}
+    if tipo == "R":
+        from ri_ctp import operacao_sugerida
+        op, _ = operacao_sugerida(dict(modelo_codigo=modelo, natureza_titulo=natureza, teor=teor))
+        if op:
+            campos.update(doi_operacao=op, doi_data_negocio="2026-10-02", doi_folha_ato="1v",
+                          doi_natureza_titulo="2", doi_doi_anterior="0", doi_valor_operacao="100000",
+                          doi_valor_base_itbi="100000", doi_tipo_imovel="71",
+                          doi_tipo_logradouro="Rua", doi_tipo_parte="1", doi_valor_parte="100",
+                          doi_forma_pagamento="11", doi_pagamento_dinheiro="0",
+                          doi_fracao=["100" for _ in partes], doi_descricao_outras=natureza[:30])
+        else:
+            campos.update(doi_operacao="fora", doi_justificativa="Ato sem operação imobiliária")
+        campos.update(extra)
     tela = ficha + (f"?lavrar=1&prenotacao_id={prenotacao['id']}"
                     if prenotacao else "?lavrar=1")
     return _clicar(c, tela, f"{ficha}/atos", **campos)
@@ -974,8 +998,8 @@ def test_cada_modelo_de_ato_da_casa_lavra_sela_e_sai_igual_no_termo_e_na_certida
 
 # =============================================== as certidões da situação do imóvel
 
-BANCO = {"nome": "BANCO EXEMPLO S.A.", "cpf": "00000010000127",
-         "cpf_fmt": "00.000.010/0001-27",
+BANCO = {"nome": "BANCO EXEMPLO S.A.", "cpf": cnpj_de_teste(10),
+         "cpf_fmt": formatar_cnpj(cnpj_de_teste(10)),
          "qualificacao": ("instituição financeira com sede na Rua Exemplo, 500, "
                           "Centro, Cidade Exemplo/MA")}
 
@@ -1244,9 +1268,9 @@ def _pedido_do_onr(casa, *, status="Em aberto", custas_em="2026-01-01T00:00:00",
                    valor, pesquisa_por, status_onr, solicitante, matricula_numero,
                    matricula_id, dados_json, xml_pedido, situacao, custas_informadas,
                    custas_em, custas_por, recebido_em, atualizado_em)
-               VALUES ('PRODUCAO','S99000000001D',%s,'2026-01-01T00:00:00','90.00','4',%s,
+               VALUES ('PRODUCAO',%s,%s,'2026-01-01T00:00:00','90.00','4',%s,
                        %s,%s,%s,%s,'<x/>','NOVO','90.00',%s,'mario',%s,%s) RETURNING id""",
-            (tipo, status, COMPRADORA["nome"], str(PRIMEIRA_MATRICULA), mid,
+            (PROTOCOLO_TESTE, tipo, status, COMPRADORA["nome"], str(PRIMEIRA_MATRICULA), mid,
              json.dumps({"TIPO_COBRANCA": cobranca}), custas_em, db.now(), db.now()))[0]["id"]
         AUTO.sincronizar(con, "PRODUCAO", db.now())
     return int(pid)
@@ -1254,7 +1278,7 @@ def _pedido_do_onr(casa, *, status="Em aberto", custas_em="2026-01-01T00:00:00",
 
 def _onr_responde(monkeypatch, status="Em aberto"):
     import onr_wsoficio as WS
-    xml = ("<ROOT><PEDIDO_CERTIDAO><PROTOCOLO_SOLICITACAO>S99000000001D</PROTOCOLO_SOLICITACAO>"
+    xml = (f"<ROOT><PEDIDO_CERTIDAO><PROTOCOLO_SOLICITACAO>{PROTOCOLO_TESTE}</PROTOCOLO_SOLICITACAO>"
            f"<STATUS_SOLICITACAO>{status}</STATUS_SOLICITACAO></PEDIDO_CERTIDAO></ROOT>")
 
     class SessaoFalsa:
@@ -1284,7 +1308,7 @@ def test_o_pedido_do_onr_aprovado_emite_pela_rota_da_casa_e_sela_pago_no_onr(cas
     assert a["certidao_id"], f"a certidão não saiu: {_destino_em_texto(c, r)}"
     assert a["etapa"] == AUTO.A_ASSINAR, (a["etapa"], a["erro"])
     cert = _um(casa, "SELECT * FROM ri_certidoes WHERE id=%s", (a["certidao_id"],))
-    assert cert["finalidade"] == "Pedido ONR S99000000001D" and not cert["cancelada"]
+    assert cert["finalidade"] == f"Pedido ONR {PROTOCOLO_TESTE}" and not cert["cancelada"]
     assert cert["emitida_por_nome"] == ESCREVENTE["nome"]           # quem clicou
     cobertura = _um(casa, "SELECT forma FROM cx_selo_coberturas WHERE tabela='ri_certidoes' "
                           "AND ato_id=%s ORDER BY id LIMIT 1", (a["certidao_id"],))
@@ -1295,7 +1319,7 @@ def test_o_pedido_do_onr_aprovado_emite_pela_rota_da_casa_e_sela_pago_no_onr(cas
     html = c.get(tela).get_data(as_text=True)
     c.post(f"{tela}/aprovar", data={"csrf_token": _token(html), "tipo_ri": "INTEIRO_TEOR"})
     assert _um(casa, "SELECT COUNT(*) n FROM ri_certidoes WHERE finalidade=%s",
-               ("Pedido ONR S99000000001D",))["n"] == 1
+               (f"Pedido ONR {PROTOCOLO_TESTE}",))["n"] == 1
 
 
 def test_o_pedido_de_onus_do_onr_e_semiautomatico_pelo_quadro_da_ficha(casa, monkeypatch):
@@ -1343,7 +1367,7 @@ def test_o_pedido_sem_orcamento_da_casa_nao_emite(casa, monkeypatch):
     html = c.get(tela).get_data(as_text=True)
     c.post(f"{tela}/aprovar", data={"csrf_token": _token(html), "tipo_ri": "INTEIRO_TEOR"})
     assert not _um(casa, "SELECT 1 x FROM ri_certidoes WHERE finalidade=%s",
-                   ("Pedido ONR S99000000001D",))
+                   (f"Pedido ONR {PROTOCOLO_TESTE}",))
 
 
 def test_com_o_selo_pago_no_onr_desligado_o_pedido_vai_a_mao_e_nada_e_emitido(casa, monkeypatch):
@@ -1361,7 +1385,7 @@ def test_com_o_selo_pago_no_onr_desligado_o_pedido_vai_a_mao_e_nada_e_emitido(ca
     assert "DESLIGADO" in html
     c.post(f"{tela}/aprovar", data={"csrf_token": _token(html), "tipo_ri": "INTEIRO_TEOR"})
     assert not _um(casa, "SELECT 1 x FROM ri_certidoes WHERE finalidade=%s",
-                   ("Pedido ONR S99000000001D",))
+                   (f"Pedido ONR {PROTOCOLO_TESTE}",))
 
 
 # =============================================== a gratuidade, com o PDF
@@ -2003,6 +2027,7 @@ def test_a_venda_que_o_selo_recusou_nao_fica_no_livro_e_o_vendedor_continua_dono
     finally:
         casa["aparelho"].recusar_com = None
     assert "NÃO foi lavrado" in _recados(html), _recados(html)
+    assert not _um(casa, "SELECT id FROM ri_ctp_itens WHERE matricula_id=%s", (m["id"],))
     assert not _atos_da_ficha(casa, m["id"]), "o R-1 com o selo recusado ficou no livro"
     assert _um(casa, "SELECT ato_id FROM ri_protocolos WHERE id=%s", (p["id"],))["ato_id"] is None
     minuta = _um(casa, "SELECT * FROM ri_minutas WHERE matricula_id=%s ORDER BY id DESC LIMIT 1",
@@ -2046,12 +2071,8 @@ def _auditoria(casa, acao: str) -> list[dict]:
     return [{"ato_id": x["entity_id"], **json.loads(x["details"] or "{}")} for x in linhas]
 
 
-def test_o_vendedor_sem_cpf_no_ato_fica_no_quadro_e_a_tela_e_a_auditoria_avisam(casa):
-    """LD10 (ressalva da revisão do LD03): o nome do transmitente bate com o
-    titular da abertura, mas só a abertura tem o CPF. Pelo nome ninguém sai —
-    no LD03 saía, e o homônimo sem CPF saía junto —, e a pendência vai para o
-    recado e para a auditoria, com o caminho do conserto. A compradora entra
-    no quadro do mesmo jeito (LRP art. 19, § 9º)."""
+def test_sem_cpf_do_vendedor_a_doi_para_antes_do_selo_e_preserva_o_titular(casa):
+    """Sem a identificação no título, a venda não pode substituir o titular."""
     cx = _protocolo_geral(casa, interessado=COMPRADORA,
                           itens=[("16.1", 1), ("16.2", 1), ("16.3.14", 1)])
     p = _prenotar(casa, cx, apresentante=COMPRADORA, natureza="Compra e venda",
@@ -2068,14 +2089,11 @@ def test_o_vendedor_sem_cpf_no_ato_fica_no_quadro_e_a_tela_e_a_auditoria_avisam(
                            (COMPRADORA, "adquirente")],
                    modelo="R-COMPRA-VENDA")
     ato = _um(casa, "SELECT * FROM ri_atos WHERE matricula_id=%s", (m["id"],))
-    assert ato and ato["selo_texto"], _recados(html)
-    assert _titulares(casa, m["id"]) == [VENDEDOR["nome"], COMPRADORA["nome"]]
-    recado = _recados(html)
-    assert "Quadro de titulares a conferir" in recado, recado
-    assert "só um dos dois tem CPF/CNPJ" in recado and "Partes → Corrigir" in recado
-    auditoria = _auditoria(casa, "RI_TITULARES_A_CONFERIR")
-    assert [a["ato_id"] for a in auditoria] == [ato["id"]], auditoria
-    assert "só um dos dois tem CPF/CNPJ" in auditoria[0]["a_conferir"][0]
+    assert ato is None
+    assert _titulares(casa, m["id"]) == [VENDEDOR["nome"]]
+    assert "CPF/CNPJ" in _recados(html)
+    assert _auditoria(casa, "RI_LAVRAR_RECUSADO_DOI")
+    assert not _auditoria(casa, "RI_TITULARES_A_CONFERIR")
 
 
 def test_a_falha_ao_tirar_o_transmitente_nao_derruba_o_ato_ja_lavrado(casa, monkeypatch):
@@ -2332,6 +2350,12 @@ def test_a_tela_do_modelo_lavra_o_registro_com_as_partes_e_a_compradora_vira_tit
     enviados = _o_que_a_tela_manda(pronto)
     assert enviados["protocolo"] == [str(p["numero"])]
     assert enviados["protocolo_item_id"] == [str(_item(casa, cx, "16.3.14")["id"])]
+    assert pronto.count('name="doi_fracao"') >= 2
+    enviados.update(doi_operacao="11", doi_data_negocio="2026-10-02", doi_folha_ato="1v",
+                    doi_natureza_titulo="2", doi_doi_anterior="0", doi_valor_operacao="100000",
+                    doi_valor_base_itbi="100000", doi_tipo_imovel="71",
+                    doi_tipo_logradouro="Rua", doi_tipo_parte="1", doi_valor_parte="100",
+                    doi_forma_pagamento="11", doi_pagamento_dinheiro="0", doi_fracao=["100", "100"])
     ficha = f"/registro-imoveis/{m['id']}"
     html = _clicar(casa["balcao"], ficha, f"{ficha}/atos", **enviados)
 

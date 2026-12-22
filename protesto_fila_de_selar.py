@@ -26,6 +26,9 @@ O QUE ESTE MÓDULO FAZ — SÓ LÊ
         instrumento que espera o A3. O selo do protesto dado pela fila já
         emite o instrumento (a rota `/protesto/selar-pendentes` com
         `voltar=fila`); o que falhou ou foi selado por outra tela aparece aqui;
+      - **a certidão pedida pela CENPROT** (PR15): cada pedido sem resposta,
+        com a busca já feita e o tipo que cabe; emitir e selar são o clique da
+        pessoa em «Certidão de protesto», como sempre;
       - **quem sela** (D6): o responsável do setor do Protesto, o substituto
         dele e, sem os dois, a Gestão, que só avisa o titular. A tela mostra a
         ordem; não há cadastro de falta, e ela não adivinha quem faltou.
@@ -157,6 +160,71 @@ def instrumentos(con) -> dict:
     return {**vazio, "a_emitir": a_emitir, "a_assinar": a_assinar}
 
 
+def certidoes_pedidas(con, *, hoje: str) -> list[dict]:
+    """Os pedidos de certidão da CENPROT ainda sem resposta, com a busca pronta
+    (PR15). SÓ LÊ.
+
+    A Central manda o titular em `dados_certidao.nm_nome` e
+    `dados_certidao.nm_nr_documento` (swagger 2.1.0, `/v2/certidoes`, medido na
+    cópia de 24/11/2026). Aqui se faz a mesma busca da tela «Certidão de
+    protesto» (`protesto_certidao.buscar` e `tipo_para`, com o período de
+    fábrica) para o escrevente ver o que cabe antes de abrir. **Emitir e selar
+    continuam sendo o clique da pessoa naquela tela** — a certidão nasce com o
+    selo, no mesmo POST, e o robô não sela. Quando já há certidão não cancelada
+    do mesmo documento depois do pedido, a ficha diz qual, para a resposta
+    subir pela pendência.
+    """
+    import json
+    import re
+
+    import cn_schema as CN
+    import protesto_certidao as PCE
+    bd = banco(con)
+    if not bd.tem_tabela("cn_pendencias"):
+        return []
+    linhas = bd.ler(
+        """SELECT id, codigo, teor, situacao, baixada_em FROM cn_pendencias
+            WHERE especie = %s AND situacao NOT IN (%s, %s)
+            ORDER BY baixada_em, id""",
+        (CN.CERTIDAO, CN.ENVIADA, CN.DISPENSADA))
+    desde = PCE.data_limite(hoje)
+    saida = []
+    for linha in linhas:
+        try:
+            teor = json.loads(linha.get("teor") or "{}")
+        except ValueError:
+            teor = {}
+        teor = teor if isinstance(teor, dict) else {}
+        dados = teor.get("dados_certidao") if isinstance(teor.get("dados_certidao"), dict) else {}
+        nome = str(dados.get("nm_nome") or "").strip()
+        documento = re.sub(r"\D", "", str(dados.get("nm_nr_documento") or ""))
+        pedido_em = str(teor.get("dt_pedido") or linha.get("baixada_em") or "")[:10]
+        ficha = {"pendencia_id": int(linha["id"]), "codigo": str(linha.get("codigo") or ""),
+                 "pedido_em": pedido_em, "status": str(teor.get("nm_status") or ""),
+                 "situacao": str(linha.get("situacao") or ""), "nome": nome,
+                 "documento": documento,
+                 "documento_formatado": PCE.formatar_documento(documento) if documento else "",
+                 "achados": 0, "cabivel": "", "falta": "", "emitida": None}
+        if not nome or not PCE.tipo_do_documento(documento):
+            ficha["falta"] = ("o pedido não trouxe o nome e o CPF/CNPJ do titular; "
+                              "abra a pendência")
+        else:
+            try:
+                achados = PCE.buscar(con, nome=nome, documento=documento, desde=desde)
+                ficha["achados"] = len(achados)
+                ficha["cabivel"] = PCE.tipo_para(achados)
+            except PCE.CertidaoError as erro:
+                ficha["falta"] = str(erro)
+            emitida = bd.um(
+                """SELECT id, numero, ano, tipo, selo FROM pt_certidoes
+                    WHERE documento = %s AND COALESCE(cancelada, 0) = 0
+                      AND substr(emitida_em, 1, 10) >= %s
+                    ORDER BY id DESC LIMIT 1""", (documento, pedido_em))
+            ficha["emitida"] = dict(emitida) if emitida else None
+        saida.append(ficha)
+    return saida
+
+
 def _marcar(fichas: list[dict], *, prazos: dict[int, datetime],
             robo: set[int], agora: datetime) -> list[dict]:
     """Prazo, vencido e quem lavrou em cada ficha; o vencido primeiro."""
@@ -211,6 +279,7 @@ def quadro(con, *, agora: datetime, feriados: set | None = None) -> dict:
                      "esperando_o_caixa": esperando},
         "quem_sela": quem_sela(con),
         "instrumentos": instrumentos(con),
+        "certidoes": certidoes_pedidas(con, hoje=hoje),
         "total_selavel": sum(len(f["selaveis"]) for f in filas),
         "vencidos": sum(1 for f in segurando if f["vencido"]),
         "agora": agora.strftime("%d/%m/%Y %H:%M"),

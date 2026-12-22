@@ -24,6 +24,7 @@
   <div class="stat"><strong>{{ excecoes.de_fora|length }}</strong><small>fora das filas</small></div>
   <div class="stat"><strong>{{ excecoes.esperando_o_caixa|length }}</strong><small>esperando o caixa</small></div>
   <div class="stat"><strong>{{ instrumentos.a_assinar|length }}</strong><small>instrumentos esperando o A3</small></div>
+  <div class="stat"><strong>{{ certidoes|length }}</strong><small>certidões pedidas pela CENPROT</small></div>
 </section>
 
 {% if excecoes.segurando_o_retorno %}
@@ -128,6 +129,52 @@
   {% endif %}
 </section>
 {% endfor %}
+
+{# A CERTIDÃO PEDIDA PELA CENPROT (PR15). A busca vem pronta; emitir e selar são
+   o clique da pessoa em «Certidão de protesto», no mesmo POST de sempre. #}
+<section class="panel" id="certidoes-pedidas" data-certidoes-pedidas>
+  <div class="panel-head">
+    <span>Certidões pedidas pela CENPROT</span>
+    <small>{{ certidoes|length }}</small>
+  </div>
+  {% if certidoes %}
+  <p style="padding:14px 14px 0"><small>
+    A busca já foi feita pela mesma regra da tela de certidão. Confira, abra e
+    emita: a certidão sai com o selo no mesmo clique. Depois, responda o pedido
+    na pendência da CENPROT.
+  </small></p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr>
+      <th>Pedido</th><th>Data</th><th>Titular</th><th>O que cabe</th>
+      <th>Na Central</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for c in certidoes %}
+      <tr data-certidao-pedida="{{ c.pendencia_id }}">
+        <td><a href="{{ url_for('protesto_pendencia', pendencia_id=c.pendencia_id) }}"
+              >{{ c.codigo or c.pendencia_id }}</a></td>
+        <td><small>{{ c.pedido_em or '—' }}</small></td>
+        <td>{{ c.nome or '—' }}{% if c.documento_formatado %}<br><small>{{ c.documento_formatado }}</small>{% endif %}</td>
+        <td><small>{% if c.falta %}{{ c.falta }}{% elif c.cabivel %}<strong>{{ c.cabivel|lower }}</strong>{% if c.achados %} — {{ c.achados }} protesto(s){% endif %}{% else %}—{% endif %}</small></td>
+        <td><small>{{ c.status or c.situacao|lower }}</small></td>
+        <td>
+          {% if c.emitida %}
+            <small>emitida n.º {{ c.emitida.numero }}/{{ c.emitida.ano }}{% if not c.emitida.selo %} (sem selo){% endif %};
+            <a href="{{ url_for('protesto_pendencia', pendencia_id=c.pendencia_id) }}">responder na pendência</a></small>
+          {% elif not c.falta and user and not user.eh_robo %}
+            <a class="button primary" data-buscar-e-emitir
+               href="{{ url_for('protesto_certidoes', nome=c.nome, documento=c.documento) }}"
+              >Abrir a busca e emitir</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p style="padding:14px"><small>Nenhum pedido de certidão da CENPROT esperando resposta.</small></p>
+  {% endif %}
+</section>
 
 {# DEPOIS DO SELO, O INSTRUMENTO (PR14). O selo do protesto dado aqui já emite o
    instrumento; o que não saiu, ou foi selado em outra tela, aparece abaixo. #}

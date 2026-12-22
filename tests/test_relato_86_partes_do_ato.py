@@ -52,7 +52,7 @@ from ri_schema import normalizar_busca  # noqa: E402
 
 # Cinco partes — o ato que a tela não deixava escrever até 18/09/2026.
 PARTES = (
-    ("JOSÉ ANTÔNIO DE SANTANA NETO", "111.222.333-44", "proprietário"),
+    ("JOSÉ ANTÔNIO DE SANTANA NETO", "529.982.247-25", "proprietário"),
     ("MARIA DA SILVA", "000.000.048-55", "adquirente"),
     ("BANCO DO BRASIL S/A", "00.000.010/0001-27", "credor"),
     ("IRENE ANDRADE MACHADO CARDOSO", "", "anuente"),

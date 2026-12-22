@@ -24,6 +24,14 @@ from test_fluxo_notas import balcao  # noqa: F401 — a bancada (fixture) das No
 HOJE = date.today()
 
 
+@pytest.fixture(autouse=True)
+def _hoje_de_cada_teste():
+    """O «hoje» de cada teste, não o da coleta: a rodada que passa da meia-noite (o bloco
+    local de 16/12 22:06 dormiu e acordou em 17/12) comparava 16/12 com o caixa de 17/12."""
+    global HOJE
+    HOJE = date.today()
+
+
 def _protocolo_com_item(b) -> dict:
     """Protocolo aberto pela tela, com um item da tabela e o caixa do escrevente aberto."""
     r = F._postar(b, "/caixa/protocolos", {"acao": "novo", "interessado": "MARIO EXEMPLO DOS SANTOS",

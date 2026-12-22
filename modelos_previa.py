@@ -166,6 +166,13 @@ def resposta_previa(con, ato: str, form) -> tuple[dict, int]:
     documento, erro = renderizar(alvo, partes)
     if erro:
         return {"ok": False, "erro": erro}, 200
+    if alvo == "RI_LIVRO3_FICHA":
+        # A PRÉVIA COM A FORMA DO PAPEL (RI029): o mesmo motor da ficha
+        # impressa, com os carimbos em HTML no lugar das marcas.
+        import livro3_modelos_ensaio as L3
+        import ra_ficha_odt as FICHA
+        documento = FICHA.corpo_em_html(montar(partes), L3.claros_ficha(),
+                                        carimbos="html")
     titulo = ELEM.CASA.POR_CHAVE[alvo]["nome"]
     return {"ok": True, "html": pagina(documento, titulo=titulo)}, 200
 

@@ -1618,8 +1618,10 @@ def test_cada_ato_do_livro_3_fecha_com_quem_o_lavrou_e_o_cadastro_mudado_nao_o_t
     def os_tres_atos() -> tuple[str, str, str]:
         termo = _papel(c, f"{ficha}/ficha.odt")
         _sem_sobra(termo, "ficha do Livro 3")
-        i_r1, i_av2, i_av3 = (termo.index(f"{rotulo} – ")
-                              for rotulo in ("R-1", "AV-2", "AV-3"))
+        # RI029 (15/12/2026): a cabeça do ato é a da ficha do Livro 2, «R-01/N – ».
+        numero = reg["numero"]
+        i_r1, i_av2, i_av3 = (termo.index(f"{rotulo}/{numero} – ")
+                              for rotulo in ("R-01", "AV-02", "AV-03"))
         return termo[i_r1:i_av2], termo[i_av2:i_av3], termo[i_av3:]
 
     r1, av2, av3 = os_tres_atos()

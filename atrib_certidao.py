@@ -289,15 +289,27 @@ def claros_certidao_livro3(*, reg: dict, atos: list, teor: str,
         impresso_em="",
         con=con,
     )
+    # O DOCUMENTO PONTUADO E A PRENOTAÇÃO COM MILHAR — RI029 (15/12/2026). A
+    # certidão saía com «(00000000191)» e «PRENOTAÇÃO: 12345»; o Livro 2
+    # escreve «000.000.001-91» e «12.345». Só a forma do campo: a linha da
+    # parte continua «nome — papel (documento)», e o que já foi emitido fica
+    # como foi (o teor é congelado).
+    linhas_partes = []
+    for p in partes or []:
+        doc = FICHA._documento_no_papel(p)
+        linhas_partes.append(
+            f"  {FICHA._texto(p.get('nome'))} — "
+            f"{FICHA._texto(p.get('papel')) or 'parte'}"
+            + (f" ({doc})" if doc else ""))
     return {
         "numero": base["numero"] or str(reg.get("numero") or ""),
         "natureza": base["natureza"],
         "situacao": base["situacao"],
         "titulo_tipo": base["titulo_tipo"],
         "titulo_numero": base["titulo_numero"],
-        "prenotacao": base["prenotacao"],
+        "prenotacao": base["_prenotacao_no_papel"] or base["prenotacao"],
         "valor": base["valor"],
-        "partes": base["partes"],
+        "partes": "\n".join(linhas_partes) or base["partes"],
         "teor": (teor or "").strip() or base["teor"],
         "atos": _bloco_atos_certidao_livro3(atos, ids_filtro, con=con),
     }
@@ -388,6 +400,167 @@ def blocos_por_ato(teor: str, atos: Sequence[dict],
     if fim < len(teor):
         blocos.append((teor[fim:], None))
     return blocos
+
+
+# ------------------------------- o papel da certidão do Livro 3, trecho a trecho
+#
+#   RI029 (15/12/2026), o titular: «arrumar o modelo do livro 3 para ficar
+#   formatado e bonitinho, condizente com o livro 2» — e depois: «faz também a
+#   certidão do Livro 3». A certidão do Livro 3 saía com os rótulos do modelo
+#   corridos num parágrafo só («NATUREZA: CÉDULA DE CRÉDITO BANCÁRIO SITUAÇÃO:
+#   ATIVO»), sem negrito, sem a risca entre o teor e os atos, e sem o selo do
+#   R-1 debaixo dele, que a certidão do Livro 2 traz em todo ato.
+#
+#   **SÓ DESENHA: o teor congelado não muda uma letra.** É lido como foi
+#   gravado, e cada grupo de linhas (o branco separa um do outro) sai no feitio
+#   do Livro 2: rótulo do modelo em negrito, uma linha por campo, o teor do
+#   registro e cada averbação com a cabeça em negrito e o texto corrido, a
+#   risca dupla antes de cada um. O que não é do molde — a página do acervo
+#   que o teor reproduz — continua em texto corrido, como estava.
+
+MARCA_SELO_DO_REGISTRO = "@@SELO_DO_REGISTRO_L3@@"
+
+_MAIUSCULA = "A-ZÀ-ÖØ-Þ"
+_ROTULO_SOZINHO = re.compile(rf"^[{_MAIUSCULA}][{_MAIUSCULA} ]*[{_MAIUSCULA}]:$")
+_LINHA_DE_CAMPO = re.compile(
+    rf"^([{_MAIUSCULA}][{_MAIUSCULA} ]*[{_MAIUSCULA}]:)\s+(\S.*)$")
+# A cabeça que `_bloco_atos_certidao_livro3` escreve: «AV-1 — 22/09/2026:-»
+# ou «AV-1:-» (`cabeca_do_ato`).
+_CABECA_DE_ATO = re.compile(r"^[A-Z]{1,3}-\d+(?: — \d{2}/\d{2}/\d{4})?:-$")
+_SECOES_COM_RISCA = ("TEOR DO REGISTRO:", "ATOS POSTERIORES AO REGISTRO:")
+_REGISTRO_NO_CERTIFICO = re.compile(r"(registro n\.\s?\d[\d.]*)")
+
+
+def _corrido_html(linhas: Sequence[str]) -> str:
+    import ri_odt as RODT
+    return RODT.html_em_texto_corrido(
+        RODT.texto_para_html("\n".join(linhas)), None)
+
+
+def _com_cabeca(cabeca_html: str, corpo_html: str) -> str:
+    """A cabeça em negrito na mesma linha do texto, como «AV-01/905:-» na
+    certidão do Livro 2. Sem corpo, a cabeça sozinha."""
+    if corpo_html.startswith("<p>"):
+        return f"<p>{cabeca_html} {corpo_html[3:]}"
+    return f"<p>{cabeca_html}</p>{corpo_html}"
+
+
+def _linhas_html(linhas: Sequence[str]) -> str:
+    """Uma linha por parágrafo, coladas (`ato-cab`, sem branco embaixo), e a
+    última com o respiro do parágrafo comum. **Não com `<br>`**: no parágrafo
+    justificado o LibreOffice estica a linha que acaba numa quebra até a
+    margem — «NATUREZA:      CÉDULA      DE      CRÉDITO» —, medido no PDF."""
+    saida = []
+    for i, linha in enumerate(linhas):
+        classe = "" if i == len(linhas) - 1 else ' class="ato-cab"'
+        saida.append(f"<p{classe}>{linha}</p>")
+    return "".join(saida)
+
+
+def html_do_trecho_livro3(trecho: str) -> str:
+    """Um trecho do teor da certidão do Livro 3 (`blocos_por_ato`) em HTML
+    para o papel. **Só desenha — as letras são as do teor.**
+
+    Depois do grupo «TEOR DO REGISTRO:» vem `MARCA_SELO_DO_REGISTRO`, num
+    parágrafo só dela, para quem imprime pôr ali o selo do R (ou tirá-la).
+    """
+    from html import escape
+
+    grupos: list[list[str]] = [[]]
+    for linha in (trecho or "").split("\n"):
+        if linha.strip():
+            grupos[-1].append(linha.rstrip())
+        elif grupos[-1]:
+            grupos.append([])
+    saida: list[str] = []
+    selo_pendente = False
+    for grupo in (g for g in grupos if g):
+        primeira = grupo[0].strip()
+        resto = grupo[1:]
+        if _CABECA_DE_ATO.match(primeira):
+            saida.append(_com_cabeca(f"<b>{escape(primeira)}</b>",
+                                     _corrido_html([x.strip() for x in resto])))
+        elif _ROTULO_SOZINHO.match(primeira):
+            if selo_pendente and primeira in _SECOES_COM_RISCA:
+                saida.append(f"<p>{MARCA_SELO_DO_REGISTRO}</p>")
+                selo_pendente = False
+            if primeira in _SECOES_COM_RISCA and saida:
+                import ri_odt as RODT
+                saida.append(RODT.SEPARADOR_DE_ATO_HTML)
+            cabeca = f"<b>{escape(primeira)}</b>"
+            recuado = all(x[:1].isspace() for x in resto)
+            if not resto:
+                saida.append(f"<p>{cabeca}</p>")
+            elif recuado and len(resto) == 1:
+                saida.append(f"<p>{cabeca} {escape(resto[0].strip())}</p>")
+            elif recuado:
+                saida.append(_linhas_html(
+                    [cabeca] + [escape(x.strip()) for x in resto]))
+            else:
+                saida.append(_com_cabeca(
+                    cabeca, _corrido_html([x.strip() for x in resto])))
+            # O SELO DO R VAI NO FIM DO TEOR, que pode ter mais de um
+            # parágrafo: antes da seção seguinte, ou no fim do trecho.
+            selo_pendente = selo_pendente or primeira == "TEOR DO REGISTRO:"
+        elif all(_LINHA_DE_CAMPO.match(x.strip()) for x in grupo):
+            campos = [_LINHA_DE_CAMPO.match(x.strip()) for x in grupo]
+            saida.append(_linhas_html(
+                [f"<b>{escape(m.group(1))}</b> {escape(m.group(2))}"
+                 for m in campos]))
+        else:
+            # O que não é do molde (a página do acervo que o teor reproduz)
+            # continua corrido, como saía. A linha «.-.-.-…» do acervo fica
+            # dentro dele: sozinha num parágrafo, `html_para_odf` a trocaria
+            # pela risca, e as letras do teor são as do teor.
+            corrido = _corrido_html([x.strip() for x in grupo])
+            if primeira.startswith("CERTIFICO"):
+                corrido = _REGISTRO_NO_CERTIFICO.sub(r"<b>\1</b>", corrido, count=1)
+            saida.append(corrido)
+    if selo_pendente:
+        saida.append(f"<p>{MARCA_SELO_DO_REGISTRO}</p>")
+    return "".join(saida)
+
+
+MARCA_SELO_DA_CERTIDAO = "@@SELO_DA_CERTIDAO_L3@@"
+
+
+def emissao_no_papel(emitida_em: Any) -> str:
+    """`2026-12-15T16:59:02` vira `15/12/2026 às 16:59:02` — RI029: a linha
+    da autenticidade saía com a hora crua. Os segundos ficam: com eles a hora
+    gravada se reconstitui. O que não é ISO sai como veio."""
+    texto = str(emitida_em or "").strip()
+    achado = re.match(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)", texto)
+    if achado:
+        a, m, d, hora = achado.groups()
+        return f"{d}/{m}/{a} às {hora}"
+    return texto
+
+
+def fecho_no_papel_livro3(fecho_html: str, *, quem_html: str,
+                          hash_certidao: Any) -> str:
+    """O fecho da certidão do Livro 3 na ordem do Livro 2. Só desenha.
+
+    * **o selo da certidão antes de quem a expede** — a do Livro 2 traz a
+      data, os selos e, embaixo, o nome e o título; a do Livro 3 punha o selo
+      depois da assinatura e da linha da autenticidade. Vai como
+      `MARCA_SELO_DA_CERTIDAO`, num parágrafo só dela, antes do parágrafo
+      centrado do nome; sem nome gravado, fica no fim, como era;
+    * **a linha da autenticidade centrada**: justificada, o hash de 64 letras
+      ia para a linha de baixo e a de cima se esticava de margem a margem.
+
+    O texto do modelo (`RI_LIVRO3_CERTIDAO_FECHO`, com o ajuste da casa) não
+    muda: só se acha nele o que já está lá.
+    """
+    marca = f"<p>{MARCA_SELO_DA_CERTIDAO}</p>"
+    saida = fecho_html or ""
+    impressao = str(hash_certidao or "").strip()
+    if impressao:
+        saida = re.sub(r"<p>(?=(?:(?!</p>).)*" + re.escape(impressao) + ")",
+                       '<p align="center">', saida, count=1, flags=re.S)
+    do_nome = f'<p align="center">{quem_html}</p>' if quem_html else ""
+    if do_nome and saida.count(do_nome) == 1:
+        return saida.replace(do_nome, marca + do_nome)
+    return saida + marca
 
 
 def fecho_do_ato(ato: dict, reg: dict, *, sv: dict | None, con=None) -> str:

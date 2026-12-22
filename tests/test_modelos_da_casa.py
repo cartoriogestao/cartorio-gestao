@@ -1803,6 +1803,127 @@ _LH05_TARDIO = {
 MUDOU_DEPOIS_DO_OURO["RC_TERMO_NASCIMENTO"] = {
     k: MUDOU_DEPOIS_DO_OURO["RC_TERMO_NASCIMENTO"][k] + _LH05_TARDIO[k]
     for k in ("texto", "papel")}
+# A FICHA DO LIVRO 3 COM A FORMA DA DO LIVRO 2 — RI029 (o oficial, 15/12/2026: «arrumar o
+# modelo do livro 3 para ficar formatado e bonitinho, condizente com o livro 2»). Os mesmos claros e
+# o mesmo texto de cada peça, rearrumados: os dados do registro em parágrafo corrido com o rótulo à
+# frente (o motor põe o rótulo em negrito), sem o «TEOR:» e o «ATOS:» soltos — o `{teor}` é o corpo
+# do R, desenhado com a cabeça do ato (`ra_ficha_odt.corpo_em_html`) — e o rodapé numa linha só. A
+# troca é do texto inteiro, declarada aqui por inteiro; o texto de antes é o ouro, byte a byte.
+_RI029_FICHA_ANTES = (
+    'REGISTRO Nº {numero}{folha}\n'
+    'SITUAÇÃO: {situacao}\n'
+    'NATUREZA: {natureza}\n'
+    '\n'
+    'TÍTULO: {titulo_tipo}, nº {titulo_numero}\n'
+    'DATA DO TÍTULO: {data_titulo}\n'
+    'VALOR: {valor}\n'
+    'PARCELAS: {parcelas}\n'
+    'VENCIMENTO INICIAL: {vencimento_inicial}\n'
+    'VENCIMENTO FINAL: {vencimento}\n'
+    'JUROS: {juros}\n'
+    'PRENOTAÇÃO: {prenotacao}\n'
+    'CNM: {cnm}\n'
+    '\n'
+    'PARTES:\n'
+    '{partes}\n'
+    '\n'
+    'TEOR:\n'
+    '{teor}\n'
+    '\n'
+    'GARANTIA:\n'
+    '{garantia}\n'
+    '\n'
+    'CONDIÇÕES:\n'
+    '{condicoes}\n'
+    '\n'
+    'ATOS:\n'
+    '{atos}\n'
+    '\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em {impresso_em}. Este papel reproduz a ficha\n'
+    'como ela está no sistema; ele não é certidão e não certifica nada.\n')
+_RI029_FICHA_DEPOIS = (
+    'REGISTRO Nº {numero}{folha}. NATUREZA: {natureza}. SITUAÇÃO: {situacao}.\n'
+    'TÍTULO: {titulo_tipo}, nº {titulo_numero}. DATA DO TÍTULO: {data_titulo}. VALOR: {valor}. PARCELAS: {parcelas}. VENCIMENTO INICIAL: {vencimento_inicial}. VENCIMENTO FINAL: {vencimento}. JUROS: {juros}. PRENOTAÇÃO: {prenotacao}. CNM: {cnm}.\n'
+    'PARTES: {partes}\n'
+    'GARANTIA: {garantia}\n'
+    'CONDIÇÕES: {condicoes}\n'
+    '{teor}\n'
+    '{atos}\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em {impresso_em}. Este papel reproduz a ficha como ela está no sistema; ele não é certidão e não certifica nada.\n')
+_RI029_PREVIA_ANTES = (
+    'REGISTRO Nº 1243, FLS. 042\n'
+    'SITUAÇÃO: ATIVO\n'
+    'NATUREZA: HIPOTECA\n'
+    '\n'
+    'TÍTULO: CÉDULA DE CRÉDITO RURAL, nº 2026/001\n'
+    'DATA DO TÍTULO: 15/08/2026\n'
+    'VALOR: R$ 150.000,00\n'
+    'PARCELAS: 12\n'
+    'VENCIMENTO INICIAL: 15/09/2026\n'
+    'VENCIMENTO FINAL: 15/08/2027\n'
+    'JUROS: 1,2% a.m.\n'
+    'PRENOTAÇÃO: 12.345\n'
+    'CNM: 000000 03 55 2026 1 00001 243 0001243 45\n'
+    '\n'
+    'PARTES:\n'
+    '  BANCO DO BRASIL S/A — credor (00.000.010/0001-27)\n'
+    '  JOÃO DE EXEMPLO — devedor (000.000.000-00)\n'
+    '\n'
+    'TEOR:\n'
+    'Cédula de crédito rural hipotecária, emitida por JOÃO DE EXEMPLO, com garantia real sobre imóvel rural situado em Cidade Exemplo/MA.\n'
+    '\n'
+    'GARANTIA:\n'
+    'Hipoteca de primeiro grau sobre o imóvel descrito no título.\n'
+    '\n'
+    'CONDIÇÕES:\n'
+    'Vencimento antecipado na hipótese de mora superior a 30 dias.\n'
+    '\n'
+    'ATOS:\n'
+    '  R-1 – 15/08/2026 – selo SELO000000EX124301\n'
+    '@@CARIMBO_L3_0@@\n'
+    '\n'
+    '  AV-1 – 22/09/2026 – selo SELO000000EX124302\n'
+    '@@CARIMBO_L3_1@@\n'
+    '  Averbação de cancelamento integral da cédula, por quitação comprovada.\n'
+    '\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em 26 de setembro de 2026. Este papel reproduz a ficha\n'
+    'como ela está no sistema; ele não é certidão e não certifica nada.\n')
+_RI029_PREVIA_DEPOIS = (
+    'REGISTRO Nº 1243, FLS. 042. NATUREZA: HIPOTECA. SITUAÇÃO: ATIVO.\n'
+    'TÍTULO: CÉDULA DE CRÉDITO RURAL, nº 2026/001. DATA DO TÍTULO: 15/08/2026. VALOR: R$ 150.000,00. PARCELAS: 12. VENCIMENTO INICIAL: 15/09/2026. VENCIMENTO FINAL: 15/08/2027. JUROS: 1,2% a.m.. PRENOTAÇÃO: 12.345. CNM: 000000 03 55 2026 1 00001 243 0001243 45.\n'
+    'PARTES:   BANCO DO BRASIL S/A — credor (00.000.010/0001-27)\n'
+    '  JOÃO DE EXEMPLO — devedor (000.000.000-00)\n'
+    'GARANTIA: Hipoteca de primeiro grau sobre o imóvel descrito no título.\n'
+    'CONDIÇÕES: Vencimento antecipado na hipótese de mora superior a 30 dias.\n'
+    'Cédula de crédito rural hipotecária, emitida por JOÃO DE EXEMPLO, com garantia real sobre imóvel rural situado em Cidade Exemplo/MA.\n'
+    '  R-1 – 15/08/2026 – selo SELO000000EX124301\n'
+    '@@CARIMBO_L3_0@@\n'
+    '\n'
+    '  AV-1 – 22/09/2026 – selo SELO000000EX124302\n'
+    '@@CARIMBO_L3_1@@\n'
+    '  Averbação de cancelamento integral da cédula, por quitação comprovada.\n'
+    '--------------------------------------------------------------------\n'
+    'Ficha impressa do Livro 3 em 26 de setembro de 2026. Este papel reproduz a ficha como ela está no sistema; ele não é certidão e não certifica nada.\n')
+MUDOU_DEPOIS_DO_OURO["RI_LIVRO3_FICHA"] = {
+    "texto": ((_RI029_FICHA_ANTES, _RI029_FICHA_DEPOIS),),
+    "papel": ((_RI029_PREVIA_ANTES, _RI029_PREVIA_DEPOIS),),
+}
+# E A CERTIDÃO DO LIVRO 3 (mesma tarefa, «faz também a certidão do Livro 3»): o
+# claro `{partes}` passa a escrever o documento como «CPF nº …»/«CNPJ nº …»,
+# pontuado (`ra_ficha_odt._documento_no_papel`), e `{prenotacao}` com o ponto
+# de milhar. O modelo não mudou; na prévia, só as duas linhas das partes (o
+# contexto de ensaio não tem prenotação de cinco dígitos).
+MUDOU_DEPOIS_DO_OURO["RI_LIVRO3_CERTIDAO"] = {
+    "papel": (
+        ("  BANCO DO BRASIL S/A — credor (00.000.010/0001-27)",
+         "  BANCO DO BRASIL S/A — credor (CNPJ nº 00.000.010/0001-27)"),
+        ("  JOÃO DE EXEMPLO — devedor (000.000.000-00)",
+         "  JOÃO DE EXEMPLO — devedor (CPF nº 000.000.000-00)"),
+    ),
+}
 # QUEM PRESIDIU O ATO (ensaio de atos, item 5 — decisão do oficial, 02/11/2026): o termo de casamento
 # ganhou `{frase_do_presidente}` («por FULANO, Juiz de Paz,», depois da celebração) e
 # `{frase_presidente_assina}` («o presidente do ato, », no fecho) — CC art. 1.536, caput; LRP art. 70,
@@ -4529,8 +4650,8 @@ def test_as_frases_do_ri_saem_byte_a_byte_como_saiam_do_codigo(nome):
     # O que mudou de propósito depois do ouro (o papel reprográfico no modelo
     # da casa, LH02; a validade pelo art. 553, LH13) está em `_lh02_no_ouro_b`
     # e `_lh13_no_ouro_b`, saída por saída.
-    ouro_da_parte = _lh13_no_ouro_b(
-        nome, _lh02_no_ouro_b(nome, OURO_B.ouro(nome)["funcoes"]))
+    ouro_da_parte = _ri029_no_ouro_b(nome, _lh13_no_ouro_b(
+        nome, _lh02_no_ouro_b(nome, OURO_B.ouro(nome)["funcoes"])))
     for chamada, f in OURO_B.parte(nome).chamadas().items():
         saida = OURO_B.normal(OURO_B.tenta(f))
         esperado = ouro_da_parte[chamada]
@@ -4881,6 +5002,31 @@ def _lh13_no_ouro_b(nome: str, funcoes: dict) -> dict:
             do_ato[0]["sql"] = _LH13_INSERT_DO_CANCELAMENTO[1]
             do_ato[0]["parametros"] += [None, None, None]
             saida[chamada] = antes
+    return saida
+
+
+# A HORA DA EMISSÃO LEGÍVEL NO FECHO DA CERTIDÃO DO LIVRO 3 — RI029 (15/12/2026,
+# «faz também a certidão do Livro 3»). A linha da autenticidade dizia
+# «emitida em 2026-10-19T09:30:00»; o claro `emitida_em` passa a chegar como
+# «19/10/2026 às 09:30:00» (`atrib_certidao.emissao_no_papel`). O modelo não
+# mudou; muda o valor do claro, nas seis saídas da parte F que têm a hora ISO
+# («data torta» já não era ISO e fica como estava).
+_RI029_EMISSAO = ("emitida em 2026-10-19T09:30:00.", "emitida em 19/10/2026 às 09:30:00.")
+_RI029_SAIDAS_DO_OURO_B = {"f": 6}
+
+
+def _ri029_no_ouro_b(nome: str, funcoes: dict) -> dict:
+    """O ouro da parte com a hora da emissão legível (RI029). Só calcula; a
+    conta das saídas que mudam é a declarada em `_RI029_SAIDAS_DO_OURO_B`."""
+    saida = dict(funcoes)
+    mudaram = 0
+    for chamada, antes in funcoes.items():
+        if callable(antes) or _RI029_EMISSAO[0] not in json.dumps(antes, ensure_ascii=False):
+            continue
+        assert set(antes) == {"ok"} and antes["ok"].count(_RI029_EMISSAO[0]) == 1, chamada
+        saida[chamada] = {"ok": antes["ok"].replace(*_RI029_EMISSAO)}
+        mudaram += 1
+    assert mudaram == _RI029_SAIDAS_DO_OURO_B.get(nome, 0), (nome, mudaram)
     return saida
 
 

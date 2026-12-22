@@ -26,6 +26,30 @@
   </p>
 </div>
 
+<h2>Marcar se é gêmeo num assento já lavrado</h2>
+<p class="small">
+  O campo do IBGE pode estar vazio no acervo. Sem ele, o assento não entra na
+  lista de baixo. A ordem de nascimento continua sendo outra pergunta, e se
+  grava nessa lista. O id é o número da ficha (<span class="muted">/rcpn/…</span>).
+</p>
+<form method="post" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="acao" value="marcar">
+  <label>Id do assento
+    <input name="assento_id" inputmode="numeric" required></label>
+  <label>Marca
+    <select name="ibge_gemeo" required>
+      <option value="">escolha</option>
+      <option value="1">não é gêmeo</option>
+      <option value="2">gêmeo</option>
+      <option value="3">trigêmeo ou mais</option>
+    </select></label>
+  <label>Motivo
+    <input name="motivo" required minlength="10" maxlength="500"
+           placeholder="o que se leu no assento"></label>
+  <button class="button">Gravar a marca</button>
+</form>
+
 <h2>Sem a ordem de nascimento ({{ faltando|length }})</h2>
 
 {% if faltando %}
@@ -78,8 +102,8 @@
 <p class="small muted">
   A lista sai dos nascimentos em que o campo do IBGE diz <em>gêmeo</em> ou
   <em>trigêmeo ou mais</em>. Assento de parto múltiplo em que ninguém marcou esse
-  campo não aparece aqui — e nesse caso o que falta é a marca, na ficha do
-  assento.
+  campo não aparece aqui — e nesse caso o que falta é a marca, no formulário
+  acima.
 </p>
 {% endif %}
 

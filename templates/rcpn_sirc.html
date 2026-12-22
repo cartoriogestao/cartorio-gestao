@@ -341,6 +341,49 @@
     {% endfor %}
   </ul>
   {% endif %}
+  {# T090: a ficha de origem ARQUIVO que está fora da carga só entra quando o
+     ADMIN (o ADMIN mesmo: nem o TI nem robô) a inclui, uma a uma, com o motivo.
+     Ver `SIRC.CHAVE_DOS_INCLUIDOS`. #}
+  {% set admin_mesmo = norma.admin_de_verdade(user) %}
+  {% if admin_mesmo %}
+  <form method="post" class="small"
+        action="{{ url_for('rcpn_sirc_carga_incluir') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <strong>Incluir na carga uma ficha de origem ARQUIVO</strong> (só o ADMIN):
+    nenhuma ficha ARQUIVO de fora entra sozinha. Confira antes: se outra ficha
+    do mesmo número já foi ao SIRC, exclua o registro dela no SIRC-Web antes de
+    mandar esta.
+    <label>Ficha nº <input type="number" name="assento_id" min="1" required></label>
+    <label>Motivo <input type="text" name="motivo"
+           minlength="{{ norma.MINIMO_DO_MOTIVO_DE_INCLUIR }}"
+           maxlength="{{ norma.MAXIMO_DO_MOTIVO_DE_SEGURAR }}"
+           placeholder="a gêmea da importação foi cancelada; esta é a do livro"></label>
+    <label>Digite de novo o nº da ficha <input type="number" name="confirmacao" min="1"></label>
+    <button class="button secondary" name="acao" value="conferir">Só conferir</button>
+    <button class="button secondary" name="acao" value="incluir">Incluir na carga</button>
+  </form>
+  {% endif %}
+  {% if montado_carga.incluidos_pelo_admin %}
+  <p class="small"><strong>{{ montado_carga.incluidos_pelo_admin|length }}
+     ficha(s) de origem ARQUIVO incluída(s) pelo ADMIN</strong>: seguem as mesmas
+     conferências e os mesmos lotes das outras.</p>
+  <ul class="small">
+    {% for i in montado_carga.incluidos_pelo_admin %}
+    <li>ficha {{ i.assento_id }} — {{ i.estado }} — {{ i.motivo }} — por
+      {{ i.por or '—' }}, em {{ (i.em or '')[:16] }}
+      {% for aviso in i.avisos %}<br><strong class="danger">Atenção:</strong> {{ aviso }}.{% endfor %}
+      {% if i.pode_tirar and admin_mesmo %}
+      <form method="post" style="display:inline"
+            action="{{ url_for('rcpn_sirc_carga_incluir') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="assento_id" value="{{ i.assento_id }}">
+        <input type="hidden" name="acao" value="tirar">
+        <button class="button secondary">Tirar da lista</button>
+      </form>
+      {% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% endif %}
   {% endif %}
 {% endset %}

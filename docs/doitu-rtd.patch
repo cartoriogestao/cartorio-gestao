@@ -1,0 +1,84 @@
+diff --git a/rg_registro.py b/rg_registro.py
+index 12a381e..6bb64c6 100644
+--- a/rg_registro.py
++++ b/rg_registro.py
+@@ -771,4 +771,7 @@ def abrir_registro(con: sqlite3.Connection, *, serie: str, sv: dict,
+             return {"registro_id": int(existente["id"]), "reaproveitado": True}
+ 
++    import doitu
++    decisao_tu = (doitu.conferir((natureza or "") + " " + (teor or ""), doitu.formulario(), RgError)
++                  if s.atribuicao == 4 and origem != "EOFICIO" else None)
+     registro_id = int(bd.escrever(
+         """INSERT INTO rg_registros(atribuicao, serie, natureza,
+@@ -789,4 +792,5 @@ def abrir_registro(con: sqlite3.Connection, *, serie: str, sv: dict,
+         (registro_id, "REGISTRO", agora, teor, teor_formato, origem, agora,
+          usuario))[0]["id"])
++    doitu.gravar(bd, decisao_tu, "RTD", ato_id, f"RTD {registro_id} · registro", agora, agora)
+     # à parte do INSERT de sempre: o ato sem declaração (o Livro B do RTD,
+     # a carga do acervo) se grava exatamente como antes
+@@ -1077,4 +1081,7 @@ def lancar_averbacao(con: sqlite3.Connection, registro_id: int, *, teor: str,
+         raise RgError(
+             "O teor da averbação precisa de pelo menos dez letras.")
++    import doitu
++    decisao_tu = (doitu.conferir(razao, doitu.formulario(), RgError)
++                  if reg["atribuicao"] == 4 else None)
+     lista = _conferir_lista(reg["serie"], lista_presenca)
+ 
+@@ -1087,4 +1094,5 @@ def lancar_averbacao(con: sqlite3.Connection, registro_id: int, *, teor: str,
+         (registro_id, "AVERBACAO", agora, razao, teor_formato, origem, agora,
+          usuario))[0]["id"])
++    doitu.gravar(bd, decisao_tu, "RTD", ato_id, f"RTD {registro_id} · AV {ato_id}", agora, agora)
+     _gravar_declaracoes_do_ato(bd, ato_id, {}, lista)
+ 
+diff --git a/templates/atrib_registro_ficha.html b/templates/atrib_registro_ficha.html
+index 6964aa2..9a0ebdb 100644
+--- a/templates/atrib_registro_ficha.html
++++ b/templates/atrib_registro_ficha.html
+@@ -273,4 +273,6 @@
+               reload_url=url_for('rcpj_rtd_registro', registro_id=registro.id)) }}
+     {% if tipo == 'AVERBACAO' %}
++
++    {% include '_doitu.html' %}
+     <label>Tipo do ato averbado
+       <input name="natureza_ato" id="natureza_ato_lancar" required
+diff --git a/templates/atrib_registro_novo.html b/templates/atrib_registro_novo.html
+index a90d5b6..d87bd4f 100644
+--- a/templates/atrib_registro_novo.html
++++ b/templates/atrib_registro_novo.html
+@@ -63,4 +63,6 @@
+       <label style="grid-column:1/-1">Teor <small>(opcional agora)</small>
+         <textarea name="teor" rows="8">{{ form.get('teor','') }}</textarea></label>
++    {% include '_doitu.html' %}
++
+ 
+       {# o que o termo do livro declara (LD09): o extrato do Livro C, a
+diff --git a/templates/rcpj_rtd_titulo.html b/templates/rcpj_rtd_titulo.html
+index 07f0d07..577f3a1 100644
+--- a/templates/rcpj_rtd_titulo.html
++++ b/templates/rcpj_rtd_titulo.html
+@@ -340,4 +340,6 @@
+   <form method="post" class="form" style="padding:14px" enctype="multipart/form-data"
+         action="{{ url_for('rcpj_rtd_titulo_registrar', titulo_id=t.id) }}">
++    {% include '_doitu.html' %}
++
+     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+     <label>Livro
+diff --git a/tests/test_doitu.py b/tests/test_doitu.py
+index f94705e..7106ae0 100644
+--- a/tests/test_doitu.py
++++ b/tests/test_doitu.py
+@@ -57,4 +57,14 @@ def test_nao_dispara_so_pela_certificacao():
+ 
+ 
++def test_rtd_antes_do_livro():
++    from test_rg_registro import banco, SV, AGORA, EXTENSO
++    import rg_registro as rg
++    con = banco()
++    with pytest.raises(rg.RgError, match="DOITU"):
++        rg.abrir_registro(con, serie="TD_B", natureza="Concessão de direito real de uso",
++                          sv=SV, agora=AGORA, data_extenso=EXTENSO)
++    assert not tu.banco(con).valor("SELECT count(*) FROM rg_atos")
++
++
+ from test_trava_doi_na_lavratura import serventia, _abrir_escritura, _sql, _lancar, _ato, VENDA
+ 

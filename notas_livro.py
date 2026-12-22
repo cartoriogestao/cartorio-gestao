@@ -740,6 +740,9 @@ def lancar_ato(con, ato_id: int, sv: dict, agora: str,
         if faltas:
             raise LivroError("DOI incompleta. " + ". ".join(x["motivo"] for x in faltas[:8]))
 
+    import doitu
+    decisao_tu = doitu.conferir((ato.get("natureza") or "") + " " + (ato.get("teor") or ""),
+                                 doitu.formulario(), LivroError)
     paginas_texto = quantidade(paginas, "Páginas escritas") \
         or estimar_paginas(ato["teor"])
     folhas = folhas_de(paginas_texto)
@@ -805,6 +808,8 @@ def lancar_ato(con, ato_id: int, sv: dict, agora: str,
          1 if verso_final else 0, termo, "LAVRADO",
          agora, usuario, ato_id))
 
+    doitu.gravar(bd, decisao_tu, "NT", ato_id, f"Notas {ato_id} · termo {termo}",
+                 ato.get("data") or agora, agora)
     bd.escrever("UPDATE nt_livros SET folha_atual = %s WHERE id = %s",
                 (fim + 1, livro["id"]))
 

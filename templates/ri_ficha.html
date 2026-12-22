@@ -797,6 +797,8 @@
        oficial em 15/09/2026: a AV-05 foi lavrada e cancelada por falta dela,
        e o campo estava aqui, com cara de opcional. Agora a rota recusa ANTES
        de lavrar, e o rótulo avisa por quê. #}
+
+    <div class="span2" data-passo="ato">{% include '_doitu.html' %}</div>
     <label data-passo="ato">Natureza do título <span class="obrigatorio">— o selo exige</span>
       <input name="natureza_titulo" list="naturezas_sauin"
       value="{{ mn.natureza_titulo or '' if mn else (enc_pre.natureza if enc_pre else '') }}"

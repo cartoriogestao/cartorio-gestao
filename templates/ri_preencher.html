@@ -197,6 +197,8 @@
 <form method="post" action="{{ url_for('ri_lavrar_ato', matricula_id=m.id) }}" id="form-lavrar">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="tipo" value="{{ modelo.tipo }}">
+
+    {% include '_doitu.html' %}
   <input type="hidden" name="natureza_titulo" value="{{ modelo.natureza }}">
   {# Guarda qual modelo gerou o ato: a exportação da CTP usa isso para saber a
      operação imobiliária sem depender do texto livre da natureza. #}

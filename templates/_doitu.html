@@ -1,0 +1,16 @@
+<fieldset class="span2" style="min-width:0;padding:12px;border:1px solid #9eafb7;border-radius:6px">
+  <legend>DOITU · Terrenos da União</legend>
+  <p>Confira o domínio na matrícula e no título, inclusive quando a área federal for parcial.
+  Um código CCIR sozinho não comprova domínio federal. Se houver indício, preencha os dois campos antes de lavrar.</p>
+  <label>Titularidade na operação
+    <select name="doitu_dominio">
+      <option value="">Sem indício identificado</option>
+      {% for valor, nome in [('uniao','União, inclusive em parte'),('incra','Patrimônio próprio do Incra — revisar na SPU'),('outro','Outro titular, sem domínio da União')] %}
+      <option value="{{ valor }}" {% if request.form.get('doitu_dominio') == valor %}selected{% endif %}>{{ nome }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Fonte da conferência
+    <input name="doitu_fonte" maxlength="500" placeholder="Matrícula, ato e título que comprovam o domínio" value="{{ request.form.get('doitu_fonte','') }}">
+  </label>
+</fieldset>

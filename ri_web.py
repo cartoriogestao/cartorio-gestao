@@ -887,6 +887,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
     # Vocabulario do SAUIN disponivel em qualquer tela: e o mesmo nome que o
     # selo eletronico reconhece, e nao adianta uma tela oferecer e outra nao.
+    import doitu
+    doitu.registrar(app, db, roles_required, audit)
     app.jinja_env.globals["NATUREZAS_SAUIN"] = nomes_natureza()
     app.jinja_env.globals["tabelas_doi"] = dict(
         operacoes={"fora": "Sem operação imobiliária", **TIPO_OPERACAO},
@@ -4914,6 +4916,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not teor:
             flash("O teor do ato não pode ficar em branco.", "danger")
             return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+        try:
+            decisao_tu = doitu.conferir(" ".join((teor, request.form.get("natureza_titulo", ""),
+                request.form.get("modelo_codigo", ""), "Título de domínio"
+                if request.form.get("doi_operacao") == "73" else "")), request.form, origem=(m.get("teor") or "") + " " + (m.get("registro_anterior") or ""))
+        except ValueError as exc:
+            flash(str(exc), "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id, lavrar=1) + "#novo-ato")
         # MARCADOR DE MODELO CRU NÃO ENTRA NO LIVRO — 06/10/2026. Esta rota
         # grava o teor como vem do formulário, sem motor de modelo; as 11
         # minutas da CNIB traziam `{{ rotulo }}` e `{{ protocolo_frase }}`, e
@@ -5528,6 +5537,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  h, hash_anterior, db.now(), None),
             )[0]["id"]
             ato_id = int(ato_id)
+            doitu.gravar(bd, decisao_tu, "RI", ato_id, f"{tipo}-{numero}/{m['numero']}",
+                         data_ato, db.now(), matricula_id)
             # Os atos que esta averbação cancela recebem a marca do botão, na mesma transação («a1»).
             for alvo_do_cancelamento in alvos_do_cancelamento:
                 _marcar_cancelado_pela_averbacao(
@@ -8753,6 +8764,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                        e_acervo=False, do_arquivo=None, form=request.form,
                                        rascunho_id=request.form.get("_rascunho_id_tela", type=int))
             donos = []
+        try:
+            abertura_tu = doitu.conferir(" ".join(request.form.get(k, "") for k in
+                ("teor", "registro_anterior", "descricao_perimetro")), request.form)
+        except ValueError as exc:
+            flash(str(exc), "danger")
+            return redirect(url_for("ri_nova_matricula"))
         import selo_robo as _SR_ABERTURA
         _abertura_por_robo = _SR_ABERTURA.usuario_e_robo()
         with db.transaction() as con:
@@ -8911,6 +8928,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  "cib": _cib_normalizado(_cib) or None,
                  "criado_em": db.now()},
             )[0]["id"]
+            doitu.gravar(bd, abertura_tu, "MAT", novo_id, f"Abertura {numero}",
+                         request.form.get("data_abertura") or db.now(), db.now(), novo_id)
             novo_id = int(novo_id)
             # O PGV-CNM (RI028): a matrícula NOVA vai como inserção, situação 0. A
             # ficha do acervo não entra na fila: ela vai com a carga inicial, que só

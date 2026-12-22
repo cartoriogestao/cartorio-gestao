@@ -296,6 +296,7 @@ def test_lavrar_sem_minuta_continua_funcionando(casa):
            data={"csrf_token": _token(html), "tipo": "R", "numero": 1,
                  "data_ato": "2026-09-15", "teor": "R-01/4.017 — registro.",
                  "natureza_titulo": "Titulo de dominio",
+                 "doitu_dominio": "uniao", "doitu_fonte": "Título e matrícula de teste",
                  "doi_operacao": "73", "doi_natureza_titulo": "4", "doi_folha_ato": "1",
                  "doi_data_negocio": "2026-09-01", "doi_doi_anterior": "0",
                  "doi_tipo_imovel": "69", "doi_tipo_parte": "1", "doi_valor_parte": "100",

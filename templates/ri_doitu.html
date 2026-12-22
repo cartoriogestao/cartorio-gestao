@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% block heading %}<h1>DOITU · Terrenos da União</h1>{% endblock %}
+{% block content %}
+<style>
+.tu{display:grid;gap:16px}.tu .bar,.tu .stats{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+.tu .stats a{flex:1;min-width:130px;padding:14px;border:1px solid #9aaeb8;border-radius:8px;text-decoration:none}
+.tu .stats strong{display:block;font-size:1.65rem}.tu .sheet{overflow:auto}
+.tu td{vertical-align:top;min-width:120px;padding:12px;overflow-wrap:anywhere}
+.tu .late{color:#ae430c;font-weight:bold}.tu details{min-width:165px}.tu form{display:grid;gap:8px}
+.tu summary{cursor:pointer}.tu .source{min-width:220px}
+</style>
+<div class="tu">
+  <section class="panel" style="padding:16px">
+    <p>Confira os atos sinalizados e os casos históricos cadastrados. Antes de reenviar, consulte os protocolos existentes. Este painel não transmite declarações.</p>
+    <form class="bar" method="get">
+      <label>Mês do ato<input type="month" name="mes" value="{{ mes }}"></label>
+      <label>Situação<select name="filtro">
+        {% for k, v in [('abertos','Em aberto'),('todos','Todas')] + estados.items()|list %}
+          <option value="{{ k }}" {% if filtro == k %}selected{% endif %}>{{ v }}</option>
+        {% endfor %}
+      </select></label>
+      <button type="submit">Filtrar</button>
+      <a href="{{ url_for('ri_doitu', filtro='todos') }}">Todo o período</a>
+      <a href="{{ portal }}" target="_blank" rel="noopener">Abrir serviço da SPU ↗</a>
+      <a href="{{ url_for('ri_doi') }}">DOI da Receita</a>
+    </form>
+  </section>
+  <div class="stats">
+    {% for k,v in estados.items() %}<a href="{{ url_for('ri_doitu', mes=mes, filtro=k) }}"><strong>{{ totais[k] }}</strong>{{ v }}</a>{% endfor %}
+  </div>
+  <div class="sheet panel">
+    <p>Prazo legal até o último dia útil do mês seguinte. A estimativa desconsidera feriados. Confira o calendário antes do vencimento. Casos sem data aparecem em “Todo o período”.</p>
+    <table><thead><tr><th>Ato</th><th>Domínio e fonte</th><th>Prazo estimado</th><th>Situação e protocolo</th>{% if editar %}<th>Conferência</th>{% endif %}</tr></thead>
+    <tbody>{% for i in linhas %}
+    <tr><td><strong>{{ i.rotulo }}</strong><br>{{ i.dia or 'Data a confirmar' }}
+        {% if i.matricula_id %}<br><a href="{{ url_for('ri_ficha',matricula_id=i.matricula_id) }}">Abrir ficha</a>{% endif %}</td>
+        <td class="source">{{ dominios.get(i.dominio,'Titular a confirmar') }}<br>{{ i.fonte }}</td>
+        <td class="{{ 'late' if i.vencido else '' }}">{{ i.prazo.strftime('%d/%m/%Y') if i.prazo else 'A conferir' }}</td>
+        <td>{{ estados[i.estado] }}<br>{{ i.recibo or '' }}<br>{{ i.justificativa or '' }}</td>
+        {% if editar %}<td><details><summary>Atualizar</summary>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="mes" value="{{ mes }}">
+            <input type="hidden" name="filtro" value="{{ filtro }}">
+            <input type="hidden" name="chave" value="{{ i.chave }}">
+            <input type="hidden" name="versao" value="{{ i.versao }}">
+            <label>Decisão<select name="estado">{% for k,v in estados.items() %}<option value="{{ k }}" {% if k==i.estado %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+            <label>Fundamento<textarea name="justificativa" required minlength="10" maxlength="500"></textarea></label>
+            <label>Protocolo SPU<input name="recibo" maxlength="120" value="{{ i.recibo or '' }}"></label>
+            <button type="submit">Salvar conferência</button>
+          </form>
+        </details></td>{% endif %}
+    </tr>{% else %}<tr><td colspan="5">Nenhum item cadastrado neste filtro. Confira a cobertura do acervo antes de concluir a competência.</td></tr>{% endfor %}</tbody></table>
+  </div>
+</div>
+{% endblock %}

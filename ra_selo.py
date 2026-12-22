@@ -251,7 +251,17 @@ def envelope_do_ato(*, registro_numero: Any, tipo: Any, numero: Any,
     Ele **delega a montagem** a `ato_selado.envelope_do_ato_do_ri` — ver o
     cabeçalho: o envelope é o mesmo, e escrever um segundo aqui seria criar a
     segunda versão do que vai ao Tribunal.
+
+    **O SUBITEM DA FAIXA VAI AO TJ PELO ITEM** (T089, 15/12/2026): o R-1
+    lavrado com «16.9.26» foi recusado pelo selador com «Não foi encontrado
+    um ato para o código informado». O TJ só conhece o item (16.9) e acha a
+    faixa pela base de cálculo — a mesma regra do Livro 2 (`ri_web`, T082).
+    O subitem continua gravado em `ra_atos.codigo_tj`, e é ele que diz à
+    cobertura qual faixa do protocolo paga o selo
+    (`ato_selado.subitem_escolhido_do_ato`).
     """
+    import caixa_protocolo as CXP
+    codigo_tj = CXP.subitem_da_faixa(codigo_tj) or str(codigo_tj or "").strip()
     return AS.envelope_do_ato_do_ri(
         matricula=referencia_do_ato(registro_numero, tipo, numero),
         # `registroAverbacao` VAI ZERADO — medido nos sete. O número do ato

@@ -83,6 +83,11 @@ e o que ela estragou volta por aqui.
 A NATUREZA DA AVERBAÇÃO DO ACERVO (10/12/2026, T061): a averbação transcrita
 com a natureza errada, ou sem ela, ganha a certa. A natureza é o que diz à
 certidão o que não se transcreve (`rc_assento.NATUREZAS_SIGILOSAS`).
+
+O ATO QUE O SCRIPT DA MARGEM GRAVOU POR ENGANO (15/12/2026, T091): a «obs» da
+lavratura que o `lancar_margem` gravou como averbação sai da ficha, um ato por
+proposta, e o oficial aprova em lote. A linha inteira fica no «antes» e na
+auditoria, e o tipo inverso a devolve com o mesmo número.
 """
 from __future__ import annotations
 
@@ -3852,12 +3857,472 @@ class NaturezaDaAverbacao(Tipo):
         return problemas
 
 
+# ------------- 11. o ato que o script da margem gravou por engano (RCPN)
+#
+# DECISÃO DO TITULAR, 15/12/2026 (D3, «régua estreita»): os scripts da margem
+# (`lancar_margem`, de 10/11/2026, e `atos_a_margem_do_acervo`, de 09/11/2026)
+# copiaram para a ficha, como averbação, o que estava escrito na margem do
+# livro. Em cerca de 263 fichas a cópia é só a «obs» da própria lavratura. O
+# ato sai pela fila — um ato por proposta —, e o oficial aprova em LOTE, com
+# uma afirmação só. A regra de quem se apoia no ato é a do PR #827
+# (`rc_ato_do_script.py`), copiada para cá: esta fila não depende dele.
+
+#: Quem gravou o ato, nas palavras dos dois scripts da margem.
+CRIADORES_DO_SCRIPT_DA_MARGEM = ("lancar_margem", "atos_a_margem")
+#: A chave de origem dos atos da margem copiados pelos scripts.
+CHAVE_DO_SCRIPT_DA_MARGEM = "ACERVO_TRANSCRITO:MARGEM:"
+#: Onde um ato do RCPN é apontado por (tabela, id) — o que não é chave
+#: estrangeira de verdade: (tabela, coluna da tabela, coluna do id). A chave
+#: estrangeira o banco diz (`_chaves_estrangeiras_do_ato`).
+VINCULOS_DO_ATO: tuple[tuple[str, str, str], ...] = (
+    ("sd_selos", "tabela", "ato_id"),
+    ("sd_selos_retificacoes", "tabela", "ato_id"),
+    ("cx_item_do_ato", "tabela", "ato_id"),
+    ("cx_selo_aguardando", "tabela", "ato_id"),
+    ("cx_selo_coberturas", "tabela", "ato_id"),
+    ("cx_selo_creditos", "tabela", "ato_id"),
+    ("cx_selo_creditos", "usado_por_tabela", "usado_por_ato_id"),
+    ("cx_selo_liberacoes", "tabela", "ato_id"),
+    ("cx_deposito_usos", "tabela", "ato_id"),
+    ("pp_folhas", "tabela", "ato_id"),
+    ("pp_movimentos", "tabela", "ato_id"),
+    ("rc_checklists", "tabela", "ato_id"),
+    ("ge_leituras", "tabela", "ato_id"),
+    ("pld_casos", "tabela", "ato_id"),
+    ("nu_lugares", "tabela", "referencia"),
+    ("at_certidoes", "tabela", "registro_id"),
+)
+#: Quanto do começo do teor se procura no texto da certidão.
+TRECHO_DA_CERTIDAO = 40
+#: O que a tela do lote mostra de cada ato tirado (o resto vai na auditoria).
+CAMPOS_DO_ATO_NA_TELA = ("tipo", "data_ato", "teor", "criado_por")
+
+_NOME_DE_COLUNA = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+def _instante(texto: Any) -> str:
+    """O ISO com «T», para comparar a data do banco com a do ato."""
+    return str(texto or "").strip().replace(" ", "T")
+
+
+def _do_script_da_margem(linha: dict) -> bool:
+    criado_por = str(linha.get("criado_por") or "").strip()
+    chave = str(linha.get("origem_chave") or "").strip()
+    return (any(criado_por.startswith(c) for c in CRIADORES_DO_SCRIPT_DA_MARGEM)
+            or chave.startswith(CHAVE_DO_SCRIPT_DA_MARGEM))
+
+
+def _valor_da_linha(valor: Any) -> Any:
+    """O valor da coluna como o JSON da proposta o guarda (e a comparação o vê)."""
+    if valor is None or isinstance(valor, (bool, int, str)):
+        return valor
+    return str(valor)
+
+
+def _linha_do_ato(bd, ato_id: int, *, travar: bool) -> dict | None:
+    """A linha INTEIRA de `rc_atos` (todas as colunas). Só LÊ (e prende)."""
+    trava = " FOR UPDATE" if travar else ""
+    r = bd.um(f"SELECT * FROM rc_atos WHERE id = %s{trava}", (int(ato_id),))
+    return None if r is None else {k: _valor_da_linha(v) for k, v in dict(r).items()}
+
+
+def _colunas_dos_atos(bd) -> list[str]:
+    return sorted(r["column_name"] for r in bd.ler(
+        """SELECT column_name FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'rc_atos'"""))
+
+
+def _chaves_estrangeiras_do_ato(bd) -> list[tuple[str, str]]:
+    """As (tabela, coluna) que o banco diz apontar para `rc_atos`."""
+    return [(r["tabela"], r["coluna"]) for r in bd.ler(
+        """SELECT c.conrelid::regclass::text AS tabela, a.attname AS coluna
+             FROM pg_constraint c
+             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+            WHERE c.contype = 'f' AND c.confrelid = to_regclass('rc_atos')
+              AND array_length(c.conkey, 1) = 1
+            ORDER BY 1, 2""")]
+
+
+def _vinculos_do_ato(bd, ato_id: int, assento_id: int) -> dict[str, int]:
+    """O que aponta para o ato: {«tabela.coluna»: quantos}. Só LÊ.
+
+    A regra do PR #827: as (tabela, id) de `VINCULOS_DO_ATO`, toda chave
+    estrangeira para `rc_atos` que o banco tiver e a certidão das atribuições
+    que lista o ato em `at_certidoes.atos_ids`."""
+    achados: dict[str, int] = {}
+    for tabela, col_tabela, col_id in VINCULOS_DO_ATO:   # os nomes saem da constante
+        if not (bd.tem_tabela(tabela) and bd.tem_coluna(tabela, col_tabela)
+                and bd.tem_coluna(tabela, col_id)):
+            continue
+        n = _contar(bd, f"SELECT count(*) FROM {tabela} WHERE {col_tabela} = 'rc_atos' "
+                        f"AND {col_id} = %s", (int(ato_id),))
+        if n:
+            achados[f"{tabela}.{col_id}"] = achados.get(f"{tabela}.{col_id}", 0) + n
+    for tabela, coluna in _chaves_estrangeiras_do_ato(bd):   # os nomes saem do catálogo do banco
+        segura = '"' + coluna.replace('"', '""') + '"'
+        n = _contar(bd, f"SELECT count(*) FROM {tabela} WHERE {segura} = %s", (int(ato_id),))
+        if n:
+            achados[f"{tabela}.{coluna}"] = n
+    if bd.tem_tabela("at_certidoes") and bd.tem_coluna("at_certidoes", "atos_ids"):
+        for r in bd.ler("""SELECT id, atos_ids FROM at_certidoes
+                            WHERE tabela = 'rc_assentos' AND registro_id = %s
+                              AND atos_ids IS NOT NULL ORDER BY id""", (int(assento_id),)):
+            try:
+                ids = {int(x) for x in (json.loads(r["atos_ids"]) or [])}
+            except (TypeError, ValueError):
+                continue
+            if int(ato_id) in ids:
+                achados["at_certidoes.atos_ids"] = achados.get("at_certidoes.atos_ids", 0) + 1
+    return dict(sorted(achados.items()))
+
+
+def _certidoes_depois_do_ato(bd, linha: dict) -> list[dict]:
+    """As certidões do assento emitidas depois que o ato foi gravado, e se o
+    texto guardado delas traz o começo do teor do ato. Só LÊ."""
+    if not bd.tem_tabela("rc_certidoes"):
+        return []
+    desde = _instante(linha.get("criado_em"))
+    trecho = _corrido(linha.get("teor")).lower()[:TRECHO_DA_CERTIDAO]
+    saida = []
+    for c in bd.ler("""SELECT id, numero, ano, teor, emitida_em, cancelada_em
+                         FROM rc_certidoes WHERE assento_id = %s ORDER BY id""",
+                    (int(linha["assento_id"]),)):
+        if desde and _instante(c["emitida_em"]) < desde:
+            continue
+        saida.append({"id": int(c["id"]), "numero": c["numero"], "ano": c["ano"],
+                      "emitida_em": _txt(c["emitida_em"]),
+                      "cancelada": bool(_txt(c["cancelada_em"])),
+                      "cita": bool(trecho) and trecho in _corrido(c["teor"]).lower()})
+    return saida
+
+
+def _envios_ao_sirc_depois_do_ato(bd, linha: dict) -> list[dict]:
+    """O que foi ao SIRC (menos o REJEITADO) depois que o ato foi gravado: a
+    alteração do assento (`rc_atos:<assento>:…`) e a inclusão dele. Só LÊ."""
+    if not bd.tem_tabela("ge_envios"):
+        return []
+    aid = int(linha["assento_id"])
+    desde = _instante(linha.get("criado_em"))
+    saida = []
+    for e in bd.ler(
+            """SELECT id, referencia, situacao, registrado_em FROM ge_envios
+                WHERE central = 'SIRC' AND COALESCE(situacao, '') <> 'REJEITADO'
+                  AND (referencia LIKE %s OR referencia = %s OR referencia LIKE %s)
+                ORDER BY registrado_em, id""",
+            (f"rc_atos:{aid}:%", f"rc_assentos:{aid}", f"rc_assentos:{aid}:%")):
+        if desde and _instante(e["registrado_em"]) <= desde:
+            continue
+        saida.append({"id": int(e["id"]), "referencia": str(e["referencia"] or ""),
+                      "situacao": _txt(e["situacao"]),
+                      "registrado_em": _txt(e["registrado_em"])})
+    return saida
+
+
+def _rotulo_do_ato(ato_id: Any, linha: dict | None, assento: dict | None) -> str:
+    if not linha:
+        return f"ato {ato_id}"
+    return (f"{str(linha.get('tipo') or 'ato').lower()} {ato_id} de "
+            f"{_data_br(linha.get('data_ato'))}, no "
+            f"{_rotulo_do_assento(linha.get('assento_id'), assento)}")
+
+
+def _assento_do_ato(bd, assento_id: Any, *, travar: bool) -> dict | None:
+    trava = " FOR UPDATE" if travar else ""
+    s = bd.um(f"""SELECT id, serie, especie, numero, livro_volume, situacao
+                    FROM rc_assentos WHERE id = %s{trava}""", (int(assento_id),))
+    return None if s is None else {
+        "serie": str(s["serie"] or ""), "especie": str(s["especie"] or ""),
+        "numero": s["numero"], "livro_volume": _txt(s["livro_volume"]),
+        "situacao": str(s["situacao"] or "")}
+
+
+class AtoDoScriptTirado(Tipo):
+    """Tira da ficha o ato que o script da margem gravou por engano.
+
+    O CASO (D3, 15/12/2026): a «obs» da lavratura, escrita na margem do livro,
+    virou averbação na ficha pelo script `lancar_margem`. Nenhuma tela tirava
+    esse ato.
+
+    O EFEITO: a linha de `rc_atos` é APAGADA — o ato sai da ficha, da tela A,
+    do robô da alteração, da remessa e das certidões, que leem `rc_atos`
+    direto. A linha INTEIRA fica no «antes» da proposta e na auditoria
+    (`CORRECAO_DE_OFICIO_EXECUTADA`), e o tipo inverso a devolve com o mesmo
+    número.
+
+    QUE O ATO É SÓ A «OBS» DA LAVRATURA É AFIRMAÇÃO DO OFICIAL. A
+    pré-condição só garante que foi o script que gravou, que não é o registro,
+    que não tem selo e que nada se apoia nele.
+    """
+
+    chave = "RC_ATO_DO_SCRIPT_TIRADO"
+    atribuicao = ATRIBUICAO_RCPN
+    rotulo = "Ato gravado pelo script da margem (Registro Civil): tirar da ficha"
+    descricao = ("O ato que o script da margem (lancar_margem, atos_a_margem) gravou por "
+                 "engano — a «obs» da lavratura que virou averbação — sai da ficha. A linha "
+                 "inteira fica na proposta e na auditoria, e volta pelo tipo «devolver o "
+                 "ato tirado».")
+    alvo_tabela = "rc_atos"
+    campos = (
+        ("ato_id", "O ato gravado pelo script (número do ato no sistema)", "numero",
+         "o número do ato na ficha do assento; um ato por proposta"),
+    )
+
+    def normalizar(self, pedido):
+        recusas: list[str] = []
+        ids, ruins = _ids(pedido.get("ato_id"))
+        if ruins or len(ids) != 1:
+            recusas.append("Informe UM ato, pelo número do ato no sistema.")
+        return {"ato_id": ids[0] if len(ids) == 1 and not ruins else None}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        aid = int(parametros["ato_id"])
+        linha = _linha_do_ato(bd, aid, travar=travar)
+        if linha is None:
+            return {"ato_id": aid, "linha": None, "assento": None, "vinculos": {},
+                    "certidoes": [], "sirc": []}
+        return {"ato_id": aid, "linha": linha,
+                "assento": _assento_do_ato(bd, linha["assento_id"], travar=travar),
+                "vinculos": _vinculos_do_ato(bd, aid, int(linha["assento_id"])),
+                "certidoes": _certidoes_depois_do_ato(bd, linha),
+                "sirc": _envios_ao_sirc_depois_do_ato(bd, linha)}
+
+    def conferir_pedido(self, bd, parametros, antes):
+        recusas: list[str] = []
+        avisos: list[str] = []
+        aid, linha, s = parametros["ato_id"], antes["linha"], antes["assento"]
+        if linha is None:
+            return parametros, [f"O ato {aid} não existe (já foi tirado?)."], avisos
+        if not _do_script_da_margem(linha):
+            recusas.append(f"O ato {aid} não foi gravado pelo script da margem (gravado por "
+                           f"«{linha.get('criado_por') or '—'}», origem "
+                           f"{linha.get('origem') or '—'}): por esta fila só sai o ato do "
+                           "script.")
+        tipo = str(linha.get("tipo") or "").upper()
+        if tipo == "REGISTRO" or not tipo:
+            recusas.append(f"O ato {aid} é {tipo or 'sem tipo'}: o registro não se tira.")
+        if _txt(linha.get("selo")):
+            recusas.append(f"O ato {aid} tem selo: ato selado não se tira por esta fila.")
+        if linha.get("protocolo_id") or linha.get("lancamento_id"):
+            recusas.append(f"O ato {aid} tem protocolo ou custas.")
+        if s is None:
+            recusas.append(f"O assento do ato {aid} não existe.")
+        elif s["situacao"].upper() == REGISTRO_CANCELADO:
+            recusas.append(f"O assento do ato {aid} está CANCELADO.")
+        if antes["vinculos"]:
+            recusas.append(f"Há o que aponte para o ato {aid}: " + ", ".join(
+                f"{onde} ({n})" for onde, n in antes["vinculos"].items()) + ".")
+        for c in antes["certidoes"]:
+            nome = (f"a certidão nº {c['numero']}/{c['ano']}, emitida em "
+                    f"{_data_br(c['emitida_em'])}")
+            if c["cita"] and not c["cancelada"]:
+                recusas.append(f"O ato {aid}: {nome} traz o teor dele — cancele a certidão "
+                               "antes.")
+            elif c["cita"]:
+                avisos.append(f"O ato {aid}: {nome} e cancelada, trazia o teor dele.")
+            else:
+                avisos.append(f"O ato {aid}: {nome} depois dele, não traz o teor no texto "
+                              "guardado; confira se ela não o cita.")
+        for e in antes["sirc"]:
+            quando = _data_br(e["registrado_em"])
+            if e["referencia"].startswith("rc_atos:"):
+                avisos.append(f"Este ato já foi ao SIRC na alteração de {quando}; tirar aqui "
+                              "não tira lá — o próximo envio da alteração desta ficha o "
+                              "apaga no SIRC.")
+            else:
+                avisos.append(f"A inclusão desta ficha no SIRC foi registrada em {quando}, "
+                              "depois deste ato; a inclusão não leva averbação, mas confira "
+                              "no SIRC-Web se ele não foi lançado lá.")
+        if not recusas:
+            avisos.append("O ato é apagado da ficha: sai da tela A, da remessa e das "
+                          "certidões. A linha inteira fica nesta proposta e na auditoria, e "
+                          "o caminho de volta é o tipo «devolver o ato tirado».")
+        return parametros, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        return {"ato_id": int(parametros["ato_id"]), "tirado": True, "correcao": numero}
+
+    def alvos(self, parametros, antes):
+        return [int(parametros["ato_id"])], []
+
+    def resumo(self, parametros, antes, depois):
+        linha = antes["linha"] or {}
+        return (f"Tirar da ficha a {_rotulo_do_ato(antes['ato_id'], linha, antes['assento'])}, "
+                f"gravado por «{linha.get('criado_por') or '—'}». O ato é apagado; volta pelo "
+                "tipo «devolver o ato tirado».")
+
+    def mudancas(self, antes, depois, resultado):
+        linha = antes["linha"] or {}
+        return [{"tabela": "rc_atos", "id": int(antes["ato_id"]), "titulo_id": None,
+                 "assento_id": linha.get("assento_id"),
+                 "rotulo": _rotulo_do_ato(antes["ato_id"], linha, antes["assento"]),
+                 "antes": dict(linha), "depois": dict.fromkeys(CAMPOS_DO_ATO_NA_TELA)}]
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        aid = int(parametros["ato_id"])
+        era = antes["linha"]
+        if _linha_do_ato(bd, aid, travar=True) != era:
+            raise _Falha(f"o ato {aid} mudou no meio da execução — nada foi gravado")
+        colunas = sorted(era)
+        if not all(_NOME_DE_COLUNA.match(c) for c in colunas):
+            raise _Falha(f"o ato {aid} tem coluna de nome estranho — nada foi gravado")
+        # O DELETE LEVA A LINHA INTEIRA NO WHERE: só sai se ainda é a do «antes».
+        onde = " AND ".join(f"{c}::text IS NOT DISTINCT FROM %s" for c in colunas)
+        feito = bd.escrever(f"DELETE FROM rc_atos WHERE {onde} RETURNING id",
+                            tuple(None if era[c] is None else str(era[c]) for c in colunas))
+        if len(feito or []) != 1 or int(feito[0]["id"]) != aid:
+            raise _Falha(f"o ato {aid} mudou no meio da execução — nada foi gravado")
+        return {"ato_tirado": aid, "assento_id": int(era["assento_id"])}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        aid = int(parametros["ato_id"])
+        problemas = []
+        if _linha_do_ato(bd, aid, travar=False) is not None:
+            problemas.append(f"o ato {aid} continua na ficha")
+        if _assento_do_ato(bd, antes["linha"]["assento_id"], travar=False) != antes["assento"]:
+            problemas.append(f"o assento do ato {aid} mudou — isso não foi aprovado")
+        return problemas
+
+
+class AtoDoScriptDevolvido(Tipo):
+    """O caminho de volta do `RC_ATO_DO_SCRIPT_TIRADO`: devolve à ficha, com o
+    MESMO número e as mesmas colunas, o ato que uma correção executada tirou.
+
+    A linha vem do «antes» daquela correção (o mesmo que está na auditoria
+    dela). Só se o número do ato ainda está livre, o assento existe, a tabela
+    ainda tem todas as colunas guardadas e a correção não foi devolvida antes.
+    """
+
+    chave = "RC_ATO_DO_SCRIPT_DEVOLVIDO"
+    atribuicao = ATRIBUICAO_RCPN
+    rotulo = "Ato gravado pelo script da margem (Registro Civil): devolver o ato tirado"
+    descricao = ("Desfaz o «tirar da ficha»: o ato volta à ficha com o mesmo número e as "
+                 "mesmas colunas, lidos da correção que o tirou.")
+    alvo_tabela = "rc_atos"
+    campos = (
+        ("correcao_id", "A correção de ofício que tirou o ato (o número dela)", "numero",
+         "o número da proposta executada do tipo «tirar da ficha»"),
+    )
+
+    def normalizar(self, pedido):
+        recusas: list[str] = []
+        ids, ruins = _ids(pedido.get("correcao_id"))
+        if ruins or len(ids) != 1:
+            recusas.append("Informe UMA correção, pelo número dela na fila.")
+        return {"correcao_id": ids[0] if len(ids) == 1 and not ruins else None}, recusas
+
+    def ler_antes(self, bd, parametros, *, travar):
+        cid = int(parametros["correcao_id"])
+        trava = " FOR UPDATE" if travar else ""
+        c = bd.um(f"""SELECT id, tipo, situacao, antes_json FROM correcoes_de_oficio
+                      WHERE id = %s{trava}""", (cid,))
+        saida: dict[str, Any] = {"correcao_id": cid, "correcao": None, "linha": None,
+                                 "ocupado": False, "assento": None, "devolvida_por": [],
+                                 "faltam_colunas": []}
+        if c is None:
+            return saida
+        saida["correcao"] = {"tipo": str(c["tipo"] or ""), "situacao": str(c["situacao"] or "")}
+        linha = _ler_json(c["antes_json"], {}).get("linha")
+        if not isinstance(linha, dict) or not str(linha.get("id") or "").isdigit():
+            return saida
+        saida["linha"] = linha
+        ato_id = int(linha["id"])
+        saida["ocupado"] = _linha_do_ato(bd, ato_id, travar=travar) is not None
+        if str(linha.get("assento_id") or "").isdigit():
+            saida["assento"] = _assento_do_ato(bd, linha["assento_id"], travar=travar)
+        saida["devolvida_por"] = [
+            int(r["id"]) for r in bd.ler(
+                """SELECT id, parametros_json FROM correcoes_de_oficio
+                    WHERE tipo = %s AND situacao = %s ORDER BY id""",
+                (self.chave, APROVADA_EXECUTADA))
+            if _ler_json(r["parametros_json"], {}).get("correcao_id") == cid]
+        saida["faltam_colunas"] = sorted(set(linha) - set(_colunas_dos_atos(bd)))
+        return saida
+
+    def conferir_pedido(self, bd, parametros, antes):
+        cid = parametros["correcao_id"]
+        c, linha = antes["correcao"], antes["linha"]
+        if c is None:
+            return parametros, [f"A correção {cid} não existe."], []
+        recusas: list[str] = []
+        avisos: list[str] = []
+        if c["tipo"] != AtoDoScriptTirado.chave:
+            recusas.append(f"A correção {cid} é do tipo {c['tipo']}: este tipo só devolve o "
+                           "ato tirado pelo «tirar da ficha».")
+        if c["situacao"] != APROVADA_EXECUTADA:
+            recusas.append(f"A correção {cid} está {c['situacao']}: só a executada tirou "
+                           "o ato.")
+        if linha is None:
+            return parametros, recusas + [f"A correção {cid} não guardou a linha do ato."], avisos
+        ato_id = int(linha["id"])
+        if antes["ocupado"]:
+            recusas.append(f"Já há um ato {ato_id} na ficha: o número não está livre.")
+        if antes["assento"] is None:
+            recusas.append(f"O assento {linha.get('assento_id') or '—'} do ato não existe mais.")
+        elif antes["assento"]["situacao"].upper() == REGISTRO_CANCELADO:
+            avisos.append(f"O assento {linha['assento_id']} está CANCELADO; o ato volta a ele "
+                          "assim mesmo.")
+        if antes["devolvida_por"]:
+            recusas.append(f"O ato {ato_id} já foi devolvido pela correção "
+                           f"{', '.join(map(str, antes['devolvida_por']))}.")
+        if antes["faltam_colunas"] or not all(_NOME_DE_COLUNA.match(k) for k in linha):
+            recusas.append("A tabela dos atos não tem mais a(s) coluna(s) "
+                           f"{', '.join(antes['faltam_colunas']) or '(nome estranho)'}: "
+                           "devolver perderia dado.")
+        if not recusas:
+            avisos.append("O ato volta à ficha com o mesmo número e as mesmas colunas, e "
+                          "passa a sair de novo na tela A, na remessa e nas certidões.")
+        return parametros, recusas, avisos
+
+    def calcular_depois(self, parametros, antes, *, motivo, numero):
+        linha = antes["linha"] or {}
+        return {"ato_id": linha.get("id"), "devolvido": True,
+                "da_correcao": parametros["correcao_id"]}
+
+    def alvos(self, parametros, antes):
+        linha = antes["linha"] or {}
+        return ([int(linha["id"])] if linha.get("id") else []), []
+
+    def resumo(self, parametros, antes, depois):
+        linha = antes["linha"] or {}
+        return (f"Devolver à ficha a {_rotulo_do_ato(linha.get('id'), linha, antes['assento'])}, "
+                f"que a correção {parametros['correcao_id']} tirou. Mesmo número e mesmas "
+                "colunas.")
+
+    def mudancas(self, antes, depois, resultado):
+        linha = antes["linha"] or {}
+        return [{"tabela": "rc_atos", "id": linha.get("id"), "titulo_id": None,
+                 "assento_id": linha.get("assento_id"),
+                 "rotulo": _rotulo_do_ato(linha.get("id"), linha, antes["assento"]),
+                 "antes": dict.fromkeys(linha), "depois": dict(linha)}]
+
+    def executar(self, bd, parametros, antes, depois, contexto):
+        linha = antes["linha"]
+        colunas = sorted(linha)
+        if not all(_NOME_DE_COLUNA.match(c) for c in colunas):
+            raise _Falha("a linha guardada tem coluna de nome estranho — nada foi gravado")
+        feito = bd.escrever(
+            f"INSERT INTO rc_atos ({', '.join(colunas)}) "
+            f"VALUES ({', '.join(['%s'] * len(colunas))}) RETURNING id",
+            tuple(linha[c] for c in colunas))
+        if not feito:
+            raise _Falha(f"o ato {linha['id']} não voltou — nada foi gravado")
+        return {"ato_devolvido": int(linha["id"]), "assento_id": int(linha["assento_id"]),
+                "da_correcao": int(parametros["correcao_id"])}
+
+    def conferir_execucao(self, bd, parametros, antes, depois, resultado):
+        linha = antes["linha"]
+        if _linha_do_ato(bd, int(linha["id"]), travar=False) != linha:
+            return [f"o ato {linha['id']} não voltou idêntico ao que foi tirado"]
+        return []
+
+
 #: O CATÁLOGO FECHADO. Tipo novo entra aqui, com a atribuição dele.
 CATALOGO: dict[str, Tipo] = {t.chave: t for t in (
     AtoSemEfeito(), SituacaoSustentada(), CadastroDoTitulo(), AtoDeCorrecao(),
     TituloDevolvido(), PagamentoConformeACentral(), RegistroRepetidoDoAcervo(), RegistroRepetidoDesfeito(),
     TermoCanceladoNoLivro(), TermoCanceladoDesfeito(), AssentoRepetidoDoAcervo(),
-    MatriculaDoAcervo(), DadosDoAssento(), NaturezaDaAverbacao())}
+    MatriculaDoAcervo(), DadosDoAssento(), NaturezaDaAverbacao(),
+    AtoDoScriptTirado(), AtoDoScriptDevolvido())}
 
 
 def tipos_disponiveis() -> list[dict]:

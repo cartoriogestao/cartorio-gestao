@@ -178,17 +178,17 @@ def pasta(tmp_path):
     return tmp_path
 
 
-def _relogio():
+def _relogio(hora=9):
     n = iter(range(3600))
 
     def agora():
         i = next(n)
-        return f"2026-11-24T09:{i // 60:02d}:{i % 60:02d}"
+        return f"2026-11-24T{hora:02d}:{i // 60:02d}:{i % 60:02d}"
     return agora
 
 
-def _ler(con, pasta, onr, **kw):
-    return EP.ler(_Db(con), W.PRODUCAO, hoje=HOJE, agora=_relogio(), pasta=pasta,
+def _ler(con, pasta, onr, *, hora=9, **kw):
+    return EP.ler(_Db(con), W.PRODUCAO, hoje=HOJE, agora=_relogio(hora), pasta=pasta,
                   transporte=onr, certificado=CERT, **kw)
 
 
@@ -322,6 +322,7 @@ def test_status_que_muda_atualiza_e_rele_os_anexos(pasta):
     paginas, fichas = _tres()
     _ler(con, pasta, ONRDeMentira(paginas, fichas))
     paginas[0][0] = _item(501, "EP-501", 6, "2026-11-21")      # nota de exigência
+    fichas[501] = _ficha(501, "EP-501", remessa="2026-11-21", matriculas=("1.234",), status=6)
     novo = ANEXOS.replace("<AnexosExigencia />",
                           "<AnexosExigencia><ListAnexosAC_Anexos_WSResp><IDAnexo>80</IDAnexo>"
                           "<Nome>cumprimento.pdf</Nome><URLAnexo>https://site-exemplo.invalid/a/80"
@@ -332,6 +333,138 @@ def test_status_que_muda_atualiza_e_rele_os_anexos(pasta):
     p = [x for x in EP.fila(con) if x["protocolo"] == "EP-501"][0]
     assert p["situacao"] == "EM_ANDAMENTO" and p["id_status"] == 6
     assert sorted(a["id_anexo"] for a in EP.anexos(con, p["id"])) == [71, 80]
+
+
+# ---------------------------- o pedido que andou no ONR e seguia «a prenotar» (22/12/2026)
+
+DATAS = ("<PrenotacaoDataInclusao>2026-11-23T00:00:00</PrenotacaoDataInclusao>"
+         "<PrenotacaoDataVencimento>2026-12-21T00:00:00</PrenotacaoDataVencimento>")
+SEM_DATAS = ("<PrenotacaoDataInclusao>0001-01-01T00:00:00</PrenotacaoDataInclusao>"
+             "<PrenotacaoDataVencimento>0001-01-01T00:00:00</PrenotacaoDataVencimento>")
+
+
+def _chegou(con, pasta, status=1):
+    """O 801 chega sem prenotação, às 9h. Devolve o id daqui."""
+    r = _ler(con, pasta, ONRDeMentira(
+        [[_item(801, "EP-801", status, "2026-11-20")]],
+        {801: _ficha(801, "EP-801", remessa="2026-11-20", status=status, extra=SEM_DATAS)}))
+    assert r["situacao"] == "OK"
+    return EP.fila(con, todos=True)[0]["id"]
+
+
+def _agora_no_onr(status, *, na_lista, prenotacao="11700", datas=DATAS, **kw):
+    lista = [_item(801, "EP-801", status, "2026-11-20")] if na_lista else []
+    return ONRDeMentira([lista], {801: _ficha(801, "EP-801", remessa="2026-11-20", status=status,
+                                              prenotacao=prenotacao, extra=datas)}, **kw)
+
+
+@pytest.mark.parametrize("status", sorted(EP.STATUS_QUE_NAO_DIZEM))
+def test_pago_ou_suspenso_com_prenotacao_na_ficha_esta_em_andamento(pasta, status):
+    con = _con()
+    pid = _chegou(con, pasta)
+    antes = EP.pedido(con, pid)
+    assert antes["situacao"] == "A_PRENOTAR" and antes["prenotacao_data"] == ""
+    onr = _agora_no_onr(status, na_lista=True)
+    r = _ler(con, pasta, onr)
+    assert r["situacao"] == "OK" and r["atualizados"] == 1
+    p = EP.pedido(con, pid)
+    assert (p["id_status"], p["situacao"], p["prenotacao_numero"]) == (status, "EM_ANDAMENTO", "11700")
+    assert p["prenotacao_data"][:10] == "2026-11-23" and p["prenotacao_vencimento"][:10] == "2026-12-21"
+    # O que a casa viu na chegada fica como estava.
+    for campo in ("xml_pedido", "xml_sha256", "dados_json", "ficha_em"):
+        assert p[campo] == antes[campo], campo
+    assert all(re.match(r"^(Login|List|Get)", m) for m in onr.metodos())
+
+
+def test_pago_sem_prenotacao_na_ficha_continua_esperando(pasta):
+    """O cliente pagou antes de a casa prenotar: a vez é da casa, e a cobrança é devida."""
+    con = _con()
+    pid = _chegou(con, pasta)
+    _ler(con, pasta, _agora_no_onr(10, na_lista=True, prenotacao="", datas=SEM_DATAS))
+    p = EP.pedido(con, pid)
+    assert (p["id_status"], p["situacao"]) == (10, "A_PRENOTAR")
+    # Prenotado depois, SEM o status mudar: a conferência seguinte acha o número.
+    _ler(con, pasta, _agora_no_onr(10, na_lista=True), hora=11)
+    p = EP.pedido(con, pid)
+    assert (p["situacao"], p["prenotacao_numero"]) == ("EM_ANDAMENTO", "11700")
+
+
+def test_o_prenotado_que_foi_pago_nao_volta_a_fila_nem_com_a_ficha_fora_do_ar(pasta):
+    con = _con()
+    pid = _chegou(con, pasta)
+    _ler(con, pasta, _agora_no_onr(3, na_lista=True, prenotacao="", datas=SEM_DATAS))
+    assert EP.pedido(con, pid)["situacao"] == "EM_ANDAMENTO"
+    r = _ler(con, pasta, _agora_no_onr(10, na_lista=True, falha_ficha={801}))
+    p = EP.pedido(con, pid)
+    assert r["situacao"] == "PARCIAL"
+    assert (p["id_status"], p["situacao"]) == (10, "EM_ANDAMENTO")
+
+
+def test_o_que_saiu_da_lista_se_confere_pela_ficha_e_fecha(pasta):
+    """O caso de 22/12/2026: pago, prenotado e averbado no portal; a lista não o
+    traz mais, e aqui ele seguia A_PRENOTAR."""
+    import onr_pedidos_avisos as AV
+    con = _con()
+    pid = _chegou(con, pasta, status=10)
+    antes = EP.pedido(con, pid)
+    assert [x["ref_id"] for x in AV.eprotocolo_parados(con, W.PRODUCAO)] == [pid]
+    onr = _agora_no_onr(7, na_lista=False)
+    r = _ler(con, pasta, onr, hora=11)
+    assert (r["situacao"], r["listados"], r["conferidos"], r["atualizados"]) == ("OK", 0, 1, 1)
+    p = EP.pedido(con, pid)
+    assert (p["id_status"], p["situacao"], p["prenotacao_numero"]) == (7, "FECHADO_NO_ONR", "11700")
+    assert p["status_em"].startswith("2026-11-24T11:")
+    for campo in ("xml_pedido", "xml_sha256", "dados_json", "ficha_em"):
+        assert p[campo] == antes[campo], campo
+    assert AV.eprotocolo_parados(con, W.PRODUCAO) == []
+    assert all(re.match(r"^(Login|List|Get)", m) for m in onr.metodos())
+    # Fechado, não se confere mais.
+    onr = _agora_no_onr(7, na_lista=False)
+    assert _ler(con, pasta, onr, hora=14)["conferidos"] == 0
+    assert onr.metodos().count("GetPedidoAC_V8") == 0
+
+
+def test_o_que_saiu_da_lista_antes_da_ficha_ganha_a_ficha(pasta):
+    con = _con()
+    _ler(con, pasta, _agora_no_onr(1, na_lista=True, falha_ficha={801}))
+    assert not EP.fila(con)[0]["ficha_lida"]
+    r = _ler(con, pasta, _agora_no_onr(7, na_lista=False), hora=11)
+    (p,) = EP.fila(con, todos=True)
+    assert r["fichas"] == 1 and p["ficha_lida"] and p["xml_pedido"]
+    assert p["situacao"] == "FECHADO_NO_ONR" and p["erro_ficha"] is None
+
+
+def test_a_conferencia_tem_limite_intervalo_e_rodizio(pasta):
+    con = _con()
+    nums = (811, 812, 813)
+    itens = [_item(n, f"EP-{n}", 1, "2026-11-20") for n in nums]
+    fichas = {n: _ficha(n, f"EP-{n}", remessa="2026-11-20") for n in nums}
+    _ler(con, pasta, ONRDeMentira([itens], fichas))
+
+    def conferidas(hora, **kw):
+        onr = ONRDeMentira([[]], fichas, falha_ficha={811})
+        r = _ler(con, pasta, onr, hora=hora, **kw)
+        return r, [int(re.search(r"<IDContrato>(\d+)<", x).group(1))
+                   for _, m, x in onr.chamadas if m == "GetPedidoAC_V8"]
+
+    # Lidas agora há pouco: o robô não volta a elas antes do intervalo.
+    assert conferidas(9)[1] == []
+    r, vistas = conferidas(11, conferencias_por_leitura=2)
+    assert vistas == [811, 812] and r["conferidos"] == 1 and r["situacao"] == "PARCIAL"
+    # A que falhou foi para o fim da vez: não segura a terceira.
+    assert conferidas(11, conferencias_por_leitura=2)[1] == [813]
+    # O botão da tela não espera o intervalo.
+    assert sorted(conferidas(11, origem=EP.ORIGEM_TELA)[1]) == [811, 812, 813]
+    assert conferidas(14, conferencias_por_leitura=0)[1] == []
+
+
+def test_ficha_sem_status_nao_muda_nada(pasta):
+    con = _con()
+    pid = _chegou(con, pasta)
+    with pytest.raises(EP.EProtocoloRIError):
+        EP.atualizar_da_ficha(con, pid, _soap("GetPedidoAC_V8", "<Protocolo>EP-801</Protocolo>"),
+                              "2026-11-24T10:00:00")
+    assert EP.pedido(con, pid)["id_status"] == 1
 
 
 def test_ficha_que_falha_nao_leva_as_outras_e_a_leitura_e_parcial(pasta):

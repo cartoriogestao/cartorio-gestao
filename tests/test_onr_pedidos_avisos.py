@@ -143,6 +143,23 @@ def test_primeiro_dia_simples_segundo_dia_faixa_e_andamento_some(cg_casa):
     assert hoje
 
 
+def test_titulo_averbado_no_portal_encerra_o_aviso(cg_casa):
+    """O pago que ficou `A_PRENOTAR` cobrava todo dia; a conferência da ficha
+    o fecha, e a verificação seguinte apaga a faixa (22/12/2026)."""
+    import onr_eprotocolo as EP
+    db = cg_casa["db"]
+    _pessoas(db)
+    t = _titulo(db, 502, remessa="2026-11-20", status=10)
+    _verificar(db)
+    assert _abertos(db)[("EPROTOCOLO", "EP-502")]["nivel"] == AV.FAIXA
+    with db.transaction() as con:
+        EP.atualizar_da_ficha(
+            con, t, "<x><GetPedidoAC_V8Result><IDStatus>7</IDStatus><PrenotacaoNumero>11700"
+                    "</PrenotacaoNumero></GetPedidoAC_V8Result></x>", "2026-11-24T09:10:00")
+    r = _verificar(db, agora=datetime(2026, 11, 24, 9, 30))
+    assert r["encerrados"] == 1 and ("EPROTOCOLO", "EP-502") not in _abertos(db)
+
+
 def test_etapas_do_robo_e_quem_espera_o_cliente(cg_casa):
     db = cg_casa["db"]
     _pessoas(db)

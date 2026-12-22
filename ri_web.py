@@ -2203,6 +2203,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         # recusaria pelo mesmo motivo («Os nomes das partes devem ser
         # informados»), que foi exatamente o caso da AV-05 da 3.110 em 15/09.
         minuta_partes = []
+        minuta_doi = {}
         if numero_digitado(request.args.get("minuta")) is not None:
             with db.connect() as _c:
                 escolhida = RIMIN.uma(_c, numero_digitado(request.args["minuta"]))
@@ -2211,6 +2212,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         and escolhida["situacao"] == RIMIN.A_REVISAR):
                     minuta_aberta = escolhida
                     minuta_partes = RIMIN.partes(_c, int(escolhida["id"]))
+                    minuta_doi = RIMIN.doi_dados(escolhida)
         # PROTOCOLO UNIFICADO: prenotacao (prioridade) + caixa (itens).
         # Pedido do oficial 15/09/2026 («faca isso»): um fluxo so, sem o
         # balcao jogar dois «protocolo» sem entender. A FK
@@ -2221,6 +2223,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         prenotacao_escolhida_id = request.args.get("prenotacao_id")
         if prenotacao_escolhida_id and numero_digitado(prenotacao_escolhida_id) is None:
             prenotacao_escolhida_id = None
+        if (not prenotacao_escolhida_id
+                and "prenotacao_id" not in request.args
+                and minuta_aberta
+                and minuta_aberta.get("prenotacao_id")):
+            prenotacao_escolhida_id = str(minuta_aberta["prenotacao_id"])
         protocolo_caixa_arg = request.args.get("protocolo_id")
         if protocolo_caixa_arg and numero_digitado(protocolo_caixa_arg) is None:
             protocolo_caixa_arg = None
@@ -2432,7 +2439,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             revisoes_abertas=[r for r in revisoes if r["situacao"] == RV.ABERTA],
             minutas=minutas, minuta_aberta=minuta_aberta,
             carimbo_abertura=carimbo_da_abertura(),
-            minuta_partes=minuta_partes,
+            minuta_partes=minuta_partes, minuta_doi=minuta_doi,
             MINUTA_TIPOS=RIMIN.TIPOS,
             # O RASCUNHO daquela matrícula, se houver — lido, nunca criado
             # numa tela de leitura.
@@ -4641,6 +4648,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         papeis = form.getlist("parte_papel")
         quails = form.getlist("parte_qualificacao")
         tipos = form.getlist("parte_documento_tipo")
+        fracoes = form.getlist("doi_fracao") or form.getlist("parte_fracao")
 
         def _na(lista, i) -> str:
             return ((lista[i] if i < len(lista) else "") or "").strip()
@@ -4653,6 +4661,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             quails = []
         if not _sem_torto(tipos):
             tipos = []
+        if not _sem_torto(fracoes):
+            fracoes = []
 
         partes = []
         for i in range(len(nomes)):
@@ -4663,7 +4673,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                            "documento_tipo": _na(tipos, i) or None,
                            "documento_numero": _na(docs, i),
                            "qualificacao": _na(quails, i) or None,
-                           "papel": _na(papeis, i)})
+                           "papel": _na(papeis, i),
+                           "fracao": _na(fracoes, i) or None})
         return partes
 
     def _partes_da_revisao(form) -> list[dict] | None:
@@ -4687,6 +4698,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not form.getlist("parte_nome"):
             return None
         return _partes_da_tela(form)
+
+    def _doi_da_revisao(form) -> dict[str, str] | None:
+        """Os campos `doi_*` para GUARDAR a revisão — ou `None` se não vieram."""
+        chaves = [k for k in form.keys()
+                  if k.startswith("doi_") and k != "doi_fracao"]
+        if not chaves:
+            return None
+        return {k: (form.get(k) or "").strip() for k in chaves}
 
     def quem_pratica_o_ato() -> tuple[str | None, str | None, str | None]:
         """Quem assina o ato que está sendo lavrado agora — só calcula.
@@ -5973,6 +5992,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         matricula_id = int(m0["matricula_id"])
         voltar = redirect(url_for("ri_ficha", matricula_id=matricula_id,
                                   minuta=minuta_id))
+        prenotacao_id_form = (
+            request.form.get("prenotacao_id_ui")
+            if "prenotacao_id_ui" in request.form
+            else (request.form.get("prenotacao_id")
+                  if "prenotacao_id" in request.form else None)
+        )
+        base_calculo_form = (
+            request.form.get("base_calculo")
+            if "base_calculo" in request.form else None
+        )
         try:
             with db.transaction() as con:
                 RIMIN.atualizar(
@@ -5984,6 +6013,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     natureza_titulo=request.form.get("natureza_titulo"),
                     protocolo=request.form.get("protocolo"),
                     prenotacao=request.form.get("prenotacao"),
+                    prenotacao_id=prenotacao_id_form,
+                    base_calculo=base_calculo_form,
+                    doi_dados=_doi_da_revisao(request.form),
                     partes=_partes_da_revisao(request.form),
                     agora=db.now(), usuario=_quem_mexeu_na_minuta())
         except RIMIN.MinutaError as e:

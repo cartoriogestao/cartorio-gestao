@@ -463,6 +463,10 @@ def conferir_pagador(pagador: Mapping[str, Any]) -> dict:
 FORMAS_NA_MAQUINA = ("PIX", "CREDITO", "DEBITO")
 FORMAS_DE_DENTRO = frozenset({"GRATUITO", "DEPOSITO_PREVIO", "PG_ONR",
                               "PG_CRC"})
+#: O DINHEIRO SE RECEBE DIRETO (titular, 22/12/2026): entra por fora da
+#: instituição, mas não pede a afirmação nem a ciência. O controle dele é o
+#: lançamento do caixa e a contagem do fechamento.
+FORMAS_SEM_DECLARACAO = frozenset({"DINHEIRO"})
 CIENCIA_DO_POR_FORA = (
     "Os próximos pagamentos serão recebidos dentro do sistema, "
     "nas formas que ele oferece."
@@ -481,14 +485,15 @@ def conferir_pagamento_por_fora(forma: str, cfg: Mapping[str, Any], *,
                                 ciencia: Any) -> dict | None:
     """Recusa quitar por fora sem a afirmação e a ciência. Só calcula.
 
-    Gratuito e depósito prévio não são dinheiro novo por fora. Sem instituição
+    Gratuito e depósito prévio não são dinheiro novo por fora. O dinheiro em
+    espécie não pede declaração (`FORMAS_SEM_DECLARACAO`). Sem instituição
     ligada, o balcão quita como antes.
     """
     import afirmacoes_expressas as AFX
     instituicao = instituicao_ligada(cfg)
     if not instituicao:
         return None
-    if str(forma or "").strip().upper() in FORMAS_DE_DENTRO:
+    if str(forma or "").strip().upper() in FORMAS_DE_DENTRO | FORMAS_SEM_DECLARACAO:
         return None
     try:
         texto = AFX.validar(

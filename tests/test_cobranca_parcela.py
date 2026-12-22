@@ -139,19 +139,31 @@ def test_sem_codigo_a_maquininha_recusa():
 def test_pagamento_por_fora_pede_afirmacao_e_ciencia():
     cfg = {"cobranca_ligada": "1", "cobranca_banco": "PARCELA"}
     assert CB.instituicao_ligada(cfg).startswith("Parcela")
-    with pytest.raises(CB.CobrancaError):
-        CB.conferir_pagamento_por_fora(
-            "DINHEIRO", cfg, afirmo=False, afirmacao="", ciencia=False)
-    motivo = ("o cliente pagou em dinheiro neste atendimento de transicao "
+    motivo = ("o cliente pagou por fora neste atendimento de transicao "
               "porque a maquininha estava sem rede no balcao")
-    feito = CB.conferir_pagamento_por_fora(
-        "DINHEIRO", cfg, afirmo=True, afirmacao=motivo, ciencia=True)
-    assert "dentro do sistema" in feito["ciencia"]
+    for forma in ("PIX", "DEBITO", "CREDITO", "TRANSFERENCIA", "DEPOSITO", "BOLETO", ""):
+        with pytest.raises(CB.CobrancaError):
+            CB.conferir_pagamento_por_fora(
+                forma, cfg, afirmo=False, afirmacao="", ciencia=False)
+        with pytest.raises(CB.CobrancaError, match="ciência"):
+            CB.conferir_pagamento_por_fora(
+                forma, cfg, afirmo=True, afirmacao=motivo, ciencia=False)
+        feito = CB.conferir_pagamento_por_fora(
+            forma, cfg, afirmo=True, afirmacao=motivo, ciencia=True)
+        assert "dentro do sistema" in feito["ciencia"]
     assert CB.conferir_pagamento_por_fora(
         "GRATUITO", cfg, afirmo=False, afirmacao="", ciencia=False) is None
     assert CB.conferir_pagamento_por_fora(
-        "DINHEIRO", {"cobranca_ligada": "0", "cobranca_banco": "PARCELA"},
+        "PIX", {"cobranca_ligada": "0", "cobranca_banco": "PARCELA"},
         afirmo=False, afirmacao="", ciencia=False) is None
+
+
+def test_dinheiro_nao_pede_declaracao():
+    """O titular, 22/12/2026: «pode tirar a declaração só do dinheiro»."""
+    cfg = {"cobranca_ligada": "1", "cobranca_banco": "PARCELA"}
+    assert CB.conferir_pagamento_por_fora(
+        "DINHEIRO", cfg, afirmo=False, afirmacao="", ciencia=False) is None
+    assert CB.FORMAS_SEM_DECLARACAO == {"DINHEIRO"}
 
 
 def test_o_codigo_da_maquininha_e_opcional():

@@ -272,6 +272,8 @@
               itens_do_protocolo=itens_do_protocolo,
               reload_url=url_for('rcpj_rtd_registro', registro_id=registro.id)) }}
     {% if tipo == 'AVERBACAO' %}
+
+    {% include '_doitu.html' %}
     <label>Tipo do ato averbado
       <input name="natureza_ato" id="natureza_ato_lancar" required
              placeholder="Ex.: Estatuto social consolidado"></label>

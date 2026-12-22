@@ -56,6 +56,16 @@ def test_nao_dispara_so_pela_certificacao():
     assert tu.sinal("Título do domínio outorgado pelo Incra")
 
 
+def test_rtd_antes_do_livro():
+    from test_rg_registro import banco, SV, AGORA, EXTENSO
+    import rg_registro as rg
+    con = banco()
+    with pytest.raises(rg.RgError, match="DOITU"):
+        rg.abrir_registro(con, serie="TD_B", natureza="Concessão de direito real de uso",
+                          sv=SV, agora=AGORA, data_extenso=EXTENSO)
+    assert not tu.banco(con).valor("SELECT count(*) FROM rg_atos")
+
+
 from test_trava_doi_na_lavratura import serventia, _abrir_escritura, _sql, _lancar, _ato, VENDA
 
 

@@ -404,6 +404,9 @@ CREATE TABLE IF NOT EXISTS ri_minutas (
     natureza_titulo TEXT,
     protocolo TEXT,
     prenotacao TEXT,
+    prenotacao_id INTEGER,
+    base_calculo TEXT,
+    doi_json TEXT,
     modelo_codigo TEXT,
     -- DE ONDE ELA VEIO. `DESFEITO_DE_ATO` e a minuta que voltou de um ato que
     -- nao devia ter sido lavrado — e `origem_chave` guarda qual era, para a
@@ -457,6 +460,7 @@ CREATE TABLE IF NOT EXISTS ri_minuta_partes (
     documento_numero TEXT,
     qualificacao TEXT,
     papel TEXT,
+    fracao TEXT,
     ordem INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY(minuta_id) REFERENCES ri_minutas(id) ON DELETE CASCADE
 );
@@ -901,6 +905,10 @@ CREATE INDEX IF NOT EXISTS ix_ri_qualificacoes_protocolo
 # SCHEMA usa CREATE TABLE IF NOT EXISTS, tabela existente nao ganharia campo
 # novo - por isso a migracao explicita.
 MIGRACOES = (
+    ("ri_minutas", "prenotacao_id", "INTEGER"),
+    ("ri_minutas", "base_calculo", "TEXT"),
+    ("ri_minutas", "doi_json", "TEXT"),
+    ("ri_minuta_partes", "fracao", "TEXT"),
     ("ri_certidoes", "cancelada_em", "TEXT"),
     ("ri_certidoes", "cancelada_por", "TEXT"),
     ("ri_certidoes", "declaracao_selo_tjma_em", "TEXT"),

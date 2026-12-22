@@ -73,6 +73,7 @@
   {%- set papel = (pa.papel or '') if pa else '' -%}
   {%- set qual = (pa.qualificacao or '') if pa else '' -%}
   {%- set tipo = (pa.documento_tipo or '') if pa else '' -%}
+  {%- set fracao = (pa.fracao or '') if pa else '' -%}
 <fieldset class="parte-do-ato" data-parte>
   <legend>{{ nome or 'Parte' }}</legend>
   <label>Nome
@@ -101,5 +102,6 @@
      voltou de um ato suspenso o traz. Sem ele, guardar a revisão trocaria o
      tipo por vazio — e quem lavrasse depois gravaria a linha sem tipo. #}
   <input type="hidden" name="parte_documento_tipo" value="{{ tipo }}">
+  <input type="hidden" name="doi_fracao" value="{{ fracao }}">
 </fieldset>
 {%- endmacro %}

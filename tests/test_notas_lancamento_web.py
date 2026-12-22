@@ -169,7 +169,7 @@ def test_o_primeiro_lancamento_abre_o_livro_com_termo_de_abertura(serventia):
     con.close()
     assert livro["numero"] == "1" and livro["automatico"] == 1
     assert "TERMO DE ABERTURA" in livro["termo_abertura"]
-    assert "000000" in livro["termo_abertura"]
+    assert "CNS 00.000-0" in livro["termo_abertura"]
 
 
 def test_o_aviso_do_verso_a_inutilizar_aparece_na_tela(serventia):

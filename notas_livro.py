@@ -73,6 +73,7 @@ import re
 from typing import Any
 
 import modelos_da_casa as MODELOS
+import serventia as SERV
 from bd_nativo import banco
 
 # --------------------------------------------------------------- constantes
@@ -366,7 +367,7 @@ def texto_termo_abertura(serie: str, numero: Any, folhas: int, sv: dict,
         folhas=com_algarismos(folhas, feminino=True),
         primeira=com_algarismos(folha_inicial, feminino=True),
         ultima=com_algarismos(ultima, feminino=True),
-        serventia=sv.get('unit_name', ''), cns=sv.get('ri_cns', ''),
+        serventia=sv.get('unit_name', ''), cns=SERV.cns_formatado(sv.get('ri_cns')),
         cidade=sv.get('ri_cidade', ''), uf=sv.get('ri_uf', ''),
         data_extenso=data_extenso, titular=sv.get('serventia_titular', ''),
         titulo=sv.get('serventia_titulo', ''))

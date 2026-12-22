@@ -276,7 +276,97 @@ def test_o_livro_nasce_com_termo_de_abertura():
     assert "TERMO DE ABERTURA" in termo
     assert "Livro A — Registro de Nascimento" in termo
     assert "300 (trezentas) folhas" in termo
-    assert "CNS 000000" in termo
+    assert "CNS 00.000-0" in termo
+
+
+# ------------------------------------------- a concordância dos termos (18/12/2026)
+#
+# O termo de abertura do Livro de Protestos, preparado para a inspeção da COGEX em
+# 16/12/2026, saiu «Este Livro n. 8, de Livro de Registro de Protestos, ... nesta
+# OFÍCIO ÚNICO DE ..., CNS NNNNNN», e dizia «servirá» e «todas por mim rubricadas»
+# num livro que já corria. Os termos foram redigidos à mão.
+
+# O nome da casa no masculino, como o da serventia que achou o defeito.
+SV_MASCULINO = {**SV, "unit_name": "OFÍCIO ÚNICO DE CIDADE EXEMPLO/MA"}
+
+
+def test_toda_serie_tem_nome_que_comeca_por_livro():
+    """`livro_e_numero` põe o número depois do nome porque o nome já é o do
+    livro. Série nova com outro nome cai na forma antiga — e este teste avisa."""
+    for s in LN.SERIES.values():
+        assert s.nome.startswith("Livro "), s.codigo
+
+
+@pytest.mark.parametrize("serie", sorted(LN.SERIES))
+def test_o_termo_de_abertura_nao_repete_livro(serie):
+    termo = E.texto_termo_abertura(serie, 8, 200, SV_MASCULINO, EXTENSO,
+                                   dia="2026-12-16" if LN.serie(serie).diario else None)
+    nome = LN.serie(serie).nome
+    assert termo.startswith(f"TERMO DE ABERTURA. Este {nome}, n. 8, contém "), termo
+    assert "de Livro" not in termo
+    assert termo.count("Livro") == 1, termo
+
+
+def test_o_termo_do_livro_de_protestos_concorda():
+    termo = E.texto_termo_abertura("PT_PROTESTO", 8, 200, SV_MASCULINO, EXTENSO)
+    assert termo.startswith(
+        "TERMO DE ABERTURA. Este Livro de Registro de Protestos, n. 8, contém "
+        "200 (duzentas) folhas, numeradas de 1 (uma) a 200 (duzentas), todas por "
+        "mim rubricadas, e servirá para a escrituração dos atos de sua espécie "
+        "nesta serventia, OFÍCIO ÚNICO DE CIDADE EXEMPLO/MA, CNS 00.000-0, "
+        "Cidade Exemplo-MA. Cidade Exemplo-MA, "), termo
+    assert "nesta OFÍCIO" not in termo
+    assert "regularização" not in termo
+
+
+def test_o_termo_de_regularizacao_nao_diz_servira_nem_rubricadas():
+    """Lavrado depois de começada a escrituração, o termo não afirma o que só
+    vale no dia em que o livro se abre em branco, e diz que é de regularização."""
+    termo = E.texto_termo_abertura("PT_PROTESTO", 8, 200, SV_MASCULINO, EXTENSO,
+                                   regularizacao=True)
+    assert "servirá" not in termo
+    assert "rubricadas" not in termo
+    assert ("e destina-se à escrituração dos atos de sua espécie nesta serventia, "
+            "OFÍCIO ÚNICO DE CIDADE EXEMPLO/MA, CNS 00.000-0, Cidade Exemplo-MA. "
+            "Termo lavrado em regularização, depois de iniciada a escrituração do "
+            "livro. Cidade Exemplo-MA, ") in termo
+
+
+def test_abrir_livro_em_regularizacao_grava_o_termo_de_regularizacao():
+    con = banco()
+    livro_id = E.abrir_livro(con, "PT_PROTESTO", sv=SV_MASCULINO, agora=AGORA,
+                             data_extenso=EXTENSO, regularizacao=True)
+    termo = con.execute("SELECT termo_abertura FROM nu_livros WHERE id=?",
+                        (livro_id,)).fetchone()["termo_abertura"]
+    assert "Termo lavrado em regularização" in termo
+    assert "servirá" not in termo
+
+
+def test_o_termo_sem_serventia_cadastrada_nao_deixa_virgulas_soltas():
+    termo = E.texto_termo_abertura("RC_A", 1, 10, {}, EXTENSO)
+    assert "de sua espécie nesta serventia. " in termo
+    assert "CNS" not in termo
+
+
+def test_o_encerramento_e_a_inutilizacao_nao_repetem_livro():
+    enc = E.texto_termo_encerramento("PT_PROTESTO", 9, 200, 182, 1, 1782,
+                                     SV_MASCULINO, EXTENSO)
+    assert enc.startswith("TERMO DE ENCERRAMENTO. Fica encerrado o presente "
+                          "Livro de Registro de Protestos, n. 9, com 200 "
+                          "(duzentas) folhas."), enc
+    inut = E.texto_termo_inutilizacao("RC_C", 6, "14v", "erro de digitação",
+                                      SV_MASCULINO, EXTENSO)
+    assert inut.startswith("FOLHA INUTILIZADA. Fica inutilizada a folha 14v do "
+                           "Livro C — Registro de Óbito, n. 6, nada nela"), inut
+
+
+@pytest.mark.parametrize("dado, papel", [
+    ("000000", "00.000-0"), (" 123456 ", "12.345-6"), ("12.345-6", "12.345-6"),
+    ("", ""), (None, ""), ("12345", "12345"), ("CNS A CONFERIR", "CNS A CONFERIR"),
+])
+def test_o_cns_sai_com_a_mascara_do_cnj(dado, papel):
+    import serventia as SERV
+    assert SERV.cns_formatado(dado) == papel
 
 
 def test_nao_se_abre_um_segundo_livro_aberto_na_mesma_serie():

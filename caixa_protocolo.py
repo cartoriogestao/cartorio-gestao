@@ -1335,12 +1335,18 @@ def pre_marcar_uma_de_cada_divisao(con, linhas) -> list:
     return linhas
 
 
-def itens_para_o_selo(con, protocolo_id, codigo: str | None) -> list[dict]:
+def itens_para_o_selo(con, protocolo_id, codigo: str | None,
+                      subitem: str | None = None) -> list[dict]:
     """Os itens do protocolo que podem pagar o selo deste código. Só LÊ.
 
     Com código, só o item do MESMO código. Sem código (envelope que não o
     leva), só se houver um item com saldo — escolher entre dois seria
     adivinhar qual serviço o cliente pagou.
+
+    `subitem` é a faixa que o ATO escolheu (16.9.30) quando o selo vai ao TJ
+    pelo item (16.9). Ele só decide quando o protocolo tem mais de um
+    subitem da faixa, e aí vale só o item do subitem escolhido, pelo código
+    exato (T085, 15/12/2026).
     """
     candidatos = [
         r | {"protocolo_situacao": None}
@@ -1365,7 +1371,18 @@ def itens_para_o_selo(con, protocolo_id, codigo: str | None) -> list[dict]:
         da_faixa = [r for r in candidatos
                     if subitem_da_faixa(r.get("codigo_ato")) == codigo]
         codigos = {str(r.get("codigo_ato") or "").strip() for r in da_faixa}
-        return da_faixa if len(codigos) == 1 else []
+        if len(codigos) == 1:
+            return da_faixa
+        # VARIAS FAIXAS NO PROTOCOLO: VALE A QUE O ATO ESCOLHEU (T085,
+        # 15/12/2026). No R-07 o protocolo tinha 16.9.30, 16.9.29 e 16.9.26,
+        # o ato escolheu o 16.9.30 e o selo foi ao TJ como 16.9: sem o
+        # subitem a lista saia vazia e o ato era suspenso «aguardando
+        # cobertura». Continua sem adivinhar: sem subitem, nada.
+        escolhido = str(subitem or "").strip()
+        if escolhido and subitem_da_faixa(escolhido) == codigo:
+            return [r for r in da_faixa
+                    if str(r.get("codigo_ato") or "").strip() == escolhido]
+        return []
     return candidatos if len(candidatos) == 1 else []
 
 

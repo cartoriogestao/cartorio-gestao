@@ -317,12 +317,19 @@ def regra_cadeia_da_auditoria(ctx: Contexto) -> list[dict]:
     if not _tem_tabela(con, "audit_logs") or not banco(con).tem_coluna("audit_logs", "hash_linha"):
         return []
     desde = (ctx.agora - timedelta(days=DIAS_DA_CADEIA_DA_AUDITORIA)).isoformat(timespec="seconds")
+    # A JANELA SE CORTA PELO `id`, e não pela hora (C005, 22/12/2026): a corrente
+    # segue o `id`, e a linha que entrou depois (`gravacao_posterior`) tem a hora do
+    # fato, mais velha que a das vizinhas. Cortada pela hora, ela sumia do meio da
+    # janela e a corrente inteira parecia quebrada.
+    primeiro = banco(con).valor("SELECT min(id) FROM audit_logs WHERE ts >= %s", (desde,))
+    if primeiro is None:
+        return []
     semente = banco(con).valor(
         """SELECT hash_linha FROM audit_logs
-            WHERE ts < %s AND hash_linha IS NOT NULL ORDER BY id DESC LIMIT 1""", (desde,))
+            WHERE id < %s AND hash_linha IS NOT NULL ORDER BY id DESC LIMIT 1""", (primeiro,))
     # `SELECT *`: a fórmula da versão 2 (26/10/2026) lê também `hash_versao`,
     # `agente` e `a_mando_de`, e o banco que ainda não as tem confere pela de 22/10.
-    linhas = _linhas(con, """SELECT * FROM audit_logs WHERE ts >= %s ORDER BY id""", (desde,))
+    linhas = _linhas(con, """SELECT * FROM audit_logs WHERE id >= %s ORDER BY id""", (primeiro,))
     fora = AC.divergencias(linhas, semente)
     if not fora:
         return []
@@ -337,6 +344,92 @@ def regra_cadeia_da_auditoria(ctx: Contexto) -> list[dict]:
                     o_que_fazer="Comparar com a cópia de segurança do dia anterior: a "
                                 "auditoria não se edita, e o que falta ou mudou nela foi "
                                 "feito por fora do sistema.")]
+
+
+#: A pasta das linhas que o banco ocupado recusou — copiado de
+#: `auditoria_pendente.NOME_DA_PASTA`, e não importado; o teste exige os dois iguais.
+PASTA_DA_AUDITORIA_PENDENTE = "auditoria_pendente"
+#: O servidor regrava de minuto em minuto: pendência mais velha que isto não é a
+#: espera normal; passado um dia, ela não vai entrar sozinha.
+MINUTOS_DA_AUDITORIA_PENDENTE = 60
+HORAS_DA_AUDITORIA_PENDENTE = 24
+#: Janela em que a linha perdida ainda se acusa.
+DIAS_DA_AUDITORIA_PERDIDA = 7
+_HORA_DA_PENDENCIA = re.compile(r"^(\d{8}T\d{6})\d*_")
+_AUDITORIA_PERDIDA = re.compile(r"^AUDITORIA NAO GRAVADA .*? acao=(\S+)", re.M)
+
+
+def regra_auditoria_que_nao_entrou(ctx: Contexto) -> list[dict]:
+    """O ato gravou e a linha da auditoria não (C005, 22/12/2026). Só lê.
+
+    - PENDENTE: a linha espera em `<dados>/auditoria_pendente/` há mais tempo que o
+      normal: o servidor não a está regravando, ou o banco a recusa;
+    - PERDIDA: «AUDITORIA NAO GRAVADA» na saída de uma rotina da central. Nem o
+      arquivo saiu, e só essa frase conta o que houve. A que já foi recuperada
+      (`tools/recuperar_auditoria_perdida.py`) sai da conta.
+    O que as TELAS perdem vai ao `servidor.log`, que esta regra não lê."""
+    achados = []
+    pasta = Path(ctx.pasta_dados) / PASTA_DA_AUDITORIA_PENDENTE if ctx.pasta_dados else None
+    if pasta is not None and pasta.exists():
+        velhas = []
+        # `iterdir`, e não `glob`: a pasta sem permissão de leitura tem de estourar
+        # aqui e virar NAO_MEDIU; o `glob` devolveria nada, com cara de tudo certo.
+        for p in pasta.iterdir():
+            if not p.name.endswith((".json", ".json.tmp")):
+                continue
+            m = _HORA_DA_PENDENCIA.match(p.name)
+            try:
+                quando = (datetime.strptime(m.group(1), "%Y%m%dT%H%M%S") if m
+                          else datetime.fromtimestamp(p.stat().st_mtime))
+            except FileNotFoundError:        # entrou enquanto se media
+                continue
+            if ctx.agora - quando > timedelta(minutes=MINUTOS_DA_AUDITORIA_PENDENTE):
+                velhas.append(quando)
+        if velhas:
+            desde = min(velhas)
+            grave = ctx.agora - desde > timedelta(hours=HORAS_DA_AUDITORIA_PENDENTE)
+            achados.append(_achado(
+                "AUDITORIA:pendente", "AGENTES", "AUDITORIA_NAO_ENTROU",
+                "CRITICO" if grave else "ATENCAO",
+                f"{len(velhas)} linha(s) da auditoria à espera de entrar no banco",
+                f"A mais antiga espera desde {desde:%d/%m/%Y %H:%M}. O normal é entrar em "
+                "um ou dois minutos.",
+                evidencia=f"arquivos em {PASTA_DA_AUDITORIA_PENDENTE}, na pasta de dados",
+                o_que_fazer="Ver no log do servidor «AUDITORIA PENDENTE». Não apagar os "
+                            "arquivos: cada um é a única cópia da linha."))
+    con = ctx.con
+    if not _tem_tabela(con, "au_execucoes"):
+        return achados
+    corte = (ctx.agora - timedelta(days=DIAS_DA_AUDITORIA_PERDIDA)).isoformat(timespec="seconds")
+    rodadas, acoes, perdidas = [], set(), 0
+    for e in _linhas(con, """SELECT id, iniciada_em, detalhe_tecnico FROM au_execucoes
+                              WHERE iniciada_em >= %s
+                                AND strpos(detalhe_tecnico, 'AUDITORIA NAO GRAVADA') > 0
+                              ORDER BY id""", (corte,)):
+        # A frase pode ter chegado cortada (o detalhe guarda só o fim da saída):
+        # conta-se a frase, e a ação só quando se lê.
+        vistas = str(e["detalhe_tecnico"]).count("AUDITORIA NAO GRAVADA")
+        recuperadas = (banco(con).valor(
+            "SELECT count(*) FROM audit_logs WHERE ts >= %s AND strpos(details, %s) > 0",
+            (str(e["iniciada_em"])[:10], f'"pendencia": "au_execucoes-{e["id"]}-'))
+            if _tem_tabela(con, "audit_logs") else 0)
+        faltam = vistas - int(recuperadas or 0)
+        if faltam <= 0:
+            continue
+        perdidas += faltam
+        acoes.update(_AUDITORIA_PERDIDA.findall(e["detalhe_tecnico"]))
+        rodadas.append(f"{e['id']} ({str(e['iniciada_em'])[:16].replace('T', ' ')})")
+    if perdidas:
+        achados.append(_achado(
+            "AUDITORIA:perdida", "AGENTES", "AUDITORIA_NAO_ENTROU", "CRITICO",
+            f"{perdidas} linha(s) da auditoria não gravada(s) por rotinas da central",
+            f"Nos últimos {DIAS_DA_AUDITORIA_PERDIDA} dias, rodadas " + ", ".join(rodadas[:8])
+            + ("…" if len(rodadas) > 8 else "")
+            + (". Ações: " + ", ".join(sorted(acoes)) if acoes else "") + ".",
+            evidencia="au_execucoes.detalhe_tecnico, «AUDITORIA NAO GRAVADA»",
+            o_que_fazer="O ato foi gravado e a auditoria dele não. Conferir com "
+                        "`tools/recuperar_auditoria_perdida.py`, que por padrão só mostra."))
+    return achados
 
 
 def regra_agendador(ctx: Contexto) -> list[dict]:
@@ -2143,6 +2236,7 @@ REGRAS: tuple[tuple[str, Callable[[Contexto], list[dict]]], ...] = (
     ("AGENDADOR", regra_agendador),
     ("CAIXA_CADEIA", regra_cadeia_do_caixa),
     ("AUDITORIA_CADEIA", regra_cadeia_da_auditoria),
+    ("AUDITORIA_NAO_ENTROU", regra_auditoria_que_nao_entrou),
     ("LOG_DA_ROTINA", regra_log_das_rotinas),
     ("GESTOR_EXECUCAO", regra_execucoes_do_gestor),
     ("IA_SEM_RESULTADO", regra_ia_sem_resultado),
@@ -2170,6 +2264,7 @@ REGRAS: tuple[tuple[str, Callable[[Contexto], list[dict]]], ...] = (
 )
 
 AREA_DA_REGRA = {
+    "AUDITORIA_NAO_ENTROU": "AGENTES",
     "AGENDADOR": "AGENTES", "LOG_DA_ROTINA": "AGENTES", "GESTOR_EXECUCAO": "AGENTES",
     "IA_SEM_RESULTADO": "AGENTES", "CONFIG_DO_MODELO": "AGENTES",
     "CONFIG_SEM_RASTRO": "AGENTES", "FECHOU_SEM_MEDIR": "AGENTES",

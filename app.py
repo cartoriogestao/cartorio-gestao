@@ -4322,6 +4322,14 @@ def main():
                          pasta_arquivos=app.extensions["archive_root"])
     except Exception as exc:  # noqa: BLE001
         print(f"Vigia do WhatsApp nao ligou: {exc}")
+    # A AUDITORIA QUE O BANCO OCUPADO RECUSOU (C005, 22/12/2026): entra daqui, de
+    # minuto em minuto. Na contingência a própria volta não grava.
+    try:
+        if not reserva:
+            import auditoria_pendente
+            auditoria_pendente.iniciar_vigia(db)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Vigia da auditoria pendente nao ligou: {exc}")
     # A VERSÃO NOVA NO GITHUB (02/11/2026): pergunta ao subir e uma vez por dia; sem rede, só não avisa.
     try:
         if reserva:

@@ -295,16 +295,94 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash("Já existe um caixa aberto para você.", "warning")
                     return redirect(url_for("caixa"))
                 hoje = date.today().isoformat()
+                saldo = reais(centavos(request.form.get("saldo_inicial")))
+                # O CAIXA FECHADO POR ENGANO (T079, 15/12/2026). Um caixa por
+                # pessoa por dia (`UNIQUE(data, operador_nome)`): depois do
+                # fechamento, o INSERT não grava nada — e a tela dizia «Caixa
+                # aberto.» assim mesmo. O Enter que fechou o caixa um minuto
+                # depois de abrir deixou a pessoa o dia inteiro sem caixa, com
+                # seis «Caixa aberto.» que não abriram nada.
+                #
+                #   Fechado SEM NENHUM lançamento e SEM conferência, o caixa
+                #   de hoje é reaberto: é a mesma linha, e não há dinheiro nem
+                #   conferência a desfazer. O fechamento anterior fica na
+                #   auditoria (CAIXA_REABERTO). Com lançamento ou conferido,
+                #   não se reabre por aqui: a tela diz que nada foi aberto.
+                novo = reaberto = None
+                recusa = ""
                 with db.transaction() as con:
-                    banco(con).escrever(
+                    bd = banco(con)
+                    novo = bd.escrever(
                         """INSERT INTO cx_caixas
                            (data, operador_nome, saldo_inicial, aberto_em, situacao)
                            VALUES (%s,%s,%s,%s, 'ABERTO')
-                           ON CONFLICT DO NOTHING""",
-                        (hoje, operador,
-                         reais(centavos(request.form.get("saldo_inicial"))), db.now()))
-                audit("CAIXA_ABERTO", "CAIXA", None, {"operador": operador, "data": hoje})
-                flash("Caixa aberto.", "success")
+                           ON CONFLICT DO NOTHING RETURNING id""",
+                        (hoje, operador, saldo, db.now()))
+                    if not novo:
+                        antigo = bd.um(
+                            """SELECT * FROM cx_caixas
+                                WHERE data=%s AND operador_nome=%s FOR UPDATE""",
+                            (hoje, operador))
+                        movimento = int(bd.valor(
+                            "SELECT count(*) FROM cx_lancamentos WHERE caixa_id=%s",
+                            (antigo["id"],)) or 0) if antigo else 0
+                        conferido = bool(antigo) and (
+                            antigo["conferido_por"] is not None
+                            or antigo["conferido_em"] is not None)
+                        if not antigo:
+                            recusa = ("Nenhum caixa foi aberto: o sistema não "
+                                      "conseguiu criar o seu caixa de hoje. Peça "
+                                      "ao ADMIN para resolver.")
+                        elif str(antigo["situacao"] or "") == "ABERTO":
+                            recusa = "Já existe um caixa aberto para você."
+                        elif (str(antigo["situacao"] or "") == "FECHADO"
+                              and not movimento and not conferido):
+                            if bd.escrever(
+                                    """UPDATE cx_caixas
+                                          SET situacao='ABERTO', fechado_em=NULL,
+                                              fechado_por=NULL, saldo_inicial=%s,
+                                              valor_esperado=NULL, valor_contado=NULL,
+                                              diferenca=NULL, justificativa=NULL
+                                        WHERE id=%s AND situacao='FECHADO'
+                                          AND conferido_por IS NULL
+                                          AND conferido_em IS NULL
+                                          AND NOT EXISTS (SELECT 1 FROM cx_lancamentos
+                                                           WHERE caixa_id=%s)
+                                    RETURNING id""",
+                                    (saldo, antigo["id"], antigo["id"])):
+                                reaberto = antigo
+                        if not reaberto and not recusa:
+                            motivo = []
+                            if movimento:
+                                motivo.append(f"com movimento ({movimento} "
+                                              f"lançamento(s))")
+                            if conferido:
+                                motivo.append("e conferido")
+                            recusa = ("Nenhum caixa foi aberto. O seu caixa de hoje "
+                                      "já foi fechado "
+                                      + (" ".join(motivo) or "com movimento")
+                                      + " e não pode ser reaberto por aqui: é um "
+                                        "caixa por pessoa por dia. Peça ao ADMIN "
+                                        "para resolver.")
+                if novo:
+                    audit("CAIXA_ABERTO", "CAIXA", None, {"operador": operador, "data": hoje})
+                    flash("Caixa aberto.", "success")
+                elif reaberto:
+                    audit("CAIXA_REABERTO", "CAIXA", reaberto["id"],
+                          {"operador": operador, "data": hoje,
+                           "fechado_em": reaberto["fechado_em"],
+                           "fechado_por": reaberto["fechado_por"],
+                           "esperado": reaberto["valor_esperado"],
+                           "contado": reaberto["valor_contado"],
+                           "diferenca": reaberto["diferenca"],
+                           "justificativa": reaberto["justificativa"],
+                           "saldo_inicial_anterior": reaberto["saldo_inicial"],
+                           "saldo_inicial": saldo})
+                    flash(f"Caixa de hoje reaberto. Ele tinha sido fechado às "
+                          f"{str(reaberto['fechado_em'] or '')[11:16]} sem nenhum "
+                          f"lançamento; saldo inicial agora R$ {saldo}.", "success")
+                else:
+                    flash(recusa, "warning")
                 return redirect(url_for("caixa"))
 
             if acao == "abrir_geral":
@@ -312,14 +390,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 # espera este caixa; ao abrir, o que já estava pendente entra.
                 import cobranca as CB
                 hoje_d = date.today()
+                criado = None
                 with db.transaction() as con:
                     ja = CB.caixa_geral_de_hoje(con, hoje_d)
                     if not ja:
-                        banco(con).escrever(
+                        # Já fechado hoje, o INSERT não grava nada (T079): a
+                        # tela não diz «aberto» sem ter aberto.
+                        criado = banco(con).escrever(
                             """INSERT INTO cx_caixas
                                (data, operador_nome, saldo_inicial, aberto_em, situacao)
                                VALUES (%s,%s,%s,%s, 'ABERTO')
-                               ON CONFLICT DO NOTHING""",
+                               ON CONFLICT DO NOTHING RETURNING id""",
                             (hoje_d.isoformat(), CB.OPERADOR_DO_CAIXA_GERAL,
                              "0,00", db.now()))
                     feitos = CB.recolher_no_caixa_geral(
@@ -330,6 +411,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash(f"O caixa geral de hoje já está aberto. "
                           f"{len(feitos)} pagamento(s) da Parcela entraram agora.",
                           "warning" if not feitos else "success")
+                elif not criado:
+                    flash(f"Nenhum caixa geral foi aberto: o de hoje já foi fechado "
+                          f"e não se reabre por aqui. Peça ao ADMIN para resolver. "
+                          f"{len(feitos)} pagamento(s) da Parcela entraram agora.",
+                          "warning")
                 else:
                     flash(f"Caixa geral aberto. {len(feitos)} pagamento(s) da Parcela "
                           f"entraram como depósito prévio. Os itens do protocolo "

@@ -1152,7 +1152,13 @@ def encerrar_atendimento(con, usuario) -> None:
 #: em 70 selos de protesto, 17.4 em 190 de pagamento e retirada —, com o valor
 #: do titulo no envelope. Quem decide quando a faixa vira o item no selo do
 #: Protesto e `protesto_selo_previo.codigo_para_o_selo`.
-CODIGOS_TJ_DE_FAIXA = frozenset({"16.45", "17.1", "17.4"})
+#:
+#: O 16.9 DO RI ENTROU EM 15/12/2026 (T082): no R-07 o selo mandou o
+#: subitem 16.9.30 como `codigoTipoAto`, e o TJMA recusou com a mesma frase.
+#: O TJ so conhece o item 16.9 e acha a faixa pela base de calculo
+#: (`ato_selado._FAIXA_DO_ITEM_DO_RI` ja tem o 16.9). O 16.3, o 16.11 e o
+#: 16.16 ficam de fora ate confirmacao propria.
+CODIGOS_TJ_DE_FAIXA = frozenset({"16.45", "17.1", "17.4", "16.9"})
 
 
 def subitem_da_faixa(codigo) -> str | None:

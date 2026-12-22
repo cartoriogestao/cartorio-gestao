@@ -7,7 +7,7 @@ ou pela lei 6015. O resto pode passar para escrevente».
 - a busca do atendimento vai primeiro ao CN-MA, ao CNN e à LRP, sem os artigos
   que casam com tudo e não respondem nada;
 - a ferramenta lê o artigo pelo número;
-- o prompt manda consultar a norma antes de qualquer «não sei».
+- o prompt manda consultar a norma antes de chamar o escrevente.
 
 NADA AQUI FALA COM A META NEM COM PROVEDOR DE VERDADE.
 """
@@ -79,7 +79,7 @@ def test_a_ferramenta_le_o_artigo_pelo_numero_e_explica_como_usar():
 
 def test_o_prompt_manda_responder_pela_norma_antes_de_dizer_nao_sei():
     fixo = WE.instrucao_fixa({"texto_base": "HORÁRIO: das 8h às 14h."})
-    assert "consultar_norma ANTES de qualquer «não sei»" in fixo
+    assert "consultar_norma ANTES de chamar o escrevente" in fixo
     assert "Código de Normas do TJMA, o Código Nacional de Normas e a Lei 6.015" in fixo
     assert WE.IDAS >= 5          # duas buscas, a resposta e uma correção
     descricao = next(f["descricao"] for f in FERR.definicoes() if f["nome"] == FERR.CONSULTAR_NORMA)

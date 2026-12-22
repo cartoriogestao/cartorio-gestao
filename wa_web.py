@@ -33,10 +33,12 @@ from flask import (abort, flash, jsonify, make_response, redirect, render_templa
                    send_file, url_for)
 
 import agente_provedores as PROV
+import papeis as PAP
 import serventia as SERV
 import tetos_de_entrada as TETO
 import wa_atendente as ATENDENTE
 import wa_balcao as WA
+import wa_chamada as CHAMADA
 import wa_conhecimento as CONHEC
 import wa_contato as CONTATO
 import wa_anexos as ANEXOS
@@ -300,6 +302,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         # sabe que chegou coisa nova e avisa pelo Windows (`whatsapp_atalho.js`).
         resposta["ultima"] = ultima
         return jsonify(resposta)
+
+    @app.route("/whatsapp/chamadas.json")
+    @login_required
+    def whatsapp_chamadas():
+        """Quem está esperando resposta de pessoa e chama quem está logado
+        (`wa_chamada`). SÓ LÊ, e é pergunta automática: não renova a sessão. Quem
+        não abre o WhatsApp ou só confere (auditor) não é chamado."""
+        usuario = app.extensions["current_user"]()
+        if not _pode_abrir_o_whatsapp() or not PAP.equivale_a(usuario, PRATICA):
+            return jsonify(chamadas=[])
+        with _con() as con:
+            todas = CHAMADA.pendentes(con, agora=db.now())
+        return jsonify(chamadas=CHAMADA.da_pessoa(todas, app.extensions["usuario_id"]()))
 
     @app.route("/whatsapp/lista-parcial")
     @login_required

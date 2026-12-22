@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $TaskName = 'CartorioGestaoServidor'
 $RuleHttp = 'Cartorio Gestao - HTTP'
 $RuleDiscovery = 'Cartorio Gestao - Descoberta'
+$RuleHttps = 'Cartorio Gestao - HTTPS'
 $SourceRoot = if($SourceRootOverride){[IO.Path]::GetFullPath($SourceRootOverride.Trim([char]34).Trim().TrimEnd('\'))}else{(Resolve-Path (Join-Path $PSScriptRoot '..')).Path}
 $InstallDir = Join-Path $env:ProgramFiles 'CartorioGestao'
 $DataDir = Join-Path $env:ProgramData 'CartorioGestao'
@@ -268,6 +269,9 @@ try {
     $HttpPort=[int]$network.port
     $DiscoveryPort=[int]$network.discovery_port
     Configure-Firewall $HttpPort $DiscoveryPort
+    # A porta segura so atende se o HTTPS estiver ligado nas Configuracoes.
+    & netsh.exe advfirewall firewall delete rule name="$RuleHttps" | Out-Null
+    & netsh.exe advfirewall firewall add rule name="$RuleHttps" dir=in action=allow protocol=TCP localport=8443 remoteip=localsubnet profile=any | Out-Null
 
     $ServiceCmd=Join-Path $DataDir 'iniciar_servidor_servico.cmd'
     @(

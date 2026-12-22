@@ -95,6 +95,12 @@
     <label class="checkbox-label span2"><input type="checkbox" name="discovery_enabled" {% if s.discovery_enabled!='0' %}checked{% endif %}> Descoberta automática na rede</label>
     <label>Porta de descoberta<input type="number" name="discovery_port" value="{{s.discovery_port or '8766'}}"></label>
     <p class="muted small span2">Para uso em rede, mantenha o host em <strong>0.0.0.0</strong>. O instalador oficial configura firewall e descoberta automática.</p>
+    <label class="checkbox-label span2"><input type="checkbox" name="https_enabled" {% if s.https_enabled=='1' %}checked{% endif %}> Endereço seguro (HTTPS) na rede — quem entra por ele continua conectado ao fechar o navegador</label>
+    <label>Porta HTTPS<input type="number" name="https_port" min="1024" max="65535" value="{{s.https_port or '8443'}}"></label>
+    <p class="muted small span2">Vale depois de reiniciar o servidor. Em cada computador, rode uma vez o
+      <strong>INSTALAR_HTTPS</strong> (pasta do cliente); o endereço comum continua funcionando.
+      {% if https_impressao %}<br>Certificado desta serventia (SHA-256): <code>{{ https_impressao }}</code>
+      · <a href="{{ url_for('https_certificado_publico') }}">baixar</a>{% endif %}</p>
     </div></details>{{ abre('cfg-backup-rotina', 'Backup automático', (('ligado' if s.auto_backup == '1' else 'DESLIGADO') ~ ' · guarda ' ~ (s.backup_retencao_dias or '5') ~ ' dias') if e_o_titular else 'só o titular') }}<div class="form-grid cg-quadro-corpo">
     {% if e_o_titular %}
     <label>Retenção dos backups automáticos (dias)

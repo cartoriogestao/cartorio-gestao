@@ -1117,6 +1117,11 @@ class Database:
             self.colunas_norm_preenchidas = IMP_PADRAO.preencher_colunas_derivadas(con)
         except Exception as erro:                          # noqa: BLE001
             self.colunas_norm_preenchidas = {"erro": str(erro)}
+        # A TRAVA SAI AQUI (P014, 22/12/2026): os dois passos abaixo leem todos
+        # os assentos (21 mil) e quase nunca gravam. Dentro da transação do
+        # esquema, seguravam a gravação do cartório inteiro por mais de um
+        # minuto a cada abertura. O que tiverem de gravar pega a trava de novo.
+        con.commit()
         # O QUE O ACERVO GRAVOU SÓ NO PACOTE passa para a coluna vazia.
         # Medido em 07/09/2026: hora, cor, causa, atestante, CPF, eleitor e
         # bens estavam em `dados_json` e em 0 linhas na coluna. A certidão

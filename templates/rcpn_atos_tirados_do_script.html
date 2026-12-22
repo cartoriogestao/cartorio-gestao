@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{#
+  OS ATOS DO SCRIPT DA MARGEM TIRADOS DESTE ASSENTO (T088, 15/12/2026), e o
+  caminho de volta: a linha inteira está na auditoria, e «Devolver» a grava de
+  novo com o mesmo número. Só o oficial. Ver `rc_ato_do_script`.
+#}
+{% block title %}Atos tirados do script — assento {{ assento_id }}{% endblock %}
+{% block content %}
+<h1>Atos do script tirados do assento {{ assento_id }}</h1>
+<div class="actions">
+  <a class="button" href="{{ url_for('rcpn_assento', assento_id=assento_id) }}#averbacoes">&larr; Voltar à ficha</a>
+</div>
+{% if not tirados %}
+<p class="muted">Nenhum ato do script foi tirado deste assento.</p>
+{% else %}
+<section class="panel">
+  <table class="table">
+    <thead><tr><th>Ato</th><th>Tirado</th><th>Motivo</th><th>Situação</th></tr></thead>
+    <tbody>
+    {% for t in tirados %}
+      <tr data-tirado="{{ t.auditoria_id }}">
+        <td><strong>{{ t.ato.id }}</strong> · {{ t.ato.tipo }} de {{ t.ato.data_br }}
+          <br><small>{{ t.ato.teor_resumido or '—' }}</small>
+          <br><small>gravado por {{ t.ato.criado_por or '—' }}</small></td>
+        <td><small>{{ (t.ts or '')[:16]|replace('T', ' ') }} por {{ t.quem or '—' }}</small>
+          {% for a in t.avisos %}<br><small><em>{{ a }}</em></small>{% endfor %}</td>
+        <td><small>{{ t.motivo }}</small></td>
+        <td>{% if t.devolvido %}
+          <small>devolvido em {{ (t.devolvido.ts or '')[:16]|replace('T', ' ') }} por {{ t.devolvido.quem or '—' }}: {{ t.devolvido.motivo }}</small>
+          {% else %}
+          <form method="post" action="{{ url_for('rcpn_ato_do_script_desfazer', auditoria_id=t.auditoria_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="assento_id" value="{{ assento_id }}">
+            <textarea name="motivo" rows="2" required minlength="{{ minimo }}"
+                      placeholder="por que o ato volta (pelo menos {{ minimo }} letras)"
+                      style="width:100%;font-size:12px"></textarea>
+            <button class="button" style="padding:4px 8px;font-size:12px">Devolver o ato {{ t.ato.id }}</button>
+          </form>
+          {% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

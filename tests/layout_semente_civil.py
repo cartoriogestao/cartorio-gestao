@@ -292,6 +292,30 @@ def _nascimento_sem_selo(casa) -> int:
     return int(r["assento_id"])
 
 
+def _ato_do_script_da_margem(casa) -> tuple[int, int]:
+    """O nascimento do acervo com a averbação que o script da margem gravou (T088), que o oficial tira
+    pela tela. Nenhuma tela a grava assim: entra pela função de domínio, e depois leva a chave de origem
+    do script. Em assento só dele, para não mexer no estado que as outras fichas prometem."""
+    import rc_assento as RC
+    from ri_web import data_por_extenso
+    from serventia import dados as dados_serventia
+    agora = casa.db.now()
+    with casa.transacao() as con:
+        assento_id = int(RC.lavrar_assento(
+            con, especie="NASCIMENTO", nome="Ana Exemplo", sv=dados_serventia(casa.db.get_settings),
+            agora=agora, data_extenso=data_por_extenso(date.fromisoformat(casa.hoje)),
+            data_fato="1990-01-15", origem="EOFICIO", origem_chave="ENSAIO-ATO-DO-SCRIPT", usuario="carga",
+            dados={"sexo": "F"}, termo_dados={"local_fato_nome": "Hospital Municipal de Cidade Exemplo"},
+            pessoas=[{"papel": "REGISTRADO", "nome": "Ana Exemplo", "sexo": "F"},
+                     {"papel": "MAE", "nome": "Beatriz Exemplo"}])["assento_id"])
+        ato_id = int(RC.averbar(con, assento_id, teor="Averbação de ensaio copiada da margem pelo script.",
+                                agora=agora)["ato_id"])
+        banco(con).escrever(
+            "UPDATE rc_atos SET criado_por='lancar_margem (ensaio)', origem='IMPORTACAO', origem_chave=%s "
+            "WHERE id=%s", (f"ACERVO_TRANSCRITO:MARGEM:{assento_id}:ENSAIO-1", ato_id))
+    return assento_id, ato_id
+
+
 # ------------------------------------------------------------------ a habilitação
 
 def _abrir_habilitacao(casa, tipo: str = "CIVIL", estado_civil: str = "SOLTEIRO") -> int:
@@ -442,6 +466,7 @@ def _nascimentos(casa) -> None:
     campos.update({k: "" for k in campos if k.startswith("filiacao2_")})
     ids["civil_nascimento_pai_ignorado"] = _lavrar(casa, "NASCIMENTO", campos)
     ids["civil_nascimento_sem_selo"] = _nascimento_sem_selo(casa)
+    ids["civil_assento_do_script"], ids["civil_ato_do_script"] = _ato_do_script_da_margem(casa)
 
 
 def _obitos(casa) -> None:
@@ -677,6 +702,11 @@ def _enderecos(casa) -> None:
     for chave, valor in sorted(ids.items()):
         if chave.startswith(("civil_nascimento_", "civil_obito_", "civil_casamento_")):
             casa.pagina("rcpn_assento", assento_id=valor)
+
+    # O ato que o script da margem gravou, e o que já se tirou do assento (T088).
+    casa.pagina("rcpn_ato_tirar_do_script", ato_id=ids["civil_ato_do_script"])
+    casa.pagina("rcpn_atos_tirados_do_script", assento_id=ids["civil_assento_do_script"])
+    casa.pagina("rcpn_assento", assento_id=ids["civil_assento_do_script"])
 
     # O que cada ficha oferece, uma vez por espécie: as telas que dependem do que o assento é.
     for especie, chave in (("nascimento", "civil_nascimento_averbacao"), ("obito", "civil_obito_averbacao"),

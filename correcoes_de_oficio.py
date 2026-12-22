@@ -80,6 +80,10 @@ Em 10/12/2026 (T061) entraram a cor ou raça do assento e o documento da pessoa:
 a tela «Editar informações» apagava a cor do acervo e gravava «CPF» sem número,
 e o que ela estragou volta por aqui.
 
+«ONDE NASCEU» (22/12/2026): o SIRC recusa o nascimento sem dizer se foi em
+unidade de saúde ou fora dela, e o acervo veio sem esse dado. O que o livro diz
+passa a ser proposto pelo tipo do dado do assento, e aprovado em lote.
+
 A NATUREZA DA AVERBAÇÃO DO ACERVO (10/12/2026, T061): a averbação transcrita
 com a natureza errada, ou sem ela, ganha a certa. A natureza é o que diz à
 certidão o que não se transcreve (`rc_assento.NATUREZAS_SIGILOSAS`).
@@ -3063,7 +3067,13 @@ class MatriculaDoAcervo(Tipo):
 CAMPOS_DO_ASSENTO: tuple[tuple[str, str], ...] = (
     ("nome", "Nome do assento"), ("data_fato", "Data do fato"), ("sexo", "Sexo"),
     ("regime_bens", "Regime de bens"), ("livro_volume", "Livro"),
-    ("numero", "Número do termo"), ("folha", "Folha"), ("cor_raca", "Cor ou raça"))
+    ("numero", "Número do termo"), ("folha", "Folha"), ("cor_raca", "Cor ou raça"),
+    ("local_nascimento", "Onde nasceu"))
+#: «ONDE NASCEU» (22/12/2026) é código do catálogo do IBGE, o mesmo da tela, e
+#: mora em `rc_assentos.ibge_local_nascimento`. ENTRA NO «ANTES» SÓ QUANDO SE
+#: PEDE: posto em todos, a proposta aberta antes dele acharia um campo a mais na
+#: releitura e falharia na aprovação, sem nada ter mudado.
+CAMPO_ONDE_NASCEU = "local_nascimento"
 #: Entram na matrícula: onde ela existe, só mudam para o que ela já diz.
 CAMPOS_QUE_COMPOEM_A_MATRICULA = ("livro_volume", "numero", "folha")
 #: O documento da pessoa (T061, 10/12/2026). A lista de 01/12 o deixava de fora
@@ -3169,7 +3179,9 @@ class DadosDoAssento(Tipo):
         ("assento_id", "O assento (número do sistema)", "numero",
          "o número da ficha /rcpn/N"),
         *((nome, f"{rotulo} — o valor certo", "data" if nome == "data_fato" else "texto",
-           "em branco: não muda") for nome, rotulo in CAMPOS_DO_ASSENTO),
+           "o código: 1 hospital, 2 outro estabelecimento de saúde, 3 domicílio, 5 outros, "
+           "9 ignorado; em branco: não muda" if nome == CAMPO_ONDE_NASCEU
+           else "em branco: não muda") for nome, rotulo in CAMPOS_DO_ASSENTO),
         ("pessoa_id", "Pessoa do assento (número do sistema), se a correção for nela",
          "numero", "em branco: a correção é no assento"),
         ("pessoa_campo", "Campo da pessoa", "texto",
@@ -3208,6 +3220,8 @@ class DadosDoAssento(Tipo):
                 valor = _inteiro(valor, rotulo, recusas)
             elif nome == "cor_raca":
                 valor = _cor_da_lista(valor)
+            elif nome == CAMPO_ONDE_NASCEU:
+                valor = _onde_nasceu_da_lista(valor, recusas)
             if valor is not None:
                 campos[nome] = valor
         pessoas = self._pessoas(pedido, recusas)
@@ -3276,8 +3290,8 @@ class DadosDoAssento(Tipo):
         ficha = _ficha_do_assento(bd, aid, travar=travar)
         if ficha is None:
             return {"assento_id": aid, "assento": None, "valores": {}, "pessoas": {}}
-        r = bd.um("SELECT nome, data_fato, regime_bens, cor_raca, dados_json FROM rc_assentos "
-                  "WHERE id = %s", (aid,))
+        r = bd.um("SELECT nome, data_fato, regime_bens, cor_raca, dados_json, "
+                  "ibge_local_nascimento FROM rc_assentos WHERE id = %s", (aid,))
         dados = _ler_json(r["dados_json"], {})
         ato = bd.um("SELECT folha FROM rc_atos WHERE assento_id = %s AND tipo = 'REGISTRO' "
                     "ORDER BY id LIMIT 1", (aid,))
@@ -3286,6 +3300,8 @@ class DadosDoAssento(Tipo):
                    "sexo": dados.get("sexo"), "regime_bens": _txt(r["regime_bens"]),
                    "livro_volume": ficha["livro_volume"], "numero": ficha["numero"],
                    "folha": _txt(folha), "cor_raca": _txt(r["cor_raca"])}
+        if CAMPO_ONDE_NASCEU in (parametros.get("campos") or {}):
+            valores[CAMPO_ONDE_NASCEU] = _txt(r["ibge_local_nascimento"])
         trava = " FOR UPDATE" if travar else ""
         colunas = ", ".join(CAMPOS_DA_PESSOA_DO_ASSENTO)
         # O DOCUMENTO SÓ DE QUEM A PROPOSTA MEXE: das outras pessoas a proposta
@@ -3333,6 +3349,8 @@ class DadosDoAssento(Tipo):
                 recusas.append("Só o casamento e a união estável têm regime de bens.")
         if "cor_raca" in campos:
             self._conferir_cor(campos["cor_raca"], a, antes, recusas, avisos)
+        if CAMPO_ONDE_NASCEU in campos:
+            self._conferir_onde_nasceu(bd, campos[CAMPO_ONDE_NASCEU], aid, a, recusas, avisos)
         for pid, mudar in list(pessoas.items()):
             p = antes["pessoas"].get(pid)
             if p is None:
@@ -3405,6 +3423,30 @@ class DadosDoAssento(Tipo):
             avisos.append(f"O E-Ofício diz «{eoficio}», e a proposta, «{cor}»: confira no "
                           "livro antes de aprovar.")
 
+    @staticmethod
+    def _conferir_onde_nasceu(bd, codigo, aid, a, recusas, avisos) -> None:
+        """Só o nascimento, e com o lugar que a ficha já escreve à vista. Só lê."""
+        import rc_assento as RC
+        from rc_campos_do_acervo import codigo_ibge_do_local_escrito
+        especie = a["especie"].upper()
+        if "ibge_local_nascimento" not in RC.CAMPOS_DO_IBGE_POR_ESPECIE.get(especie, ()):
+            recusas.append(f"O assento de {especie.lower()} não tem «Onde nasceu».")
+            return
+        if codigo == "9":
+            avisos.append("«Ignorado» não destrava a remessa: o SIRC recusa o nascimento sem "
+                          "dizer se foi em estabelecimento de saúde ou fora dele.")
+        escrito = _txt(bd.valor("SELECT local_fato_nome FROM rc_assentos WHERE id = %s", (aid,)))
+        if not escrito:
+            return
+        pelo_texto = codigo_ibge_do_local_escrito(escrito)
+        if pelo_texto is not None and str(pelo_texto) != codigo:
+            avisos.append(f"A ficha diz «{escrito[:80]}», que o sistema lê como "
+                          f"{_onde_nasceu_por_extenso(pelo_texto)}, e a proposta diz "
+                          f"{_onde_nasceu_por_extenso(codigo)}: confira no livro antes de "
+                          "aprovar.")
+        else:
+            avisos.append(f"O lugar escrito na ficha: «{escrito[:80]}».")
+
     def calcular_depois(self, parametros, antes, *, motivo, numero):
         return {"campos": dict(parametros["campos"]),
                 "pessoas": {k: dict(v) for k, v in parametros["pessoas"].items()}}
@@ -3427,8 +3469,9 @@ class DadosDoAssento(Tipo):
         if depois["campos"]:
             linhas.append({"tabela": "rc_assentos", "id": aid, "titulo_id": None,
                            "assento_id": aid, "rotulo": _rotulo_do_assento(aid, antes["assento"]),
-                           "antes": {k: antes["valores"].get(k) for k in depois["campos"]},
-                           "depois": dict(depois["campos"])})
+                           "antes": {k: _a_vista(k, antes["valores"].get(k))
+                                     for k in depois["campos"]},
+                           "depois": {k: _a_vista(k, v) for k, v in depois["campos"].items()}})
         for pid, mudar in sorted(depois["pessoas"].items(), key=lambda x: int(x[0])):
             era = antes["pessoas"].get(pid) or {}
             linhas.append({"tabela": "rc_pessoas", "id": int(pid), "titulo_id": None,
@@ -3440,6 +3483,7 @@ class DadosDoAssento(Tipo):
         import rc_assento as RC
         aid = int(parametros["assento_id"])
         campos = dict(depois["campos"])
+        diretos: list[str] = []
         # A COR VAI DIRETO, COM O ANTES NO WHERE: a função da tela recusa a cor
         # fora da lista, e o valor do acervo que se devolve é justamente esse.
         if "cor_raca" in campos:
@@ -3449,8 +3493,19 @@ class DadosDoAssento(Tipo):
                 (campos.pop("cor_raca"), aid, antes["valores"].get("cor_raca") or ""))
             if not feito_cor:
                 raise _Falha(f"o assento {aid} mudou no meio da execução — nada foi gravado")
-            if not campos and not depois["pessoas"]:
-                return {"assento_id": aid, "campos": ["cor_raca"]}
+            diretos.append("cor_raca")
+        # «ONDE NASCEU» É DA MESMA FUNÇÃO QUE A TELA USA, e não da de corrigir: é
+        # `anotar_para_o_ibge` que confere o código e a espécie. A linha está
+        # presa desde a releitura do «antes», na mesma transação.
+        if CAMPO_ONDE_NASCEU in campos:
+            try:
+                RC.anotar_para_o_ibge(bd, aid,
+                                      local_nascimento=campos.pop(CAMPO_ONDE_NASCEU))
+            except RC.RcError as erro:
+                raise _Falha(f"a correção foi recusada pelo sistema: {erro}") from erro
+            diretos.append(CAMPO_ONDE_NASCEU)
+        if diretos and not campos and not depois["pessoas"]:
+            return {"assento_id": aid, "campos": diretos}
         # A CORREÇÃO ACHA A PESSOA PELA POSIÇÃO NO PAPEL: as anteriores do mesmo
         # papel vão com o próprio nome (não mudam), para a conta bater.
         pessoas: list[dict] = []
@@ -3471,9 +3526,7 @@ class DadosDoAssento(Tipo):
                 pessoas=pessoas or None, **campos)
         except RC.RcError as erro:
             raise _Falha(f"a correção foi recusada pelo sistema: {erro}") from erro
-        return {"assento_id": aid, "campos": sorted({*feito["campos"],
-                                                     *(["cor_raca"] if "cor_raca" in
-                                                       depois["campos"] else [])})}
+        return {"assento_id": aid, "campos": sorted({*feito["campos"], *diretos})}
 
     def conferir_execucao(self, bd, parametros, antes, depois, resultado):
         aid = int(parametros["assento_id"])
@@ -3508,6 +3561,32 @@ class DadosDoAssento(Tipo):
         if len(antes["assento"]["atos"]) != len(agora["assento"]["atos"]):
             problemas.append(f"o assento {aid} ganhou ou perdeu ato")
         return problemas
+
+
+def _onde_nasceu_da_lista(valor: str, recusas: list[str]) -> str | None:
+    """O código do catálogo do IBGE, como texto. Só calcula."""
+    import ibge_remessa as IBGE
+    if valor in {str(c) for c in IBGE.LOCAL_DO_NASCIMENTO}:
+        return valor
+    recusas.append(f"«Onde nasceu»: «{valor[:80]}» não é um dos códigos ("
+                   + ", ".join(f"{c} = {r}" for c, r in IBGE.LOCAL_DO_NASCIMENTO.items())
+                   + ").")
+    return None
+
+
+def _onde_nasceu_por_extenso(codigo: Any) -> str:
+    """«1 (hospital)». O que está fora do catálogo sai como está. Só calcula."""
+    import ibge_remessa as IBGE
+    texto = str(codigo)
+    nome = {str(c): r for c, r in IBGE.LOCAL_DO_NASCIMENTO.items()}.get(texto)
+    return f"{texto} ({nome})" if nome else texto
+
+
+def _a_vista(campo: str, valor: Any) -> Any:
+    """O valor como quem aprova o lê: o código de «Onde nasceu» vai com o nome."""
+    if campo == CAMPO_ONDE_NASCEU and valor is not None:
+        return _onde_nasceu_por_extenso(valor)
+    return valor
 
 
 def _cor_da_lista(valor: str) -> str:

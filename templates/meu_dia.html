@@ -1,0 +1,132 @@
+{% extends 'base.html' %}
+{# MEU DIA DO REGISTRO CIVIL (22/12/2026, `meu_dia_web.meu_dia`) — fatia 1, «Ver».
+   SÓ LÊ: nenhum botão grava, envia ou dá baixa; cada item leva à tela onde isso
+   já se faz. O cálculo e o porquê de cada regra moram em `meu_dia.py`. #}
+{% block title %}Meu dia — Registro Civil{% endblock %}
+{% block heading %}<h1>Meu dia — Registro Civil</h1>{% endblock %}
+{% block content %}
+<style>
+  .md-faixa{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .md-barra{flex:1;min-width:180px;height:8px;background:#e5eef2;border-radius:4px;overflow:hidden}
+  .md-barra>span{display:block;height:100%;background:#28758f}
+  .md-ato{border:1px solid #d6e2e8;border-radius:6px;padding:10px 12px;margin:8px 0;background:#fff}
+  .md-ato.md-anterior{border-left:4px solid #c9a227;background:#fffdf3}
+  .md-ato h3{margin:0 0 6px;font-size:15px}
+  .md-ato .md-dono{font-weight:normal;color:#5b6b73;font-size:13px}
+  .md-itens{list-style:none;margin:0;padding:0}
+  .md-itens li{display:flex;gap:10px;align-items:baseline;padding:4px 0;border-top:1px dashed #e3e9ec}
+  .md-itens li:first-child{border-top:0}
+  .md-marca{width:18px;text-align:center;color:#28758f}
+  .md-feito{color:#7a8a91;text-decoration:line-through}
+  .md-prazo{margin-left:auto;font-size:12px;color:#5b6b73;white-space:nowrap}
+  .md-espera{display:block;font-size:12px;color:#8a5a00}
+  .md-retido{display:block;font-size:12px;color:#5b6b73}
+  .md-extra td{font-size:13px}
+</style>
+
+<section class="panel">
+  <div class="md-faixa">
+    <strong>{{ hoje.strftime('%d/%m/%Y') }}</strong>
+    {% if dia.nascidos %}
+    <span>Hoje: <strong>{{ dia.feitos }} de {{ dia.nascidos }}</strong> feitos</span>
+    <span class="md-barra" aria-hidden="true"><span style="width:{{ (100 * dia.feitos / dia.nascidos)|round|int }}%"></span></span>
+    {% else %}
+    <span class="muted">Nenhum ato de hoje{% if pessoa is not none %} com {{ 'você' if pessoa == eu else nome_da_pessoa }}{% endif %} ainda.</span>
+    {% endif %}
+  </div>
+  <p class="small muted">Prévia, só leitura: o que nasceu dos atos do Registro Civil e ainda falta — CRC, SIRC,
+  digitalização, anotação e FUNAI. A meta da casa é <strong>no dia</strong>; o prazo mostrado é o que o sistema já cobra.
+  Nada aqui grava, envia ou dá baixa, e nada saiu de outro lugar: avisos, tarefas e a Checklist do dia seguem iguais.
+  Cada item leva à tela onde se faz.</p>
+  {% for e in dia.erros %}
+  <div class="notice critical">Não deu para ler {{ e }}. Isto não quer dizer que não há nada a fazer.</div>
+  {% endfor %}
+</section>
+
+{% if oficial %}
+<section class="panel">
+  <div class="panel-head"><h2>De quem ver</h2></div>
+  <form method="get" class="md-faixa">
+    <select name="pessoa" style="width:auto;min-width:260px">
+      <option value="todos" {% if pessoa is none %}selected{% endif %}>A casa inteira</option>
+      {% for uid, p in lista_pessoas %}
+      <option value="{{ uid }}" {% if pessoa == uid %}selected{% endif %}>{{ p.nome }}</option>
+      {% endfor %}
+      {% if pessoa is not none and pessoa not in dia.pessoas %}<option value="{{ pessoa }}" selected>{{ nome_da_pessoa }}</option>{% endif %}
+    </select>
+    <button type="submit" class="btn">Ver</button>
+  </form>
+  <table class="table small">
+    <thead><tr><th>Pessoa</th><th>Hoje, em aberto</th><th>De antes, no prazo</th><th>Prazo vencido</th></tr></thead>
+    <tbody>
+    {% for uid, p in dia.pessoas.items() %}
+      <tr><td>{% if uid is not none %}<a href="?pessoa={{ uid }}">{{ p.nome }}</a>{% else %}{{ p.nome }}{% endif %}</td>
+          <td>{{ p[HOJE] }}</td><td>{{ p[ANTERIOR] }}</td><td>{{ p[EXTRA] }}</td></tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">Nada em aberto.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="small muted">Só você vê o dia dos outros. Escreventes com a tela ligada (chave <code>{{ chave }}</code>):
+  {% if habilitados %}{{ habilitados|join(', ') }}{% else %}<strong>nenhum</strong> — desligada para todos{% endif %}.</p>
+</section>
+{% endif %}
+
+{% macro ato_e_itens(g, classe) %}
+<div class="md-ato {{ classe }}">
+  <h3><a href="{{ url_for('rcpn_assento', assento_id=g.ato.assento_id) }}">{{ g.ato.o_que }} nº {{ g.ato.numero or '—' }}</a>
+    · {{ g.ato.nome }}
+    <span class="md-dono">· {{ g.ato.data.strftime('%d/%m') if g.ato.data else '' }}{% if g.ato.hora %} {{ g.ato.hora }}{% endif %}
+    {% if pessoa is none or g.ato.dono_como != 'lavrou' %} · {{ g.ato.dono_nome }}{% if g.ato.dono_como != 'lavrou' %}, {{ g.ato.dono_como }}{% endif %}{% endif %}</span></h3>
+  <ul class="md-itens">
+  {% for i in g.itens %}
+    <li>
+      <span class="md-marca">{{ '✓' if i.feito else '○' }}</span>
+      <span>
+        {% if i.feito %}<span class="md-feito">{{ i.rotulo }}</span>
+        {% else %}<a href="{{ url_for(i.onde, assento_id=g.ato.assento_id) if i.onde == 'rcpn_assento' else url_for(i.onde) }}">{{ i.rotulo }}</a>{% endif %}
+        {% if i.espera %}<span class="md-espera">Espera o dado: {{ i.espera|join('; ')|truncate(240) }}</span>{% endif %}
+        {% if g.ato.retido and i.obrigacao in ('CRC', 'SIRC') and not i.feito %}<span class="md-retido">Não vai à Central: {{ g.ato.retido }}</span>{% endif %}
+      </span>
+      {% if not i.feito and i.prazo_legal %}<span class="md-prazo" title="{{ i.prazo }}">prazo {{ i.prazo_legal.strftime('%d/%m') }}</span>{% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+</div>
+{% endmacro %}
+
+{% if dia.anterior %}
+<section class="panel">
+  <div class="panel-head"><h2>Ficou de antes, ainda no prazo ({{ dia.anterior|sum(attribute='abertos') }})</h2>
+    <span class="small muted">desde {{ anterior_util.strftime('%d/%m') }} ou antes</span></div>
+  {% for g in dia.anterior %}{{ ato_e_itens(g, 'md-anterior') }}{% endfor %}
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><h2>Nasceu dos atos de hoje ({{ dia.hoje|sum(attribute='abertos') }} em aberto)</h2></div>
+  {% for g in dia.hoje %}{{ ato_e_itens(g, '') }}{% else %}
+  <p class="muted">Nenhum ato de hoje com algo a fazer.</p>
+  {% endfor %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Passou do prazo ({{ dia.extra|length }})</h2></div>
+  {% if dia.extra %}
+  <p class="small muted">Estes já são extraordinários: seguem nos avisos, nas tarefas e na Checklist do dia, como hoje.</p>
+  <table class="table md-extra">
+    <thead><tr><th>Ato</th><th>O que falta</th><th>Prazo</th>{% if pessoa is none %}<th>De quem</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for i in dia.extra[:30] %}
+      <tr><td><a href="{{ url_for('rcpn_assento', assento_id=i.ato.assento_id) }}">{{ i.ato.o_que }} nº {{ i.ato.numero or '—' }}</a> · {{ i.ato.nome }}</td>
+          <td>{{ i.rotulo }}</td><td>{{ i.prazo_legal.strftime('%d/%m/%Y') if i.prazo_legal else '—' }}</td>
+          {% if pessoa is none %}<td>{{ i.ato.dono_nome }}</td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if dia.extra|length > 30 %}<p class="small muted">E mais {{ dia.extra|length - 30 }}.</p>{% endif %}
+  {% else %}
+  <p class="muted">Nada com prazo vencido.</p>
+  {% endif %}
+</section>
+{% endblock %}

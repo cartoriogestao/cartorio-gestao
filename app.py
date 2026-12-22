@@ -4019,6 +4019,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     import rotina_da_casa_web
     rotina_da_casa_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
 
+    # MEU DIA DO REGISTRO CIVIL (22/12/2026), fatia 1 «Ver»: o que nasceu dos atos
+    # do RCPN e ainda falta, por pessoa. SÓ LÊ. Para o oficial, e para o escrevente
+    # só com a chave `meu_dia_rcpn_usuarios`, que nasce vazia.
+    import meu_dia_web
+    meu_dia_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
+
     # QUEM ESTÁ RESOLVENDO (26/11/2026): «Eu resolvo», «Largar» e «Assumir no
     # lugar» na Checklist do dia, em «Minha rotina» e nas fases dos Projetos.
     import quem_resolve_web

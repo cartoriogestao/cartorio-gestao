@@ -396,7 +396,18 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                                eh_robo=QRW.e_robo(u))
         except Exception as falha:                         # noqa: BLE001 — a marca não derruba a tela
             erro_quem = str(falha) or falha.__class__.__name__
+        # O ATALHO DO «MEU DIA» (22/12/2026): só para o escrevente que a chave
+        # `meu_dia_rcpn_usuarios` liga; o oficial o tem no menu. Falha não derruba.
+        meu_dia_ligado = False
+        try:
+            import meu_dia as MD
+            with db.connect() as con:
+                meu_dia_ligado = (not MD.ve_os_outros(papel)
+                                  and MD.pode_abrir(con, papel=papel, login=u["username"]))
+        except Exception:                                  # noqa: BLE001 — o atalho é extra
+            meu_dia_ligado = False
         return render_template("rotina_minha.html", itens=itens, toda=toda, erro=erro,
+                               meu_dia_ligado=meu_dia_ligado,
                                em_resolucao=em_resolucao, erro_quem=erro_quem,
                                hoje=date.today().isoformat(), so_ve=papel in RT.QUEM_SO_VE,
                                **contexto())

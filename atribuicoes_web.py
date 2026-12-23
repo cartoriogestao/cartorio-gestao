@@ -17783,6 +17783,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 int(a["id"]): AS.etiqueta_do_ato(con, "ra_atos", a["id"],
                                                  a.get("selo") or "")
                 for _seg, a in blocos if a}
+            # E O SELO DO REGISTRO (R) DEBAIXO DO TEOR DELE — RI029, 15/12/2026:
+            # a certidão do Livro 2 põe o selo de todo ato logo abaixo do ato,
+            # e a do Livro 3 só o punha nas averbações. Mesma chave inteira.
+            etiquetas_do_registro = [
+                AS.etiqueta_do_ato(con, "ra_atos", a["id"], a.get("selo") or "")
+                for a in atos if str(a.get("tipo") or "").upper() == "R"]
             etiqueta_da_certidao = AS.etiqueta_do_ato(
                 con, "at_certidoes", int(linha["id"]),
                 dict(linha).get("selo") or "")
@@ -17808,16 +17814,31 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # nao muda; reimprimir ODT aplica o ajuste sem reemitir.
         # Sem linha de assinatura a mao: ja removida no teor na emissao
         # (`sem_linha_de_assinatura_a_mao`) e o fecho abaixo so traz nome/funcao.
+        #
+        # RI029 (15/12/2026): cada trecho sai no feitio do Livro 2 —
+        # `CE.html_do_trecho_livro3`: rótulo em negrito, uma linha por campo,
+        # a cabeça do teor e de cada averbação em negrito com o texto corrido,
+        # a risca antes do teor e dos atos. As letras continuam as do teor.
         corpo_odf = html_para_odf(titulo)
         ja_houve_bloco = False
+        depois_do_titulo = False
+        selos_do_registro = "".join(
+            RODT.carimbo_compacto_odf(
+                et, rotulo="SELO DIGITAL DO TJMA", imagens=imagens,
+                prefixo_qr=f"qr-registro-{i}")
+            for i, et in enumerate(etiquetas_do_registro) if et)
         for trecho, ato in blocos:
-            html_trecho = RODT.texto_para_html(trecho)
-            html_trecho = RODT.html_em_texto_corrido(html_trecho, None)
-            odf_trecho = html_para_odf(html_trecho)
-            if ja_houve_bloco and odf_trecho:
+            odf_trecho = html_para_odf(
+                CE.html_do_trecho_livro3(trecho),
+                fragmentos={CE.MARCA_SELO_DO_REGISTRO: selos_do_registro})
+            # A risca não se repete logo depois de «ATOS POSTERIORES AO
+            # REGISTRO:», que já vem com a dela: a averbação fica sob o título.
+            if ja_houve_bloco and odf_trecho and not depois_do_titulo:
                 corpo_odf += RODT.SEPARADOR_DE_ATO
             corpo_odf += odf_trecho
             ja_houve_bloco = True
+            depois_do_titulo = trecho.rstrip().endswith(
+                "ATOS POSTERIORES AO REGISTRO:")
             etiqueta = etiquetas.get(int(ato["id"])) if ato else ""
             if etiqueta:
                 corpo_odf += RODT.carimbo_compacto_odf(
@@ -17846,12 +17867,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             cidade=_esc(s.get("ri_cidade", "")), uf=_esc(s.get("ri_uf", "")),
             quem=_esc(quem) if quem else "", funcao=_esc(funcao) if funcao else "",
             numero=linha["numero"], ano=linha["ano"],
-            emitida_em=linha["emitida_em"], hash_certidao=linha["hash_certidao"])
-        corpo_odf += html_para_odf(fecho)
-
+            emitida_em=CE.emissao_no_papel(linha["emitida_em"]),
+            hash_certidao=linha["hash_certidao"])
+        # O SELO DA CERTIDÃO ANTES DE QUEM A EXPEDE, como no Livro 2, e a
+        # linha da autenticidade centrada — RI029 (`CE.fecho_no_papel_livro3`).
         frag_do_selo, imagens_do_selo = RODT.carimbo_da_certidao_odf(
             etiqueta_da_certidao)
-        corpo_odf += frag_do_selo
+        corpo_odf += html_para_odf(
+            CE.fecho_no_papel_livro3(fecho, quem_html=_esc(quem) if quem else "",
+                                     hash_certidao=linha["hash_certidao"]),
+            fragmentos={CE.MARCA_SELO_DA_CERTIDAO: frag_do_selo})
 
         # O COMPLETO, e não o compacto — pedido 23/09/2026 («o cabeçalho não
         # está completo»), aprovado em imagem, o mesmo do Livro 2.

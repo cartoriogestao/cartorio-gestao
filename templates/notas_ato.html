@@ -854,6 +854,11 @@
 
     <label class="span2">Endereço ou denominação
       <input name="doi_endereco" value="{{ a.doi_endereco or '' }}"></label>
+    <small class="muted span2">Endereço urbano • use S/N apenas se o imóvel for comprovadamente sem número. Para imóvel rural, use a lista de imóveis.</small>
+    <label>Número predial<input name="doi_numero_predial" maxlength="10" value="{{ a.doi_numero_predial or '' }}"></label>
+    <label>Bairro<input name="doi_bairro" maxlength="150" value="{{ a.doi_bairro or '' }}"></label>
+    <label>CEP<input name="doi_cep" maxlength="9" value="{{ a.doi_cep or '' }}"></label>
+    <label>Tipo do logradouro<input name="doi_tipo_logradouro" maxlength="30" value="{{ a.doi_tipo_logradouro or '' }}"></label>
     {% endif %}
 
     {# ===================== AS PARTES, E DE QUE LADO CADA UMA ESTÁ =========
@@ -1052,6 +1057,7 @@
   {% endif %}
   <form method="post" style="padding:14px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% include '_doitu.html' %}
     {% if previsao %}
     <div class="notice">
       Vai para o <strong>{{ previsao.serie_nome }}</strong>

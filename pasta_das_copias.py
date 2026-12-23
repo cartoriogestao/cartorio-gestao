@@ -63,6 +63,8 @@ PASTAS_DA_PASTA_DO_BANCO = frozenset({
     # A AUTOMAÇÃO (24/10/2026): o cofre (cifrado com a senha-mestra, com o
     # canal do guardião) e os lançadores que o instalador gera.
     "cofre_automacao", "automacao_instalador",
+    # A auditoria que o banco ocupado recusou, à espera de entrar (C005).
+    "auditoria_pendente",
 })
 
 

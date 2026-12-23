@@ -657,7 +657,7 @@ def decididas(con: Any, especie: Any,
 
 
 def enviar(db, especie: Any, *, ambiente: Any = CRED.PRODUCAO,
-           quem: str = "", pasta=None) -> dict:
+           quem: str = "", pasta=None, so_estas: Any = None) -> dict:
     """Sobe à Central o que o oficial decidiu. **ESCREVE NA CENTRAL.**
 
     **RECEBE `db`, E A CHAMADA É FORA DA TRANSAÇÃO** — a mesma regra da baixa.
@@ -679,6 +679,13 @@ def enviar(db, especie: Any, *, ambiente: Any = CRED.PRODUCAO,
             f"recebimento, e o oficial, na tela de sustacao do titulo.")
     with db.transaction() as con:
         fila = decididas(con, qual, onde)
+    if so_estas is not None:
+        # SÓ AS DECIDIDAS PEDIDAS (PR012, fase 4, 16/12/2026): a rotina que
+        # devolve o protocolo manda só a que ela mesma decidiu. Sem o filtro, o
+        # envio dela levaria junto a decisão que uma pessoa gravou e ainda ia
+        # reler antes de mandar — e decidir e enviar são dois passos.
+        quais = {int(x) for x in so_estas}
+        fila = [linha for linha in fila if int(linha["id"]) in quais]
     if not fila:
         raise PendenciaError(
             f"Não há {CN.NOME_DA_ESPECIE[qual].lower()} decidida esperando "

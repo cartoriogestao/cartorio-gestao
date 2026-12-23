@@ -305,3 +305,130 @@ def test_este_modulo_continua_sem_lavrar_selar_numerar_ou_cobrar():
                if not n.startswith("_")
                and any(p in n.lower() for p in proibidas)]
     assert not achados, f"nomes publicos suspeitos em ri_minuta: {achados}"
+
+
+# ------------------------------- campos completos na revisão (partes, prenotação, base, DOI)
+
+
+def test_guardar_revisao_persiste_e_restaura_campos_completos_sem_lavrar(casa):
+    """Guardar a revisão sem lavrar preserva partes + frações, prenotação,
+    valor declarado/base de cálculo e campos `doi_*`, restaurando tudo ao
+    reabrir `?minuta=<id>` sem lavrar ato nem pedir selo."""
+    mid, minuta_id = _casa_com_minuta(casa)
+    con = _con(casa)
+    with con:
+        cur = con.execute(
+            """INSERT INTO ri_protocolos
+               (numero, data_prenotacao, apresentante, natureza_titulo,
+                matricula_id, situacao, criado_em)
+               VALUES (12901, '2026-12-20', 'FULANO EXEMPLO',
+                       'Compra e venda', ?, 'ABERTO', '2026-12-20T09:00')""",
+            (mid,))
+        pid = int(cur.lastrowid)
+    con.close()
+
+    c = casa["cliente"]
+    html0 = c.get(f"/registro-imoveis/{mid}?minuta={minuta_id}").get_data(
+        as_text=True)
+    dados = {
+        "csrf_token": _token(html0),
+        "tipo": "R",
+        "numero": "5",
+        "data_ato": "2026-12-22",
+        "natureza_titulo": "Compra e venda",
+        "protocolo": "12901",
+        "prenotacao": "Prenotação 12901",
+        "prenotacao_id_ui": str(pid),
+        "base_calculo": "250.000,00",
+        "teor": TEOR_REVISTO,
+        # Partes + frações
+        "parte_nome": ["ALICE FICTICIA", "BRUNO FICTICIO"],
+        "parte_documento": ["11122233344", "55566677788"],
+        "parte_papel": ["alienante", "adquirente"],
+        "parte_qualificacao": ["brasileira, solteira", "brasileiro, casado"],
+        "parte_documento_tipo": ["CPF", "CPF"],
+        "doi_fracao": ["50,0000", "50,0000"],
+        # Campos DOI
+        "doi_operacao": "11",
+        "doi_natureza_titulo": "1",
+        "doi_data_negocio": "2026-12-15",
+        "doi_valor_operacao": "250000,00",
+        "doi_forma_pagamento": "5",
+        "doi_alienacao_fiduciaria": "1",
+    }
+    r = c.post(f"/registro-imoveis/minuta/{minuta_id}/guardar",
+               data=dados, follow_redirects=True)
+    assert r.status_code == 200
+
+    # Reabre a minuta diretamente via ?minuta=<id> (sem prenotacao_id na URL)
+    html = c.get(f"/registro-imoveis/{mid}?minuta={minuta_id}").get_data(
+        as_text=True)
+
+    # Sem ato lavrado e sem selo
+    con = _con(casa)
+    atos = con.execute("SELECT COUNT(*) FROM ri_atos WHERE matricula_id=?",
+                       (mid,)).fetchone()[0]
+    selos = con.execute("SELECT COUNT(*) FROM sd_selos").fetchone()[0]
+    partes = RIMIN.partes(con, minuta_id)
+    con.close()
+    mi = _minuta(casa, minuta_id)
+
+    assert atos == 0, "guardar revisão NAO lavra ato"
+    assert selos == 0, "guardar revisão NAO pede selo"
+    assert mi["situacao"] == RIMIN.A_REVISAR
+    assert int(mi["prenotacao_id"]) == pid
+    assert mi["base_calculo"] == "250.000,00"
+    assert RIMIN.doi_dados(mi) == {
+        "doi_alienacao_fiduciaria": "1",
+        "doi_data_negocio": "2026-12-15",
+        "doi_forma_pagamento": "5",
+        "doi_natureza_titulo": "1",
+        "doi_operacao": "11",
+        "doi_valor_operacao": "250000,00",
+    }
+    assert len(partes) == 2
+    assert partes[0]["nome"] == "ALICE FICTICIA"
+    assert partes[0]["papel"] == "alienante"
+    assert partes[0]["fracao"] == "50,0000"
+    assert partes[1]["nome"] == "BRUNO FICTICIO"
+    assert partes[1]["papel"] == "adquirente"
+    assert partes[1]["fracao"] == "50,0000"
+
+    # Valida que o HTML reaberto traz tudo preenchido
+    assert re.search(rf'<option value="{pid}"[^>]*selected', html), (
+        "vínculo de prenotação deve voltar selecionado")
+    assert 'name="base_calculo"' in html and 'value="250.000,00"' in html
+    assert 'value="ALICE FICTICIA"' in html
+    assert 'value="BRUNO FICTICIO"' in html
+    assert 'name="doi_fracao" value="50,0000"' in html
+    assert 'name="doi_operacao" value="11"' in html
+    assert 'name="doi_valor_operacao" value="250000,00"' in html
+    assert 'name="doi_alienacao_fiduciaria" value="1"' in html
+
+
+def test_minuta_antiga_sem_campos_extras_reabre_sem_erro(casa):
+    """Compatibilidade com minutas antigas sem prenotacao_id, base_calculo,
+    doi_json e sem fração nas partes."""
+    mid, minuta_id = _casa_com_minuta(casa)
+    con = _con(casa)
+    with con:
+        RIMIN.guardar_partes(con, minuta_id, [{
+            "nome": "CARLOS ANTIGO",
+            "documento_tipo": "CPF",
+            "documento_numero": "99988877766",
+            "qualificacao": None,
+            "papel": "proprietário",
+        }])
+    con.close()
+
+    mi = _minuta(casa, minuta_id)
+    assert mi["prenotacao_id"] is None
+    assert mi["base_calculo"] is None
+    assert mi["doi_json"] is None
+    assert RIMIN.doi_dados(mi) == {}
+
+    r = casa["cliente"].get(f"/registro-imoveis/{mid}?minuta={minuta_id}")
+    assert r.status_code == 200
+    html = r.get_data(as_text=True)
+    assert 'value="CARLOS ANTIGO"' in html
+

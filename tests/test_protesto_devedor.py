@@ -167,7 +167,7 @@ def test_aviso_nao_entregue_sem_resolve_possivel_pede_edital(db):
     tid = APOIO.titulo_apontado(db)
     aviso = APOIO.aviso_emitido(db, tid)
     with db.transaction() as con:
-        AV.registrar_entrega(con, aviso, entregue=False, agora=db.now(), motivo=11)
+        AV.registrar_entrega(con, aviso, entregue=False, agora=db.now(), motivo=2)
     with db.connect() as con:
         p = DEV.painel(con, DEV.achar(con, APOIO.CPF), hoje="2026-10-19")
     assert _codigos(p["titulos"][0]["alertas"]) == ["EDITAL_NECESSARIO"]

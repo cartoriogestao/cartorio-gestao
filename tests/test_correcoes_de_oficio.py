@@ -256,6 +256,9 @@ def test_a_lista_fechada_do_cadastro_nao_tem_o_que_identifica_o_titulo():
                                  "PT_TITULO_DEVOLVIDO",
                                  # o pagamento que a CRA registra (09/12/2026)
                                  "PT_PAGAMENTO_CONFORME_A_CENTRAL",
+                                 # o pagamento sem lugar no Livro de Pagamentos
+                                 # (inspeção 0000524, recomendação 5, 18/12/2026)
+                                 "PT_PAGAMENTO_NO_LIVRO",
                                  # o RTD/PJ (T021): a cópia repetida do acervo, e a volta
                                  "RG_REGISTRO_REPETIDO", "RG_REGISTRO_REPETIDO_DESFEITO",
                                  # o Registro Civil: o termo cancelado no livro, e a volta
@@ -265,7 +268,9 @@ def test_a_lista_fechada_do_cadastro_nao_tem_o_que_identifica_o_titulo():
                                  # e o dado de transcrição do assento do acervo
                                  "RC_DADOS_DO_ASSENTO",
                                  # e a natureza da averbação do acervo (T061)
-                                 "RC_NATUREZA_DA_AVERBACAO"}
+                                 "RC_NATUREZA_DA_AVERBACAO",
+                                 # e o ato que o script da margem gravou, e a volta (T091)
+                                 "RC_ATO_DO_SCRIPT_TIRADO", "RC_ATO_DO_SCRIPT_DEVOLVIDO"}
     assert CDO.TIPOS_QUE_SE_COPIAM == ("PAGAMENTO",)
 
 

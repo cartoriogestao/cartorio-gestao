@@ -49,6 +49,7 @@ import rg_doi as RG_DOI
 import ri_abas as RIABAS
 import ri_fases_prenotacao as RIFASESP
 import ri_doi as RDOI
+import doi_lavratura as LDOI
 import doi_controle as DCTL
 import onr_carga as OCG
 import onr_indicador_xml as ONRXML
@@ -886,7 +887,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
     # Vocabulario do SAUIN disponivel em qualquer tela: e o mesmo nome que o
     # selo eletronico reconhece, e nao adianta uma tela oferecer e outra nao.
+    import doitu
+    doitu.registrar(app, db, roles_required, audit)
     app.jinja_env.globals["NATUREZAS_SAUIN"] = nomes_natureza()
+    app.jinja_env.globals["tabelas_doi"] = dict(
+        operacoes={"fora": "Sem operação imobiliária", **TIPO_OPERACAO},
+        naturezas=RDOI.NATUREZA_TITULO, pagamentos=FORMA_PAGAMENTO,
+        unidades=TIPO_PARTE_TRANSACIONADA, imoveis=TIPO_IMOVEL_CTP)
     # «QUAL ATO SE CANCELA» SÓ NO ATO QUE CANCELA (T059, 10/12/2026): a ficha mostra o campo pela
     # mesma régua com que a rota aceita o alvo — o modelo ou a natureza.
     app.jinja_env.globals["ri_cancela_pelo_modelo_ou_natureza"] = RICANCEL.cancela_pelo_modelo_ou_natureza
@@ -2203,6 +2210,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         # recusaria pelo mesmo motivo («Os nomes das partes devem ser
         # informados»), que foi exatamente o caso da AV-05 da 3.110 em 15/09.
         minuta_partes = []
+        minuta_doi = {}
         if numero_digitado(request.args.get("minuta")) is not None:
             with db.connect() as _c:
                 escolhida = RIMIN.uma(_c, numero_digitado(request.args["minuta"]))
@@ -2211,6 +2219,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         and escolhida["situacao"] == RIMIN.A_REVISAR):
                     minuta_aberta = escolhida
                     minuta_partes = RIMIN.partes(_c, int(escolhida["id"]))
+                    minuta_doi = RIMIN.doi_dados(escolhida)
         # PROTOCOLO UNIFICADO: prenotacao (prioridade) + caixa (itens).
         # Pedido do oficial 15/09/2026 («faca isso»): um fluxo so, sem o
         # balcao jogar dois «protocolo» sem entender. A FK
@@ -2221,6 +2230,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         prenotacao_escolhida_id = request.args.get("prenotacao_id")
         if prenotacao_escolhida_id and numero_digitado(prenotacao_escolhida_id) is None:
             prenotacao_escolhida_id = None
+        if (not prenotacao_escolhida_id
+                and "prenotacao_id" not in request.args
+                and minuta_aberta
+                and minuta_aberta.get("prenotacao_id")):
+            prenotacao_escolhida_id = str(minuta_aberta["prenotacao_id"])
         protocolo_caixa_arg = request.args.get("protocolo_id")
         if protocolo_caixa_arg and numero_digitado(protocolo_caixa_arg) is None:
             protocolo_caixa_arg = None
@@ -2432,7 +2446,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             revisoes_abertas=[r for r in revisoes if r["situacao"] == RV.ABERTA],
             minutas=minutas, minuta_aberta=minuta_aberta,
             carimbo_abertura=carimbo_da_abertura(),
-            minuta_partes=minuta_partes,
+            minuta_partes=minuta_partes, minuta_doi=minuta_doi,
             MINUTA_TIPOS=RIMIN.TIPOS,
             # O RASCUNHO daquela matrícula, se houver — lido, nunca criado
             # numa tela de leitura.
@@ -4641,6 +4655,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         papeis = form.getlist("parte_papel")
         quails = form.getlist("parte_qualificacao")
         tipos = form.getlist("parte_documento_tipo")
+        fracoes = form.getlist("doi_fracao") or form.getlist("parte_fracao")
 
         def _na(lista, i) -> str:
             return ((lista[i] if i < len(lista) else "") or "").strip()
@@ -4653,6 +4668,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             quails = []
         if not _sem_torto(tipos):
             tipos = []
+        if not _sem_torto(fracoes):
+            fracoes = []
 
         partes = []
         for i in range(len(nomes)):
@@ -4663,7 +4680,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                            "documento_tipo": _na(tipos, i) or None,
                            "documento_numero": _na(docs, i),
                            "qualificacao": _na(quails, i) or None,
-                           "papel": _na(papeis, i)})
+                           "papel": _na(papeis, i),
+                           "fracao": _na(fracoes, i) or None})
         return partes
 
     def _partes_da_revisao(form) -> list[dict] | None:
@@ -4687,6 +4705,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not form.getlist("parte_nome"):
             return None
         return _partes_da_tela(form)
+
+    def _doi_da_revisao(form) -> dict[str, str] | None:
+        """Os campos `doi_*` para GUARDAR a revisão — ou `None` se não vieram."""
+        chaves = [k for k in form.keys()
+                  if k.startswith("doi_") and k != "doi_fracao"]
+        if not chaves:
+            return None
+        return {k: (form.get(k) or "").strip() for k in chaves}
 
     def quem_pratica_o_ato() -> tuple[str | None, str | None, str | None]:
         """Quem assina o ato que está sendo lavrado agora — só calcula.
@@ -4909,6 +4935,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not teor:
             flash("O teor do ato não pode ficar em branco.", "danger")
             return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+        try:
+            decisao_tu = doitu.conferir(" ".join((teor, request.form.get("natureza_titulo", ""),
+                request.form.get("modelo_codigo", ""), "Título de domínio"
+                if request.form.get("doi_operacao") == "73" else "")), request.form, origem=(m.get("teor") or "") + " " + (m.get("registro_anterior") or ""))
+        except ValueError as exc:
+            flash(str(exc), "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id, lavrar=1) + "#novo-ato")
         # MARCADOR DE MODELO CRU NÃO ENTRA NO LIVRO — 06/10/2026. Esta rota
         # grava o teor como vem do formulário, sem motor de modelo; as 11
         # minutas da CNIB traziam `{{ rotulo }}` e `{{ protocolo_frase }}`, e
@@ -4982,6 +5015,45 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             for aviso in avisos_do_cadastro(dict(m)):
                 flash(f"Cadastro da matrícula: {aviso}.", "warning")
 
+        # A escolha é do escrevente. Uma operação reconhecida não pode ser dispensada.
+        dados_doi = LDOI.ler(request.form)
+        operacao_doi = dados_doi.get("operacao")
+        justificativa_doi = (request.form.get("doi_justificativa") or "").strip()
+        exige_doi = bool(transmissao or operacao_doi and operacao_doi != "fora")
+        data_ato = (request.form.get("data_ato") or "").strip() or db.now()[:10]
+        partes_do_ato = _partes_da_tela(request.form)
+        minuta_retorno = request.form.get("minuta_id", "")
+
+        def recusa_doi(motivos):
+            flash("DOI incompleta. " + ". ".join(motivos[:10]) + ". Nada foi lavrado.", "danger")
+            retorno = {"matricula_id": matricula_id, "lavrar": 1}
+            if minuta_retorno.isdigit():
+                retorno["minuta"] = minuta_retorno
+            return redirect(url_for("ri_ficha", **retorno) + "#novo-ato")
+
+        if exige_doi:
+            partes_doi = LDOI.partes_com_fracoes(request.form, partes_do_ato)
+            if partes_doi is None:
+                return recusa_doi(["confira o alinhamento das partes e suas participações"])
+            partes_do_ato = partes_doi
+            cns_doi = db.get_setting("ri_cns", "")
+            ibge_doi = codigo_ibge_da_casa(db.get_setting)
+            dados_doi["partes_do_ato"] = True
+            dados_doi["permuta"] = "1" if operacao_doi == "13" else "0"
+
+            def conferir_doi(cadastro, n, texto):
+                return LDOI.conferir(
+                    dict(tipo=tipo, numero=n, teor=texto, data_ato=data_ato),
+                    dict(cadastro), partes_do_ato, dados_doi, cns_doi, ibge_doi)
+
+            erros_doi = conferir_doi(m, numero, teor)
+            if erros_doi:
+                audit("RI_LAVRAR_RECUSADO_DOI", "RI_MATRICULA", int(matricula_id),
+                      {"quantidade": len(erros_doi)})
+                return recusa_doi(erros_doi)
+        elif tipo == "R" and (operacao_doi != "fora" or not 5 <= len(justificativa_doi) <= 220):
+            return recusa_doi(["confirme a operação ou justifique a ausência de operação no título"])
+
         # A REVISÃO ANTES DA LAVRATURA — ordem do oficial em 06/10/2026: o
         # Opus lê o ato com a matrícula antes de ele existir. Ver
         # `revisao_previa.py`: sem chave da IA a etapa não existe, e IA fora do
@@ -5019,7 +5091,6 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             flash(f"{erro} Nada foi lavrado.", "danger")
             return redirect(url_for("ri_ficha", matricula_id=matricula_id))
 
-        data_ato = (request.form.get("data_ato") or "").strip() or db.now()[:10]
         # O SELO SAI DO SELADOR, E NAO DA AREA DE TRANSFERENCIA — 14/09/2026,
         # ordem do oficial: «ainda tem campo para colar o qr code do selo
         # emitido fora. Tire essas parte, incorpore o selador automatizado».
@@ -5444,6 +5515,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             anterior = bd.um("""SELECT hash_ato FROM ri_atos WHERE matricula_id=%s
                                 ORDER BY id DESC LIMIT 1""", (matricula_id,))
             hash_anterior = anterior["hash_ato"] if anterior else None
+            if exige_doi:
+                atual = bd.um("SELECT * FROM ri_matriculas WHERE id=%s FOR UPDATE", (matricula_id,))
+                if not atual or atual["encerrada"]:
+                    abort(recusa_doi(["a matrícula mudou ou foi encerrada"]))
+                erros_doi = conferir_doi(atual, numero, teor)
+                if bd.um("SELECT 1 FROM ri_doi_remessas WHERE competencia=%s AND situacao='ENTREGUE'",
+                         (data_ato[:7],)):
+                    erros_doi.append("a competência da DOI já foi entregue")
+                if bd.um("SELECT 1 FROM ri_ctp_remessas WHERE competencia=%s AND situacao='FECHADA'",
+                         (data_ato[:7],)):
+                    erros_doi.append("a competência da CTP já foi fechada")
+                if erros_doi:
+                    abort(recusa_doi(erros_doi))
             h = hash_ato(m["numero"], tipo, numero, data_ato, teor, hash_anterior)
             ato_id = bd.escrever(
                 """INSERT INTO ri_atos
@@ -5472,6 +5556,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  h, hash_anterior, db.now(), None),
             )[0]["id"]
             ato_id = int(ato_id)
+            doitu.gravar(bd, decisao_tu, "RI", ato_id, f"{tipo}-{numero}/{m['numero']}",
+                         data_ato, db.now(), matricula_id)
             # Os atos que esta averbação cancela recebem a marca do botão, na mesma transação («a1»).
             for alvo_do_cancelamento in alvos_do_cancelamento:
                 _marcar_cancelado_pela_averbacao(
@@ -5530,7 +5616,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             # deixava a compradora fora do quadro de titulares — a certidão de
             # propriedade afirmava o vendedor (LRP art. 19, § 9º). Quem
             # transmitiu sai do quadro depois do selo, mais abaixo.
-            partes_do_ato = _partes_da_tela(request.form)
+            if exige_doi or tipo == "R":
+                item_doi = dados_doi if exige_doi else {
+                    "operacao": "", "justificativa_doi": justificativa_doi}
+                try:
+                    LDOI.guardar(bd, data_ato[:7], ato_id, matricula_id, item_doi, db.now())
+                except ERROS_DO_BANCO:
+                    abort(recusa_doi(["não foi possível guardar os dados da DOI no banco"]))
             for parte in partes_do_ato:
                 nome = parte["nome"]
                 doc = so_digitos(parte["documento_numero"])
@@ -5562,13 +5654,13 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     """INSERT INTO ri_partes
                        (matricula_id, ato_id, nome, nome_norm, documento_tipo,
                         documento_numero, documento_valido, papel, qualificacao,
-                        proprietario, proprietario_ativo, origem)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, 'MANUAL')""",
+                        proprietario, proprietario_ativo, participacao, origem)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, 'MANUAL')""",
                     (matricula_id, ato_id, nome, normalizar_busca(nome),
                      tipo_documento, doc or None,
                      1 if doc and valida_cpf_cnpj(doc) else 0,
                      parte["papel"] or None, parte["qualificacao"],
-                     1 if titular else 0, 1 if titular else 0),
+                     1 if titular else 0, 1 if titular else 0, parte.get("participacao")),
                 )
             consulta_cnib = CNIB.gravar_consulta_do_ato(
                 con, ato_id=ato_id, matricula_id=matricula_id,
@@ -5973,6 +6065,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         matricula_id = int(m0["matricula_id"])
         voltar = redirect(url_for("ri_ficha", matricula_id=matricula_id,
                                   minuta=minuta_id))
+        prenotacao_id_form = (
+            request.form.get("prenotacao_id_ui")
+            if "prenotacao_id_ui" in request.form
+            else (request.form.get("prenotacao_id")
+                  if "prenotacao_id" in request.form else None)
+        )
+        base_calculo_form = (
+            request.form.get("base_calculo")
+            if "base_calculo" in request.form else None
+        )
         try:
             with db.transaction() as con:
                 RIMIN.atualizar(
@@ -5984,6 +6086,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     natureza_titulo=request.form.get("natureza_titulo"),
                     protocolo=request.form.get("protocolo"),
                     prenotacao=request.form.get("prenotacao"),
+                    prenotacao_id=prenotacao_id_form,
+                    base_calculo=base_calculo_form,
+                    doi_dados=_doi_da_revisao(request.form),
                     partes=_partes_da_revisao(request.form),
                     agora=db.now(), usuario=_quem_mexeu_na_minuta())
         except RIMIN.MinutaError as e:
@@ -8691,6 +8796,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                        e_acervo=False, do_arquivo=None, form=request.form,
                                        rascunho_id=request.form.get("_rascunho_id_tela", type=int))
             donos = []
+        try:
+            abertura_tu = doitu.conferir(" ".join(request.form.get(k, "") for k in
+                ("teor", "registro_anterior", "descricao_perimetro")), request.form)
+        except ValueError as exc:
+            flash(str(exc), "danger")
+            return redirect(url_for("ri_nova_matricula"))
         import selo_robo as _SR_ABERTURA
         _abertura_por_robo = _SR_ABERTURA.usuario_e_robo()
         with db.transaction() as con:
@@ -8849,6 +8960,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  "cib": _cib_normalizado(_cib) or None,
                  "criado_em": db.now()},
             )[0]["id"]
+            doitu.gravar(bd, abertura_tu, "MAT", novo_id, f"Abertura {numero}",
+                         request.form.get("data_abertura") or db.now(), db.now(), novo_id)
             novo_id = int(novo_id)
             # O PGV-CNM (RI028): a matrícula NOVA vai como inserção, situação 0. A
             # ficha do acervo não entra na fila: ela vai com a carga inicial, que só
@@ -13630,6 +13743,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         continue
                     dados = {k[len(pref):]: (request.form.get(k) or "").strip()
                              for k in request.form if k.startswith(pref)}
+                    anterior = salvos.get(a["id"])
+                    if anterior:
+                        antigo = json.loads(anterior["dados"] or "{}")
+                        for chave in ("origem_lavratura", "justificativa_doi", "pagamento_dinheiro", "valor_especie",
+                                      "tipo_logradouro", "descricao_outras", "alienacao_fiduciaria",
+                                      "partes_do_ato"):
+                            if chave in antigo and chave not in dados:
+                                dados[chave] = antigo[chave]
+                        if antigo.get("partes_do_ato"):
+                            dados["permuta"] = "1" if dados.get("operacao") == "13" else "0"
+                            dados.setdefault("doi_anterior", "0")
                     # A PARTICIPAÇÃO DE CADA PARTE, AGORA À VISTA — 04/12/2026.
                     # A caixa «não consta» vira o valor do próprio campo
                     # (`ri_ctp.NAO_CONSTA`): é o que a conferência e o
@@ -13678,7 +13802,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             m, destino = cadastro_do_ato_na_ctp(m, dados)
 
             sugerida, origem_sugestao = operacao_sugerida(ato)
-            if not dados.get("operacao"):
+            if dados.get("partes_do_ato"):
+                partes = [p for p in partes if p["ato_id"] == ato["id"]]
+            if not dados.get("operacao") and not dados.get("justificativa_doi"):
                 dados["operacao"] = sugerida
             # A DATA DO NEGÓCIO É A DO TÍTULO (DOI de 11/2026): a do registro só quando o
             # teor não diz quando o título foi lavrado ou expedido.
@@ -14082,6 +14208,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                WHERE ato_id=%s OR (ato_id IS NULL AND matricula_id=%s)
                                ORDER BY id""", (ato["id"], ato["matricula_id"]))]
 
+                if dados.get("partes_do_ato"):
+                    partes = [p for p in partes if p["ato_id"] == ato["id"]]
                 problemas = NDOI.conferir_do_ctp(ato, m, partes, dados)
                 # A DECLARAÇÃO DO RI É DO DOI-WEB, E NÃO DA CTP — 22/10/2026. Até
                 # aqui saía `montar_registro`, o montador da CENSEC, com serviço

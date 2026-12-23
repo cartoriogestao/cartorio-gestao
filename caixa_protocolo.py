@@ -206,6 +206,23 @@ def esta_encerrado(situacao) -> bool:
     return str(situacao or "").upper() in ENCERRAMENTOS
 
 
+def definir_pronto_para_lavrar(con, protocolo_id: int, *, pronto: bool) -> bool:
+    """Salva a marca de quitação automática e diz se ela mudou. ESCREVE."""
+    bd = banco(con)
+    p = bd.um(
+        """SELECT situacao, pronto_para_lavrar FROM cx_protocolos
+            WHERE id = %s FOR NO KEY UPDATE""", (int(protocolo_id),))
+    if not p:
+        raise ProtocoloError("Protocolo não encontrado.")
+    if esta_encerrado(p["situacao"]):
+        raise ProtocoloError("Reabra o protocolo para alterar a opção Pronto para Lavrar.")
+    if p["pronto_para_lavrar"] == int(pronto):
+        return False
+    bd.escrever("UPDATE cx_protocolos SET pronto_para_lavrar = %s WHERE id = %s",
+                (int(pronto), int(protocolo_id)))
+    return True
+
+
 def encerrar(con, protocolo_id: int, *, situacao: str,
              motivo: str, quem: str | None, agora: str) -> dict:
     """Fecha o protocolo sem pagamento, com motivo escrito. So o dominio decide.
@@ -1152,7 +1169,13 @@ def encerrar_atendimento(con, usuario) -> None:
 #: em 70 selos de protesto, 17.4 em 190 de pagamento e retirada —, com o valor
 #: do titulo no envelope. Quem decide quando a faixa vira o item no selo do
 #: Protesto e `protesto_selo_previo.codigo_para_o_selo`.
-CODIGOS_TJ_DE_FAIXA = frozenset({"16.45", "17.1", "17.4"})
+#:
+#: O 16.9 DO RI ENTROU EM 15/12/2026 (T082): no R-07 o selo mandou o
+#: subitem 16.9.30 como `codigoTipoAto`, e o TJMA recusou com a mesma frase.
+#: O TJ so conhece o item 16.9 e acha a faixa pela base de calculo
+#: (`ato_selado._FAIXA_DO_ITEM_DO_RI` ja tem o 16.9). O 16.3, o 16.11 e o
+#: 16.16 ficam de fora ate confirmacao propria.
+CODIGOS_TJ_DE_FAIXA = frozenset({"16.45", "17.1", "17.4", "16.9"})
 
 
 def subitem_da_faixa(codigo) -> str | None:
@@ -1329,12 +1352,18 @@ def pre_marcar_uma_de_cada_divisao(con, linhas) -> list:
     return linhas
 
 
-def itens_para_o_selo(con, protocolo_id, codigo: str | None) -> list[dict]:
+def itens_para_o_selo(con, protocolo_id, codigo: str | None,
+                      subitem: str | None = None) -> list[dict]:
     """Os itens do protocolo que podem pagar o selo deste código. Só LÊ.
 
     Com código, só o item do MESMO código. Sem código (envelope que não o
     leva), só se houver um item com saldo — escolher entre dois seria
     adivinhar qual serviço o cliente pagou.
+
+    `subitem` é a faixa que o ATO escolheu (16.9.30) quando o selo vai ao TJ
+    pelo item (16.9). Ele só decide quando o protocolo tem mais de um
+    subitem da faixa, e aí vale só o item do subitem escolhido, pelo código
+    exato (T085, 15/12/2026).
     """
     candidatos = [
         r | {"protocolo_situacao": None}
@@ -1359,7 +1388,18 @@ def itens_para_o_selo(con, protocolo_id, codigo: str | None) -> list[dict]:
         da_faixa = [r for r in candidatos
                     if subitem_da_faixa(r.get("codigo_ato")) == codigo]
         codigos = {str(r.get("codigo_ato") or "").strip() for r in da_faixa}
-        return da_faixa if len(codigos) == 1 else []
+        if len(codigos) == 1:
+            return da_faixa
+        # VARIAS FAIXAS NO PROTOCOLO: VALE A QUE O ATO ESCOLHEU (T085,
+        # 15/12/2026). No R-07 o protocolo tinha 16.9.30, 16.9.29 e 16.9.26,
+        # o ato escolheu o 16.9.30 e o selo foi ao TJ como 16.9: sem o
+        # subitem a lista saia vazia e o ato era suspenso «aguardando
+        # cobertura». Continua sem adivinhar: sem subitem, nada.
+        escolhido = str(subitem or "").strip()
+        if escolhido and subitem_da_faixa(escolhido) == codigo:
+            return [r for r in da_faixa
+                    if str(r.get("codigo_ato") or "").strip() == escolhido]
+        return []
     return candidatos if len(candidatos) == 1 else []
 
 

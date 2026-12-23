@@ -426,3 +426,57 @@ def test_so_abrir_a_tela_nao_grava_nada(logado):
 
 def test_esta_no_menu(logado):
     assert "Gêmeos" in _abrir(logado)
+
+
+def test_a_tela_marca_gemeo_em_assento_ja_lavrado(logado):
+    """Assento com o campo vazio não entra na lista. A marca grava, audita o
+    antes e o depois, e o assento sem ordem passa a aparecer."""
+    import json
+    con = _con(logado)
+    with con:
+        aid = _nascimento(con, nome="SEM MARCA EXEMPLO", numero=9,
+                          ibge_gemeo=None)
+    antes = _abrir(logado)
+    assert "SEM MARCA EXEMPLO" not in antes
+    assert "não é gêmeo" in antes
+    assert "trigêmeo ou mais" in antes
+    html = logado["cliente"].get("/rcpn/gemeos").get_data(as_text=True)
+    r = logado["cliente"].post(
+        "/rcpn/gemeos",
+        data={"csrf_token": _token(html), "acao": "marcar",
+              "assento_id": str(aid), "ibge_gemeo": "2",
+              "motivo": "O termo do livro diz que este nascimento é de gêmeos."},
+        follow_redirects=True)
+    saida = _liso(r.get_data(as_text=True))
+    assert "Marca de gêmeo registrada" in saida
+    assert "SEM MARCA EXEMPLO" in saida
+    linha = dict(_con(logado).execute(
+        "SELECT ibge_gemeo, gemeo_ordem FROM rc_assentos WHERE id=?",
+        (aid,)).fetchone())
+    assert linha["ibge_gemeo"] == 2
+    assert linha["gemeo_ordem"] is None
+    aud = _con(logado).execute(
+        "SELECT details FROM audit_logs WHERE action=? AND entity_id=?",
+        ("RCPN_GEMEO_MARCA", aid)).fetchone()
+    assert aud, "a marca não ficou na auditoria"
+    det = json.loads(aud["details"])
+    assert det["antes"]["ibge_gemeo"] is None
+    assert det["depois"]["ibge_gemeo"] == 2
+    assert "gêmeos" in det["motivo"]
+
+
+def test_marcar_sem_motivo_nao_grava(logado):
+    con = _con(logado)
+    with con:
+        aid = _nascimento(con, nome="CONTINUA VAZIO", numero=8, ibge_gemeo=None)
+    html = logado["cliente"].get("/rcpn/gemeos").get_data(as_text=True)
+    r = logado["cliente"].post(
+        "/rcpn/gemeos",
+        data={"csrf_token": _token(html), "acao": "marcar",
+              "assento_id": str(aid), "ibge_gemeo": "2", "motivo": "curto"},
+        follow_redirects=True)
+    assert "motivo" in _liso(r.get_data(as_text=True)).lower()
+    linha = _con(logado).execute(
+        "SELECT ibge_gemeo FROM rc_assentos WHERE id=?", (aid,)).fetchone()
+    assert linha["ibge_gemeo"] is None
+    assert "CONTINUA VAZIO" not in _abrir(logado)

@@ -1012,7 +1012,8 @@ def test_ri_a_certidao_de_inteiro_teor_so_sela_com_o_protocolo_pago(casa, aparel
 
     t = _texto_da_tela(b.post(f"/registro-imoveis/{mid}/certidao",
                               {"tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO",
-                               "requerente": INTERESSADO}).get_data(as_text=True))
+                               "requerente": INTERESSADO,
+                               "requerente_documento": CPF_DE_ENSAIO}).get_data(as_text=True))
     assert "SEM SELO" in t and "Para selar este ato falta" in t, t[-600:]
     certidoes = _ler(casa, "SELECT * FROM ri_certidoes ORDER BY id")
     assert len(certidoes) == 1
@@ -1198,7 +1199,8 @@ def test_o_selo_do_item_pago_pelo_usar_nao_debita_o_deposito_outra_vez(casa, apa
                                 "valor_usar": _total(SERVICOS[4]), "protocolo": numero})
     b.post("/selo/cobertura/atender", {"protocolo": numero})
     b.post(f"/registro-imoveis/{mid}/certidao",
-           {"tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO", "requerente": INTERESSADO})
+           {"tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO", "requerente": INTERESSADO,
+            "requerente_documento": CPF_DE_ENSAIO})
     ultima = _um(casa, "SELECT * FROM ri_certidoes ORDER BY id DESC LIMIT 1")
     assert ultima and not ultima["cancelada"], "a certidão paga pelo depósito foi cancelada"
     selos = _ler(casa, "SELECT * FROM sd_selos WHERE cancelado_em IS NULL ORDER BY id")
@@ -1281,6 +1283,7 @@ def test_marcar_isento_sem_o_motivo_nao_escapa_da_trava_do_selo_pago(casa, apare
     b = _balcao_com_casa(casa)
     b.post(f"/registro-imoveis/{mid}/certidao",
            {"tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO", "requerente": INTERESSADO,
+            "requerente_documento": CPF_DE_ENSAIO,
             "isento": "1", "motivo_isencao": ""})
     assert not _ler(casa, "SELECT id FROM sd_selos WHERE cancelado_em IS NULL ORDER BY id")
 

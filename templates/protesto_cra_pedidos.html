@@ -69,6 +69,71 @@
   {% endif %}
 </section>
 
+{#
+  A LEITURA DA CARTA PELA IA, EM SOMBRA (PR012, fase 3, 23/12/2026). Não muda
+  o pedido nem o título: a pessoa abre a carta, compara e diz se a leitura
+  estava certa. O placar é a conta que decide se ela serve.
+#}
+{% if leituras %}
+<section class="panel" id="leituras-ia" data-ia-leituras>
+  <div class="panel-head"><span>Leitura das cartas pela IA (em teste)</span>
+    <small>{{ placar.lidas }} lida(s) · {{ placar.avaliadas }} avaliada(s) · {{ placar.certas }} certa(s)
+      · {{ placar.graves }} erro(s) grave(s) · US$ {{ '%.2f' | format(placar.custo) }}</small></div>
+  <p class="small" style="padding:0 14px">Nada aqui cancela nem fecha pedido. Abra a carta, compare e
+    diga se a leitura está certa. <strong>Quem confere a assinatura e o poder de quem assina é você:</strong>
+    a IA não olha isso.</p>
+  <table class="table">
+    <thead><tr><th>Título</th><th>O que a carta diz</th><th>Comparação</th><th>A leitura está certa?</th></tr></thead>
+    <tbody>
+    {% set rotulo = {'CONFERE': 'é a carta deste título', 'NAO_CONFERE': 'não confere', 'CONFERIR': 'conferir na carta'} %}
+    {% set do_campo = {'CONFERE': 'confere', 'DIVERGE': 'diverge', 'NAO_CONSTA': 'não consta na carta', 'SEM_TRECHO': 'lido, mas não achado na carta'} %}
+    {% set nome_do_campo = {'numero_do_titulo': 'número', 'valor_do_titulo': 'valor', 'credor_documento': 'documento do credor', 'devedor_documento': 'documento do devedor', 'autorizacao': 'autorização', 'signatario': 'quem assina'} %}
+    {% for l in leituras %}
+      <tr data-leitura="{{ l.id }}">
+        <td>
+          {% if l.titulo_id %}<a href="{{ url_for('protesto_titulo', titulo_id=l.titulo_id) }}">{{ l.numero_titulo or 'título' }}</a>{% endif %}
+          <div><small>protocolo {{ l.protocolo or '—' }}</small></div>
+          <div><small><a href="{{ url_for('protesto_cra_pedido_carta', pedido_id=l.pedido_id) }}" target="_blank" rel="noopener">ver a carta</a></small></div>
+        </td>
+        {% if l.situacao == 'LIDA' %}
+        <td>
+          {% for campo in ('numero_do_titulo', 'credor', 'devedor', 'valor_do_titulo', 'ressalva', 'signatario') %}
+            {% if l.lido[campo].valor %}<div><small>{{ nome_do_campo.get(campo, campo) }}:</small> {{ l.lido[campo].valor }}</div>{% endif %}
+          {% endfor %}
+        </td>
+        <td>
+          <strong class="{{ {'CONFERE': 'ok', 'NAO_CONFERE': 'danger'}.get(l.veredito, 'warning') }}">{{ rotulo.get(l.veredito, l.veredito) }}</strong>
+          <div><small>{{ l.motivo or '' }}</small></div>
+          {% for campo, r in (l.conferencia.campos or {}).items() if r != 'CONFERE' %}
+            <div><small>{{ nome_do_campo.get(campo, campo) }}: {{ do_campo.get(r, r) }}</small></div>
+          {% endfor %}
+        </td>
+        <td>
+          {% if l.avaliacao %}
+            <strong>{{ 'Certa' if l.avaliacao == 'CERTA' else 'Errada' }}</strong>
+            <div><small>{{ l.avaliada_por or '' }}{% if l.avaliacao_nota %}: {{ l.avaliacao_nota }}{% endif %}</small></div>
+          {% else %}
+          <form method="post" action="{{ url_for('protesto_ia_avaliar', leitura_id=l.id) }}" class="stack">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input name="nota" maxlength="500" placeholder="Se errou, o que errou" aria-label="O que a leitura errou">
+            <div class="actions">
+              <button class="button" type="submit" name="certa" value="sim">Certa</button>
+              <button class="button" type="submit" name="certa" value="nao">Errada</button>
+            </div>
+          </form>
+          {% endif %}
+        </td>
+        {% else %}
+        <td colspan="3"><strong class="warning">Não foi lida</strong>
+          <div><small>{{ l.motivo or '' }}. Confira a carta à mão.</small></div></td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <section class="panel" data-cra-pendentes>
   <div class="panel-head"><span>Esperando a casa</span><small>{{ pendentes | length }}</small></div>
   {% if not pendentes %}

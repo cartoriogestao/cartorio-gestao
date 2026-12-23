@@ -276,8 +276,10 @@ def test_o_termo_de_abertura_nao_e_mais_opcional():
     livro = con.execute("SELECT * FROM nt_livros WHERE id=?", (lid,)).fetchone()
     texto = livro["termo_abertura"]
     assert "TERMO DE ABERTURA" in texto
-    assert "000000" in texto                       # CNS da serventia
+    assert "CNS 00.000-0" in texto                 # CNS da serventia, com a máscara
     assert "MARIO EXEMPLO DOS SANTOS" in texto      # quem responde
+    # «nesta serventia, NOME»: o pronome não concorda com o nome que a casa cadastrou
+    assert f"nesta serventia, {SV['unit_name']}, CNS" in texto
 
 
 def test_nao_se_encerra_livro_com_ato_em_lavratura_dentro():

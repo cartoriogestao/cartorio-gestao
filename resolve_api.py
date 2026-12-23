@@ -74,6 +74,10 @@ class ResolveError(RuntimeError):
     """Não deu para falar com a Resolve, ou ela recusou."""
 
 
+class ResolveLoteInvalido(ResolveError):
+    """A conferência DESTA CASA parou o lote antes da rede: nada saiu."""
+
+
 class ResolveRecusou(ResolveError):
     """A Central respondeu, e a resposta é uma recusa dela."""
 
@@ -343,8 +347,11 @@ def _resposta_ou_erro(r: dict, o_que: str) -> Any:
     elif status == 403:
         dela = dela or "esta chave não tem permissão para isso"
     motivo = dela or "sem motivo informado"
-    raise ResolveRecusou(
+    recusa = ResolveRecusou(
         f"A Resolve recusou {o_que} (HTTP {status}): {motivo}.")
+    # O NÚMERO VAI JUNTO: um 5xx não diz se o lote entrou, e um 4xx diz que não.
+    recusa.status = int(status or 0)
+    raise recusa
 
 
 def _preencher(chave_do_caminho: str, **partes) -> str:
@@ -405,9 +412,9 @@ def conferir_lote(intimacoes: Any) -> list[dict]:
     """
     lote = list(intimacoes or [])
     if len(lote) < MINIMO_DO_LOTE:
-        raise ResolveError("Não há intimação nenhuma para enviar.")
+        raise ResolveLoteInvalido("Não há intimação nenhuma para enviar.")
     if len(lote) > MAXIMO_DO_LOTE:
-        raise ResolveError(
+        raise ResolveLoteInvalido(
             f"A Resolve aceita no máximo {MAXIMO_DO_LOTE} intimações por "
             f"envio, e são {len(lote)}. Mande em partes.")
 
@@ -415,7 +422,7 @@ def conferir_lote(intimacoes: Any) -> list[dict]:
         item = item or {}
         for campo in OBRIGATORIOS_DA_INTIMACAO:
             if not item.get(campo):
-                raise ResolveError(
+                raise ResolveLoteInvalido(
                     f"A intimação {i} do lote está sem «{campo}», que a "
                     f"Central exige.")
         # Credor, cedente e apresentante, QUANDO VÃO, vão com nome e
@@ -427,20 +434,20 @@ def conferir_lote(intimacoes: Any) -> list[dict]:
                 continue
             for campo in ("nome", "documento"):
                 if not (pessoa or {}).get(campo):
-                    raise ResolveError(
+                    raise ResolveLoteInvalido(
                         f"A intimação {i} do lote está com o {papel} sem "
                         f"«{campo}», que a Central exige quando ele vai.")
         devedor = item.get("devedor") or {}
         for campo, o_que in OBRIGATORIOS_DO_DEVEDOR:
             if not devedor.get(campo):
-                raise ResolveError(
+                raise ResolveLoteInvalido(
                     f"A intimação {i} do lote está sem {o_que} («{campo}»).")
         titulo = item.get("titulo") or {}
         for campo, o_que in OBRIGATORIOS_DO_TITULO:
             valor = titulo.get(campo)
             if valor in (None, "") or (isinstance(valor, str)
                                        and not valor.strip()):
-                raise ResolveError(
+                raise ResolveLoteInvalido(
                     f"A intimação {i} do lote está sem {o_que} («{campo}»).")
         nr = str(titulo.get("nrChave") or "").strip()
         if len(nr) != TAMANHO_DA_CHAVE:
@@ -448,7 +455,7 @@ def conferir_lote(intimacoes: Any) -> list[dict]:
             # projeto explicou em 01/09 e que `pt_titulos.chave_cenprot`
             # guarda. Mandar outra coisa aqui faria a Central intimar sobre um
             # título que ela não sabe qual é.
-            raise ResolveError(
+            raise ResolveLoteInvalido(
                 f"A chave única da intimação {i} tem {len(nr)} caracteres, e a "
                 f"Central exige {TAMANHO_DA_CHAVE}. Ela é a chave do CENPROT "
                 f"do título — a que vem no XML diário, e que a tela «Chave do "

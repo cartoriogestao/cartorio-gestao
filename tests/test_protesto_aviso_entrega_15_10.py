@@ -169,42 +169,149 @@ def test_sem_confirmacao_a_digital_nao_se_lavra(s):
 # --------------------- a entrega sem leitura e o prazo do edital (27/10/2026)
 
 
-def test_resolve_entregue_sem_leitura_oferece_os_dois_caminhos(s):
-    """Relato do oficial: «não consegui mandar um título que foi pra intimação
-    digital para edital». ENTREGUE esperava para sempre atrás do motivo."""
+def _pergunta(s, estado, *, enviada, consultada=None, historico=None) -> None:
+    con = _con(s)
+    with con:
+        con.execute("UPDATE rs_intimacoes SET estado=?, enviada_em=?, "
+                    "estado_em=?, consultado_em=?, historico=?",
+                    (estado, enviada + "T09:00:00", enviada + "T10:00:00",
+                     f"{consultada}T09:00:00" if consultada else None, historico))
+
+
+def _caminho(s, aid, hoje):
+    import protesto_aviso as AV
+    con = _con(s)
+    return AV.depois_da_nao_entrega(con, AV.ler(con, aid), hoje=hoje)
+
+
+def test_a_espera_da_resolve_acaba_no_fim_dos_3_dias_uteis(s):
+    """Regra 1 do oficial, 22/12/2026: enviada na quinta 15/10, espera-se até
+    a terça 20/10; na quarta o edital está liberado, se a Resolve foi
+    consultada depois do prazo."""
+    tid, aid = _nao_entregue(s)
+    _com_chave(s, tid)
+    _na_resolve(s, tid, "ENVIADO")
+    _pergunta(s, "ENVIADO", enviada="2026-10-15", consultada="2026-10-20")
+    c = _caminho(s, aid, "2026-10-20")
+    assert (c["passo"], c["edital"]) == ("AGUARDAR", "JUSTIFICAR")
+    assert c["limite"] == "2026-10-20" and "20/10/2026" in c["frase"]
+    # venceu, e ninguém perguntou depois: a confirmação pode ter chegado
+    c = _caminho(s, aid, "2026-10-21")
+    assert (c["passo"], c["edital"]) == ("ATUALIZAR", "JUSTIFICAR")
+    _pergunta(s, "ENVIADO", enviada="2026-10-15", consultada="2026-10-21")
+    c = _caminho(s, aid, "2026-10-21")
+    assert (c["passo"], c["edital"]) == ("EDITAL", "LIBERADO")
+    assert "sem confirmação até 20/10/2026" in c["resumo"]
+
+
+def test_a_data_limite_da_plataforma_vale_se_for_maior(s):
+    tid, aid = _nao_entregue(s)
+    _com_chave(s, tid)
+    _na_resolve(s, tid, "ENVIADO")
+    _pergunta(s, "ENVIADO", enviada="2026-10-15", consultada="2026-10-21",
+              historico='{"dataLimiteEsteira": "2026-10-22T23:59:59.000-03:00"}')
+    assert _caminho(s, aid, "2026-10-21")["passo"] == "AGUARDAR"
+    # e a menor não encurta a espera
+    _pergunta(s, "ENVIADO", enviada="2026-10-15", consultada="2026-10-20",
+              historico='{"dataLimiteEsteira": "2026-10-19T23:59:59.000-03:00"}')
+    assert _caminho(s, aid, "2026-10-20")["passo"] == "AGUARDAR"
+
+
+def test_entregue_sem_confirmacao_nao_lavra_e_vai_ao_edital(s):
+    """Regra 3 do oficial, 22/12/2026: a entrega sem confirmação não vale como
+    intimação. Substitui os «dois caminhos» de 27/10/2026."""
     tid, aid = _nao_entregue(s)
     _com_chave(s, tid)
     _na_resolve(s, tid, "ENTREGUE")
+    _pergunta(s, "ENTREGUE", enviada="2026-10-15", consultada="2026-10-15")
+    assert _caminho(s, aid, "2026-10-16")["edital"] == "JUSTIFICAR"
+    _pergunta(s, "ENTREGUE", enviada="2026-10-15", consultada="2026-10-21")
     tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
-    assert "Lavrar a intimação digital pela entrega" in tela
-    assert "919, § 1º" in tela
-    # o edital sai sem pedir motivo
-    html = _edital(s, aid)
-    assert "intimação por edital foi lavrada" in html
-    detalhe = json.loads(_con(s).execute(
-        "SELECT detalhe_json FROM pt_atos WHERE titulo_id=? AND tipo="
-        "'INTIMACAO'", (tid,)).fetchone()[0])
-    assert "entregue sem leitura" in detalhe["comprovante"]
-
-
-def test_resolve_entregue_lavra_a_digital_pela_entrega(s):
-    tid, aid = _nao_entregue(s)
-    _com_chave(s, tid)
-    _na_resolve(s, tid, "ENTREGUE")
-    tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
+    assert "não vale como intimação" in tela
+    assert f"/protesto/avisos/{aid}/digital" not in tela
     html = s["c"].post(f"/protesto/avisos/{aid}/digital",
                        data={"csrf_token": _token(tela)},
                        follow_redirects=True).get_data(as_text=True)
-    assert "pela entrega comprovada" in html
-    con = _con(s)
-    assert con.execute("SELECT situacao FROM pt_titulos WHERE id=?",
-                       (tid,)).fetchone()[0] == "INTIMADO"
-    detalhe = json.loads(con.execute(
+    assert "ainda não confirmou" in html
+    assert _con(s).execute("SELECT situacao FROM pt_titulos WHERE id=?",
+                           (tid,)).fetchone()[0] == "APONTADO"
+    # vencido o prazo e consultada depois, o edital sai sem pedir motivo
+    assert "intimação por edital foi lavrada" in _edital(s, aid)
+    detalhe = json.loads(_con(s).execute(
         "SELECT detalhe_json FROM pt_atos WHERE titulo_id=? AND tipo="
         "'INTIMACAO'", (tid,)).fetchone()[0])
-    assert detalhe["digital"] is True
-    assert "sem leitura (CN-MA art. 919, § 1º)" in detalhe["comprovante"]
-    assert "921, § 6º, II" not in detalhe["comprovante"]
+    assert "sem confirmação até 20/10/2026" in detalhe["comprovante"]
+    assert "ENTREGUE" in detalhe["comprovante"]
+
+
+def test_ausente_pede_a_segunda_ida_antes_do_edital(s):
+    """Regra 2 do oficial, 22/12/2026: «Ausente» e «Fechado» pedem outra ida,
+    em outro dia. Duas no mesmo dia contam como uma."""
+    tid = titulo_apontado(s)
+    emitir(s, tid)
+    aid = aviso_id(s)
+    registrar(s, aid, entregue="0", motivo="11", quando="2026-10-15")
+    tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
+    assert "Registrar a segunda ida" in tela and "data-segunda-ida" in tela
+    assert "falta a segunda ida" in _edital(s, aid)
+    registrar(s, aid, entregue="0", motivo="11", quando="2026-10-15")
+    assert _caminho(s, aid, "2026-10-16")["passo"] == "SEGUNDA_IDA"
+    registrar(s, aid, entregue="0", motivo="12", quando="2026-10-16")
+    c = _caminho(s, aid, "2026-10-16")
+    assert (c["passo"], c["edital"], c["segunda_ida"]) == ("EDITAL", "LIBERADO", False)
+    assert "intimação por edital foi lavrada" in _edital(s, aid)
+
+
+def test_a_segunda_ida_corre_junto_com_a_resolve(s):
+    """A segunda ida não segura o envio à Resolve: o passo continua RESOLVE."""
+    tid = titulo_apontado(s)
+    emitir(s, tid)
+    aid = aviso_id(s)
+    registrar(s, aid, entregue="0", motivo="12", quando="2026-10-15")
+    _com_chave(s, tid)
+    c = _caminho(s, aid, "2026-10-15")
+    assert c["passo"] == "RESOLVE" and c["segunda_ida"]
+    assert "«Fechado»" in c["frase"]
+
+
+def test_a_lista_diz_o_mesmo_passo_da_tela_dos_avisos(s):
+    """A lista mandava «publicar o edital» com a Resolve ou a segunda ida
+    ainda por fazer (22/12/2026)."""
+    import protesto_lista as PL
+    tid, aid = _nao_entregue(s, motivo="11")
+
+    def texto():
+        con = _con(s)
+        linha = dict(con.execute("SELECT * FROM pt_titulos WHERE id=?", (tid,)).fetchone())
+        return PL._passo_do_apontado(con, tid, linha, "2026-10-16")["texto"]
+    assert "voltar ao endereço em outro dia" in texto()
+    _com_chave(s, tid)
+    assert "mandar à Intimação Digital" in texto()
+    with _con(s) as con:
+        con.execute("UPDATE pt_avisos SET motivo=2 WHERE id=?", (aid,))
+        con.execute("UPDATE pt_titulos SET chave_cenprot='' WHERE id=?", (tid,))
+    assert "publicar o edital" in texto()
+
+
+def test_endereco_que_nao_existe_nao_pede_segunda_ida(s):
+    tid, aid = _nao_entregue(s, motivo="2")
+    c = _caminho(s, aid, "2026-10-16")
+    assert c["passo"] == "EDITAL" and not c["segunda_ida"]
+
+
+def test_a_consulta_grava_a_hora_mesmo_sem_mudar_o_estado(s, monkeypatch):
+    import resolve_api as API
+    import resolve_intimacao as RS
+    tid, aid = _nao_entregue(s)
+    _com_chave(s, tid)
+    _na_resolve(s, tid, "ENVIADO")
+    monkeypatch.setattr(API, "intimacao", lambda *a, **k: {"status": "ENVIADO"})
+    tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
+    s["c"].post("/protesto/resolve/atualizar", data={"csrf_token": _token(tela)})
+    linha = _con(s).execute("SELECT estado_em, consultado_em FROM rs_intimacoes").fetchone()
+    assert linha["estado_em"] == "2026-10-15T10:00:00" and linha["consultado_em"]
+    assert _caminho(s, aid, "2026-10-21")["passo"] == "EDITAL"
+    assert RS.ESTADOS_ENCERRADOS <= set(API.ESTADOS)
 
 
 def test_resolve_em_curso_deixa_o_edital_a_vista(s):

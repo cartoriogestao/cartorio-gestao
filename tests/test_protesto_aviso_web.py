@@ -242,7 +242,7 @@ def test_publicar_o_edital_lavra_a_intimacao_por_edital(s):
     tid = titulo_apontado(s)
     emitir(s, tid)
     aid = aviso_id(s)
-    registrar(s, aid, entregue="0", motivo="11")
+    registrar(s, aid, entregue="0", motivo="2")
 
     tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
     html = s["c"].post(f"/protesto/avisos/{aid}/edital",
@@ -263,7 +263,7 @@ def test_o_edital_baixa_em_odt_com_o_teor_congelado(s):
     tid = titulo_apontado(s)
     emitir(s, tid)
     aid = aviso_id(s)
-    registrar(s, aid, entregue="0", motivo="11")
+    registrar(s, aid, entregue="0", motivo="2")
     tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
     s["c"].post(f"/protesto/avisos/{aid}/edital",
                 data={"csrf_token": _token(tela)}, follow_redirects=True)
@@ -279,7 +279,7 @@ def test_a_folha_do_dia_junta_os_editais(s):
     tid = titulo_apontado(s)
     emitir(s, tid)
     aid = aviso_id(s)
-    registrar(s, aid, entregue="0", motivo="11")
+    registrar(s, aid, entregue="0", motivo="2")
     canhoto_da_tentativa(s, aid)
     tela = s["c"].get("/protesto/avisos").get_data(as_text=True)
     s["c"].post(f"/protesto/avisos/{aid}/edital",

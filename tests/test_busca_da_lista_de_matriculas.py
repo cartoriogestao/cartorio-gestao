@@ -34,6 +34,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 from cadastro_de_teste import completar_cadastro  # noqa: E402
+from doi_de_teste import com_doi, gravar_ibge_da_casa  # noqa: E402
 
 import ri_web  # noqa: E402
 from ri_schema import normalizar_busca  # noqa: E402
@@ -225,6 +226,7 @@ def _matricula_do_sistema(s, livro="2") -> int:
     con = banco(s)
     mid = con.execute("SELECT MAX(id) i FROM ri_matriculas").fetchone()["i"]
     completar_cadastro(con, mid)
+    gravar_ibge_da_casa(con)
     con.commit()
     con.close()
     return int(mid)
@@ -258,7 +260,10 @@ def test_a_parte_cadastrada_pelo_balcao_ja_nasce_pesquisavel(cg_casa_logada):
     with ligar_o_selador(s):
         html = tela(s, f"/registro-imoveis/{mid}")
         s["c"].post(f"/registro-imoveis/{mid}/atos",
-                    data={"tipo": "R", "teor": "R-01 TITULO DE DOMINIO",
+                    # A DOI DESDE O #840: a compra e venda só se lavra com quem vende e
+                    # quem compra (`com_doi` os acrescenta depois); a parte sem documento,
+                    # que é o que este teste mede, continua a primeira da ficha.
+                    data=com_doi({"tipo": "R", "teor": "R-01 TITULO DE DOMINIO",
                           "data_ato": "2026-08-18",
                           "natureza_titulo": "Compra e venda",
                           "codigo_tj": "16.3",
@@ -267,11 +272,15 @@ def test_a_parte_cadastrada_pelo_balcao_ja_nasce_pesquisavel(cg_casa_logada):
                           # contrato vizinho, depois dos tres de 18/09.
                           "base_calculo": "100.000,00",
                           "parte_nome": nome,
-                          "parte_papel": "proprietário", "csrf_token": _token(html)},
+                          "parte_papel": "proprietário",
+                          # o «TITULO DE DOMINIO» do teor pede a conferência DOITU (#843)
+                          "doitu_dominio": "outro",
+                          "doitu_fonte": "Matrícula de origem, R-01 (fictício)",
+                          "csrf_token": _token(html)}),
                     follow_redirects=True)
 
     con = banco(s)
-    parte = con.execute("SELECT nome, nome_norm FROM ri_partes WHERE matricula_id=?",
+    parte = con.execute("SELECT nome, nome_norm FROM ri_partes WHERE matricula_id=? ORDER BY id",
                         (mid,)).fetchone()
     con.close()
     assert parte is not None, "a parte nao foi gravada"

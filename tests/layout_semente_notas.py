@@ -259,7 +259,10 @@ def _doi(casa, c, ato_id: int) -> None:
     """O quadro da DOI, completo: operação, matrícula, endereço, área e a participação de cada lado."""
     campos = {"acao": "imovel", "com_imovel": "1", "doi_transacao": "11",
               "doi_matricula": "1234", "doi_endereco": "Rua Exemplo, 10, Centro, Cidade Exemplo/MA",
-              "doi_area": "360"}
+              "doi_area": "360",
+              # o endereço por partes, que a DOI pede antes do livro desde o #840
+              "doi_tipo_logradouro": "Rua", "doi_numero_predial": "10",
+              "doi_bairro": "Centro", "doi_cep": "65000-000"}
     for parte in casa.ler("SELECT id FROM nt_ato_partes WHERE ato_id=%s ORDER BY id", (ato_id,)):
         campos[f"participacao_{parte['id']}"] = "100"
     r = _enviar(casa, c, f"/notas/atos/{ato_id}", "DOI", **campos)

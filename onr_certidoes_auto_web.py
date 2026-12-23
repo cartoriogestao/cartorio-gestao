@@ -312,7 +312,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit):
         except RECUSAS as erro:
             flash(str(erro), "danger")
             return _voltar(pedido_id)
-        comum = {"requerente": p.get("solicitante") or "", "finalidade": marca["marca"],
+        # O CPF/CNPJ do solicitante vai junto (P011, 22/12/2026): o TJ não sela a
+        # certidão do RI sem o documento do requerente. Ver `selo_documento`.
+        comum = {"requerente": p.get("solicitante") or "",
+                 "requerente_documento": json.loads(
+                     p.get("dados_json") or "{}").get("SOLICITANTE/CPFCNPJ") or "",
+                 "finalidade": marca["marca"],
                  "protocolo": p["protocolo"]}
         if a.get("via") == "MATRICULA":
             dados = {**comum, "tipo": tipo_ri, **formulario["onus"]}

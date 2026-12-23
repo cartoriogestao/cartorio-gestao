@@ -682,6 +682,18 @@ ACHADAS_EM_29_10_2026_REPASSE: dict[str, str] = {
 }
 
 
+# 23/12/2026 — A CARTA DE ANUÊNCIA LIDA PELA IA, EM SOMBRA (PR012, fase 3). A
+# rotina é chamada pelo catálogo de `protesto_ia_anuencia`, texto que este
+# varredor não lê; o que ela leu aparece em Protesto → Pedidos da CRA.
+ACHADAS_EM_23_12_2026: dict[str, str] = {
+    "ler_as_cartas": "protesto_ia_anuencia — a porta é o catálogo da central de "
+                     "automação (`automacao_processos.MODULOS_COM_PROCESSOS`)",
+    "gasto_do_dia": "protesto_ia — o teto em dólares, conferido por "
+                    "`protesto_ia_anuencia.ler_as_cartas`; o custo somado aparece "
+                    "no placar da tela",
+}
+
+
 # ACHADAS EM 26/10/2026, NA ORDEM DO OFICIAL «não deixar nenhuma falha antiga
 # sem correção». Eram 33 e este teste estava vermelho no `main` desde a virada
 # para o PostgreSQL. Medido quem chama cada uma, na raiz, em `tests/`, em
@@ -895,6 +907,12 @@ ACHADAS_EM_09_12_2026: dict[str, str] = {
     # O retorno da automação enviado à CRA (PR012, fase 4):
     # test_protesto_retorno_envio_automacao guarda.
     "enviar_os_retornos": f"protesto_retorno_envio_automacao — {_CATALOGO}",
+    # O protocolo do pedido devolvido à CENPROT (PR012, fase 4, 16/12/2026):
+    # test_protesto_cenprot_protocolo_automacao guarda.
+    "protocolar_os_pedidos": f"protesto_cenprot_protocolo_automacao — {_CATALOGO}",
+    # A Resolve sem o clique (PR012, fase 4, 22/12/2026):
+    # test_protesto_resolve_automacao guarda.
+    "intimar_pela_resolve": f"protesto_resolve_automacao — {_CATALOGO}",
 }
 
 
@@ -915,6 +933,7 @@ def _conhecidas() -> set[str]:
             | set(ACHADAS_EM_26_10_2026)
             | set(ACHADAS_EM_27_10_2026)
             | set(ACHADAS_EM_29_10_2026_REPASSE)
+            | set(ACHADAS_EM_23_12_2026)
             | set(ACHADAS_EM_30_10_2026)
             | set(ACHADAS_EM_11_11_2026)
             | set(ACHADAS_EM_16_11_2026) | set(ACHADAS_EM_23_11_2026)

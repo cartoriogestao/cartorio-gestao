@@ -1041,6 +1041,31 @@ def _data_iso(valor: Any) -> date | None:
         return None
 
 
+#: A idade que se aceita quando o balcão a DIGITA na correção: o número de
+#: anos, com ou sem a palavra «anos» atrás («32», «32 anos»).
+_IDADE_DIGITADA = re.compile(r"(\d{1,3})(?:\s*anos?)?", re.IGNORECASE)
+IDADE_MAXIMA = 150
+
+
+def idade_corrigida(valor: Any) -> str:
+    """A idade na ocasião do fato que a correção vai gravar. Só calcula.
+
+    T081, 15/12/2026: a ficha importada traz a idade da filiação como texto
+    («18 (dezoito) anos», «(34) anos», «99[?] anos») — o sistema antigo
+    escrevia assim. Esse texto **fica como está** enquanto ninguém mexe nele
+    (`corrigir_informacoes` só chama isto quando o valor muda). Digitado de
+    novo, vai só o número de anos, de 0 a 150: «32 anos» vira «32»; o resto
+    volta ao balcão, com a frase que diz o que fazer."""
+    texto = " ".join(str(valor or "").split())
+    m = _IDADE_DIGITADA.fullmatch(texto)
+    if not m or int(m.group(1)) > IDADE_MAXIMA:
+        raise RcError(
+            f"A idade na ocasião do fato «{texto}» não se grava: escreva só o "
+            f"número de anos, de 0 a {IDADE_MAXIMA} (por exemplo 23). A idade "
+            "que veio do acervo pode ficar como está — é só não mexer no campo.")
+    return str(int(m.group(1)))
+
+
 PREFIXO_DO_PAPEL: dict[str, str] = {
     "REGISTRADO": "pessoa", "FALECIDO": "pessoa",
     "NUBENTE1": "nubente1", "NUBENTE2": "nubente2",
@@ -2864,6 +2889,11 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
                     antigo = existente[c]
                     if isinstance(antigo, str):
                         antigo = antigo.strip()
+                    # A IDADE DO ACERVO (T081): o texto gravado («32 anos»)
+                    # que volta igual não se mexe; a digitada se confere.
+                    if (c == "idade_no_fato" and novo
+                            and novo != (antigo or None)):
+                        novo = idade_corrigida(novo)
                     if (novo or None) != (antigo or None):
                         upd[c] = novo
                 # SEM NÚMERO, O TIPO DO DOCUMENTO NÃO SE GRAVA (T061): o número
@@ -2892,6 +2922,9 @@ def corrigir_informacoes(con: Any, assento_id: int, *,
             else:
                 if not (campos.get("nome") or "").strip():
                     continue
+                if str(campos.get("idade_no_fato") or "").strip():
+                    campos["idade_no_fato"] = idade_corrigida(
+                        campos["idade_no_fato"])
                 registrar_pessoa(
                     bd, int(assento_id), papel=papel,
                     especie=linha["especie"], agora=agora,

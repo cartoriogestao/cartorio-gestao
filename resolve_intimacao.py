@@ -536,13 +536,38 @@ def avisar(db, intimacao_id: int, qual: str, *, quem: str = "",
             "resposta": resposta}
 
 
+#: Os estados em que a plataforma já encerrou a intimação: não há o que perguntar.
+ESTADOS_ENCERRADOS: frozenset[str] = frozenset({
+    "INTIMADO", "SEM_RESPOSTA", "NAO_ENRIQUECIDO", "PAGO", "REJEITADO",
+    "CANCELADO"})
+
+
+def abertas_na_central(con: Any) -> list[int]:
+    """As intimações de PRODUÇÃO que a plataforma ainda não encerrou, de título
+    ainda apontado. SÓ LÊ. É o que a rotina pergunta a cada rodada."""
+    encerrados = sorted(ESTADOS_ENCERRADOS)
+    marcas = ",".join("%s" for _ in encerrados)
+    return [int(r["id"]) for r in banco(con).ler(
+        f"""SELECT i.id FROM rs_intimacoes i
+              JOIN pt_titulos t ON t.id = i.titulo_id
+             WHERE i.ambiente = %s AND COALESCE(i.intimacao_id, '') <> ''
+               AND UPPER(COALESCE(i.estado, '')) NOT IN ({marcas})
+               AND t.situacao = 'APONTADO'
+             ORDER BY i.id""", (CRED.PRODUCAO, *encerrados))]
+
+
 def atualizar_estados(db, *, ambiente: Any = None, quem: str = "",
-                      pasta=None, limite: int = 100) -> dict:
+                      pasta=None, limite: int = 100,
+                      so_estas: Any = None) -> dict:
     """Pergunta à Central o estado de cada intimação aberta. SÓ LÊ LÁ.
 
     **Não muda ato nenhum desta casa**: grava o que a Central respondeu, e é o
     oficial quem decide o que fazer com isso — lavrar a intimação, mandar ao
     edital, ou esperar.
+
+    `so_estas` limita a pergunta aos `id` dados (a rotina do PR012 pergunta só
+    pelas abertas). A hora da pergunta fica em `consultado_em`, mude ou não o
+    estado: é ela que diz se o prazo venceu com a resposta em dia.
     """
     # SÓ PRODUÇÃO desde 14/10/2026 (até 13/10 o padrão daqui era `TESTES`).
     qual = CRED.ambiente_de_uso(CRED.RESOLVE, ambiente)
@@ -550,8 +575,11 @@ def atualizar_estados(db, *, ambiente: Any = None, quem: str = "",
         fila = banco(con).ler(
             """SELECT id, intimacao_id, identificador FROM rs_intimacoes
                 WHERE ambiente = %s AND COALESCE(intimacao_id,'') <> ''
-                ORDER BY COALESCE(estado_em,'') ASC, id LIMIT %s""",
-            (qual, int(limite)))
+                ORDER BY COALESCE(estado_em,'') ASC, id""", (qual,))
+    if so_estas is not None:
+        quais = {int(x) for x in so_estas}
+        fila = [item for item in fila if int(item["id"]) in quais]
+    fila = fila[:int(limite)]
 
     olhadas, mudaram, falhas = 0, 0, []
     agora = db.now()
@@ -574,5 +602,8 @@ def atualizar_estados(db, *, ambiente: Any = None, quem: str = "",
                  item["id"], estado or ""))
             if bd.linhas_afetadas:
                 mudaram += 1
+            if estado:
+                bd.escrever("UPDATE rs_intimacoes SET consultado_em = %s "
+                            "WHERE id = %s", (agora, item["id"]))
     return {"ambiente": qual, "olhadas": olhadas, "mudaram": mudaram,
             "falhas": falhas}

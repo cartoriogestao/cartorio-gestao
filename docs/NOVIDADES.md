@@ -8,6 +8,10 @@ Uma instalação em uso recebe as versões como pacote `.cgu` (tela
 **Atualizações**). Cada pacote leva tudo o que as versões anteriores trouxeram:
 não é preciso aplicar uma por uma.
 
+## Próxima versão
+
+- **Cobrança por voz dos avisos pendentes (desligada).** Programa novo, para o servidor Windows, que chama em voz alta, pelo primeiro nome, o escrevente com pendência nos avisos: aviso da gerência, tarefa crítica ou vencida, caixa aberto, gratuidade sem comprovante fora do prazo, pedido do ONR parado e selo sem pagamento. Diz só o tipo e a quantidade, nunca nome de parte, protocolo ou título de aviso. Usa a voz do próprio Windows, só lê o banco e nasce em ensaio, sem som; quem instala é o oficial, à parte da atualização ([`COBRANCA_POR_VOZ.md`](COBRANCA_POR_VOZ.md)).
+
 ## 3.7.24 — Desistência e automação do Protesto com travas, inteiro teor com requerimento e Livros de Protocolo encerrados sozinhos
 
 Inclui todas as mudanças posteriores à 3.7.23. O pacote parte da 3.7.23 (`--desde v3.7.23`).

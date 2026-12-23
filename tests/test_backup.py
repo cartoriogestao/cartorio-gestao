@@ -659,10 +659,16 @@ def test_a_auditoria_que_cai_no_servidor_log_vai_mascarada(cg_casa, monkeypatch,
     def travado():
         raise sqlite3.OperationalError("database is locked")
     monkeypatch.setattr(db, "connect", travado)
+    # Desde a C005 (22/12/2026) a linha espera num arquivo; ao log ela só vai
+    # quando nem o arquivo sai — a pasta de pendências aqui é um arquivo.
+    import auditoria_pendente
+    impedida = Path(cg_casa["dados"]) / auditoria_pendente.NOME_DA_PASTA
+    impedida.write_text("", encoding="utf-8")
     caplog.set_level(logging.ERROR, logger="cartorio.auditoria")
     db.log(None, "SISTEMA", "TESTE_LX14", "TESTE", None,
            {"documento": "000.000.050-70", "senha": "segredo-do-teste-lx14",
             "teor": "T" * 3000})
+    impedida.unlink()
     texto = " ".join(r.getMessage() for r in caplog.records)
     assert "AUDITORIA NAO GRAVADA" in texto
     assert "000.000.050-70" not in texto and "00000005070" not in texto

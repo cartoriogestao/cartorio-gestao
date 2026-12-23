@@ -106,7 +106,12 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
          # rotina da serventia, como responsável ou suplente — para todos, também
          # o escrevente. Porta única: o cadastro mora em Gestão.
          ("Minha rotina", (
-             _i("Minha rotina", "rotina_minha", termos="rotina tarefa manutencao do dia feito"),)),
+             _i("Minha rotina", "rotina_minha", termos="rotina tarefa manutencao do dia feito"),
+             # MEU DIA DO REGISTRO CIVIL (22/12/2026), fatia 1 «Ver», só leitura. No
+             # menu, só o oficial; o escrevente ligado na chave `meu_dia_rcpn_usuarios`
+             # entra pelo atalho de «Minha rotina» (`meu_dia_web`).
+             _i("Meu dia — Registro Civil", "meu_dia", A,
+                termos="meu dia checklist crc sirc digitalizacao anotacao funai pendente ato")),),
          # A COMUNICAÇÃO (T028, 28/11/2026): as conversas de todos e os avisos da
          # gerência que insistem até «estou fazendo». A porta de todo dia é o botão
          # da coluna da direita; aqui ficam a tela cheia e o acompanhamento.
@@ -540,6 +545,8 @@ ATALHOS: dict[str, str] = {
 # existe para impedir.
 PAI: dict[str, tuple[str, str]] = {
     # A rotina da serventia: o formulário abre dentro da seção do cadastro.
+    # O escrevente ligado não tem «Meu dia» no menu (só o oficial tem): o lugar é este.
+    "meu_dia": ("TRABALHO", "Minha rotina"),
     "rotina_nova": ("GESTAO", "Rotina da serventia"),
     "rotina_editar": ("GESTAO", "Rotina da serventia"),
     "caixa_protocolos": ("CAIXA", "Protocolo geral"),
@@ -612,12 +619,14 @@ PAI: dict[str, tuple[str, str]] = {
     "onr_saec_ficha": ("RI", "Centrais e obrigações"),
     "onr_saec_responder": ("RI", "Centrais e obrigações"),
     "onr_cobranca_nova": ("RI", "Centrais e obrigações"),
+    "ri_doitu": ("RI", "Centrais e obrigações"),  # DOITU, aberta pelo botão da tela da DOI
     "onr_cobranca_gerar": ("RI", "Centrais e obrigações"),
     "onr_cobranca_ficha": ("RI", "Centrais e obrigações"),
     "onr_pedidos_avisos": ("RI", "Centrais e obrigações"),     # A005: pedidos do ONR parados
     "onr_intimacao_ficha": ("RI", "Protocolo"),                # A005: a ficha da e-Intimação
     "ri_onr_endereco": ("RI", "Centrais e obrigações"),
     "ri_onr_indicador": ("RI", "Centrais e obrigações"),
+    "ri_doitu": ("RI", "Centrais e obrigações"),     # DOITU: aberta pela tela da DOI
     "onr_ir_conferir": ("RI", "Centrais e obrigações"),
     # A FILA DE CONFERÊNCIA DAS FICHAS (RI009, #499): a ficha de um item e a auditoria da
     # fila abrem dentro da seção da lista (25/11/2026, junção da 3.7.22).
@@ -643,6 +652,8 @@ PAI: dict[str, tuple[str, str]] = {
     "rcpn_acervo_transcrito_lote": ("RCPN", "Assento lavrado"),
     "rcpn_acervo_transcrito_sequencia": ("RCPN", "Assento lavrado"),
     "rcpn_assento_editar": ("RCPN", "Assento lavrado"),
+    "rcpn_ato_tirar_do_script": ("RCPN", "Assento lavrado"),  # o ato do script da margem (T088)
+    "rcpn_atos_tirados_do_script": ("RCPN", "Assento lavrado"),
     "rcpn_anotar": ("RCPN", "Assento lavrado"),
     "rcpn_averbar": ("RCPN", "Assento lavrado"),
     "rcpn_averbacao_modelo": ("RCPN", "Assento lavrado"),
@@ -678,6 +689,7 @@ PAI: dict[str, tuple[str, str]] = {
     "protesto_titulo": ("PROTESTO", "Títulos"),
     "protesto_titulo_novo": ("PROTESTO", "Títulos"),
     "protesto_titulos_irmaos": ("PROTESTO", "Títulos"),
+    "protesto_pronto_para_selar": ("PROTESTO", "Títulos"),  # a fila de selar abre de «Títulos»
     "protesto_certidao": ("PROTESTO", "Balcão"),
     "protesto_devedor": ("PROTESTO", "Balcão"),
     "protesto_pix_lista": ("PROTESTO", "Balcão"),

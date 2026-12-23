@@ -39,8 +39,8 @@ def _corte(db, quando):
 
 
 def _protocolo(bd, numero="2026.11.90001", itens=(5000, 7345)):
-    p = bd.escrever("""INSERT INTO cx_protocolos (numero, data_abertura, interessado, criado_em)
-                       VALUES (%s, '2026-11-10', 'Cliente Ficticio', %s) RETURNING id""",
+    p = bd.escrever("""INSERT INTO cx_protocolos (numero, data_abertura, interessado, criado_em, pronto_para_lavrar)
+                       VALUES (%s, '2026-11-10', 'Cliente Ficticio', %s, 1) RETURNING id""",
                     (numero, AGORA.isoformat()))[0]["id"]
     ids = [bd.escrever("""INSERT INTO cx_protocolo_atos (protocolo_id, descricao, valor_total)
                           VALUES (%s, 'Servico ficticio', %s) RETURNING id""",

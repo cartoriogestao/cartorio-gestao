@@ -1117,6 +1117,11 @@ class Database:
             self.colunas_norm_preenchidas = IMP_PADRAO.preencher_colunas_derivadas(con)
         except Exception as erro:                          # noqa: BLE001
             self.colunas_norm_preenchidas = {"erro": str(erro)}
+        # A TRAVA SAI AQUI (P014, 22/12/2026): os dois passos abaixo leem todos
+        # os assentos (21 mil) e quase nunca gravam. Dentro da transação do
+        # esquema, seguravam a gravação do cartório inteiro por mais de um
+        # minuto a cada abertura. O que tiverem de gravar pega a trava de novo.
+        con.commit()
         # O QUE O ACERVO GRAVOU SÓ NO PACOTE passa para a coluna vazia.
         # Medido em 07/09/2026: hora, cor, causa, atestante, CPF, eleitor e
         # bens estavam em `dados_json` e em 0 linhas na coluna. A certidão
@@ -1350,6 +1355,8 @@ class Database:
             import centrais_log
             details = centrais_log.mascarar_documentos(details)
         payload = json.dumps(details, ensure_ascii=False, default=str) if details is not None else None
+        quando = self.now()      # a hora do fato, para a linha que entrar depois
+        import identidade_do_robo as IDR
         try:
             with self.connect() as con:
                 # ESPERA CURTA, DE PROPOSITO.
@@ -1362,13 +1369,23 @@ class Database:
                 # escrita normal de outro balcao; alem disso, desiste.
                 bd = banco(con)
                 bd.ler("SET lock_timeout = '800ms'")
-                bd._escrita()
-                import identidade_do_robo as IDR
-                IDR.registrar(bd, ts=self.now(), user_id=user_id, username=username,
-                              action=action, entity_type=entity_type,
-                              entity_id=entity_id, details=payload,
-                              ip_address=ip_address, agente=agente,
-                              a_mando_de=a_mando_de)
+                try:
+                    bd._escrita()
+                    IDR.registrar(bd, ts=self.now(), user_id=user_id, username=username,
+                                  action=action, entity_type=entity_type,
+                                  entity_id=entity_id, details=payload,
+                                  ip_address=ip_address, agente=agente,
+                                  a_mando_de=a_mando_de)
+                except sqlite3.OperationalError:
+                    # QUEM AGIU SE RESOLVE AGORA, e nao quando a linha entrar:
+                    # ler nao depende da trava, e o responsavel pode mudar ate la.
+                    try:
+                        quem = IDR.identidade_de_quem_grava(
+                            bd, user_id, agente=agente, a_mando_de=a_mando_de)
+                        agente, a_mando_de = quem["agente"], quem["a_mando_de"]
+                    except Exception:  # noqa: BLE001 - fica o que foi declarado
+                        pass
+                    raise
                 con.commit()
         except sqlite3.OperationalError as erro:
             # BANCO TRAVADO POR OUTRO BALCAO.
@@ -1380,11 +1397,26 @@ class Database:
             # TRASLADO — uma leitura — devolver HTTP 500, e nenhuma outra tela
             # de leitura fazia mais isso.
             #
-            # A troca e consciente e nao e confortavel: o traslado sai e a
-            # linha de auditoria nao entra na tabela. Ela nao se perde — vai
-            # para o log do servidor, com o mesmo conteudo, no nivel ERROR.
-            # Entre entregar o documento sem a linha de auditoria e nao
+            # A troca e consciente: o traslado sai e a linha de auditoria nao
+            # entra na hora. Entre entregar o documento sem a linha e nao
             # entregar documento nenhum, a serventia precisa do documento.
+            #
+            # E A LINHA ESPERA NUM ARQUIVO (C005, 22/12/2026): o servidor a
+            # grava depois, com a hora do fato e a marca de quando entrou. Ate
+            # ali ela so ia ao log, e em dezembro 10 se perderam assim. Ver
+            # `auditoria_pendente`.
+            import auditoria_pendente
+            pendencia = auditoria_pendente.guardar(self, {
+                "ts": quando, "user_id": user_id, "username": username,
+                "action": action, "entity_type": entity_type, "entity_id": entity_id,
+                "details": payload, "ip_address": ip_address, "agente": agente,
+                "a_mando_de": a_mando_de}, f"{type(erro).__name__}: {erro}")
+            if pendencia:
+                logging.getLogger("cartorio.auditoria").warning(
+                    "AUDITORIA ADIADA (%s): acao=%s %s#%s pendencia=%s",
+                    type(erro).__name__, action, entity_type, entity_id, pendencia)
+                return
+            # NEM O ARQUIVO SAIU: vai para o log do servidor, no nivel ERROR.
             #
             # MAS NAO CRU (LX14; M9 do LS03). O detalhe da auditoria traz teor
             # de ato, CPF e nome da lista de fraude, e o `servidor.log` e lido

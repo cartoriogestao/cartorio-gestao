@@ -1,0 +1,27 @@
+/* A CHAMADA AO ESCREVENTE (22/12/2026), `wa_chamada.js`. Chama de propósito: fundo
+   escuro, borda vermelha que pulsa. Parada para quem pediu menos movimento. */
+.wa-chamada{position:fixed;inset:0;z-index:11000;display:flex;align-items:center;
+  justify-content:center;padding:16px;background:rgba(80,0,0,.72)}
+.wa-chamada-cartao{width:min(640px,100%);max-height:100%;overflow:auto;background:#fff;
+  color:#1a1a1a;border:6px solid #c40000;border-radius:12px;padding:0 20px 16px;
+  animation:wa-chamada-pulso 1s ease-in-out infinite}
+.wa-chamada-topo{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;
+  margin:0 -20px 12px;padding:12px 20px;background:#c40000;color:#fff;font-size:1.15rem}
+.wa-chamada-cartao h2{margin:0 0 10px;font-size:1.15rem}
+.wa-chamada-rotulo{margin:10px 0 4px;font-weight:700}
+.wa-chamada-cartao blockquote{margin:0 0 6px;padding:6px 10px;background:#f2f2f2;
+  border-left:4px solid #c40000;white-space:pre-wrap;overflow-wrap:anywhere}
+.wa-chamada-falta{margin:0 0 6px;overflow-wrap:anywhere}
+.wa-chamada-cartao textarea{width:100%;box-sizing:border-box;margin-top:10px;padding:10px;
+  font:inherit;border:2px solid #666;border-radius:8px;background:#fff;color:#1a1a1a}
+.wa-chamada-acoes{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.wa-chamada-acoes button,.wa-chamada-acoes a{font:inherit;padding:9px 16px;border-radius:8px;
+  border:1px solid #666;background:#fff;color:#1a1a1a;cursor:pointer;text-decoration:none}
+.wa-chamada-acoes .wa-chamada-enviar{background:#c40000;border-color:#c40000;color:#fff;
+  font-weight:700}
+.wa-chamada-situacao{margin:8px 0 0;font-weight:700;color:#a00000}
+.wa-chamada-som{margin:6px 0 0;font-size:.9rem;color:#555}
+@keyframes wa-chamada-pulso{0%,100%{box-shadow:0 0 0 0 rgba(255,40,40,.9)}
+  50%{box-shadow:0 0 0 16px rgba(255,40,40,0)}}
+@media (prefers-reduced-motion:reduce){.wa-chamada-cartao{animation:none}}
+@media print{.wa-chamada{display:none}}

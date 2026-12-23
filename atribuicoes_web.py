@@ -139,6 +139,8 @@ import protesto_desistencia as DS
 # OS PEDIDOS DA CRA NO CLIQUE DO DIA (29/10/2026): desistência, cancelamento e
 # autorização, trazidos no mesmo clique da remessa.
 import protesto_cra_pedidos as PCP
+import protesto_ia as PIA
+import protesto_ia_anuencia as PIAA
 # O PEDIDO DE DESISTÊNCIA QUE NÃO VEM PELA CRA (T040, 02/12/2026): balcão,
 # e-mail, CENPROT — registrado na ficha, trava até ser aplicado ou recusado.
 import protesto_desistencia_recebida as DSR
@@ -2520,7 +2522,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
         return _andar(dict(mudancas or {}))
 
-    def _pessoas_do_formulario(especie: str) -> list[dict]:
+    def _pessoas_do_formulario(especie: str, *,
+                               calcula_idade: bool = True) -> list[dict]:
         """As pessoas digitadas, no papel que a espécie manda. Só LÊ o pedido.
 
         O PAPEL SAI DA ESPÉCIE, E NÃO DO FORMULÁRIO. É a mesma regra da série:
@@ -2577,10 +2580,19 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             #
             #   Onde falta uma das duas datas, `idade_na_data` devolve None e
             #   o campo continua como veio — que é o comportamento de antes.
-            if not campos.get("idade_no_fato"):
+            #
+            #   ZERO NÃO SE ESCREVE (T081, 15/12/2026): no nascimento o
+            #   registrado nasce na data do fato, a conta dá 0, e a tela
+            #   «Editar informações» gravava «0» na idade dele (auditoria:
+            #   null → "0"). Campo vazio continua vazio.
+            #
+            #   NA CORREÇÃO NÃO SE CALCULA (`calcula_idade=False`): salvar a
+            #   ficha sem mexer não muda dado (T061) — a idade vazia do acervo
+            #   não vira número que ninguém digitou.
+            if calcula_idade and not campos.get("idade_no_fato"):
                 anos = RC.idade_na_data(campos.get("data_nascimento"),
                                         _campo("data_fato"))
-                if anos is not None:
+                if anos:
                     campos["idade_no_fato"] = str(anos)
             item = {"papel": papel,
                     **{c: v for c, v in campos.items() if v}}
@@ -4460,6 +4472,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         titulo_volta = numero_digitado(request.form.get("titulo_id"))
 
         def voltar_daqui():
+            # A FILA DE SELAR (PR012, fase 5) manda `voltar=fila`: o clique
+            # volta para ela, e não para a tela de origem do botão.
+            if _campo("voltar") == "fila":
+                return redirect(url_for("protesto_pronto_para_selar"))
             if titulo_volta:
                 return redirect(url_for("protesto_titulo",
                                         titulo_id=titulo_volta))
@@ -4497,12 +4513,56 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if selados:
             flash(f"{len(selados)} protesto(s) selado(s). O emolumento ficou "
                   f"devido e não entrou no caixa.", "success")
+        # O INSTRUMENTO DEPOIS DO SELO, PELA FILA DE SELAR (PR012, fase 5,
+        # PR14): o clique de selar já emite o instrumento de cada protesto que
+        # o selo alcançou, e ele entra na fila de assinatura com o A3. Pela
+        # mesma `emitir_lote` de «Instrumentos», com a conta de quem clicou;
+        # o que não sair fica na fila de selar, em «Selados sem instrumento».
+        if selados and _campo("voltar") == "fila":
+            _instrumento_depois_do_selo([int(p["titulo_id"]) for p in selados])
         for texto in falhas:
             flash(texto, "danger")
         if not preparado["prontos"]:
             flash("Nenhum protesto lavrado sem selo para selar neste clique.",
                   "warning")
         return voltar_daqui()
+
+    def _instrumento_depois_do_selo(titulo_ids: list[int]) -> None:
+        """Emite o instrumento dos protestos que acabaram de ser selados. ESCREVE.
+
+        A pessoa que selou é quem emite (`usuario_nome()`); a rota de selar já
+        recusou o robô. Falha não desfaz o selo: vira aviso, e o protesto fica
+        em «Selados sem instrumento» na fila de selar.
+        """
+        s_ = sv()
+        serventia = (s_.get("unit_name") or "").strip() or "Serventia"
+
+        def _modelo(con):
+            try:
+                import modelos_da_casa as MODELOS
+                return MODELOS.corpo_de(con, "PT_INSTRUMENTO_PROTESTO") or None
+            except Exception:                    # noqa: BLE001 — padrão
+                return None
+
+        try:
+            r = PI.emitir_lote(db.transaction, titulo_ids, serventia=serventia,
+                               agora=agora(), usuario=usuario_nome(),
+                               modelo_de=_modelo, robo=False)
+        except PI.InstrumentoError as erro:
+            flash(f"O instrumento não saiu: {erro}", "warning")
+            return
+        for feito in r["feitos"]:
+            audit("PROTESTO_INSTRUMENTO", "pt_instrumentos", feito.get("id"),
+                  {"titulo_id": feito["titulo_id"], "numero": feito.get("numero"),
+                   "ano": feito.get("ano"), "depois_do_selo": True})
+        if r["feitos"]:
+            numeros = ", ".join(f"{f['numero']}/{f['ano']}" for f in r["feitos"])
+            flash(f"{len(r['feitos'])} instrumento(s) emitido(s): {numeros}. Eles "
+                  f"esperam a assinatura com o A3 em Protesto → Instrumentos.",
+                  "success")
+        for falha in r["falharam"]:
+            flash(f"O instrumento do título {falha['titulo_id']} não saiu: "
+                  f"{falha['motivo']}", "warning")
 
     def _selar_os_prontos(prontos, *, tipo: str, acao: str,
                           frase_ok: str) -> tuple[list, list]:
@@ -4546,6 +4606,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         titulo_volta = numero_digitado(request.form.get("titulo_id"))
 
         def voltar_daqui():
+            # A FILA DE SELAR (PR012, fase 5) manda `voltar=fila`: o clique
+            # volta para ela, e não para a tela de origem do botão.
+            if _campo("voltar") == "fila":
+                return redirect(url_for("protesto_pronto_para_selar"))
             if titulo_volta:
                 return redirect(url_for("protesto_titulo",
                                         titulo_id=titulo_volta))
@@ -4583,6 +4647,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         titulo_volta = numero_digitado(request.form.get("titulo_id"))
 
         def voltar_daqui():
+            # A FILA DE SELAR (PR012, fase 5) manda `voltar=fila`: o clique
+            # volta para ela, e não para a tela de origem do botão.
+            if _campo("voltar") == "fila":
+                return redirect(url_for("protesto_pronto_para_selar"))
             if titulo_volta:
                 return redirect(url_for("protesto_titulo",
                                         titulo_id=titulo_volta))
@@ -5453,14 +5521,22 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     "AND encerrado=0 ORDER BY id DESC LIMIT 1",
                     (serie,),
                 )
-                num_row = banco(con).um(
-                    "SELECT proximo FROM nu_numeracao WHERE serie=%s",
-                    (serie,),
-                )
+                # O LUGAR PREVISTO SAI DA MESMA REGRA DA RESERVA (RC018,
+                # 15/12/2026). Ler `folha_atual` mostrava «folha 301» num
+                # livro de 300 folhas; a lavratura encerra o livro esgotado e
+                # abre o seguinte na folha 1. Só lê.
+                try:
+                    import escrituracao as ESC
+                    lugar_previsto = (ESC.previsao(con, serie)
+                                      if serie else None)
+                except LN.LivroError:
+                    lugar_previsto = None
             livro_d = dict(livro) if livro else None
-            termo_previsto = int(num_row["proximo"]) if num_row else None
-            folha_prevista = (livro_d or {}).get("folha_atual") or ""
-            livro_num = (livro_d or {}).get("numero") or ""
+            lugar_previsto = lugar_previsto or {}
+            termo_previsto = lugar_previsto.get("termo")
+            folha_prevista = lugar_previsto.get("rotulo") or ""
+            livro_num = lugar_previsto.get("livro_numero") or ""
+            aviso_do_livro = lugar_previsto.get("aviso") or ""
             data_iso = hoje()
             data_br = ""
             if data_iso and len(data_iso) >= 10:
@@ -5501,14 +5577,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     "nome": valores_form.get("filiacao2_nome") or "",
                 })
             proximo_assento = None
-            if livro_d:
+            if lugar_previsto:
+                # O complemento é do livro aberto; o livro novo nasce sem.
                 proximo_assento = {
-                    "serie": livro_d.get("serie") or serie,
+                    "serie": serie,
                     "livro": livro_num,
-                    "complemento": livro_d.get("complemento") or "",
+                    "complemento": ("" if lugar_previsto.get("livro_novo")
+                                    else (livro_d or {}).get("complemento") or ""),
                     "folha": folha_prevista,
                     "termo": termo_previsto or "",
                     "data_registro": data_br,
+                    "aviso": aviso_do_livro,
                 }
             # A CONFERÊNCIA DOS DADOS (11/10/2026) — a mesma régua que a
             # lavratura aplica, mostrada antes, com o declarante na frente. O
@@ -7419,7 +7498,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         k: (_campo(k) or "")
                         for k in campos_termo
                     },
-                    pessoas=_pessoas_do_formulario(especie),
+                    pessoas=_pessoas_do_formulario(especie,
+                                                   calcula_idade=False),
                 )
               except RC.RcError as erro:
                 # Só o local ou as marcas mudaram: «Nada foi alterado» é dos
@@ -9485,6 +9565,32 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         um pelo outro faria o assento cumprir a remessa do IBGE e descumprir a
         lei.
         """
+        if request.method == "POST" and (request.form.get("acao") or "") == "marcar":
+            # Assento já lavrado com `ibge_gemeo` vazio não entra na lista.
+            # A marca é o código do IBGE (1, 2 ou 3), com motivo; a ordem
+            # continua no formulário de baixo.
+            assento_id = numero_digitado(request.form.get("assento_id") or 0)
+            codigo = numero_digitado(request.form.get("ibge_gemeo") or 0,
+                                     maximo=9)
+            try:
+                if assento_id is None or codigo is None:
+                    raise ValueError("número que não é número")
+                with db.transaction() as con:
+                    marcado = GEMEOS.marcar_parto(
+                        con, assento_id, codigo=codigo,
+                        motivo=request.form.get("motivo") or "")
+            except (ValueError, TypeError) as erro:
+                flash(str(erro) if isinstance(erro, GEMEOS.GemeosError)
+                      else "Informe o assento e a marca.", "danger")
+                return redirect(url_for("rcpn_gemeos"))
+            audit("RCPN_GEMEO_MARCA", "rc_assentos", assento_id, {
+                "motivo": marcado["motivo"],
+                "antes": {"ibge_gemeo": marcado["antes"]},
+                "depois": {"ibge_gemeo": marcado["depois"]},
+            })
+            flash("Marca de gêmeo registrada.", "success")
+            return redirect(url_for("rcpn_gemeos"))
+
         if request.method == "POST":
             # O QUE NÃO É NÚMERO É O «INFORME» DO TEXTO (LD13). O `except`
             # já pegava o «abc»; a ordem de 18 ou 30 dígitos passava pelo
@@ -9954,7 +10060,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             obitos_conferidos=db.get_setting(
                 SIRC.CHAVE_DOS_OBITOS_CONFERIDOS, ""),
             segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""),
-            gemeas=db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, ""))
+            gemeas=db.get_setting(SIRC.CHAVE_DAS_GEMEAS_LIBERADAS, ""),
+            incluidos=db.get_setting(SIRC.CHAVE_DOS_INCLUIDOS, ""))
 
     def _lote_da_carga(lote: int):
         """O lote pedido, ou `None` com o aviso. **Confere a assinatura**: os
@@ -10338,6 +10445,90 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                    "liberada_por": ja["por"], "liberada_em": ja["em"]})
             flash("Desfeito: a ficha volta a ficar retida pela matrícula "
                   "repetida.", "success")
+        return _volta_para_a_carga()
+
+    # ------------- a ficha de origem ARQUIVO incluída na carga pelo ADMIN (T090)
+    #
+    # **Decisão do titular de 15/12/2026**: a ficha de origem ARQUIVO que está
+    # fora da carga só entra quando o ADMIN — o ADMIN mesmo, nem o TI nem robô —
+    # a inclui, uma a uma, com o motivo e digitando o número dela de novo.
+    # Nenhuma entra sozinha. Se outra ficha do mesmo número já foi ao SIRC, a
+    # tela avisa (não recusa): o registro dela sai do SIRC-Web antes. Tira-se da
+    # lista enquanto não foi ao SIRC. Ver `SIRC.CHAVE_DOS_INCLUIDOS`.
+    def _admin_de_verdade() -> bool:
+        uid = session.get("user_id")
+        return bool(uid) and SIRC.admin_de_verdade(db.get_user(int(uid)))
+
+    @app.route("/rcpn/sirc/carga/incluir", methods=["POST"])
+    @roles_required("ADMIN")
+    def rcpn_sirc_carga_incluir():
+        """«Só conferir» (`acao=conferir`: não grava nada), «Incluir na carga»
+        (`acao=incluir`, com `assento_id`, `motivo` e `confirmacao`, o número
+        digitado de novo) ou «Tirar da lista» (`acao=tirar`). Grava só a marca
+        na configuração (com quem e quando) e a auditoria."""
+        if not _admin_de_verdade():
+            abort(403)
+        try:
+            assento_id = int(request.form.get("assento_id") or "")
+        except ValueError:
+            flash("Informe o número da ficha.", "danger")
+            return _volta_para_a_carga()
+        acao = request.form.get("acao") or "conferir"
+        antes = db.get_setting(SIRC.CHAVE_DOS_INCLUIDOS, "")
+        ja = SIRC.incluidos_pelo_admin(antes).get(assento_id)
+        if acao == "tirar":
+            if ja is None:
+                flash("Essa ficha não está na lista dos incluídos pelo ADMIN.",
+                      "warning")
+                return _volta_para_a_carga()
+            with db.connect() as con:
+                envios = SIRC.envios_da_ficha(con, assento_id)
+            if envios:
+                flash("Essa ficha já foi ao SIRC: ela fica na lista, como "
+                      "histórico.", "danger")
+                return _volta_para_a_carga()
+            db.set_settings({SIRC.CHAVE_DOS_INCLUIDOS:
+                             SIRC.sem_o_assento_incluido(antes, assento_id)})
+            audit("SIRC_CARGA_FICHA_TIRADA_DA_LISTA", "rc_assentos", assento_id,
+                  {"acao": "tirada da lista dos incluidos pelo ADMIN",
+                   "motivo_da_inclusao": ja["motivo"], "incluida_por": ja["por"],
+                   "incluida_em": ja["em"]})
+            flash(f"Tirada da lista: a ficha {assento_id} volta a ficar fora "
+                  "da carga.", "success")
+            return _volta_para_a_carga()
+        try:
+            with db.connect() as con:
+                ficha = SIRC.para_incluir_na_carga(
+                    con, assento_id,
+                    segurados=db.get_setting(SIRC.CHAVE_DOS_SEGURADOS, ""),
+                    incluidos=antes)
+            avisos = [x["aviso"] for x in ficha["irmas"]]
+            if acao != "incluir":
+                flash(f"A ficha {assento_id} passa nas conferências da carga e "
+                      "pode ser incluída. Nada foi gravado.", "info")
+                for aviso in avisos:
+                    flash("Atenção: " + aviso + ".", "warning")
+                return _volta_para_a_carga()
+            if (request.form.get("confirmacao") or "").strip() != str(assento_id):
+                raise SIRC.SircError(
+                    "Para confirmar, digite de novo o número da ficha.")
+            novo = SIRC.com_o_assento_incluido(
+                antes, assento_id, motivo=request.form.get("motivo"),
+                por=usuario_nome() or "sistema", em=db.now())
+        except SIRC.SircError as erro:
+            flash(str(erro), "danger")
+            return _volta_para_a_carga()
+        db.set_settings({SIRC.CHAVE_DOS_INCLUIDOS: novo})
+        motivo = SIRC.incluidos_pelo_admin(novo)[assento_id]["motivo"]
+        audit("SIRC_CARGA_FICHA_INCLUIDA", "rc_assentos", assento_id,
+              {"acao": "incluida na carga pelo ADMIN", "motivo": motivo,
+               "referencia": SIRC.referencia_do_envio(ficha),
+               "irmas_no_sirc": [{"assento_id": x["assento_id"],
+                                  "lote": x["lote"]} for x in ficha["irmas"]]})
+        flash(f"Incluída: a ficha {assento_id} entra na próxima montagem da "
+              "carga (se não houver outra falta).", "success")
+        for aviso in avisos:
+            flash("Atenção: " + aviso + ".", "warning")
         return _volta_para_a_carga()
 
     @app.route("/rcpn/sirc/inexistencia", methods=["POST"])
@@ -13595,7 +13786,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 a["tentativas"] = AV.tentativas(con, a["id"])
                 # O PRÓXIMO PASSO — Resolve, esperar, lavrar a digital ou
                 # edital (15/10/2026). A régua é do domínio; a tela só mostra.
-                a["caminho"] = AV.depois_da_nao_entrega(con, a)
+                a["caminho"] = AV.depois_da_nao_entrega(con, a, hoje=hoje())
                 a["comprovantes"] = AV.comprovantes(con, a["id"])
                 a["base"] = PBE.ultima_consulta(con, a)
             esperando = AV.esperando_entrega(con, hoje=hoje())
@@ -14411,11 +14602,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         _auditar_a_cenprot_da_intimacao(titulo_cenprot, cenprot_aceita,
                                         r.get("ato_id"), aviso_id)
         audit("PROTESTO_INTIMACAO_DIGITAL", "pt_avisos", aviso_id,
-              {"ato_id": r["ato_id"], "identificador": r["identificador"],
-               "so_entregue": r.get("so_entregue")})
-        flash("Intimação digital lavrada, pela entrega comprovada na Resolve "
-              "(CN-MA art. 919, § 1º)." if r.get("so_entregue") else
-              "Intimação digital lavrada, com a confirmação da Resolve.",
+              {"ato_id": r["ato_id"], "identificador": r["identificador"]})
+        flash("Intimação digital lavrada, com a confirmação da Resolve.",
               "success")
         return redirect(url_for("protesto_avisos"))
 
@@ -15378,6 +15566,23 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         with db.connect() as con:
             quadro = PESS.listar(con)
         return render_template("protesto_encerrados_sem_selo.html", **quadro)
+
+    @app.route("/protesto/pronto-para-selar")
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_pronto_para_selar():
+        """A FILA DE SELAR (PR012, fase 5, 16/12/2026). SÓ LÊ.
+
+        As três filas de selo do Protesto num lugar só — protestos, intimações e
+        desfechos pagos —, com as exceções no topo (o que segura o retorno da
+        CRA, o que ficou de fora e o que espera o caixa) e quem sela (D6). Os
+        botões postam nas rotas de selar de sempre, com `voltar=fila`; elas
+        recusam a conta de robô. Esta rota não está em `rotas_do_robo`.
+        """
+        import protesto_fila_de_selar as PFS
+        from datetime import datetime as _dt
+        with db.connect() as con:
+            fila = PFS.quadro(con, agora=_dt.fromisoformat(agora()[:19]))
+        return render_template("protesto_pronto_para_selar.html", **fila)
 
     @app.route("/protesto/a-protestar")
     @roles_required("ADMIN", "MANAGER", "USER")
@@ -16512,12 +16717,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # A RESERVA EM DISCO (T051): a resposta que o banco recusou não
             # tem linha, e só aparece aqui.
             fora_do_banco = PCP.respostas_fora_do_banco(con, pasta_dos_arquivos())
+            leituras = PIA.leituras(con, PIAA.LEITURA)
+            placar = PIA.placar(con, PIAA.LEITURA)
         # E AS QUE ALGUÉM CONFERIU (T051, R4): só para rever, sem botão.
         conferidas = PCP.respostas_conferidas(pasta_dos_arquivos())
         return render_template(
             "protesto_cra_pedidos.html", quadro=quadro, cra_do_dia=quadro,
             pendentes=pendentes, aguardando=aguardando, recentes=recentes,
             fora_do_banco=fora_do_banco, conferidas=conferidas,
+            leituras=leituras, placar=placar,
             hoje=hoje(),
             minimo=PCP.MINIMO_DE_LETRAS, papel=_papel_atual(),
             quem_encerra_o_grave=PCP.QUEM_ENCERRA_O_GRAVE,
@@ -16554,6 +16762,49 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return redirect(url_for("protesto_titulo",
                                     titulo_id=int(r["titulo_id"])))
         return redirect(url_for("protesto_cra_pedidos"))
+
+    @app.route("/protesto/cra/pedidos/<int:pedido_id>/carta")
+    @login_required
+    def protesto_cra_pedido_carta(pedido_id: int):
+        """A carta de anuência do pedido, em PDF. Só LÊ.
+
+        Sai do arquivo guardado da CRA, aberta em memória com os mesmos tetos
+        da rotina de leitura. É o papel com que a pessoa confere a leitura.
+        """
+        try:
+            with db.connect() as con:
+                pdf = PIAA.carta_do_pedido(con, pedido_id)
+        except PIA.LeituraIAError as erro:
+            flash(f"A carta não abriu: {erro}. Veja no portal da CRA.", "danger")
+            return redirect(url_for("protesto_cra_pedidos"))
+        if pdf is None:
+            abort(404)
+        return Response(pdf, mimetype="application/pdf", headers={
+            "Content-Disposition": f'inline; filename="carta_pedido_{pedido_id}.pdf"',
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    @app.route("/protesto/ia/leituras/<int:leitura_id>/avaliar", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_ia_avaliar(leitura_id: int):
+        """A pessoa diz se a leitura da IA estava certa. ESCREVE só a avaliação:
+        o pedido da CRA e o título continuam como estavam."""
+        resposta = _campo("certa")
+        if resposta not in ("sim", "nao"):
+            abort(400)
+        try:
+            with db.transaction() as con:
+                r = PIA.avaliar(con, leitura_id, certa=resposta == "sim",
+                                nota=_campo("nota"), usuario=usuario_nome(),
+                                agora=agora())
+        except PIA.LeituraIAError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("protesto_cra_pedidos"))
+        # `audit` abre transação própria: FORA do `with`.
+        audit("PROTESTO_IA_AVALIADA", "pt_ia_leituras", leitura_id,
+              {"passo": r["passo"], "titulo_id": r["titulo_id"],
+               "veredito": r["veredito"], "avaliacao": r["avaliacao"]})
+        flash("Registrado. O pedido da CRA continua como estava.", "success")
+        return redirect(url_for("protesto_cra_pedidos") + "#leituras-ia")
 
     @app.route("/protesto/cra/consultas/<int:consulta_id>/tratar",
                methods=["POST"])
@@ -17676,6 +17927,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 int(a["id"]): AS.etiqueta_do_ato(con, "ra_atos", a["id"],
                                                  a.get("selo") or "")
                 for _seg, a in blocos if a}
+            # E O SELO DO REGISTRO (R) DEBAIXO DO TEOR DELE — RI029, 15/12/2026:
+            # a certidão do Livro 2 põe o selo de todo ato logo abaixo do ato,
+            # e a do Livro 3 só o punha nas averbações. Mesma chave inteira.
+            etiquetas_do_registro = [
+                AS.etiqueta_do_ato(con, "ra_atos", a["id"], a.get("selo") or "")
+                for a in atos if str(a.get("tipo") or "").upper() == "R"]
             etiqueta_da_certidao = AS.etiqueta_do_ato(
                 con, "at_certidoes", int(linha["id"]),
                 dict(linha).get("selo") or "")
@@ -17701,16 +17958,31 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # nao muda; reimprimir ODT aplica o ajuste sem reemitir.
         # Sem linha de assinatura a mao: ja removida no teor na emissao
         # (`sem_linha_de_assinatura_a_mao`) e o fecho abaixo so traz nome/funcao.
+        #
+        # RI029 (15/12/2026): cada trecho sai no feitio do Livro 2 —
+        # `CE.html_do_trecho_livro3`: rótulo em negrito, uma linha por campo,
+        # a cabeça do teor e de cada averbação em negrito com o texto corrido,
+        # a risca antes do teor e dos atos. As letras continuam as do teor.
         corpo_odf = html_para_odf(titulo)
         ja_houve_bloco = False
+        depois_do_titulo = False
+        selos_do_registro = "".join(
+            RODT.carimbo_compacto_odf(
+                et, rotulo="SELO DIGITAL DO TJMA", imagens=imagens,
+                prefixo_qr=f"qr-registro-{i}")
+            for i, et in enumerate(etiquetas_do_registro) if et)
         for trecho, ato in blocos:
-            html_trecho = RODT.texto_para_html(trecho)
-            html_trecho = RODT.html_em_texto_corrido(html_trecho, None)
-            odf_trecho = html_para_odf(html_trecho)
-            if ja_houve_bloco and odf_trecho:
+            odf_trecho = html_para_odf(
+                CE.html_do_trecho_livro3(trecho),
+                fragmentos={CE.MARCA_SELO_DO_REGISTRO: selos_do_registro})
+            # A risca não se repete logo depois de «ATOS POSTERIORES AO
+            # REGISTRO:», que já vem com a dela: a averbação fica sob o título.
+            if ja_houve_bloco and odf_trecho and not depois_do_titulo:
                 corpo_odf += RODT.SEPARADOR_DE_ATO
             corpo_odf += odf_trecho
             ja_houve_bloco = True
+            depois_do_titulo = trecho.rstrip().endswith(
+                "ATOS POSTERIORES AO REGISTRO:")
             etiqueta = etiquetas.get(int(ato["id"])) if ato else ""
             if etiqueta:
                 corpo_odf += RODT.carimbo_compacto_odf(
@@ -17739,12 +18011,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             cidade=_esc(s.get("ri_cidade", "")), uf=_esc(s.get("ri_uf", "")),
             quem=_esc(quem) if quem else "", funcao=_esc(funcao) if funcao else "",
             numero=linha["numero"], ano=linha["ano"],
-            emitida_em=linha["emitida_em"], hash_certidao=linha["hash_certidao"])
-        corpo_odf += html_para_odf(fecho)
-
+            emitida_em=CE.emissao_no_papel(linha["emitida_em"]),
+            hash_certidao=linha["hash_certidao"])
+        # O SELO DA CERTIDÃO ANTES DE QUEM A EXPEDE, como no Livro 2, e a
+        # linha da autenticidade centrada — RI029 (`CE.fecho_no_papel_livro3`).
         frag_do_selo, imagens_do_selo = RODT.carimbo_da_certidao_odf(
             etiqueta_da_certidao)
-        corpo_odf += frag_do_selo
+        corpo_odf += html_para_odf(
+            CE.fecho_no_papel_livro3(fecho, quem_html=_esc(quem) if quem else "",
+                                     hash_certidao=linha["hash_certidao"]),
+            fragmentos={CE.MARCA_SELO_DA_CERTIDAO: frag_do_selo})
 
         # O COMPLETO, e não o compacto — pedido 23/09/2026 («o cabeçalho não
         # está completo»), aprovado em imagem, o mesmo do Livro 2.

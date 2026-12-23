@@ -323,19 +323,42 @@
               {{ trava_cenprot(cenprot_pago, a.titulo_id) }}
               <button class="button primary">Lavrar a intimação digital</button>
             </form>
-          {% elif c.passo == 'ENTREGUE' %}
-            {# A ENTREGA SEM LEITURA (27/10/2026): os dois caminhos lado a lado —
-               a digital pela entrega (CN-MA art. 919, § 1º) e o edital logo
-               abaixo. Quem escolhe é o oficial. #}
-            <form method="post" style="display:inline"
-                  action="{{ url_for('protesto_aviso_digital', aviso_id=a.id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              {{ trava_cenprot(cenprot_pago, a.titulo_id) }}
-              <button class="button">Lavrar a intimação digital pela entrega</button>
-            </form>
           {% elif c.passo == 'PAGO' %}
             <a class="button" href="{{ url_for('protesto_titulo', titulo_id=a.titulo_id) }}">
               Abrir a ficha do título</a>
+          {% endif %}
+          {% if c.segunda_ida %}
+            {# A SEGUNDA IDA AO ENDEREÇO (22/12/2026): «Ausente» e «Fechado»
+               pedem outra tentativa, em outro dia, antes do edital. É a mesma
+               rota do desfecho do aviso; se o devedor for achado, a entrega
+               lavra a intimação e pede o canhoto e quem recebeu. #}
+            <details style="margin-top:6px" {% if c.passo == 'SEGUNDA_IDA' %}open{% endif %}>
+              <summary>Registrar a segunda ida</summary>
+              <form method="post" class="form" data-segunda-ida
+                    action="{{ url_for('protesto_aviso_entrega', aviso_id=a.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="entregue" value="0">
+                <label>Quando <input type="date" name="quando" value="{{ hoje }}"></label>
+                <label>Por que não foi entregue
+                  <select name="motivo">
+                    {% for m in motivos %}<option value="{{ m.codigo }}"{% if m.codigo == a.motivo %} selected{% endif %}>{{ m.motivo }}</option>{% endfor %}
+                  </select></label>
+                <label>Horário e observação
+                  <input name="observacao" placeholder="Ex.: às 18h10, ninguém atendeu"></label>
+                <div class="actions"><button class="button">Não foi entregue de novo</button></div>
+              </form>
+              <form method="post" class="form" enctype="multipart/form-data"
+                    action="{{ url_for('protesto_aviso_entrega', aviso_id=a.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="entregue" value="1">
+                <label>Quando <input type="date" name="quando" value="{{ hoje }}"></label>
+                <label>Quem recebeu <input name="recebido_por" placeholder="Nome de quem assinou"></label>
+                <label>Comprovante assinado
+                  <input type="file" name="comprovante" accept=".pdf,.png,.jpg,.jpeg"></label>
+                {{ trava_cenprot(cenprot_pago, a.titulo_id) }}
+                <div class="actions"><button class="button">Foi entregue na segunda ida</button></div>
+              </form>
+            </details>
           {% endif %}
           {% if c.edital == 'LIBERADO' %}
             <form method="post" style="display:inline"
@@ -348,7 +371,7 @@
             {# Com a Resolve correndo, o caminho do edital fica À VISTA
                (27/10/2026): escondido, o balcão não achava por onde mandar ao
                edital o título que foi para a intimação digital. #}
-            <details style="margin-top:6px" {% if c.passo == 'AGUARDAR' %}open{% endif %}>
+            <details style="margin-top:6px" {% if c.passo in ['AGUARDAR', 'ATUALIZAR'] %}open{% endif %}>
               <summary>Publicar o edital mesmo assim</summary>
               <form method="post" class="form"
                     action="{{ url_for('protesto_aviso_edital', aviso_id=a.id) }}">

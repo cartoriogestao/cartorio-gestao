@@ -7,6 +7,12 @@
 {% block title %}Minha rotina{% endblock %}
 {% block heading %}<h1>Minha rotina</h1>{% endblock %}
 {% block content %}
+{% if meu_dia_ligado %}
+<section class="panel">
+  <p><strong><a href="{{ url_for('meu_dia') }}">Meu dia — Registro Civil</a></strong>: o que nasceu dos seus atos
+  e ainda falta (CRC, SIRC, digitalização, anotação e FUNAI). Prévia, só leitura.</p>
+</section>
+{% endif %}
 <section class="panel">
   <p>A <strong>rotina da serventia</strong> de que você é <strong>responsável</strong> ou
   <strong>suplente</strong>: o que vence hoje e o que ficou atrasado. Abra <strong>Como fazer</strong>

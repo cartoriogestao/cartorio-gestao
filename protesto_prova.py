@@ -30,7 +30,8 @@ conta como prova depende de como ela foi feita:
         ELE (`attachments`, `PT_AVISO`). Intimação pessoal lançada à mão na
         ficha, sem aviso, não tem papel que a prove.
     DIGITAL (Resolve) — a plataforma confirmou (estado INTIMADO), ou entregou
-        e o oficial aceitou a entrega pela tela dos avisos (estado ENTREGUE,
+        e o oficial aceitou a entrega pela tela dos avisos, o que só se fez até
+        22/12/2026 (estado ENTREGUE,
         com o aviso amarrado ao ato — é `lavrar_intimacao_digital` quem faz
         isso); e o HISTÓRICO da Resolve está guardado (`rs_intimacoes.
         historico`). O PDF não se guarda — a Central devolve um link, e a
@@ -279,8 +280,8 @@ def _prova_digital(bd, titulo_id: int,
                    intimacao_id: int) -> tuple[list[str], list[str], str]:
     import protesto_aviso as AV
     onde = (f"{TELA_DA_RESOLVE}: abra a intimação deste título e clique "
-            f"«Trazer o histórico»; a entrega sem leitura se aceita em "
-            f"{TELA_DOS_AVISOS}, «Lavrar a intimação digital pela entrega»")
+            f"«Trazer o histórico»; a entrega sem confirmação não prova a "
+            f"intimação — o caminho dela é o edital, em {TELA_DOS_AVISOS}")
     ultima = AV._ultima_na_resolve(bd, titulo_id)
     if not ultima:
         return (["a intimação foi lançada como eletrônica, e não há Intimação "

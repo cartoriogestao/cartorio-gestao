@@ -9,3 +9,7 @@ ACESSO CLIENTE - CARTORIO GESTAO 3.2.1
    - o nome do computador servidor, por exemplo SERVIDOR-CARTORIO.
 
 O computador cliente nao precisa de Python e nao recebe copia do banco de dados.
+
+ENDERECO SEGURO (HTTPS), se ligado no servidor:
+- Execute INSTALAR_HTTPS.cmd uma vez neste computador e confira o codigo
+  com o da tela Configuracoes > Rede. Use o atalho "Cartorio Gestao (seguro)".

@@ -211,6 +211,21 @@ Decisões do módulo de Protesto que valem para qualquer serventia: modelo do t�
 **Fundamento.** Lei 14.711 (intimação eletrônica).
 **No código.** `resolve_api.py`, `rs_schema.py`, `resolve_intimacao.py`, `resolve_web.py`.
 
+### Entre a Resolve e o edital: 3 dias úteis, segunda ida e confirmação
+**Regra.** (1) A Intimação Digital se espera só até o fim dos 3 dias úteis do envio; no dia útil seguinte o edital fica liberado, desde que a Resolve tenha sido consultada depois do prazo. (2) Quando o aviso voltou por «Ausente» ou «Fechado», o edital pede também uma segunda ida ao endereço, em outro dia. (3) Mensagem ENTREGUE sem a confirmação do devedor não vale como intimação e segue para o edital. Fora disso, o edital só sai com o motivo escrito, que fica no ato. A intimação digital já lavrada pela entrega, antes de 22/12/2026, continua valendo como prova.
+**Por quê.** Decisão do oficial em 22/12/2026: não atrasar o protesto além do que a norma pede e chegar ao edital com a prova de que os meios se esgotaram.
+**Fundamento.** Lei 9.492/1997, art. 14, §§ 3º e 4º; CNN, art. 368, § 1º; CN-MA, arts. 919, § 2º, 921, § 6º, II, e 922.
+**No código.** `protesto_aviso.depois_da_nao_entrega`.
+
+### A IA lê a carta de anuência em sombra; a regra compara e a pessoa avalia (23/12/2026)
+**Regra.** A leitura de documento do protesto por IA passa por um caminho só (`protesto_ia`): máscara antes de subir, documento como dado e nunca como instrução, chamada sem ferramenta, resposta em molde fechado, e cada valor com o trecho escrito na carta letra por letra. A nota que o modelo dá a si mesmo não se usa. Quem conclui é a regra, comparando número, credor, devedor e valor com o título; dúvida nunca vira «confere». A leitura não cancela, não fecha pedido, não cobra, não sela e não fala com a Central. Ela fica ao lado do pedido, e a pessoa abre a carta e diz se estava certa. A rotina nasce desligada; sem «pode agir», não abre anexo e nada sobe. Só título PROTESTADO com pedido em aberto. Teto do dia em cartas (10) e em dólares (1,00).
+**O ZIP da CRA.** A carta chega num ZIP. O sistema o abre só em memória, só o que veio da CRA, com teto de tamanho e de arquivos; ZIP com senha, fora do teto ou com mais de um PDF não se abre. **Vale quando o titular ligar o «pode agir»**: a regra dos agentes de não abrir ZIP continua para os agentes.
+**Por quê.** A carta é texto de terceiro: pode errar o título, trazer ressalva ou trazer ordem ao leitor. O erro grave é dizer «confere» para a carta errada, e é ele que o placar conta. Assinatura e poder de quem assina são conferidos por pessoa.
+**Para sair da sombra.** Cinquenta cartas avaliadas, nenhum erro grave e 98% certas, ou trinta dias; e decisão do titular.
+**LGPD.** Titulares: credor, devedor e quem assina. Base legal: LGPD, art. 7º, II. Operador: Anthropic, com transferência internacional e retenção padrão de 30 dias. Sai o texto da carta com nomes, documentos, endereço e telefone trocados por marcas; em `ia_uso` ficam só os números da chamada, e o conteúdo fica em `pt_ia_leituras`, na casa. Não há decisão automatizada.
+**Fundamento.** Lei 9.492, art. 26, § 1º; Código de Normas do MA, arts. 170 a 173 (IA supervisionada, uso listado, dado minimizado).
+**No código.** `protesto_ia.py`, `protesto_ia_anuencia.py`, `pt_ia_leituras`, `ia_catalogo.py`.
+
 ## O que o sistema deliberadamente não faz
 
 ### Não gera o boleto do aviso

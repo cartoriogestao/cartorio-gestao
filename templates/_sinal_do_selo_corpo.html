@@ -1,6 +1,6 @@
 {# O que `/selo/sinal` devolve: o sinal pronto (ver `selo_sinal.py`). #}
 {% if sinal %}
-<div class="selo-sinal-corpo selo-sinal--{{ sinal.cor }}" data-cor="{{ sinal.cor }}">
+<div class="selo-sinal-corpo selo-sinal--{{ sinal.cor }}" data-cor="{{ sinal.cor }}"{% if sinal.impede %} data-impede="1"{% endif %}>
   <p class="selo-sinal-titulo"><span class="selo-sinal-luz" aria-hidden="true"></span>
     <strong>{{ sinal.titulo }}</strong></p>
   <ul class="selo-sinal-linhas">

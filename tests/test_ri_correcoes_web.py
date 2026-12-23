@@ -22,6 +22,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 from cadastro_de_teste import completar_cadastro  # noqa: E402
+from doi_de_teste import com_doi, gravar_ibge_da_casa  # noqa: E402
 
 SENHA = "Senha#12345"
 
@@ -117,9 +118,20 @@ def abrir_matricula(s, livro="2", **campos) -> int:
     con = banco(s)
     mid = con.execute("SELECT MAX(id) i FROM ri_matriculas").fetchone()["i"]
     completar_cadastro(con, mid)
+    gravar_ibge_da_casa(con)
     con.commit()
     con.close()
     return int(mid)
+
+
+# Registro sem operação imobiliária (`ri_ctp.operacao_sugerida` vazia): a lavratura
+# leva a dispensa justificada da DOI, e não a declaração.
+NATUREZA_SEM_OPERACAO = "Instituição de condomínio"
+
+# O «TÍTULO DE DOMÍNIO» no teor pede a conferência DOITU desde o #843 (`doitu.sinal`):
+# sem ela a lavratura recusa e nada se lavra. Aqui o titular não é a União (fictício).
+DOITU_OUTRO_TITULAR = {"doitu_dominio": "outro",
+                       "doitu_fonte": "Matrícula de origem, R-01 (fictício)"}
 
 
 def lavrar(s, matricula_id, tipo="R", teor="TEOR DO ATO", **campos) -> int:
@@ -134,7 +146,7 @@ def lavrar(s, matricula_id, tipo="R", teor="TEOR DO ATO", **campos) -> int:
     dados = {"tipo": tipo, "teor": teor, "data_ato": "2026-08-18",
              "natureza_titulo": "Compra e venda",
              "codigo_tj": "16.3", "base_calculo": "100.000,00"} | campos
-    postar(s, f"/registro-imoveis/{matricula_id}/atos", dados,
+    postar(s, f"/registro-imoveis/{matricula_id}/atos", com_doi(dados),
            origem=f"/registro-imoveis/{matricula_id}")
     con = banco(s)
     aid = con.execute("SELECT MAX(id) i FROM ri_atos").fetchone()["i"]
@@ -208,7 +220,7 @@ def test_renumerar_pela_ficha_refaz_a_cadeia(s):
                 "tipo_ficha='ESTRUTURADA' WHERE id=?", (mid,))
     con.commit()
     con.close()
-    lavrar(s, mid, "R", "R-01/4016 TITULO DE DOMINIO")
+    lavrar(s, mid, "R", "R-01/4016 TITULO DE DOMINIO", **DOITU_OUTRO_TITULAR)
 
     html = tela(s, f"/registro-imoveis/{mid}")
     assert "Hash divergente" not in html, "antes de renumerar a cadeia confere com 4016"
@@ -243,7 +255,10 @@ def test_renumerar_para_numero_ocupado_e_recusado_na_tela(s):
 
 def test_corrigir_o_papel_faz_a_parte_virar_titular(s):
     mid = abrir_matricula(s, "2")
-    lavrar(s, mid, "R", "R-01 TITULO",
+    # PARTE SEM PAPEL SÓ EM REGISTRO QUE NÃO TRANSMITE — desde o #840 a DOI conferida
+    # antes da lavratura recusa a compra e venda com parte sem papel; o que se mede aqui
+    # é a correção depois, e não a natureza do registro.
+    lavrar(s, mid, "R", "R-01 TITULO", natureza_titulo=NATUREZA_SEM_OPERACAO,
            parte_nome="MARIA REGO SILVA PEREIRA",
            parte_documento="000.000.029-92", parte_papel="")
     con = banco(s)
@@ -269,7 +284,8 @@ def test_corrigir_o_papel_faz_a_parte_virar_titular(s):
 
 def test_a_ficha_avisa_a_parte_sem_papel(s):
     mid = abrir_matricula(s, "2")
-    lavrar(s, mid, "R", "R-01", parte_nome="ALGUEM", parte_papel="")
+    lavrar(s, mid, "R", "R-01", natureza_titulo=NATUREZA_SEM_OPERACAO,
+           parte_nome="ALGUEM", parte_papel="")
     assert "sem papel" in tela(s, f"/registro-imoveis/{mid}")
 
 
@@ -349,7 +365,7 @@ def test_a_certidao_nao_leva_marcacao_de_odt_no_corpo(s):
     """O defeito real: `<text:p text:style-name="P-just">` no texto certificado."""
     mid = abrir_matricula(s, "2")
     lavrar(s, mid, "R", "R-01 TITULO DE DOMINIO SOB CONDICAO RESOLUTIVA",
-           selo_texto="REGAVD000000OD1Q8BV5TOOZE492")
+           selo_texto="REGAVD000000OD1Q8BV5TOOZE492", **DOITU_OUTRO_TITULAR)
     postar(s, f"/registro-imoveis/{mid}/certidao",
            {"tipo": "INTEIRO_TEOR", "requerente": "MARIA REGO SILVA PEREIRA"},
            origem=f"/registro-imoveis/{mid}")

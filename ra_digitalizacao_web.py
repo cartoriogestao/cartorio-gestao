@@ -232,6 +232,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 (registro_id,))
             corpo = MODELOS.corpo_de(con, "RI_LIVRO3_FICHA")
             sv = dados_serventia(db.get_settings)
+            # Os títulos da grade são os da matrícula (RI029): a ficha do
+            # Livro 3 tem o cabeçalho da do Livro 2.
+            _cfg = db.get_settings()
+            sv = {**sv,
+                  "ri_titulo_registrador": _cfg.get("ri_titulo_registrador", ""),
+                  "ri_titulo_substituta": _cfg.get("ri_titulo_substituta", "")}
             # A etiqueta do selo vem DESTE banco (LT03): sem `con`, o carimbo
             # procurava na pasta padrão da instalação e saía sem os valores.
             claros = FICHA.contexto(
@@ -249,8 +255,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return redirect(url_for("livro3_registro",
                                     registro_id=registro_id))
 
+        # O TEXTO É O MESMO; A FORMA, A DA FICHA DO LIVRO 2 (RI029): o motor
+        # preenche o modelo em HTML e o desenha com negrito, a risca entre os
+        # atos e a cabeça de cada ato. O `texto` acima fica como a conferência
+        # dos claros.
         arquivo = FICHA.montar_odt(
-            texto_corpo=texto, sv=sv, claros=claros,
+            texto_corpo=texto, modelo=corpo, sv=sv, claros=claros,
             usuario=usuario_nome(),
             titulo=f"Livro 3 — registro {r['numero']}")
         audit("RA_FICHA_IMPRESSA", "ra_registros", registro_id,

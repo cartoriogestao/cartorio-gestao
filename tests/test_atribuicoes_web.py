@@ -863,7 +863,7 @@ def test_a_carga_roda_de_verdade_e_mostra_os_numeros(s, tmp_path):
 DEVEDOR = {
     "devedor_nome": "JOSÉ DA SILVA",
     "devedor_documento_tipo": "CPF",
-    "devedor_documento": "04785512388",
+    "devedor_documento": "52998224725",
     "devedor_endereco": "RUA GRANDE, 10",
     "devedor_bairro": "CENTRO",
     "devedor_cidade": "Cidade Exemplo",
@@ -1819,7 +1819,9 @@ def test_emitir_pela_ficha_leva_para_a_certidao(s):
 def test_emitir_do_livro_3_usa_a_frase_da_casa(s):
     ids = _semear(s)
     _com_teor(s, ids)
-    html = _emitir_certidao(s, "LIVRO3", ids["livro3"])
+    # O selo sai pelo caminho da certidão do RI, que exige o CPF de quem pede.
+    html = _emitir_certidao(s, "LIVRO3", ids["livro3"], requerente="JOSÉ DA SILVA",
+                            requerente_documento="52998224725")
     assert "Livro 3 Auxiliar de Registro Geral de Imóveis" in html
 
 

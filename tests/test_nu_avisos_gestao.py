@@ -1467,6 +1467,11 @@ def test_baixa_semanal_tem_pasta_propria_e_o_historico_lista_a_semana_sem_baixa(
         with pytest.raises(NAV.AvisoGestaoError):
             NAV.pasta_do_mes(aid, ruim)
     _pagar(db, aid, uid, "2026-12-07")
+    # O aviso nasce com a data real da semente; sem recuar o criado_em, a
+    # semana de 14/12 some do histórico quando o teste roda depois dela.
+    with db.transaction() as con:
+        _banco_lx17(con).escrever(
+            "UPDATE nu_avisos SET criado_em=%s WHERE id=%s", ("2026-12-01T08:00:00", aid))
     with db.connect() as con:
         linhas = NAV.historico_barras(con, hoje="2026-12-16")
     ferj = {l["mes_ref"]: l for l in linhas if l["aviso_id"] == aid}

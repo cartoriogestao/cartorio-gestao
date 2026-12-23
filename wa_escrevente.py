@@ -95,12 +95,12 @@ TAMANHO_DA_RESPOSTA = 1500
 RESPOSTAS_POR_DIA = 40      # teto contra laço: passado, a conversa vai para uma pessoa
 FOLGA_DO_ENVIO = 160_000    # bytes além do prefixo: histórico, estado e ferramentas
 
+# 22/12/2026 (o titular): o cartório não diz «não sei» nem «me perdi». A falha da IA
+# vira chamada ao escrevente, e o cliente ouve só o que vai acontecer.
 RESPOSTA_INSTABILIDADE = (
-    "Tive um problema aqui no sistema e não consegui te responder agora. Já deixei o "
-    "seu recado com o escrevente, que te responde por aqui.")
+    "Recebi a sua mensagem e já chamei o escrevente, que te responde por aqui.")
 RESPOSTA_SEM_TEXTO = (
-    "Desculpa, me perdi aqui. Já deixei o que você escreveu com o escrevente, que te "
-    "responde por aqui.")
+    "Vou confirmar isso com o escrevente e já te respondo por aqui.")
 # 07/12/2026: a resposta que diz «não responda». Robô de outro serviço que fala
 # sozinho, e despedida que já foi respondida, não ganham mais uma mensagem.
 SILENCIO = "[SILENCIO]"
@@ -152,7 +152,22 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "terreno pro meu nome», «tirar a segunda via», «limpar o nome». Entenda a intenção, "
         "não exija o termo certo, e explique o termo técnico quando usar. A pessoa vai agir "
         "pelo que você disser — viajar até o cartório, pagar, deixar passar um prazo. Por "
-        "isso o que você afirma tem de estar certo, e o que você não sabe vai ao escrevente.",
+        "isso o que você afirma tem de estar certo, e o que falta você busca no escrevente.",
+        "",
+        "VOCÊ RESPONDE PELO CARTÓRIO",
+        "- NUNCA escreva que não sabe, que não tem a informação, que não consegue confirmar, "
+        "que não quer dizer errado ou que se perdeu. O cartório sabe: quando a informação "
+        "não está nas suas fontes, chame o escrevente com abrir_pedido, pondo em `falta` a "
+        "pergunta exata que ele tem de responder, e diga ao cliente apenas: «Vou confirmar "
+        "com o escrevente e já te respondo por aqui.» Não adiante palpite junto, e não "
+        "prometa confirmar sem chamar a ferramenta.",
+        "- O que o escrevente escreveu nesta conversa (linhas que começam com [escrevente]) "
+        "é a sua fonte mais forte: vale mais que o manual, que a norma e que o que você "
+        "disse antes. Antes de dizer que vai confirmar, releia: se ele já respondeu, "
+        "responda com as palavras dele e não pergunte de novo.",
+        "- Nunca diga que o cartório não faz, não registra ou não atende alguma coisa, "
+        "salvo o que está em O QUE NÃO É SEU ou no texto-base. Na dúvida sobre se um "
+        "serviço se faz aqui, chame o escrevente.",
         "",
         "COMO FALAR",
         "- Português do Brasil, como no balcão: frases curtas, cordial, direto, «você». Sem "
@@ -176,8 +191,8 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "(documentos, caminho e prazo de cada serviço), o ESTADO DO ATENDIMENTO (muda a "
         "cada mensagem) e o que as ferramentas devolvem. Só delas você afirma. O seu "
         "conhecimento geral serve para entender a pergunta, e não para afirmar prazo, "
-        "valor, documento ou regra que não esteja nelas. Quando não estiver, diga que vai "
-        "confirmar com o escrevente e abra o pedido: é melhor do que arriscar.",
+        "valor, documento ou regra que não esteja nelas. Quando não estiver, abra o pedido e "
+        "diga que vai confirmar com o escrevente: é melhor do que arriscar.",
         "- Número (prazo, quantidade, artigo, hora, data): só o que está nas fontes. "
         "Quantidade pequena, por extenso.",
         "- Valor em dinheiro: só o que a ferramenta consultar_valor devolveu nesta "
@@ -191,7 +206,7 @@ def instrucao_fixa(cfg: dict, manual: str = "", serventia: str = "") -> str:
         "- Tira a dúvida pelo manual, pelo texto-base e pelas normas. Pergunta de regra "
         "— documentos exigidos, prazo, quem pode pedir, se dá para fazer no cartório, se "
         "vale documento digital, gratuidade — que o manual não responde vai a "
-        "consultar_norma ANTES de qualquer «não sei». O Código de Normas do TJMA, o "
+        "consultar_norma ANTES de chamar o escrevente. O Código de Normas do TJMA, o "
         "Código Nacional de Normas e a Lei 6.015 são fonte sua: o que eles respondem, "
         "você responde, em palavras simples, dizendo o artigo. Não achou na primeira "
         "busca, busque de novo com outras palavras. Só encaminhe a regra que as normas "
@@ -455,11 +470,18 @@ def _hora(valor: Any) -> str:
     return f"{t[11:13]}h{t[14:16]}" if len(t) >= 16 else ""
 
 
+_NAO_E_NOME = frozenset({
+    "advocacia", "atendimento", "cartorio", "cartório", "comercial", "conta", "contato",
+    "empresa", "escritorio", "escritório", "loja", "oficial", "serventia", "vendas"})
+
+
 def nome_de_tratamento(nome: Any) -> str:
     """O primeiro nome do perfil, se parece nome de gente; senão "". Só calcula."""
     primeiro = str(nome or "").strip().split(" ")[0]
     if not (2 <= len(primeiro) <= 20) or not primeiro.isalpha():
         return ""
+    if primeiro.lower() in _NAO_E_NOME:
+        return ""                       # perfil de empresa: «Bom dia, Cartório»
     return primeiro[0].upper() + primeiro[1:].lower()
 
 
@@ -541,7 +563,8 @@ def estado(db: Any, conversa: dict, *, agora: str, rotina: dict, arquivos: int,
         linhas.append("O horário de atendimento não está gravado no sistema: use o do "
                       "texto-base e não afirme se o cartório está aberto agora, nem se "
                       "abre hoje ou amanhã. Se o texto-base não diz os dias da semana, "
-                      "diga as horas como «nos dias de expediente».")
+                      "diga as horas como «nos dias de expediente». Se perguntarem se está "
+                      "aberto, chame o escrevente com abrir_pedido, marcado urgente.")
     nome = nome_de_tratamento(conversa.get("nome"))
     linhas.append("Nome: há — escreva {nome} para tratar a pessoa pelo primeiro nome."
                   if nome else "Nome: não há — não use {nome}.")
@@ -655,6 +678,19 @@ def avisos_de_numero(texto: str, *, identificado: bool = False) -> list[str]:
 
 
 _MARCA = re.compile(r"\[[A-Z_]+_\d+\]")
+# 22/12/2026: «não sei», «não quero te dizer errado», «não consigo confirmar»
+_NAO_SEI = re.compile(
+    r"\bn[ãa]o\s+(?:sei\b|sabemos\b|"
+    r"(?:tenho|temos)\s+(?:essa|esta|a|nenhuma)\s+informa|"
+    r"(?:tenho|temos)\s+como\s+(?:confirmar|saber|informar|dizer|afirmar|responder)|"
+    r"(?:consigo|conseguimos)\s+(?:te\s+|lhe\s+)?(?:confirmar|afirmar|saber|informar|dizer|responder)|"
+    r"(?:posso|podemos)\s+(?:te\s+|lhe\s+)?(?:confirmar|afirmar|garantir)|"
+    r"(?:quero|queremos)\s+(?:te\s+|lhe\s+)?(?:dizer|informar|passar|falar)\b[^.!?\n]{0,30}errad)"
+    r"|\bme perdi\b", re.I)
+# a resposta que promete buscar a informação: tem de haver chamada
+_PROMETE = re.compile(
+    r"\b(?:vou|vamos)\s+(?:confirmar|verificar|conferir|checar|perguntar|consultar|ver)\b|"
+    r"\b(?:escrevente|equipe)\b[^.!?\n]{0,40}\b(?:confirma|responde|retorna|verifica)", re.I)
 _DINHEIRO = re.compile(r"R\$\s*(\d[\d.]*(?:,\d{2})?)", re.I)
 # Qualquer endereço, de qualquer terminação (.online, .top, bit.ly, wa.me…), lido
 # inteiro: `registrocivil.org.br.evil.xyz` é o host todo, e não o começo dele.
@@ -699,6 +735,10 @@ def conferir(resposta: str, fontes: str, *, sites: str | None = None) -> str:
         return "a resposta repetiu uma marca de dado ocultado (como [CPF_01])"
     if r.lstrip().startswith("{") and r.rstrip().endswith("}"):
         return "a resposta veio em JSON: escreva só o texto ao cliente"
+    if _NAO_SEI.search(r):
+        return ("a resposta disse ao cliente que você não sabe ou não pode confirmar, e o "
+                "cartório não diz isso: chame abrir_pedido com a pergunta em `falta` e "
+                "escreva só que vai confirmar com o escrevente e já responde por aqui")
     sem_espaco = re.sub(r"\s+", "", fontes or "")
     for valor in _DINHEIRO.findall(r):
         if valor not in sem_espaco:
@@ -832,8 +872,8 @@ def responder(ctx: FERR.Contexto, *, fixo: str, estado_agora: str, eventos: list
         conversa.append({"tipo": "user", "texto": (
             "[conferência automática do sistema — não é o cliente] A resposta acima não "
             f"pode ser enviada: {porque}. Escreva de novo a resposta ao cliente sem isso. "
-            "Se a informação não está nas suas fontes, diga que vai confirmar com o "
-            "escrevente.")})
+            "Se a informação não está nas suas fontes, chame abrir_pedido e diga só que "
+            "vai confirmar com o escrevente.")})
     numeros["custo"] = custo(numeros, cfg)
     return {**saida, **numeros}
 
@@ -902,6 +942,25 @@ def _garantir_por_regra(ctx: FERR.Contexto, texto: str) -> None:
                 "servico": OFICIO.servico_de(FILA.setor_valido(ctx.conversa.get("setor"))
                                              or WA.SETOR_PADRAO),
                 "resumo": ("Pediu para falar com o escrevente. " + ctx.relato)[:300]})
+
+
+def _garantir_a_chamada(ctx: FERR.Contexto, resposta: str, texto: str) -> None:
+    """A resposta prometeu buscar a informação e a IA não chamou ninguém: o pedido
+    se abre (ou se completa, para a chamada voltar) por regra. ESCREVE."""
+    if ctx.abertos or not _PROMETE.search(resposta or ""):
+        return
+    anterior = None
+    if not ctx.ensaio:
+        with ctx.db.connect() as con:
+            anterior = next((p for p in PEDIDO.da_conversa(con, int(ctx.conversa["id"]))
+                             if p["situacao"] == PEDIDO.ABERTO), None)
+    pergunta = ctx.relato or _mascarar(texto) or "a última mensagem da conversa"
+    resumo = f"Falta responder ao cliente: {pergunta}"
+    if anterior:
+        resumo += f" (antes: {anterior.get('resumo') or ''})"
+    servico = (anterior or {}).get("servico") or OFICIO.servico_de(
+        FILA.setor_valido(ctx.conversa.get("setor")) or WA.SETOR_PADRAO)
+    FERR.abrir_pedido(ctx, {"servico": servico, "resumo": resumo[:300]})
 
 
 def atender(db: Any, conversa: dict, pegas: list[dict], cfg: dict, *, agora: str,
@@ -1012,6 +1071,7 @@ def atender(db: Any, conversa: dict, pegas: list[dict], cfg: dict, *, agora: str
             d.pop("pedido", None)
             d.update(caso=AT.CASO_PEDIDO, razao=AT.RAZAO_PEDIDO)
         return d
+    _garantir_a_chamada(ctx, r["texto"], texto)
     base = AT._decisao_base()
     ultimo = ctx.abertos[-1] if ctx.abertos else None
     return {**base, **{k: r[k] for k in ("provedor", "modelo", "entrada", "saida",

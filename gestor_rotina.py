@@ -1066,6 +1066,13 @@ def rodar(con, hoje: date, *, pasta_dados: Path | None = None,
     exe = bd.escrever(
         "INSERT INTO ge_execucoes (iniciada_em, hoje) VALUES (%s, %s) RETURNING id",
         (_agora(), hoje.isoformat()))[0]["id"]
+    # A CONFERÊNCIA RODA SEM A TRAVA (P014, 22/12/2026). O INSERT acima pega a
+    # trava única de gravação; sem este commit, ela ficava presa durante a
+    # conferência inteira — 20 a 198 s às 14:00 e às 14:30 —, e o balcão, que
+    # espera 10 s, levava «database is locked». A gravação dos achados, depois
+    # dela, segue numa transação só. E a rodada que quebra passa a ficar
+    # registrada: antes o rollback apagava a própria linha.
+    con.commit()
     try:
         achados = GC.conferir(con, hoje, pasta_dados=pasta_dados)
         faltou = aplicar_distribuicao(con)

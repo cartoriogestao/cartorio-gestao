@@ -33,6 +33,8 @@ import robo_web
 import modulos_ligados as MODLIG
 import pastas_da_casa as PDC
 import tetos_de_entrada as TETOS
+import https_certificado
+import https_frente
 import ri_web
 import tarefa_processo as TP
 import tarefa_suspensao as TS
@@ -328,9 +330,16 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         MAX_FORM_MEMORY_SIZE=16 * 1024 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        # A SESSÃO QUE SOBREVIVE AO NAVEGADOR (só no HTTPS, ver `abrir_sessao`). Os
+        # prazos que valem continuam os do servidor. Sem reenviar o cookie a cada
+        # resposta: a pergunta automática que termina depois do «Sair» não pode
+        # devolver ao navegador a sessão que acabou de ser apagada.
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+        SESSION_REFRESH_EACH_REQUEST=False,
     )
     if test_config:
         app.config.update(test_config)
+    app.session_interface = https_frente.SessaoPorEsquema()
 
     db = Database(data_dir / "cartorio_gestao.sqlite3")
     app.extensions["db"] = db
@@ -721,6 +730,7 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     # 4 s e os dois recados que o script manda sozinho («mostrei» e «li até aqui»).
     ENDPOINTS_QUE_NAO_RENOVAM_A_SESSAO = frozenset({
         "whatsapp_novas", "whatsapp_lista_parcial", "whatsapp_nao_respondidas",
+        "whatsapp_chamadas",
         "superusuario_andamento", "comunicacao_estado", "comunicacao_novas",
         "comunicacao_avisos_visto", "comunicacao_lida"})
 
@@ -1178,6 +1188,9 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         divergiria no primeiro conserto da sessão.
         """
         session.clear()
+        # 22/12/2026 (o titular: «ficar sempre conectado»): pelo endereço seguro,
+        # fechar o navegador não desconecta. Em HTTP, como antes.
+        session.permanent = request.is_secure
         session["csrf_token"] = new_csrf_token()
         session["user_id"] = int(row["id"])
         agora_iso = datetime.now().isoformat(timespec="seconds")
@@ -1187,6 +1200,16 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         db.log(int(row["id"]), row["username"], "LOGIN_SUCCESS", "SESSION", None, detalhes, request.remote_addr)
 
     app.extensions["abrir_sessao"] = abrir_sessao
+
+    @app.route("/https/certificado.crt")
+    def https_certificado_publico():
+        """A autoridade certificadora da casa, para instalar nos computadores. É a
+        parte PÚBLICA, e por isso sem login: quem a instala ainda não entrou."""
+        dados = https_certificado.autoridade_publica(data_dir)
+        if not dados:
+            abort(404)
+        return Response(dados, mimetype="application/x-x509-ca-cert", headers={
+            "Content-Disposition": "attachment; filename=cartorio-gestao-rede.crt"})
 
     # O NAVEGADOR NÃO GUARDA O USUÁRIO NO 2FA, E EM HTTP MENOS AINDA.
     # A senha segue para outra página (o código), e o Chrome trata isso como
@@ -2586,7 +2609,10 @@ def _montar_app(test_config: dict | None = None) -> Flask:
 
     @app.route("/saude")
     def health():
+        porta_segura = ({"https_port": parse_int(db.get_setting("https_port", "8443")) or 8443}
+                        if db.get_setting("https_enabled", "0") == "1" else {})
         return {
+            **porta_segura,
             "product": "CartorioGestao",
             "app": APP_NAME,
             "version": VERSION,
@@ -2613,7 +2639,8 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     @roles_required("ADMIN", "MANAGER")
     def client_installer_zip():
         client_dir = installed_app_dir() / "installer" / "client"
-        required = ["INSTALAR_CLIENTE.cmd", "instalar_cliente.ps1", "localizar_servidor.ps1", "diagnostico_cliente.ps1"]
+        required = ["INSTALAR_CLIENTE.cmd", "instalar_cliente.ps1", "localizar_servidor.ps1", "diagnostico_cliente.ps1",
+                    "INSTALAR_HTTPS.cmd", "instalar_https.ps1"]
         if not all((client_dir / name).exists() for name in required):
             abort(404)
         buffer = io.BytesIO()
@@ -2997,6 +3024,10 @@ def _montar_app(test_config: dict | None = None) -> Flask:
                 **({"session_absolute_hours": str(max(1, min(24 * 7, parse_int(
                     request.form.get("session_absolute_hours")) or 12)))}
                    if "session_absolute_hours" in request.form else {}),
+                **({"https_enabled": "1" if request.form.get("https_enabled") else "0",
+                    "https_port": str(min(65535, max(1024, parse_int(
+                        request.form.get("https_port")) or 8443)))}
+                   if "https_port" in request.form else {}),
                 "require_backup_assignee": "1" if request.form.get("require_backup_assignee") else "0",
                 "auto_backup": "1" if request.form.get("auto_backup") else "0",
                 # `cra_auto_enviar_homolog` SAIU DAQUI EM 14/10/2026 — a caixa
@@ -3088,6 +3119,7 @@ def _montar_app(test_config: dict | None = None) -> Flask:
         # O QUE ESTA INFORMADO, SEM O SEGREDO — `situacao` nunca devolve senha.
         return render_template("settings.html", s=s,
                                backup_cifra=BKP.situacao_da_cifra(data_dir),
+                               https_impressao=https_certificado.impressao_digital(data_dir),
                                centrais=CENTCRED.situacao(), categories="\n".join(json_list(s.get("categories","[]"), [])), sources="\n".join(json_list(s.get("sources","[]"), [])), sectors="\n".join(json_list(s.get("sectors","[]"), [])), data_dir=data_dir)
 
     @app.route("/configuracoes/cenprot-chave", methods=["POST"])
@@ -4019,6 +4051,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     import rotina_da_casa_web
     rotina_da_casa_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
 
+    # MEU DIA DO REGISTRO CIVIL (22/12/2026), fatia 1 «Ver»: o que nasceu dos atos
+    # do RCPN e ainda falta, por pessoa. SÓ LÊ. Para o oficial, e para o escrevente
+    # só com a chave `meu_dia_rcpn_usuarios`, que nasce vazia.
+    import meu_dia_web
+    meu_dia_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date)
+
     # QUEM ESTÁ RESOLVENDO (26/11/2026): «Eu resolvo», «Largar» e «Assumir no
     # lugar» na Checklist do dia, em «Minha rotina» e nas fases dos Projetos.
     import quem_resolve_web
@@ -4151,6 +4189,12 @@ def _montar_app(test_config: dict | None = None) -> Flask:
     import correcoes_de_oficio_web
     correcoes_de_oficio_web.registrar_rotas(app, db, login_required,
                                             roles_required, audit)
+
+    # TIRAR DA FICHA O ATO QUE O SCRIPT DA MARGEM GRAVOU POR ENGANO (T088,
+    # 15/12/2026): só o oficial, com motivo, e com o caminho de volta.
+    import rc_ato_do_script_web
+    rc_ato_do_script_web.registrar_rotas(app, db, login_required,
+                                         roles_required, audit)
 
     @app.errorhandler(403)
     def forbidden(erro):
@@ -4322,6 +4366,14 @@ def main():
                          pasta_arquivos=app.extensions["archive_root"])
     except Exception as exc:  # noqa: BLE001
         print(f"Vigia do WhatsApp nao ligou: {exc}")
+    # A AUDITORIA QUE O BANCO OCUPADO RECUSOU (C005, 22/12/2026): entra daqui, de
+    # minuto em minuto. Na contingência a própria volta não grava.
+    try:
+        if not reserva:
+            import auditoria_pendente
+            auditoria_pendente.iniciar_vigia(db)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Vigia da auditoria pendente nao ligou: {exc}")
     # A VERSÃO NOVA NO GITHUB (02/11/2026): pergunta ao subir e uma vez por dia; sem rede, só não avisa.
     try:
         if reserva:
@@ -4384,7 +4436,24 @@ def main():
     no_browser = os.environ.get("CARTORIO_GESTAO_NO_BROWSER") == "1" or "--service" in sys.argv
     if not no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    serve(app, host=host, port=port, threads=12)
+    https = None
+    if db.get_setting("https_enabled", "0") == "1" and not reserva:
+        # O HTTP CONTINUA NO AR: o computador sem o certificado segue trabalhando. E
+        # falha no HTTPS não impede o servidor de subir.
+        try:
+            https = https_frente.montar(
+                app, Path(app.config["DATA_DIR"]), host=host, porta_http=port,
+                porta_https=parse_int(db.get_setting("https_port", "8443")) or 8443)
+        except Exception as exc:  # noqa: BLE001
+            print(f"HTTPS nao ligou: {exc}")
+    if https:
+        print("Certificado da rede (SHA-256): "
+              + https_certificado.impressao_digital(app.config["DATA_DIR"]))
+        for ip in lan_ipv4_addresses():
+            print(f"Rede segura: https://{ip}:{https['porta']}")
+        serve(https["aplicacao"], sockets=https["sockets"], threads=12)
+    else:
+        serve(app, host=host, port=port, threads=12)
 
 
 if __name__ == "__main__":

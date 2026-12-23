@@ -463,6 +463,10 @@ def conferir_pagador(pagador: Mapping[str, Any]) -> dict:
 FORMAS_NA_MAQUINA = ("PIX", "CREDITO", "DEBITO")
 FORMAS_DE_DENTRO = frozenset({"GRATUITO", "DEPOSITO_PREVIO", "PG_ONR",
                               "PG_CRC"})
+#: O DINHEIRO SE RECEBE DIRETO (titular, 22/12/2026): entra por fora da
+#: instituição, mas não pede a afirmação nem a ciência. O controle dele é o
+#: lançamento do caixa e a contagem do fechamento.
+FORMAS_SEM_DECLARACAO = frozenset({"DINHEIRO"})
 CIENCIA_DO_POR_FORA = (
     "Os próximos pagamentos serão recebidos dentro do sistema, "
     "nas formas que ele oferece."
@@ -481,14 +485,15 @@ def conferir_pagamento_por_fora(forma: str, cfg: Mapping[str, Any], *,
                                 ciencia: Any) -> dict | None:
     """Recusa quitar por fora sem a afirmação e a ciência. Só calcula.
 
-    Gratuito e depósito prévio não são dinheiro novo por fora. Sem instituição
+    Gratuito e depósito prévio não são dinheiro novo por fora. O dinheiro em
+    espécie não pede declaração (`FORMAS_SEM_DECLARACAO`). Sem instituição
     ligada, o balcão quita como antes.
     """
     import afirmacoes_expressas as AFX
     instituicao = instituicao_ligada(cfg)
     if not instituicao:
         return None
-    if str(forma or "").strip().upper() in FORMAS_DE_DENTRO:
+    if str(forma or "").strip().upper() in FORMAS_DE_DENTRO | FORMAS_SEM_DECLARACAO:
         return None
     try:
         texto = AFX.validar(
@@ -876,8 +881,9 @@ def entrar_no_caixa_geral(con, cobranca_id: int, *, por: str, agora: datetime) -
     """Recebimento confirmado entra no caixa bancário, uma única vez.
 
     Conserva o nome histórico da função para chamadores instalados. Usa o
-    depósito nativo e, se o valor cobre exatamente os itens pendentes, aplica
-    seu saldo pelo domínio. Sem nova entrada, sem selo e sem liberar ato.
+    depósito nativo e aplica o saldo pelo domínio se o protocolo está pronto
+    para lavrar e o valor cobre exatamente os itens pendentes. Sem nova
+    entrada, sem selo e sem liberar ato.
     """
     import caixa_depositos as DEP
     from caixa_schema import centavos
@@ -965,6 +971,15 @@ def entrar_no_caixa_geral(con, cobranca_id: int, *, por: str, agora: datetime) -
         return None
 
 
+def _pronto_para_quitar(bd, protocolo_id: int) -> bool:
+    """Confere a marca com o protocolo preso depois dos itens e depósitos."""
+    import caixa_protocolo as CXP
+    p = bd.um(
+        """SELECT pronto_para_lavrar, situacao FROM cx_protocolos
+            WHERE id = %s FOR NO KEY UPDATE""", (int(protocolo_id),))
+    return bool(p and p["pronto_para_lavrar"] == 1 and not CXP.esta_encerrado(p["situacao"]))
+
+
 def _aplicar_no_protocolo(bd, c: Mapping[str, Any], feito: Mapping[str, Any],
                           itens: list[dict], valor: int, *, por: str,
                           agora: datetime) -> dict[int, int]:
@@ -996,8 +1011,14 @@ def _aplicar_no_protocolo(bd, c: Mapping[str, Any], feito: Mapping[str, Any],
     pagos = DEP.pago_dos_itens(bd, [i["id"] for i in itens])
     devido = sum(max(0, centavos(i.get("valor_total")) - pagos.get(int(i["id"]), 0))
                  for i in itens)
-    outros = sum(centavos(d["saldo"]) for d in DEP.do_protocolo(bd, c["protocolo_id"])
+    outros = sum(centavos(d["saldo"]) for d in DEP._depositos_presos(bd, c["protocolo_id"])
                  if int(d["id"]) != int(feito["id"]))
+    completo = devido == valor or (outros > 0 and devido == valor + outros)
+    if completo and not _pronto_para_quitar(bd, c["protocolo_id"]):
+        _evento(bd, int(c["id"]), "APLICAR_NO_PROTOCOLO", "AGUARDA_LAVRATURA",
+                "O pagamento está em depósito prévio. A quitação automática aguarda "
+                "a marcação de Pronto para Lavrar no protocolo.", por, _carimbo(agora))
+        return usos
     if devido == valor:
         _somar_os_usos(usos, DEP.quitar_itens_com_o_deposito(
             bd, int(feito["id"]), itens, valor, agora=_carimbo(agora), quem=por))
@@ -1088,6 +1109,7 @@ def _protocolos_com_saldo(bd, protocolo_id: Any = None) -> list[int]:
              WHERE coalesce(d.encerrado, 0) = 0
                AND coalesce(p.situacao, '') <> 'PAGO'
                AND coalesce(p.tipo, 'SERVICO') = 'SERVICO'
+               AND p.pronto_para_lavrar = 1
                AND EXISTS (SELECT 1 FROM cx_protocolo_atos a
                             WHERE a.protocolo_id = p.id AND coalesce(a.quitado, 0) = 0)
                {filtro}
@@ -1189,7 +1211,7 @@ def quitar_pelo_saldo(con, *, por: str, agora: datetime,
                 devido = sum(max(0, centavos(i.get("valor_total")) - pagos.get(int(i["id"]), 0))
                              for i in itens)
                 saldo = sum(centavos(d["saldo"]) for d in DEP._depositos_presos(bd, pid))
-                if devido <= 0 or saldo != devido:
+                if devido <= 0 or saldo != devido or not _pronto_para_quitar(bd, pid):
                     continue
                 usos: dict[int, int] = {}
                 for item in itens:

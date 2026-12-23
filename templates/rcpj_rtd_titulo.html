@@ -339,6 +339,8 @@
     <a class="button small" target="_blank" rel="noopener" href="{{ url_for('rcpj_rtd_titulo_ver', titulo_id=t.id, anexo_id=para_ver.id) }}">Ver o título em outra aba</a>{% endif %}</div>
   <form method="post" class="form" style="padding:14px" enctype="multipart/form-data"
         action="{{ url_for('rcpj_rtd_titulo_registrar', titulo_id=t.id) }}">
+    {% include '_doitu.html' %}
+
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Livro
       <select name="serie" required>

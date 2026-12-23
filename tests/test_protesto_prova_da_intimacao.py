@@ -240,7 +240,7 @@ def test_o_comprovante_retirado_nao_prova_nada(con):
 def _por_edital(con, numero="7001/1") -> tuple[int, dict]:
     tid = titulo(con, numero)
     aviso = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, aviso["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, aviso["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     # O CANHOTO DA TENTATIVA: sem ele o edital fica suspenso (30/11/2026) e
     # não recebe o comprovante do envio à CENPROT.
@@ -466,10 +466,10 @@ def test_numero_de_dez_digitos_que_nao_comeca_com_data_nao_e_protocolo():
 def test_o_comprovante_depois_tambem_recusa_o_arquivo_de_outro_aviso(con):
     tid = titulo(con)
     a1 = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, a1["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, a1["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     a2 = AV.emitir(con, tid, hoje=HOJE, agora=AGORA)
-    AV.registrar_entrega(con, a2["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, a2["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     AV.guardar_comprovante(con, a1["aviso_id"], nome="t.pdf",
                            conteudo=PDF_DE_TESTE, pasta_de_arquivos=pasta(),

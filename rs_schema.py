@@ -70,9 +70,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_rs_intimacoes_central
 """
 
 
+# Colunas acrescentadas depois. Aditivo, no padrão do sistema.
+#
+# `consultado_em` (22/12/2026): quando se perguntou à Central pela última vez,
+# MESMO QUE NADA TENHA MUDADO. `estado_em` só anda quando o estado muda, e o
+# edital depois dos 3 dias úteis precisa saber que se perguntou depois do prazo.
+MIGRACOES: tuple[tuple[str, str, str], ...] = (
+    ("rs_intimacoes", "consultado_em", "TEXT"),
+)
+
+
 def init_rs_schema(con) -> None:
     """Cria a tabela das intimações digitais. Idempotente."""
     bd = banco(con)
     for comando in re.split(r";[ \t]*\n", SCHEMA):
         if re.sub(r"--[^\n]*", "", comando).strip():
             bd.escrever(comando)
+    for tabela, coluna, tipo in MIGRACOES:
+        if not bd.tem_coluna(tabela, coluna):
+            bd.escrever(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")

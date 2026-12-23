@@ -404,6 +404,24 @@ def identidade(con, user_id: Any = None, *, agente: Any = None,
     return {"agente": None, "a_mando_de": a_mando_de, "situacao": SEM_IDENTIFICACAO}
 
 
+def identidade_de_quem_grava(con, user_id: Any = None, *, agente: Any = None,
+                             a_mando_de: Any = None, _cols: set[str] | None = None) -> dict:
+    """`identidade`, contando a declaração da sessão. Só lê.
+
+    O script que declarou na conexão (`declarar_na_sessao`) e chama a função da
+    casa sem `agente=`: vale o declarado — o mesmo que o gatilho da corrente
+    gravaria.
+    """
+    bd = banco(con)
+    if user_id is None and not _limpo(agente):
+        agente_da_sessao, mando_da_sessao = declarado_na_sessao(bd)
+        if agente_da_sessao:
+            agente = agente_da_sessao
+            if a_mando_de is None:
+                a_mando_de = mando_da_sessao
+    return identidade(bd, user_id, agente=agente, a_mando_de=a_mando_de, _cols=_cols)
+
+
 def registrar(con, *, ts: str, user_id: Any, username: Any, action: str,
               entity_type: Any = None, entity_id: Any = None, details: Any = None,
               ip_address: Any = None, agente: Any = None,
@@ -420,16 +438,8 @@ def registrar(con, *, ts: str, user_id: Any, username: Any, action: str,
     """
     bd = banco(con)
     cols = _colunas(bd)
-    if user_id is None and not _limpo(agente):
-        # O script que declarou na conexão (`declarar_na_sessao`) e chama a
-        # função da casa sem `agente=`: vale o declarado — o mesmo que o
-        # gatilho da corrente gravaria.
-        agente_da_sessao, mando_da_sessao = declarado_na_sessao(bd)
-        if agente_da_sessao:
-            agente = agente_da_sessao
-            if a_mando_de is None:
-                a_mando_de = mando_da_sessao
-    ident = identidade(bd, user_id, agente=agente, a_mando_de=a_mando_de, _cols=cols)
+    ident = identidade_de_quem_grava(bd, user_id, agente=agente, a_mando_de=a_mando_de,
+                                     _cols=cols)
     veredito = decidir(ident["situacao"])
     if veredito == RECUSAR:
         raise SemIdentificacao(

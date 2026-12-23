@@ -162,6 +162,7 @@ OPERACAO_POR_MODELO = {
 # Quando o ato nao guarda o codigo do modelo — todo o acervo herdado esta
 # assim — resta ler a natureza em texto livre. E palpite, e a tela diz que e.
 PISTAS_NATUREZA = (
+    ("legitimação fundiária", "39"),
     ("compra e venda", "11"), ("compra/venda", "11"), ("permuta", "13"),
     ("adjudica", "15"), ("dacao", "19"), ("dação", "19"), ("distrato", "21"),
     ("promessa de compra", "33"), ("promessa de cess", "35"),
@@ -242,8 +243,8 @@ def so_digitos(valor: Any) -> str:
     return "".join(c for c in ("" if valor is None else str(valor)) if c.isdigit())
 
 
-def _decimal(valor: Any) -> float | None:
-    """Le valor monetario digitado a brasileira: 1.234,56 e 1234.56."""
+def _decimal(valor: Any, *, casas: int = 2) -> float | None:
+    """Lê um decimal em notação brasileira. Valores monetários usam duas casas."""
     s = ("" if valor is None else str(valor)).strip()
     if not s:
         return None
@@ -251,7 +252,7 @@ def _decimal(valor: Any) -> float | None:
     if "," in s:
         s = s.replace(".", "").replace(",", ".")
     try:
-        return round(float(s), 2)
+        return round(float(s), casas)
     except ValueError:
         return None
 
@@ -530,6 +531,15 @@ def _papel(parte: dict) -> str:
 
 # ------------------------------------------------------------ montagem
 
+def percentual(valor):
+    """Percentual da DOI tem até quatro casas. Não use o arredondamento monetário."""
+    texto = str(valor or "").strip().rstrip("%").strip()
+    if not re.fullmatch(r"[0-9]{1,3}(?:[.,][0-9]{1,4})?", texto):
+        return None
+    n = float(texto.replace(",", "."))
+    return n if 0 < n <= 100 else None
+
+
 def _pessoa(parte: dict, dados: dict) -> dict:
     ni = so_digitos(parte.get("documento_numero"))
     reg: dict[str, Any] = {"indicadorNiIdentificado": bool(ni)}
@@ -542,7 +552,8 @@ def _pessoa(parte: dict, dados: dict) -> dict:
     # já a aceitava (`participacao_<id>`), e o arquivo saía com «não consta»:
     # a conferência aprovava o que o papel não levava (21/10/2026).
     bruto = participacao_da_parte(parte, dados)
-    participacao = None if participacao_nao_consta(bruto) else _decimal(bruto)
+    # Na CTP e na DOI o percentual admite quatro casas decimais.
+    participacao = percentual(bruto)
     if participacao:
         reg["participacao"] = participacao
         reg["indicadorNaoConstaParticipacaoOperacao"] = False

@@ -23,7 +23,7 @@ CAMPOS_DO_FORMULARIO_GERAL = {
     "csrf_token", "unit_name", "ri_registrador", "ri_substituta", "ri_cidade", "ri_uf", "archive_root",
     "pastas_de_importacao", "backup_dir", "malote_pasta", "gratuidade_pasta", "alert_days",
     "session_timeout_minutes", "session_absolute_hours", "network_host", "network_port", "discovery_enabled",
-    "discovery_port", "backup_retencao_dias", "auto_backup", "require_backup_assignee",
+    "discovery_port", "https_enabled", "https_port", "backup_retencao_dias", "auto_backup", "require_backup_assignee",
     "impressao_formato_padrao", "modulo_protesto_alcance", "censec_envio_automatico",
     "rtdpj_corrigir_automatico", "password_min_length", "password_require_upper", "password_require_lower",
     "password_require_digit", "categories", "sources", "sectors",

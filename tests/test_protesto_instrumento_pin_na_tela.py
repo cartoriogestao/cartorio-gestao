@@ -25,7 +25,7 @@ import pytest
 
 import protesto_instrumento as PI
 
-from test_protesto_aviso_web import _con, _token, s  # noqa: F401
+from test_protesto_aviso_web import SENHA, _con, _token, s  # noqa: F401
 from test_protesto_instrumento_assinado import (PDF, _assinar,  # noqa: F401
                                                 _instrumento, chave_e_cert)
 from test_protesto_instrumentos_em_lote import _instrumento as _do_lote  # noqa: E402
@@ -157,6 +157,10 @@ def test_de_outra_maquina_por_http_o_lote_com_pin_vale(s, servico):  # noqa: F81
 
 def test_com_https_de_fora_o_pin_vale(s, servico):  # noqa: F811
     iid = _instrumento(s)
+    # O HTTPS tem sessão própria (cookie `__Host-cg_sessao`, #847): entra por ele.
+    login = s["c"].get("/login", **DE_FORA_COM_HTTPS).get_data(as_text=True)
+    s["c"].post("/login", data={"username": "tabeliao", "password": SENHA,
+                                "csrf_token": _token(login)}, **DE_FORA_COM_HTTPS)
     tela = s["c"].get("/protesto/instrumentos", **DE_FORA_COM_HTTPS).get_data(as_text=True)
     assert 'name="pin"' in tela
     r = _post(s, f"/protesto/instrumentos/{iid}/assinar", DE_FORA_COM_HTTPS, pin="1234")

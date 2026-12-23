@@ -47,9 +47,9 @@ def casa(cg_casa_logada):
         bd = banco(con)
         p = bd.escrever(
             """INSERT INTO cx_protocolos (numero, data_abertura, interessado,
-                   interessado_documento, criado_em)
+                   interessado_documento, criado_em, pronto_para_lavrar)
                VALUES ('2026.11.901', '2026-11-05', 'PESSOA EXEMPLO', '00000000191',
-                       '2026-11-05T09:00:00') RETURNING id""", ())
+                       '2026-11-05T09:00:00', 1) RETURNING id""", ())
         pid = int(p[0]["id"])
         item = int(bd.escrever(
             """INSERT INTO cx_protocolo_atos (protocolo_id, descricao, codigo_ato,

@@ -27,8 +27,8 @@ _seq = iter(range(1, 10_000))
 
 
 def _protocolo(b, valor=5358) -> int:
-    p = b.escrever("""INSERT INTO cx_protocolos (numero, data_abertura, interessado, criado_em)
-                      VALUES (%s, '2031-03-04', 'Cliente Ficticio', %s) RETURNING id""",
+    p = b.escrever("""INSERT INTO cx_protocolos (numero, data_abertura, interessado, criado_em, pronto_para_lavrar)
+                      VALUES (%s, '2031-03-04', 'Cliente Ficticio', %s, 1) RETURNING id""",
                    (f"2031.03.{90000 + next(_seq)}", AGORA.isoformat()))[0]["id"]
     b.escrever("INSERT INTO cx_protocolo_atos (protocolo_id, descricao, valor_total) VALUES (%s, 'Certidao ficticia', %s)",
                (p, CB.reais(valor)))

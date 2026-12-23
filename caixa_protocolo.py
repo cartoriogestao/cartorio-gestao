@@ -206,6 +206,23 @@ def esta_encerrado(situacao) -> bool:
     return str(situacao or "").upper() in ENCERRAMENTOS
 
 
+def definir_pronto_para_lavrar(con, protocolo_id: int, *, pronto: bool) -> bool:
+    """Salva a marca de quitação automática e diz se ela mudou. ESCREVE."""
+    bd = banco(con)
+    p = bd.um(
+        """SELECT situacao, pronto_para_lavrar FROM cx_protocolos
+            WHERE id = %s FOR NO KEY UPDATE""", (int(protocolo_id),))
+    if not p:
+        raise ProtocoloError("Protocolo não encontrado.")
+    if esta_encerrado(p["situacao"]):
+        raise ProtocoloError("Reabra o protocolo para alterar a opção Pronto para Lavrar.")
+    if p["pronto_para_lavrar"] == int(pronto):
+        return False
+    bd.escrever("UPDATE cx_protocolos SET pronto_para_lavrar = %s WHERE id = %s",
+                (int(pronto), int(protocolo_id)))
+    return True
+
+
 def encerrar(con, protocolo_id: int, *, situacao: str,
              motivo: str, quem: str | None, agora: str) -> dict:
     """Fecha o protocolo sem pagamento, com motivo escrito. So o dominio decide.

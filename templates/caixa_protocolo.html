@@ -410,6 +410,24 @@
 </section>
 {% endif %}
 
+{% if not encerrado %}
+<section class="panel cg-lado-largo" data-fase="itens" style="padding:14px">
+  {% if user.role in ['ADMIN','MANAGER','USER'] %}
+  <form method="post" action="{{ url_for('caixa_protocolo', protocolo_id=p.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label><input type="checkbox" name="pronto_para_lavrar" value="1"
+                  aria-describedby="pronto-para-lavrar-ajuda"
+                  {% if p.pronto_para_lavrar %}checked{% endif %}> Pronto para Lavrar</label>
+    <button class="small" name="acao" value="pronto_para_lavrar">Salvar</button>
+  </form>
+  {% else %}
+  <p><strong>Pronto para Lavrar:</strong> {{ 'sim' if p.pronto_para_lavrar else 'não' }}</p>
+  {% endif %}
+  <p class="small muted" id="pronto-para-lavrar-ajuda">Marque para autorizar a quitação automática
+    quando o saldo corresponder ao valor pendente. Com a opção desmarcada, o pagamento fica em depósito prévio.</p>
+</section>
+{% endif %}
+
 <section class="cards" data-fase="itens">
   <div class="stat"><strong>{{ soma.total }}</strong><small>total do protocolo</small></div>
   <div class="stat"><strong>{{ pendente.total }}</strong><small>ainda a quitar</small></div>
@@ -424,7 +442,8 @@
   Há R$ {{ parcial.nos_depositos }} em depósito prévio deste protocolo{% if parcial.pago_nos_itens != '0,00' %}
   e R$ {{ parcial.pago_nos_itens }} já pagos em parte dos itens{% endif %}.
   <br><span class="small">Receba o resto como depósito prévio do protocolo ou numa cobrança
-  (Caixa → Cobrança): o item quita sozinho quando a soma das formas fechar.</span>
+  (Caixa → Cobrança). A quitação automática ocorre quando a soma fechar
+  e o protocolo estiver marcado como Pronto para Lavrar.</span>
 </div>
 {% endif %}
 {# O ITEM SEM VALOR (protocolo 2026.11.59, 09/12/2026). Item aberto de R$ 0,00
@@ -436,8 +455,8 @@
   <strong>{{ sem_valor|length }} item(ns) sem valor</strong>
   ({% for a in sem_valor %}{{ a.codigo_ato or a.descricao }}{% if not loop.last %}, {% endif %}{% endfor %}):
   calcule o valor ou remova o item.
-  <br><span class="small">Os itens com valor quitam quando o pagamento completo entrar; o protocolo
-  só fica pago depois que o item sem valor for resolvido.</span>
+  <br><span class="small">Com Pronto para Lavrar marcado, o pagamento completo quita os itens
+  com valor. O protocolo fica pago quando o item sem valor também for resolvido.</span>
 </div>
 {% endif %}
 

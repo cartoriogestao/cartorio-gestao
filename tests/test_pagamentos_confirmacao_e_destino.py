@@ -115,8 +115,8 @@ def test_pos_e_centavos_numericos_e_validacao_detalhada():
 def _recebimento(db, *, valor_item=12345, data='2026-11-09', numero='2026.11.99999', resposta=None, manual=False):
     with db.transaction() as con:
         b = banco(con)
-        p = b.escrever("""INSERT INTO cx_protocolos (numero, data_abertura, interessado, criado_em)
-                         VALUES (%s, '2026-11-09', 'Cliente Ficticio', %s) RETURNING id""",
+        p = b.escrever("""INSERT INTO cx_protocolos (numero, data_abertura, interessado, criado_em, pronto_para_lavrar)
+                         VALUES (%s, '2026-11-09', 'Cliente Ficticio', %s, 1) RETURNING id""",
                        (numero, AGORA.isoformat()))[0]['id']
         b.escrever("INSERT INTO cx_protocolo_atos (protocolo_id, descricao, valor_total) VALUES (%s,'Certidao ficticia',%s)",
                    (p, CB.reais(valor_item)))

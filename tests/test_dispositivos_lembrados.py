@@ -47,7 +47,7 @@ def lembrar(casa, base=HTTPS, codigo=None, opt=True):
 
 
 def sair(c):
-    with c.session_transaction() as s:
+    with c.session_transaction(base_url=HTTPS) as s:
         s.clear()
 
 
@@ -64,12 +64,12 @@ def test_lembra_somente_apos_totp_e_a_senha_continua_obrigatoria(casa):
     sair(casa['c'])
     assert '/login' in casa['c'].get('/', base_url=HTTPS).location
     assert '/login/dois-fatores' not in senha(casa['c']).location
-    with casa['c'].session_transaction() as s:
+    with casa['c'].session_transaction(base_url=HTTPS) as s:
         assert s['user_id'] == casa['uid'] and 'inicio' in s and 'last_activity' in s
     sair(casa['c'])
     recusada = senha(casa['c'], password='incorreta')
     assert recusada.status_code == 200 and recusada.location is None
-    with casa['c'].session_transaction() as s:
+    with casa['c'].session_transaction(base_url=HTTPS) as s:
         assert not s.get('user_id')
     with casa['db'].connect() as con:
         logs = repr(banco(con).ler('SELECT action, details FROM audit_logs'))

@@ -83,7 +83,7 @@ def test_a_ad_nao_trava_intima_vai_a_edital_e_protesta(con):
     assert a in {x["titulo_id"] for x in AV.apontados_sem_aviso(con, HOJE)}
     aviso = AV.emitir(con, a, hoje=HOJE, agora=AGORA)
     assert a in {x["titulo_id"] for x in AV.esperando_entrega(con)}
-    AV.registrar_entrega(con, aviso["aviso_id"], entregue=False, motivo=11,
+    AV.registrar_entrega(con, aviso["aviso_id"], entregue=False, motivo=2,
                          agora=AGORA)
     assert a in [x["titulo_id"] for x in AV.esperando_edital(con)]
     AV.publicar_edital(con, aviso["aviso_id"], sv=SV, hoje=HOJE, agora=AGORA,

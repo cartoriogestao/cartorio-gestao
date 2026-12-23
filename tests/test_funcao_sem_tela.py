@@ -898,6 +898,9 @@ ACHADAS_EM_09_12_2026: dict[str, str] = {
     # O protocolo do pedido devolvido à CENPROT (PR012, fase 4, 16/12/2026):
     # test_protesto_cenprot_protocolo_automacao guarda.
     "protocolar_os_pedidos": f"protesto_cenprot_protocolo_automacao — {_CATALOGO}",
+    # A Resolve sem o clique (PR012, fase 4, 22/12/2026):
+    # test_protesto_resolve_automacao guarda.
+    "intimar_pela_resolve": f"protesto_resolve_automacao — {_CATALOGO}",
 }
 
 

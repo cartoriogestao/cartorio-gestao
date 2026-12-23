@@ -13784,7 +13784,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 a["tentativas"] = AV.tentativas(con, a["id"])
                 # O PRÓXIMO PASSO — Resolve, esperar, lavrar a digital ou
                 # edital (15/10/2026). A régua é do domínio; a tela só mostra.
-                a["caminho"] = AV.depois_da_nao_entrega(con, a)
+                a["caminho"] = AV.depois_da_nao_entrega(con, a, hoje=hoje())
                 a["comprovantes"] = AV.comprovantes(con, a["id"])
                 a["base"] = PBE.ultima_consulta(con, a)
             esperando = AV.esperando_entrega(con, hoje=hoje())
@@ -14600,11 +14600,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         _auditar_a_cenprot_da_intimacao(titulo_cenprot, cenprot_aceita,
                                         r.get("ato_id"), aviso_id)
         audit("PROTESTO_INTIMACAO_DIGITAL", "pt_avisos", aviso_id,
-              {"ato_id": r["ato_id"], "identificador": r["identificador"],
-               "so_entregue": r.get("so_entregue")})
-        flash("Intimação digital lavrada, pela entrega comprovada na Resolve "
-              "(CN-MA art. 919, § 1º)." if r.get("so_entregue") else
-              "Intimação digital lavrada, com a confirmação da Resolve.",
+              {"ato_id": r["ato_id"], "identificador": r["identificador"]})
+        flash("Intimação digital lavrada, com a confirmação da Resolve.",
               "success")
         return redirect(url_for("protesto_avisos"))
 

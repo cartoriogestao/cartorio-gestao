@@ -1965,6 +1965,9 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          # CENPROT sem o clique; só a pendência que ela decidiu
                          # (PR012, fase 4, 16/12/2026)
                          "protesto_cenprot_protocolo_automacao",
+                         # o aviso não entregue mandado à Resolve, e a pergunta
+                         # pelas que estão em curso (PR012, fase 4, 22/12/2026)
+                         "protesto_resolve_automacao",
                          # o envio contínuo do CNM ao PGV-CNM da ONR; a carga
                          # inicial só por clique do titular (RI028, 14/12/2026)
                          "ri_pgv_cnm_envios")

@@ -376,7 +376,7 @@ def proximo_passo(con: sqlite3.Connection, linha: Mapping[str, Any], *,
                 "acao": "Apontar"}
 
     if situacao == "APONTADO":
-        return _passo_do_apontado(con, tid, linha)
+        return _passo_do_apontado(con, tid, linha, hoje)
 
     # INTIMADO
     dias = PT._dias_entre(linha.get("data_intimacao"), hoje)
@@ -394,7 +394,7 @@ def proximo_passo(con: sqlite3.Connection, linha: Mapping[str, Any], *,
 
 
 def _passo_do_apontado(con: sqlite3.Connection, tid: int,
-                       linha: Mapping[str, Any]) -> dict:
+                       linha: Mapping[str, Any], hoje: str) -> dict:
     """Apontado: falta intimar — e o aviso que já saiu diz em que pé está."""
     digital = banco(con).um(
         """SELECT id, estado, enviada_em FROM rs_intimacoes
@@ -412,9 +412,20 @@ def _passo_do_apontado(con: sqlite3.Connection, tid: int,
                 "acao": "Avisos"}
     if aviso and aviso.get("situacao") == "NAO_ENTREGUE":
         motivo = AV.motivo_rotulo(aviso.get("motivo"))
+        # O PASSO É O DA TELA DOS AVISOS (22/12/2026): mandar «publicar o
+        # edital» antes da Resolve ou da segunda ida contrariava as regras.
+        falta = {
+            "RESOLVE": "mandar à Intimação Digital (Resolve)",
+            "AGUARDAR": "esperar a resposta da Resolve",
+            "ATUALIZAR": "atualizar os estados na Resolve",
+            "SEGUNDA_IDA": "voltar ao endereço em outro dia",
+            "LAVRAR_DIGITAL": "lavrar a intimação digital",
+            "PAGO": "pago pela Resolve, dar a baixa na ficha",
+        }.get(AV.depois_da_nao_entrega(con, aviso, hoje=hoje)["passo"],
+              "publicar o edital")
         return {"passo": "edital",
                 "texto": (f"Aviso {aviso.get('numero')}/{aviso.get('ano')} "
-                          f"não entregue ({motivo}) — publicar o edital."),
+                          f"não entregue ({motivo}) — {falta}."),
                 "acao": "Avisos"}
     if digital is not None:
         estado = str(digital["estado"] or "sem resposta ainda")

@@ -158,9 +158,9 @@ def _medir_alertas(bd: Any, titulos: list[dict], *, hoje: str) -> dict[int, list
             """SELECT a.* FROM pt_avisos a
                 WHERE a.situacao = 'NAO_ENTREGUE' AND a.titulo_id = ANY(%s)
                 ORDER BY a.titulo_id, a.id""", (ids,)):
-        caminho = AV.depois_da_nao_entrega(bd, a)
-        # O que o edital ACEITA, e não só o que só tem o edital: a entrega
-        # sem leitura da Resolve (27/10/2026) também pode ir.
+        caminho = AV.depois_da_nao_entrega(bd, a, hoje=hoje)
+        # O que o edital ACEITA sem motivo escrito: os 3 dias úteis da Resolve
+        # vencidos e a segunda ida feita (regras de 22/12/2026).
         if caminho["edital"] == "LIBERADO":
             para_edital.setdefault(int(a["titulo_id"]), []).append(
                 {**dict(a), "frase": caminho["frase"]})

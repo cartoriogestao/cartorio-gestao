@@ -44,6 +44,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 from cadastro_de_teste import completar_cadastro  # noqa: E402
+from doi_de_teste import com_doi, gravar_ibge_da_casa  # noqa: E402
 
 import ato_selado as AS                                          # noqa: E402
 
@@ -87,6 +88,7 @@ def casa(tmp_path):
     mid = con.execute(
         "SELECT id FROM ri_matriculas WHERE numero='4016'").fetchone()[0]
     completar_cadastro(con, mid)
+    gravar_ibge_da_casa(con)
     con.commit()
     return {"app": app, "c": c, "con": con, "mid": mid,
             "banco": banco, "dados": dados, "db": Database(banco)}
@@ -99,7 +101,7 @@ def _lavrar(casa, **campos):
              "teor": "Registro de compra e venda.",
              "natureza_titulo": "Compra e venda"}
     dados.update(campos)
-    return casa["c"].post(f"/registro-imoveis/{casa['mid']}/atos", data=dados,
+    return casa["c"].post(f"/registro-imoveis/{casa['mid']}/atos", data=com_doi(dados),
                           follow_redirects=True)
 
 

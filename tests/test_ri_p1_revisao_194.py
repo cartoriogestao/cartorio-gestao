@@ -19,7 +19,9 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "tests"))
 
+from doi_de_teste import com_doi  # noqa: E402
 import ri_onus as ONUS  # noqa: E402
 import ri_prenotacao_prazo as PRAZO  # noqa: E402
 
@@ -186,7 +188,7 @@ def _lavrar(casa, mid, *, numero=2, natureza="Hipoteca", cliente=None,
              "parte_documento": ["52998224725"],
              "parte_papel": ["credor"]}
     dados.update(extra)
-    return c.post(f"/registro-imoveis/{mid}/atos", data=dados,
+    return c.post(f"/registro-imoveis/{mid}/atos", data=com_doi(dados),
                   follow_redirects=True)
 
 

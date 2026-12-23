@@ -36,6 +36,7 @@ import zlib
 from datetime import date, timedelta
 
 import layout_ensaio as E
+from doi_de_teste import IBGE_DE_TESTE, com_doi, cpf_de_teste
 
 #: Rota com número que não tem como abrir aqui: endpoint -> o motivo.
 SEM_SEMENTE: dict[str, str] = {
@@ -60,7 +61,8 @@ PREFIXO_DO_SELO = "AVESVD000000NARRKWVNJCRSVO"
 PRIMEIRO_SUFIXO_DO_SELO = 80
 DONO = {"proprietario_nome": "Mario Exemplo", "proprietario_documento": CPF,
         "proprietario_qualificacao": "brasileiro, casado, empresário"}
-PARTES_DA_COMPRA = {"parte_nome": ["Mario Exemplo", "Beatriz Exemplo"], "parte_documento": [CPF, ""],
+# A DOI conferida antes da lavratura (#840) recusa a parte de um lado da operação sem CPF válido.
+PARTES_DA_COMPRA = {"parte_nome": ["Mario Exemplo", "Beatriz Exemplo"], "parte_documento": [CPF, cpf_de_teste(2)],
                     "parte_papel": ["transmitente", "adquirente"], "parte_qualificacao": ["", ""],
                     "parte_documento_tipo": ["", ""]}
 
@@ -251,13 +253,16 @@ def _lavrar(casa, matricula_id: int, **campos) -> dict:
     antes = casa.um("SELECT COALESCE(MAX(id), 0) AS n FROM ri_atos")["n"]
     dados = {"tipo": "AV", "data_ato": casa.hoje, "natureza_titulo": "Averbação de ensaio",
              "teor": "AVERBAÇÃO de ensaio do layout, lavrada pela própria tela."} | campos
-    _, recado = _mandar(casa, f"/registro-imoveis/{matricula_id}/atos", **dados)
+    _, recado = _mandar(casa, f"/registro-imoveis/{matricula_id}/atos", **com_doi(dados))
     ato = casa.um("SELECT * FROM ri_atos WHERE matricula_id=%s AND id > %s ORDER BY id LIMIT 1", (matricula_id, antes))
     assert ato, f"o ato não foi lavrado: {recado}"
     return ato
 
 
 def _atos(casa) -> None:
+    # A DOI conferida antes da lavratura (#840) pede o código IBGE do município da casa.
+    if not str(casa.db.get_setting("ri_codigo_ibge", "") or "").strip():
+        casa.db.set_settings({"ri_codigo_ibge": IBGE_DE_TESTE})
     e2 = _id(casa, "ri_mat_estruturada_com_ato")
     numero_da_prenotacao = _linha(casa, "SELECT numero FROM ri_protocolos WHERE id=%s",
                                   (_id(casa, "ri_pren_com_ato"),))["numero"]

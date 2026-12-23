@@ -198,3 +198,68 @@ def test_a_falha_do_instrumento_nao_desfaz_o_selo(s, monkeypatch):
     assert "O instrumento não saiu: falta o modelo de teste" in r.get_data(as_text=True)
     assert str(_ato_do_protesto(s, tid)["selo"] or "").strip()
     assert _instrumentos(s, tid) == []
+
+
+# ------------------------------------- PR15: a certidão pedida pela CENPROT
+
+
+def _pedido(s, codigo, *, nome="DEVEDOR FICTICIO", documento="000.000.000-00",
+            situacao="PENDENTE", dt="2026-12-15T10:00:00") -> int:
+    import json as _json
+    teor = {"cd_pedido": int(codigo), "dt_pedido": dt, "nm_status": "Aguardando orçamento",
+            "dados_certidao": {"nm_nome": nome, "nm_nr_documento": documento}}
+    with s["db"].transaction() as con:
+        [linha] = nativo(con).escrever(
+            """INSERT INTO cn_pendencias (especie, ambiente, codigo, teor, resumo,
+                   baixada_em, baixada_por, situacao)
+               VALUES ('CERTIDAO', 'PRODUCAO', %s, %s, '', %s, 'teste', %s)
+               RETURNING id""", (str(codigo), _json.dumps(teor), dt, situacao))
+    return int(linha["id"])
+
+
+def test_o_pedido_de_quem_tem_protesto_vem_com_a_positiva_pronta(s):
+    tid = _intimado(s, numero="cert-1")
+    _lavrar(s, tid)
+    pid = _pedido(s, 7001)
+    _pedido(s, 7002, nome="OUTRA PESSOA", documento="111.111.111-11", situacao="ENVIADA")
+    with s["db"].connect() as con:
+        [ficha] = PFS.certidoes_pedidas(con, hoje="2026-12-16")
+    assert ficha["pendencia_id"] == pid and ficha["cabivel"] == "POSITIVA"
+    assert ficha["achados"] == 1 and not ficha["falta"] and ficha["emitida"] is None
+    html = s["c"].get(FILA).get_data(as_text=True)
+    assert f'data-certidao-pedida="{pid}"' in html and "data-buscar-e-emitir" in html
+    assert "/protesto/certidoes?" in html and "documento=00000000000" in html
+
+
+def test_o_pedido_de_quem_nao_tem_protesto_vem_com_a_negativa(s):
+    _pedido(s, 7003, nome="PESSOA SEM PROTESTO", documento="22233344405")
+    with s["db"].connect() as con:
+        [ficha] = PFS.certidoes_pedidas(con, hoje="2026-12-16")
+    assert ficha["cabivel"] == "NEGATIVA" and ficha["achados"] == 0
+
+
+def test_o_pedido_sem_documento_pede_para_abrir_a_pendencia(s):
+    pid = _pedido(s, 7004, documento="")
+    with s["db"].connect() as con:
+        [ficha] = PFS.certidoes_pedidas(con, hoje="2026-12-16")
+    assert "CPF/CNPJ" in ficha["falta"] and not ficha["cabivel"]
+    html = s["c"].get(FILA).get_data(as_text=True)
+    linha = html.split(f'data-certidao-pedida="{pid}"', 1)[1].split("</tr>", 1)[0]
+    assert "data-buscar-e-emitir" not in linha
+
+
+def test_a_certidao_ja_emitida_manda_responder_na_pendencia(s):
+    pid = _pedido(s, 7005, nome="PESSOA SEM PROTESTO", documento="22233344405")
+    with s["db"].transaction() as con:
+        nativo(con).escrever(
+            """INSERT INTO pt_certidoes (numero, ano, tipo, nome, documento, teor,
+                   selo, emitida_em)
+               VALUES (41, 2026, 'NEGATIVA', 'PESSOA SEM PROTESTO', '22233344405',
+                       'teor de teste', 'SELO-TESTE', '2026-12-16T09:00:00')""")
+    with s["db"].connect() as con:
+        [ficha] = PFS.certidoes_pedidas(con, hoje="2026-12-16")
+    assert ficha["emitida"]["numero"] == 41
+    html = s["c"].get(FILA).get_data(as_text=True)
+    linha = html.split(f'data-certidao-pedida="{pid}"', 1)[1].split("</tr>", 1)[0]
+    assert "emitida n.º 41/2026" in linha and "responder na pendência" in linha
+    assert "data-buscar-e-emitir" not in linha

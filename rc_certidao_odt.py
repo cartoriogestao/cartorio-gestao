@@ -546,9 +546,12 @@ def valores(quadro: dict, certidao: dict, sv: dict) -> dict[str, str]:
         "@genitor2_municipio": _genitor(1, "municipio"),
         "@genitor2_uf": _genitor(1, "uf"),
         "@genitor2_avos": _genitor(1, "avos"),
+        # «SIM» É A RESPOSTA, e não a ausência de nome. Sem o irmão ligado
+        # a caixa do Anexo IV pede SIM; tratar SIM como vazio punha os
+        # traços em quem é gêmeo. Os traços ficam só quando não há gêmeo.
         "@possuigemeos": "SIM" if gemeo else "NÃO",
-        "@nomegemeos": (gemeo if gemeo and gemeo.upper() not in ("SIM", "S")
-                        else "---------------------------------------------"),
+        "@nomegemeos": ("SIM" if gemeo.upper() in ("SIM", "S")
+                        else gemeo or "---------------------------------------------"),
         "@DATAREGISTROEXTENSOSN": _up(q.get("data_registro_extenso")),
         # As caixas de Dia/Mes/Ano do Anexo V — a mesma razao de
         # `_conj_nasc_parte`: so existia a data de registro por extenso.

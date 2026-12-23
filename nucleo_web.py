@@ -137,13 +137,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     data_extenso=extenso(dia), dia=dia,
                     folhas=_inteiro(_campo("folhas")),
                     descricao=_campo("descricao") or None,
-                    usuario=usuario_nome())
+                    usuario=usuario_nome(),
+                    regularizacao=bool(_campo("regularizacao")))
         except LN.LivroError as erro:
             flash(str(erro), "danger")
             return redirect(url_for("nucleo_livros"))
         # `audit` abre transação própria: FORA do `with`, como no resto da casa.
         audit("NUCLEO_LIVRO_ABERTO", "nu_livros", livro_id,
-              {"serie": serie, "dia": dia})
+              {"serie": serie, "dia": dia,
+               "regularizacao": bool(_campo("regularizacao"))})
         flash("Livro aberto, com termo de abertura. Imprima o termo e cole na "
               "primeira folha.", "success")
         return redirect(url_for("nucleo_livro", livro_id=livro_id))

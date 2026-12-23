@@ -3507,13 +3507,45 @@ def _a_outorgada_no_lado_dela(nome: str, saida):
     return saida
 
 
+# O QUE OS TERMOS DO LIVRO DE 18/12/2026 MUDARAM DE PROPÓSITO — e só isto. O termo de
+# abertura do Livro de Protestos, preparado para a inspeção da COGEX em 16/12/2026, saiu com
+# «nesta OFÍCIO ÚNICO …» (o pronome concordava com o nome da casa) e o CNS sem máscara. O das Notas
+# tem a mesma frase: «nesta serventia, {serventia}» e o CNS com a máscara do CNJ; e as palavras
+# sem acento do termo (contém, servirá, espécie, lançado), que iam assim para o livro.
+TROCAS_NO_TERMO_DE_ABERTURA = (
+    ("contem ", "contém "), ("servira para", "servirá para"),
+    ("de sua especie nesta ", "de sua espécie nesta serventia, "),
+    ("CNS 000000,", "CNS 00.000-0,"))
+TROCAS_NO_TERMO_DE_ENCERRAMENTO = (("ser lancado.", "ser lançado."),)
+
+
+def _os_termos_do_livro_de_hoje(nome: str, saida):
+    if nome.startswith("notas_livro.texto_termo_abertura("):
+        trocas = TROCAS_NO_TERMO_DE_ABERTURA
+    elif nome.startswith("notas_livro.texto_termo_encerramento("):
+        trocas = TROCAS_NO_TERMO_DE_ENCERRAMENTO
+    else:
+        return saida
+    texto = saida["ok"]
+    for de, para in trocas:
+        if de.startswith("CNS ") and "CNS ," in texto:
+            continue                    # o caso sem serventia: não há CNS a mascarar
+        if trocas is TROCAS_NO_TERMO_DE_ENCERRAMENTO and de not in texto:
+            continue                    # só o encerramento com folhas inutilizadas tem a frase
+        assert texto.count(de) == 1, (nome, de)
+        texto = texto.replace(de, para)
+    return {"ok": texto}
+
+
 def _montador_das_notas_de_hoje(nome: str, antes):
     """A saída do ouro com o acréscimo declarado do LD02, a qualificação do
-    LD07 e o lado da outorgada (ensaio de atos, 03/11/2026) — e nada mais."""
+    LD07, o lado da outorgada (ensaio de atos, 03/11/2026) e os termos do livro
+    (18/12/2026) — e nada mais."""
     novos = MONTADORES_DAS_NOTAS_MUDADOS_NO_LD02.get(nome)
     if not novos:
-        return _o_contexto_tem_os_advogados(nome, _o_anuente_consente(
-            nome, _a_outorgada_no_lado_dela(nome, _qualificacao_de_hoje(nome, antes))))
+        return _os_termos_do_livro_de_hoje(nome, _o_contexto_tem_os_advogados(
+            nome, _o_anuente_consente(nome, _a_outorgada_no_lado_dela(
+                nome, _qualificacao_de_hoje(nome, antes)))))
     assert not set(novos) & set(antes["ok"]), f"o acréscimo já estava no ouro: {nome}"
     return {"ok": {**antes["ok"], **novos}}
 
@@ -4131,7 +4163,7 @@ def test_a_descricao_do_livro_fica_a_de_fabrica_e_o_termo_segue_o_ajuste(casa):
                           "WHERE id = %s", (lid,))
     assert linha["descricao"] == "Escrituras Publicas"
     assert linha["descricao"] == MOD.padrao_de("NOTAS_LIVRO_ABERTURA__serie_escritura")
-    assert "Livro n. LF06D-9, de Escrituras Públicas da Casa, contem" in (
+    assert "Livro n. LF06D-9, de Escrituras Públicas da Casa, contém" in (
         linha["termo_abertura"])
 
 

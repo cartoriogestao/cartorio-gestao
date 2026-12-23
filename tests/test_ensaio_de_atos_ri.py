@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 
 import pytest
 
@@ -404,8 +405,12 @@ def test_o_indicador_pessoal_guarda_quem_figurou_e_marca_so_o_dono_de_hoje(casa)
 
 def test_a_doi_do_mes_traz_cada_venda_com_quem_aliena_e_quem_adquire(casa):  # noqa: F811
     """Lei 10.426/2002, art. 8º, e IN RFB da DOI: uma declaração por operação, com alienantes e adquirentes.
-    A tela da DOI (do oficial) lista as duas vendas da matrícula com as partes certas, e não as deixa entrar
-    enquanto falta o que a Receita pede (o tipo da operação, o valor, a participação de cada um)."""
+    A tela da DOI (do oficial) lista as duas vendas da matrícula, e o arquivo leva cada uma com as partes certas.
+
+    O QUE FALTA JÁ NÃO CHEGA AQUI — #840: a DOI se confere antes da lavratura (`doi_lavratura`), e a venda sem o
+    que a Receita pede (o tipo da operação, o valor, a participação de cada um) nem entra no livro; a recusa é
+    medida em `test_trava_doi_na_lavratura.py`. Aqui a linha da venda não fica parada, e as partes se conferem
+    no arquivo gerado."""
     f = F._compra_e_venda(casa)
     m = f["matricula"]
     _ato(casa, m, "R-COMPRA-VENDA", interessado=TERCEIRO,
@@ -417,10 +422,16 @@ def test_a_doi_do_mes_traz_cada_venda_com_quem_aliena_e_quem_adquire(casa):  # n
     # A LINHA DA TABELA DE ATOS, que é a última da tela: desde 04/12/2026 o ato também aparece antes, no
     # painel das declarações em aberto e no quadro das declarações do mês (`doi_controle`).
     linha_r2 = t[t.rindex(r2):].split("O que é a DOI", 1)[0]
-    for quem in (F.COMPRADORA, TERCEIRO, CONJUGE):
-        assert quem["nome"] in linha_r2, linha_r2
-    assert F.VENDEDOR["nome"] not in linha_r2, linha_r2
-    assert "sem percentual de participação" in linha_r2, linha_r2
+    assert "sem percentual de participação" not in linha_r2, linha_r2
+    tela_doi = f"/registro-imoveis/doi?competencia={date.today().isoformat()[:7]}"
+    r = F._clicar_sem_seguir(casa["oficial"], tela_doi, tela_doi, acao="gerar")
+    assert r.mimetype == "application/json", F._destino_em_texto(casa["oficial"], r)
+    por_numero = {d["numeroRegistroAverbacao"]: d for d in json.loads(r.get_data(as_text=True))["declaracoes"]}
+    for numero, alienantes, adquirentes in (("0000001", [F.VENDEDOR], [F.COMPRADORA]),
+                                            ("0000002", [F.COMPRADORA], [TERCEIRO, CONJUGE])):
+        dec = por_numero[numero]
+        assert sorted(p["ni"] for p in dec["alienantes"]) == sorted(q["cpf"] for q in alienantes), dec
+        assert sorted(p["ni"] for p in dec["adquirentes"]) == sorted(q["cpf"] for q in adquirentes), dec
 
 
 def test_a_arrematacao_muda_o_dono_e_a_penhora_fica_ate_o_mandado_de_cancelamento(casa):  # noqa: F811

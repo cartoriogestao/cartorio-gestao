@@ -69,6 +69,7 @@ from caixa_schema import reais  # noqa: E402
 
 from cpf_cnpj import cnpj_valido, formatar_cnpj, formatar_cpf  # noqa: E402
 from test_trava_doi_na_lavratura import cpf_de_teste  # noqa: E402
+from doi_de_teste import fracoes_da_doi  # noqa: E402
 
 
 def cnpj_de_teste(indice):
@@ -593,7 +594,9 @@ def _lavrar(casa, matricula: dict, *, tipo: str, teor: str, natureza: str,
                           doi_valor_base_itbi="100000", doi_tipo_imovel="71",
                           doi_tipo_logradouro="Rua", doi_tipo_parte="1", doi_valor_parte="100",
                           doi_forma_pagamento="11", doi_pagamento_dinheiro="0",
-                          doi_fracao=["100" for _ in partes], doi_descricao_outras=natureza[:30])
+                          doi_fracao=fracoes_da_doi([p["nome"] for p, _ in partes],
+                                                    [papel for _, papel in partes]),
+                          doi_descricao_outras=natureza[:30])
         else:
             campos.update(doi_operacao="fora", doi_justificativa="Ato sem operação imobiliária")
         campos.update(extra)

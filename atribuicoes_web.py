@@ -139,6 +139,8 @@ import protesto_desistencia as DS
 # OS PEDIDOS DA CRA NO CLIQUE DO DIA (29/10/2026): desistência, cancelamento e
 # autorização, trazidos no mesmo clique da remessa.
 import protesto_cra_pedidos as PCP
+import protesto_ia as PIA
+import protesto_ia_anuencia as PIAA
 # O PEDIDO DE DESISTÊNCIA QUE NÃO VEM PELA CRA (T040, 02/12/2026): balcão,
 # e-mail, CENPROT — registrado na ficha, trava até ser aplicado ou recusado.
 import protesto_desistencia_recebida as DSR
@@ -16715,12 +16717,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # A RESERVA EM DISCO (T051): a resposta que o banco recusou não
             # tem linha, e só aparece aqui.
             fora_do_banco = PCP.respostas_fora_do_banco(con, pasta_dos_arquivos())
+            leituras = PIA.leituras(con, PIAA.LEITURA)
+            placar = PIA.placar(con, PIAA.LEITURA)
         # E AS QUE ALGUÉM CONFERIU (T051, R4): só para rever, sem botão.
         conferidas = PCP.respostas_conferidas(pasta_dos_arquivos())
         return render_template(
             "protesto_cra_pedidos.html", quadro=quadro, cra_do_dia=quadro,
             pendentes=pendentes, aguardando=aguardando, recentes=recentes,
             fora_do_banco=fora_do_banco, conferidas=conferidas,
+            leituras=leituras, placar=placar,
             hoje=hoje(),
             minimo=PCP.MINIMO_DE_LETRAS, papel=_papel_atual(),
             quem_encerra_o_grave=PCP.QUEM_ENCERRA_O_GRAVE,
@@ -16757,6 +16762,49 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return redirect(url_for("protesto_titulo",
                                     titulo_id=int(r["titulo_id"])))
         return redirect(url_for("protesto_cra_pedidos"))
+
+    @app.route("/protesto/cra/pedidos/<int:pedido_id>/carta")
+    @login_required
+    def protesto_cra_pedido_carta(pedido_id: int):
+        """A carta de anuência do pedido, em PDF. Só LÊ.
+
+        Sai do arquivo guardado da CRA, aberta em memória com os mesmos tetos
+        da rotina de leitura. É o papel com que a pessoa confere a leitura.
+        """
+        try:
+            with db.connect() as con:
+                pdf = PIAA.carta_do_pedido(con, pedido_id)
+        except PIA.LeituraIAError as erro:
+            flash(f"A carta não abriu: {erro}. Veja no portal da CRA.", "danger")
+            return redirect(url_for("protesto_cra_pedidos"))
+        if pdf is None:
+            abort(404)
+        return Response(pdf, mimetype="application/pdf", headers={
+            "Content-Disposition": f'inline; filename="carta_pedido_{pedido_id}.pdf"',
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    @app.route("/protesto/ia/leituras/<int:leitura_id>/avaliar", methods=["POST"])
+    @roles_required("ADMIN", "MANAGER", "USER")
+    def protesto_ia_avaliar(leitura_id: int):
+        """A pessoa diz se a leitura da IA estava certa. ESCREVE só a avaliação:
+        o pedido da CRA e o título continuam como estavam."""
+        resposta = _campo("certa")
+        if resposta not in ("sim", "nao"):
+            abort(400)
+        try:
+            with db.transaction() as con:
+                r = PIA.avaliar(con, leitura_id, certa=resposta == "sim",
+                                nota=_campo("nota"), usuario=usuario_nome(),
+                                agora=agora())
+        except PIA.LeituraIAError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("protesto_cra_pedidos"))
+        # `audit` abre transação própria: FORA do `with`.
+        audit("PROTESTO_IA_AVALIADA", "pt_ia_leituras", leitura_id,
+              {"passo": r["passo"], "titulo_id": r["titulo_id"],
+               "veredito": r["veredito"], "avaliacao": r["avaliacao"]})
+        flash("Registrado. O pedido da CRA continua como estava.", "success")
+        return redirect(url_for("protesto_cra_pedidos") + "#leituras-ia")
 
     @app.route("/protesto/cra/consultas/<int:consulta_id>/tratar",
                methods=["POST"])

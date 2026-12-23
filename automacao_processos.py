@@ -1968,6 +1968,10 @@ MODULOS_COM_PROCESSOS = ("despesas_automacao", "onr_certidoes_auto", "andamento_
                          # o aviso não entregue mandado à Resolve, e a pergunta
                          # pelas que estão em curso (PR012, fase 4, 22/12/2026)
                          "protesto_resolve_automacao",
+                         # a carta de anuência da CRA lida pela IA, em sombra:
+                         # compara com o título e não muda nada (PR012, fase 3,
+                         # 23/12/2026)
+                         "protesto_ia_anuencia",
                          # o envio contínuo do CNM ao PGV-CNM da ONR; a carga
                          # inicial só por clique do titular (RI028, 14/12/2026)
                          "ri_pgv_cnm_envios")

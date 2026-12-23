@@ -381,17 +381,8 @@ def _centavos(bruto: Any) -> int | None:
         return None
 
 
-def _ler_xml(conteudo: str | bytes) -> dict:
-    """O arquivo de desistencia, cancelamento ou autorizacao em XML. NAO GRAVA.
-
-    Devolve a MESMA forma de `ler` — cabecalho, rodape, pracas, titulos,
-    totais e achados —, para a conferencia e a aplicacao nao saberem de que
-    forma o arquivo veio. DTD e entidade propria se recusam antes do parser,
-    como na remessa XML (`protesto_cra_xml.ler`) — E O PARSER E O DO LXML,
-    que nao expande entidade, nao le DTD e nao vai a rede
-    (`_PARSER_SEGURO`): o arquivo chega pela tela de qualquer escrevente, e a
-    guarda de texto sozinha e uma linha que alguem tira sem saber.
-    """
+def _raiz_do_xml(conteudo: str | bytes):
+    """A raiz do XML da CRA, pela porta segura de `_ler_xml`. NAO GRAVA."""
     texto = _texto_do_xml(conteudo)
     alto = texto.upper()
     if "<!DOCTYPE" in alto or "<!ENTITY" in alto:
@@ -404,9 +395,51 @@ def _ler_xml(conteudo: str | bytes) -> dict:
     # declaracao «ISO-8859-1» faria o parser decodificar de novo.
     texto = _DECLARACAO_XML.sub("", texto, count=1)
     try:
-        raiz = LXML.fromstring(texto, _parser_seguro())
+        return LXML.fromstring(texto, _parser_seguro())
     except (LXML.XMLSyntaxError, ValueError) as erro:
         raise DesistenciaError(f"O XML não abre: {erro}.") from erro
+
+
+def anexos(conteudo: str | bytes) -> list[dict]:
+    """O anexo de cada título da autorização, como veio (base64). SO LE.
+
+    Fica fora de `ler` de proposito: o resumo do arquivo circula pelas telas e
+    vai ao banco, e o anexo tem dezenas de KB por titulo.
+    """
+    saida = []
+    for el in _raiz_do_xml(conteudo).iter():
+        if not isinstance(el.tag, str):
+            continue
+        nome = _sem_espaco_de_nomes(el.tag)
+        if nome == "tr":
+            campos = (el.get("t02"), el.get("t04"), el.get("t05"), el.get("t10"))
+        elif nome == "titulo":
+            filhos = {_sem_espaco_de_nomes(f.tag): (f.text or "") for f in el
+                      if isinstance(f.tag, str)}
+            campos = tuple(filhos.get(c) for c in (
+                "numero_protocolo", "numero_titulo", "nome_devedor", "imagem"))
+        else:
+            continue
+        protocolo, numero, devedor, anexo = (str(c or "").strip() for c in campos)
+        if anexo:
+            saida.append({"protocolo": _texto(protocolo),
+                          "numero_do_titulo": _texto(numero),
+                          "devedor_nome": _texto(devedor), "anexo": anexo})
+    return saida
+
+
+def _ler_xml(conteudo: str | bytes) -> dict:
+    """O arquivo de desistencia, cancelamento ou autorizacao em XML. NAO GRAVA.
+
+    Devolve a MESMA forma de `ler` — cabecalho, rodape, pracas, titulos,
+    totais e achados —, para a conferencia e a aplicacao nao saberem de que
+    forma o arquivo veio. DTD e entidade propria se recusam antes do parser,
+    como na remessa XML (`protesto_cra_xml.ler`) — E O PARSER E O DO LXML,
+    que nao expande entidade, nao le DTD e nao vai a rede
+    (`_PARSER_SEGURO`): o arquivo chega pela tela de qualquer escrevente, e a
+    guarda de texto sozinha e uma linha que alguem tira sem saber.
+    """
+    raiz = _raiz_do_xml(conteudo)
     nome_da_raiz = _sem_espaco_de_nomes(raiz.tag)
     if nome_da_raiz in ("relatorio", "erro"):
         codigo = (raiz.findtext("codigo") or "").strip()

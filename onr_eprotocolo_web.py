@@ -132,12 +132,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return redirect(url_for("onr_eprotocolo"))
         audit("ONR_EPROTOCOLO_LIDO", "onr_ep_leituras", r.get("leitura_id"),
               {k: r.get(k) for k in ("situacao", "listados", "novos", "atualizados",
-                                     "fichas", "sobraram")} | {"dias": dias})
+                                     "fichas", "sobraram", "conferidos")} | {"dias": dias})
         if r["situacao"] == "ERRO":
             flash(f"O ONR não respondeu a leitura: {r['erro']}", "danger")
         else:
             msg = (f"e-Protocolo lido ({dias} dias): {r['listados']} na lista, "
                    f"{r['novos']} novo(s), {r['fichas']} ficha(s).")
+            if r.get("conferidos"):
+                msg += (f" {r['conferidos']} pedido(s) em aberto conferido(s) de novo pela "
+                        "ficha.")
             if r["sobraram"]:
                 msg += f" {r['sobraram']} ficha(s) ficam para a próxima leitura."
             if r["falhas"]:

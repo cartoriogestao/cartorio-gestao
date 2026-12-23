@@ -23,6 +23,7 @@
   <div class="stat"><strong>{{ vencidos }}</strong><small>segurando retorno vencido</small></div>
   <div class="stat"><strong>{{ excecoes.de_fora|length }}</strong><small>fora das filas</small></div>
   <div class="stat"><strong>{{ excecoes.esperando_o_caixa|length }}</strong><small>esperando o caixa</small></div>
+  <div class="stat"><strong>{{ instrumentos.a_assinar|length }}</strong><small>instrumentos esperando o A3</small></div>
 </section>
 
 {% if excecoes.segurando_o_retorno %}
@@ -127,6 +128,75 @@
   {% endif %}
 </section>
 {% endfor %}
+
+{# DEPOIS DO SELO, O INSTRUMENTO (PR14). O selo do protesto dado aqui já emite o
+   instrumento; o que não saiu, ou foi selado em outra tela, aparece abaixo. #}
+<section class="panel" id="selados-sem-instrumento" data-selados-sem-instrumento>
+  <div class="panel-head">
+    <span>Protestos selados sem instrumento</span>
+    <small>{{ instrumentos.a_emitir|length }}</small>
+  </div>
+  {% if instrumentos.a_emitir %}
+  <p style="padding:14px 14px 0"><small>
+    O selo já foi dado; falta emitir o instrumento, que gasta o número do
+    exercício e vai para a assinatura com o A3.
+  </small></p>
+  <form method="post" action="{{ url_for('protesto_instrumentos_emitir_lote') }}"
+        data-emitir-depois-do-selo>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="voltar" value="{{ url_for('protesto_pronto_para_selar') }}">
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Título</th><th>Protocolo</th><th>Devedor</th></tr></thead>
+      <tbody>
+      {% for t in instrumentos.a_emitir[:instrumentos.limite] %}
+        <tr data-sem-instrumento="{{ t.titulo_id }}">
+          <td><input type="hidden" name="titulo_id" value="{{ t.titulo_id }}">
+              <a href="{{ url_for('protesto_titulo', titulo_id=t.titulo_id) }}"
+                >{{ t.numero_titulo or t.titulo_id }}</a></td>
+          <td><small>{{ t.protocolo or '—' }}</small></td>
+          <td>{{ t.devedor or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% if user and not user.eh_robo %}
+    <p style="padding:0 14px 14px">
+      <button class="button primary">Emitir o instrumento destes {{ [instrumentos.a_emitir|length, instrumentos.limite]|min }}</button>
+    </p>
+    {% endif %}
+  </form>
+  {% else %}
+  <p style="padding:14px"><small>Todo protesto selado já tem instrumento.</small></p>
+  {% endif %}
+</section>
+
+<section class="panel" id="esperando-o-a3" data-esperando-o-a3>
+  <div class="panel-head">
+    <span>Instrumentos esperando a assinatura com o A3</span>
+    <small>{{ instrumentos.a_assinar|length }}</small>
+  </div>
+  {% if instrumentos.a_assinar %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Instrumento</th><th>Protocolo</th><th>Emitido em</th></tr></thead>
+    <tbody>
+    {% for i in instrumentos.a_assinar[:30] %}
+      <tr data-a-assinar="{{ i.id }}">
+        <td><a href="{{ url_for('protesto_titulo', titulo_id=i.titulo_id) }}"
+              >{{ i.numero }}/{{ i.ano }}</a></td>
+        <td><small>{{ i.protocolo or '—' }}</small></td>
+        <td><small>{{ (i.emitido_em or '')[:16]|replace('T', ' ') }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p style="padding:0 14px 14px">
+    <a class="button primary" href="{{ url_for('protesto_instrumentos') }}#a-assinar"
+      >Assinar com o A3 em Instrumentos</a>
+  </p>
+  {% else %}
+  <p style="padding:14px"><small>Nenhum instrumento esperando o A3.</small></p>
+  {% endif %}
+</section>
 
 <section class="panel" id="quem-sela" data-quem-sela>
   <div class="panel-head"><span>Quem sela</span></div>

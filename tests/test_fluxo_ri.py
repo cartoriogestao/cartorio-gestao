@@ -937,6 +937,8 @@ def test_cada_modelo_de_ato_da_casa_lavra_sela_e_sai_igual_no_termo_e_na_certida
                   objeto="Imóvel urbano na Rua Exemplo, 30, Cidade Exemplo")
     m = _abrir_matricula(casa, p)
     extra = {}
+    if codigo == "R-TITULO-DOMINIO":
+        extra.update(doitu_dominio="uniao", doitu_fonte="Título e matrícula de teste")
     if cancela:
         _lavrar(casa, m, tipo="R", teor="HIPOTECA de exemplo, a ser cancelada pelo modelo.",
                 natureza="Hipoteca", prenotacao=p, cx=cx, itens=["16.3.14"],

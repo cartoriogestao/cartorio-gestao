@@ -272,7 +272,11 @@ def test_a_parte_cadastrada_pelo_balcao_ja_nasce_pesquisavel(cg_casa_logada):
                           # contrato vizinho, depois dos tres de 18/09.
                           "base_calculo": "100.000,00",
                           "parte_nome": nome,
-                          "parte_papel": "proprietário", "csrf_token": _token(html)}),
+                          "parte_papel": "proprietário",
+                          # o «TITULO DE DOMINIO» do teor pede a conferência DOITU (#843)
+                          "doitu_dominio": "outro",
+                          "doitu_fonte": "Matrícula de origem, R-01 (fictício)",
+                          "csrf_token": _token(html)}),
                     follow_redirects=True)
 
     con = banco(s)

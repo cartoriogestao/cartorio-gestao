@@ -1,6 +1,8 @@
 {% extends 'base.html' %}
 {% block heading %}<h1>DOI da serventia &mdash; Declaração sobre Operações Imobiliárias</h1>{% endblock %}
 {% block content %}
+<p><a class="btn" href="{{ url_for('ri_doitu') }}">DOITU · Terrenos da União</a></p>
+
 {# NO LAYOUT NOVO, O MÊS E O BOTÃO DE GERAR VÊM PRIMEIRO — 30/10/2026. A lista dos meses que devem satisfação
    sai do calendário, e empurrava o resto da tela para baixo de dezenas de linhas. Aqui ela é um quadro: o
    título diz quantos há, quantos venceram e quais ainda estão no prazo, e ele já vem aberto quando são

@@ -612,12 +612,14 @@ PAI: dict[str, tuple[str, str]] = {
     "onr_saec_ficha": ("RI", "Centrais e obrigações"),
     "onr_saec_responder": ("RI", "Centrais e obrigações"),
     "onr_cobranca_nova": ("RI", "Centrais e obrigações"),
+    "ri_doitu": ("RI", "Centrais e obrigações"),  # DOITU, aberta pelo botão da tela da DOI
     "onr_cobranca_gerar": ("RI", "Centrais e obrigações"),
     "onr_cobranca_ficha": ("RI", "Centrais e obrigações"),
     "onr_pedidos_avisos": ("RI", "Centrais e obrigações"),     # A005: pedidos do ONR parados
     "onr_intimacao_ficha": ("RI", "Protocolo"),                # A005: a ficha da e-Intimação
     "ri_onr_endereco": ("RI", "Centrais e obrigações"),
     "ri_onr_indicador": ("RI", "Centrais e obrigações"),
+    "ri_doitu": ("RI", "Centrais e obrigações"),     # DOITU: aberta pela tela da DOI
     "onr_ir_conferir": ("RI", "Centrais e obrigações"),
     # A FILA DE CONFERÊNCIA DAS FICHAS (RI009, #499): a ficha de um item e a auditoria da
     # fila abrem dentro da seção da lista (25/11/2026, junção da 3.7.22).

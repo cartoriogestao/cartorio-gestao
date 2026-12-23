@@ -770,6 +770,9 @@ def abrir_registro(con: sqlite3.Connection, *, serie: str, sv: dict,
         if existente:
             return {"registro_id": int(existente["id"]), "reaproveitado": True}
 
+    import doitu
+    decisao_tu = (doitu.conferir((natureza or "") + " " + (teor or ""), doitu.formulario(), RgError)
+                  if s.atribuicao == 4 and origem != "EOFICIO" else None)
     registro_id = int(bd.escrever(
         """INSERT INTO rg_registros(atribuicao, serie, natureza,
                requerente_nome, requerente_documento, situacao, teor,
@@ -788,6 +791,7 @@ def abrir_registro(con: sqlite3.Connection, *, serie: str, sv: dict,
            RETURNING id""",
         (registro_id, "REGISTRO", agora, teor, teor_formato, origem, agora,
          usuario))[0]["id"])
+    doitu.gravar(bd, decisao_tu, "RTD", ato_id, f"RTD {registro_id} · registro", agora, agora)
     # à parte do INSERT de sempre: o ato sem declaração (o Livro B do RTD,
     # a carga do acervo) se grava exatamente como antes
     _gravar_declaracoes_do_ato(bd, ato_id, declaradas, lista)
@@ -1076,6 +1080,9 @@ def lancar_averbacao(con: sqlite3.Connection, registro_id: int, *, teor: str,
     if len(razao) < 10:
         raise RgError(
             "O teor da averbação precisa de pelo menos dez letras.")
+    import doitu
+    decisao_tu = (doitu.conferir(razao, doitu.formulario(), RgError)
+                  if reg["atribuicao"] == 4 else None)
     lista = _conferir_lista(reg["serie"], lista_presenca)
 
     bd = banco(con)
@@ -1086,6 +1093,7 @@ def lancar_averbacao(con: sqlite3.Connection, registro_id: int, *, teor: str,
            RETURNING id""",
         (registro_id, "AVERBACAO", agora, razao, teor_formato, origem, agora,
          usuario))[0]["id"])
+    doitu.gravar(bd, decisao_tu, "RTD", ato_id, f"RTD {registro_id} · AV {ato_id}", agora, agora)
     _gravar_declaracoes_do_ato(bd, ato_id, {}, lista)
 
     lugar = ESC.reservar(con, reg["serie"], "rg_atos", ato_id, sv=sv,

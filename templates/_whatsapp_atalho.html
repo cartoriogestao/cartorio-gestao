@@ -35,4 +35,8 @@
 </a>
 {% endif %}
 <script defer src="{{ url_for('static', filename='whatsapp_atalho.js') }}?v={{ VERSION }}"></script>
+{# A CHAMADA (22/12/2026): cliente esperando resposta de pessoa toma a tela (`wa_chamada`). #}
+<span hidden data-wa-chamada data-url="{{ url_for('whatsapp_chamadas') }}" data-csrf="{{ csrf_token }}"></span>
+<link rel="stylesheet" href="{{ url_for('static', filename='wa_chamada.css') }}?v={{ VERSION }}">
+<script defer src="{{ url_for('static', filename='wa_chamada.js') }}?v={{ VERSION }}"></script>
 {% endif %}

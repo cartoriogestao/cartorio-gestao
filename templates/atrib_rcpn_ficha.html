@@ -458,6 +458,9 @@
 {% if not abas or 'averbacoes' in portas_da_ficha %}
 <div class="actions" style="margin:0 0 10px" data-fase="averbacoes">
   <a class="button" href="{{ url_for('rcpn_etiqueta_averbacao_ajuste') }}">Ajustar etiqueta de averbação (mm)</a>
+  {% if user.role == 'ADMIN' and atos_tirados_do_script is defined %}{% set _tirados_do_script = atos_tirados_do_script(assento.id) %}{% if _tirados_do_script %}
+  <a class="button" data-atos-tirados-do-script href="{{ url_for('rcpn_atos_tirados_do_script', assento_id=assento.id) }}">Atos tirados do script ({{ _tirados_do_script }})</a>
+  {% endif %}{% endif %}
 </div>
 {% endif %}
 {# A DIVISAO TRIPARTITE, que a inspecao de 12/08/2026 cobra: cada bloco no seu
@@ -484,7 +487,12 @@
       {% for a in blocos[bloco] %}
       <tr>
         <td>{{ a.data_ato }}</td>
-        <td>{{ a.teor or '—' }}</td>
+        <td>{{ a.teor or '—' }}
+          {# O ATO QUE O SCRIPT DA MARGEM GRAVOU POR ENGANO (T088, 15/12/2026): só o
+             oficial o tira, pela tela, com motivo; a tela confere o resto. #}
+          {% if user.role == 'ADMIN' and ato_do_script_tiravel is defined and ato_do_script_tiravel(a) %}
+          <div data-tirar-do-script="{{ a.id }}" style="margin-top:6px"><a href="{{ url_for('rcpn_ato_tirar_do_script', ato_id=a.id) }}"><small>Tirar (gravado pelo script da margem)</small></a></div>
+          {% endif %}</td>
         <td><small>{{ a.lavrou or a.criado_por or '—' }}{% if a.declarado %}{% if autoria_declarada.login %} ({{ autoria_declarada.login }}){% endif %} <em>(declarado pelo agente)</em>{% endif %}</small></td>
         <td>{{ a.fundamento or '—' }}
           {# O RESUMO DO ATO (T067-D, 11/12/2026): é o que vai ao SIRC como

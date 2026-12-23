@@ -81,6 +81,7 @@ import papeis as PAP
 # chamada de tela, e nao so de quem sela.
 import selador
 import selo as SELO
+import selo_documento as SDOC
 
 _LOG = logging.getLogger(__name__)
 
@@ -3568,7 +3569,11 @@ def dados_para_o_aparelho(dados: Any) -> Any:
     razao sao todos «Ato: 13.1», e o `13.1.8` foi recusado pelo TJ («Nao foi
     encontrado um ato para o codigo informado»). So o envelope do aparelho troca
     de codigo: a cobertura (item pago no protocolo) continua lendo o 13.1.N.
+
+    E A PARTE SEM CPF VAI SO COM O NOME (P011, 22/12/2026), em todo envelope:
+    o TJ recusa `documento: ""` pelo tamanho. Ver `selo_documento`.
     """
+    dados = SDOC.sem_campo_vazio(dados)
     ato = dados.get("ato") if isinstance(dados, dict) else None
     if (isinstance(ato, dict)
             and _SUBITEM_DA_FAIXA_13_1.match(str(ato.get("codigo") or "").strip())):
@@ -3653,6 +3658,17 @@ def obter_selo(db, pasta_de_dados: Any, *, caminho: str, dados: dict,
     referencia = referencia_do_selo(referencia, tabela, ato_id)
     if tabela is None or ato_id is None:
         tabela, ato_id = ato_da_referencia(referencia)
+    # O DOCUMENTO DA PARTE ANTES DA COBERTURA (P011, 22/12/2026): o que o TJ
+    # recusaria não reserva item nem vai à rede. O selo que já existe para
+    # este ato não se compra de novo, e por isso não se confere.
+    recusa = SDOC.recusa_do_envelope(caminho, dados, tabela)
+    if recusa:
+        with db.connect() as con:
+            ja_tem = _selo_ja_obtido(
+                banco(con), cns=cns, atribuicao=atribuicao,
+                referencias=grafias_da_referencia(recebida, tabela, ato_id))
+        if not ja_tem:
+            raise SDOC.DocumentoDaParteInvalido(recusa)
     _conferir_as_orfas(db, agora=agora)
     try:
         with db.transaction() as con:

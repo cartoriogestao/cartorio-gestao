@@ -28,6 +28,10 @@ NÃO BLOQUEIA (decisão do pedido): com vermelho o botão de lavrar avisa e
 oferece «assim mesmo». Quem decide continua sendo quem lavra, e o selo
 continua saindo DEPOIS do ato (27/08/2026) com o protocolo que o escrevente
 confirmou (22/10/2026).
+
+O DOCUMENTO DA PARTE É A EXCEÇÃO (P011, 22/12/2026): CPF ou CNPJ que o TJ
+recusaria deixa o sinal vermelho e sem «assim mesmo» (`impede`), porque a
+trava do selo não faz o pedido. A régua é a mesma: `selo_documento`.
 """
 from __future__ import annotations
 
@@ -44,6 +48,10 @@ TITULOS = {
     VERMELHO: "Selo: falta acertar o caixa antes de lavrar",
     AMARELO: "Selo: confira o item antes de lavrar",
 }
+
+TITULO_DO_DOCUMENTO = "Selo: corrija o documento da parte antes de lavrar"
+TITULO_DO_DOCUMENTO_E_DO_CAIXA = (
+    "Selo: corrija o documento da parte e acerte o caixa antes de lavrar")
 
 NOMES_DOS_GRUPOS = {"13": "Notas", "14": "Registro Civil", "15": "RTD e PJ",
                     "16": "Registro de Imóveis", "17": "Protesto"}
@@ -500,4 +508,25 @@ def sinal_do_formulario(con, *, tabela: Any, usuario: Any, form,
         online=bool(lido.get("online")),
         sem_item=bool(lido.get("sem_item")) and not pedidos,
         caixa_da_tela=lido.get("caixa_da_tela"))
-    return sinal
+    return _com_o_documento_da_parte(con, sinal, tabela=tabela, form=form,
+                                     sem_item=bool(lido.get("sem_item")))
+
+
+def _com_o_documento_da_parte(con, sinal: dict, *, tabela: str, form,
+                              sem_item: bool = False) -> dict:
+    """Junta ao sinal a parte com o documento que o TJ recusaria. Só LÊ.
+
+    Vale também para o ato isento e com a trava desligada: o TJ confere o
+    documento do mesmo jeito. O ato sem item da tabela (o acervo) pode não
+    pedir selo: mostra, mas não impede.
+    """
+    import selo_documento as SDOC
+    defeitos = SDOC.defeitos_da_tela(con, tabela, form)
+    if not defeitos:
+        return sinal
+    caixa = sinal["linhas"] if sinal["cor"] != VERDE else []
+    return {**sinal, "cor": VERMELHO, "impede": not sem_item,
+            "titulo": (TITULO_DO_DOCUMENTO if not caixa
+                       or sinal["cor"] == AMARELO
+                       else TITULO_DO_DOCUMENTO_E_DO_CAIXA),
+            "linhas": defeitos + caixa}

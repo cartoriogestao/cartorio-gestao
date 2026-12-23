@@ -406,7 +406,10 @@ def _zip_com_senha() -> str:
     (anexo(**{f"a{i}_txt": b"x" for i in range(PIAA.MAXIMO_DE_ARQUIVOS + 1)}), "tamanho"),
     (anexo(carta_pdf=b"%PDF" + b"0" * (PIAA.MAXIMO_ABERTO + 1)), "tamanho"),
     (_zip_com_senha(), "senha"),
-])
+# Nomes fixos: o ZIP leva a hora em que foi montado, e com o próprio anexo no nome do caso
+# os workers do xdist coletavam nomes diferentes e a parte inteira caía.
+], ids=["zip-quebrado", "nao-base64", "sem-pdf", "dois-pdf", "executavel", "zip-dentro",
+        "arquivos-demais", "pdf-grande", "zip-com-senha"])
 def test_o_anexo_que_foge_da_regra_nao_se_abre(papel, frase):
     with pytest.raises(PIA.LeituraIAError) as erro:
         PIAA.abrir_anexo(papel)

@@ -131,6 +131,10 @@ CHAMADAS_POR_DIA = {
     "ri_qualificacao_ia": 20,
     # O PDF SÓ DE IMAGEM DO MALOTE (02/12/2026): uma chamada por expediente.
     "malote_leitura_imagem": 40,
+    # A CARTA DE ANUÊNCIA DO PROTESTO (23/12/2026): uma chamada por carta. A
+    # rotina já para em dez cartas e em um dólar por dia; este é o teto de quem
+    # mudar aqueles.
+    "protesto_ia_anuencia": 30,
 }
 
 # ------------------------------------------------------------------ o catálogo
@@ -279,6 +283,31 @@ CATALOGO: tuple[dict[str, Any], ...] = (
         "nao_faz": "não decide, não responde, não arquiva",
         "teto": ("ia_catalogo", "CHAMADAS_POR_DIA", "chamadas ao provedor por dia",
                  "malote_leitura_imagem"),
+        "chave": CHAVE_FORA_DO_BANCO,
+    },
+    {
+        "codigo": "protesto_ia_anuencia",
+        "nome": "Leitura da carta de anuência do protesto (em sombra)",
+        "modulo": "protesto_ia_anuencia",
+        "onde": "rotina PROTESTO_IA_ANUENCIA; as leituras ficam em Protesto → "
+                "Pedidos da CRA",
+        "finalidade": "copiar da carta do credor o número do título, o credor, o "
+                      "devedor, o valor e a autorização, para a regra comparar com "
+                      "o título protestado",
+        "inciso": "II",
+        "enquadramento": "triagem de documentos",
+        "dado": "o texto do PDF da carta (até 5 páginas), de título protestado com "
+                "pedido de cancelamento em aberto",
+        "mascara": "sim: nomes, documentos, endereço e telefone viram marcas antes "
+                   "de subir e voltam só na resposta, dentro da casa; sobrou dado, a "
+                   "carta não sobe",
+        "mascarado": True,
+        "revisao_humana": "a pessoa abre a carta e diz se a leitura está certa; o "
+                          "placar conta os acertos e o erro grave",
+        "nao_faz": "não cancela, não fecha o pedido, não cobra, não sela, não fala "
+                   "com a CRA e não diz que a assinatura vale",
+        "teto": ("ia_catalogo", "CHAMADAS_POR_DIA", "chamadas ao provedor por dia",
+                 "protesto_ia_anuencia"),
         "chave": CHAVE_FORA_DO_BANCO,
     },
     {

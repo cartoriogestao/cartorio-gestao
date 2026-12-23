@@ -685,6 +685,7 @@ MIGRACOES: tuple[tuple[str, str, str], ...] = (
     ("cx_protocolos", "virou_servico_em", "TEXT"),
     ("cx_protocolos", "virou_servico_por", "TEXT"),
     ("cx_protocolos", "virou_servico_motivo", "TEXT"),
+    ("cx_protocolos", "pronto_para_lavrar", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Funcoes possiveis de quem atende ao balcao, na nomenclatura da Lei 8.935/94

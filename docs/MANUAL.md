@@ -526,21 +526,23 @@ usar o saldo não é receita nova; devolver gera saída, com motivo.
 **Um item pago em duas formas** (parte em dinheiro ou Pix, parte no cartão
 pela Parcela Express): lance a parte em espécie ou Pix como **depósito prévio**
 do protocolo e emita a **cobrança** pelo que falta (o valor já vem sugerido).
-Quando o banco confirma, os dois depósitos se somam e o item é quitado; o
-recibo do protocolo lista cada forma com o seu valor. Enquanto a soma não fecha,
-o item continua a pagar, o selo fica travado e a ficha diz «parcial: falta
-R$ X». O **Quitar todos** grava uma forma só para o lote: para dividir entre
-formas, quite item a item.
+Quando o banco confirma, os depósitos ficam no protocolo. Com **Pronto para
+Lavrar** marcado, a soma que cobre o valor pendente quita o item, e o recibo
+lista cada forma com o seu valor. Enquanto a soma não fecha, o item continua a
+pagar, o selo fica travado e a ficha diz «parcial: falta R$ X». O **Quitar
+todos** grava uma forma só para o lote: para dividir entre formas, quite
+item a item.
 
 **Com a cobrança pela instituição de pagamento ligada**, o item pago em
 **dinheiro** se quita direto. Pix, cartão, transferência, depósito bancário ou
 boleto recebidos por fora dela pedem a afirmação do motivo e a ciência.
 
 **Quitação quando entra o valor completo** (titular, 09/12/2026): a rodada da
-cobrança (a cada 30 minutos) olha de novo os protocolos com depósito prévio de
-saldo. Quando o saldo dos depósitos do protocolo é **exatamente** o que falta
-dos itens com valor, ela quita todos esses itens, um uso por depósito, e lança o
-uso no caixa bancário. Isso vale também quando o complemento entrou depois, no
+cobrança (a cada 30 minutos) olha de novo os protocolos com saldo em depósito
+prévio e **Pronto para Lavrar** marcado. A opção já vem desmarcada. Quando o
+saldo dos depósitos do protocolo é **exatamente** o que falta dos itens com
+valor, ela quita todos esses itens, um uso por depósito, e lança o uso no
+caixa bancário. Isso vale também quando o complemento entrou depois, no
 balcão, como depósito. Pagamento parcial não quita nada. Pagamento a mais
 também não quita: ele pode ser pagamento em dobro, e o oficial decide entre
 devolver e usar. O protocolo com estorno de parte fica com o balcão. **Item de

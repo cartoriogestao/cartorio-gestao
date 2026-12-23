@@ -217,9 +217,9 @@ def protocolo(cg_casa_logada):
     with db.transaction() as con:
         p = banco(con).escrever(
             """INSERT INTO cx_protocolos (numero, data_abertura, interessado,
-                   interessado_documento, criado_em)
+                   interessado_documento, criado_em, pronto_para_lavrar)
                VALUES ('2026.11.900', '2026-11-05', 'FULANA DE TAL', '00000000191',
-                       '2026-11-05T09:00:00') RETURNING id""", ())
+                       '2026-11-05T09:00:00', 1) RETURNING id""", ())
         protocolo_id = int(p[0]["id"])
         banco(con).escrever(
             """INSERT INTO cx_protocolo_atos (protocolo_id, descricao, valor_total)

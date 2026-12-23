@@ -1880,6 +1880,20 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     # O AUDITOR ve a tela; o que ela GRAVA (POST) exige papel que pratica ato.
     @roles_required("ADMIN", "MANAGER", "USER", metodos=("POST",))
     def caixa_protocolo(protocolo_id):
+        if request.method == "POST" and request.form.get("acao") == "pronto_para_lavrar":
+            pronto = request.form.get("pronto_para_lavrar") == "1"
+            try:
+                with db.transaction() as con:
+                    mudou = CXP.definir_pronto_para_lavrar(con, protocolo_id, pronto=pronto)
+            except CXP.ProtocoloError as erro:
+                flash(str(erro), "danger")
+            else:
+                if mudou:
+                    audit("PROTOCOLO_PRONTO_PARA_LAVRAR", "PROTOCOLO", protocolo_id,
+                          {"pronto_para_lavrar": pronto})
+                flash("Opção Pronto para Lavrar atualizada.", "success")
+            return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id, _anchor="itens"))
+
         if request.method == "POST" and request.form.get("acao") == "contato":
             # Telefone e e-mail mudam com frequencia e nao sao ato: podem ser
             # corrigidos direto, com registro na auditoria.

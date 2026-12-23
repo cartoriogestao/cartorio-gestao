@@ -1339,17 +1339,16 @@
     </div>
     {% endif %}
     {% if minuta_doi %}
-    <div data-minuta-doi-campos hidden>
-      {% for k, v in minuta_doi.items() %}
-      <input type="hidden" name="{{ k }}" value="{{ v }}">
-      {% endfor %}
-    </div>
+    {# Os campos da DOI guardados na revisão vão soltos no formulário (ocultos, sem
+       caixa em volta): bloco sem data-passo ficaria fora da régua dos passos. #}
+    {% for k, v in minuta_doi.items() %}
+    <input type="hidden" name="{{ k }}" value="{{ v }}" data-minuta-doi-campo>
+    {% endfor %}
     <script>
     (function () {
-      var box = document.querySelector('#form-lavrar-ato [data-minuta-doi-campos]');
-      if (!box) return;
-      var f = box.closest('form'); if (!f) return;
-      Array.prototype.slice.call(box.querySelectorAll('input[type="hidden"]')).forEach(function (h) {
+      var f = document.getElementById('form-lavrar-ato');
+      if (!f) return;
+      Array.prototype.slice.call(f.querySelectorAll('input[type="hidden"][data-minuta-doi-campo]')).forEach(function (h) {
         var alvos = Array.prototype.slice.call(f.querySelectorAll('[name="' + h.name + '"]'))
           .filter(function (el) { return el !== h; });
         if (!alvos.length) return;

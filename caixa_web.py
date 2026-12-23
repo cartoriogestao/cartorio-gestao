@@ -3068,6 +3068,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                                         protocolo_id=protocolo_id))
             audit("PROTOCOLO_ITEM_QUITADO", "PROTOCOLO", protocolo_id,
                   {"item": item_id, "lancamento": r["lancamento_id"],
+                   "forma": forma, "valor": r["valor"],
                    **auditoria_do_pagamento(anterior, agora[:10])})
             if ciencia:
                 audit("AFIRMACAO_EXPRESSA", "PROTOCOLO", protocolo_id, {
@@ -3175,6 +3176,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     # ele entrou sem um clique proprio.
                     audit("PROTOCOLO_ITEM_QUITADO", "PROTOCOLO", protocolo_id,
                           {"item": item_id, "lancamento": r["lancamento_id"],
+                           "forma": forma, "valor": r["valor"],
                            "em_lote": True, **auditoria_do_pagamento(anterior, agora[:10])})
                     quitados += 1
                     soma_quitada += centavos(r["valor"])

@@ -106,7 +106,12 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
          # rotina da serventia, como responsável ou suplente — para todos, também
          # o escrevente. Porta única: o cadastro mora em Gestão.
          ("Minha rotina", (
-             _i("Minha rotina", "rotina_minha", termos="rotina tarefa manutencao do dia feito"),)),
+             _i("Minha rotina", "rotina_minha", termos="rotina tarefa manutencao do dia feito"),
+             # MEU DIA DO REGISTRO CIVIL (22/12/2026), fatia 1 «Ver», só leitura. No
+             # menu, só o oficial; o escrevente ligado na chave `meu_dia_rcpn_usuarios`
+             # entra pelo atalho de «Minha rotina» (`meu_dia_web`).
+             _i("Meu dia — Registro Civil", "meu_dia", A,
+                termos="meu dia checklist crc sirc digitalizacao anotacao funai pendente ato")),),
          # A COMUNICAÇÃO (T028, 28/11/2026): as conversas de todos e os avisos da
          # gerência que insistem até «estou fazendo». A porta de todo dia é o botão
          # da coluna da direita; aqui ficam a tela cheia e o acompanhamento.
@@ -540,6 +545,8 @@ ATALHOS: dict[str, str] = {
 # existe para impedir.
 PAI: dict[str, tuple[str, str]] = {
     # A rotina da serventia: o formulário abre dentro da seção do cadastro.
+    # O escrevente ligado não tem «Meu dia» no menu (só o oficial tem): o lugar é este.
+    "meu_dia": ("TRABALHO", "Minha rotina"),
     "rotina_nova": ("GESTAO", "Rotina da serventia"),
     "rotina_editar": ("GESTAO", "Rotina da serventia"),
     "caixa_protocolos": ("CAIXA", "Protocolo geral"),

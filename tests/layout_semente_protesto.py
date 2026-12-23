@@ -33,7 +33,12 @@ from unittest import mock
 import layout_ensaio as E
 
 #: Rota com número que não tem como abrir aqui: endpoint -> o motivo.
-SEM_SEMENTE: dict[str, str] = {}
+SEM_SEMENTE: dict[str, str] = {
+    "protesto_cra_pedido_carta": (
+        "não é tela: devolve a carta de anuência do pedido em PDF (`Response`), lida do arquivo guardado "
+        "da CRA; a semente não guarda carta da CRA e, sem ela, a rota só responde 404. A tela é "
+        "`protesto_cra_pedidos`."),
+}
 
 #: Um título para cada estado: `casa.ids["protesto_<chave>"]` e a situação em que ele fica.
 #: `test_layout_fichas_protesto` lê esta tabela.

@@ -13,6 +13,11 @@ defeito real.
 - **`audit()` abre transação própria**: chame-o **fora** de
   `with db.transaction()`, senão ele trava contra a transação de fora. `q` e
   `q1` também abrem conexão própria.
+- **A auditoria espera a trava só 800 ms.** Passou disso, a linha vai para um
+  arquivo em `<dados>/auditoria_pendente/` e o servidor a grava em um ou dois
+  minutos, com a hora do fato e a chave `gravacao_posterior` em `details`
+  (`auditoria_pendente.py`). Quem lê a auditoria pela ordem do tempo usa `ts`,
+  e não `id`. Não apague os arquivos dessa pasta: cada um é a única cópia da linha.
 - **Módulo de domínio primeiro, com `con` recebido; a rota só liga os fios.**
   O que se testa é o domínio. As telas desabilitam o que não cabe por
   educação; o domínio recusa por dever.

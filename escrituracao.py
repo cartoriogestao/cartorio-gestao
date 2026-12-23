@@ -591,6 +591,97 @@ def reservar(con, serie: str, tabela: str, referencia: int,
     }
 
 
+def _nome_curto(s: Serie) -> str:
+    """'Livro C — Registro de Óbito' -> 'Livro C'. O nome inteiro quando não há travessão."""
+    return s.nome.split(" — ")[0].strip()
+
+
+def previsao(con, serie: str, *, dia: str | None = None,
+             paginas: Any = 1) -> dict:
+    """Onde o PRÓXIMO ato da série cai, pela mesma regra de `reservar`. SÓ LÊ.
+
+    O LIVRO ESGOTADO (RC018, 15/12/2026). A conferência da lavratura mostrava
+    «Livro 5, folha 301» num Livro C de 300 folhas, porque lia `folha_atual`
+    sem olhar o limite. A reserva, na hora de lavrar, encerra o livro esgotado
+    e abre o seguinte na folha 1 — a tela dizia uma coisa e o livro outra.
+    Aqui a previsão faz as mesmas contas da reserva (`livro_da_vez`,
+    `_proxima_posicao`, `folhas_para`, `ultima_folha`, `numero_do_proximo_livro`,
+    `proximo_numero` sem consumir) e não escreve nada: tela de leitura lê.
+
+    Devolve:
+        serie, livro_id (None quando o ato vai para livro que ainda não
+        existe), livro_numero, livro_novo, encerra_livro, folha, verso,
+        rotulo, ordem, termo, transborda, recusa, aviso.
+
+    `aviso` vem vazio quando o ato cabe no livro aberto. Nos outros casos diz
+    o que a reserva vai fazer:
+      - livro esgotado: encerra e abre o seguinte, na folha 1;
+      - série que transborda: o último registro passa do fim do livro;
+      - livro diário cheio: a reserva recusa (`recusa=True`, sem folha);
+      - nenhum livro aberto: abre o primeiro (ou o do dia), na folha 1.
+    """
+    s = serie_de(serie)
+    n_paginas = max(1, _inteiro(paginas) or 1)
+    bd = banco(con)
+    curto = _nome_curto(s)
+    resposta = {
+        "serie": serie, "livro_id": None, "livro_numero": None,
+        "livro_novo": False, "encerra_livro": False, "folha": None,
+        "verso": False, "rotulo": "", "ordem": 1, "termo": None,
+        "transborda": False, "recusa": False, "aviso": "",
+    }
+    livro = livro_da_vez(bd, serie, dia=dia)
+
+    def _no_livro_novo(numero: str) -> None:
+        # `abrir_livro` abre na folha 1; num livro vazio a primeira face livre
+        # é a 1 (frente), ordem 1, nas duas regras de `_proxima_posicao`.
+        resposta.update(livro_id=None, livro_numero=numero, livro_novo=True,
+                        folha=1, verso=False, ordem=1)
+
+    if not livro:
+        numero = numero_do_proximo_livro(bd, serie)
+        _no_livro_novo(numero)
+        onde = f" do dia {dia}" if s.diario and dia else ""
+        resposta["aviso"] = (
+            f"Não há {curto}{onde} aberto; ao registrar, o sistema abre o "
+            f"{curto} nº {numero}, que começa na folha 1.")
+    else:
+        folha, verso, ordem = _proxima_posicao(bd, s, livro)
+        precisa = LN.folhas_para(s, n_paginas) if s.folha_nova else 1
+        limite = ultima_folha(livro)
+        resposta.update(livro_id=int(livro["id"]), livro_numero=livro["numero"],
+                        folha=folha, verso=bool(verso), ordem=ordem)
+        if folha + precisa - 1 > limite:
+            if s.transborda:
+                resposta["transborda"] = True
+                resposta["aviso"] = (
+                    f"O {curto} nº {livro['numero']} tem {limite} folhas e o "
+                    f"próximo registro começa na folha {folha}: nesta série o "
+                    f"último registro passa do fim do livro, sem trocar de "
+                    f"livro no meio do ato.")
+            elif s.diario:
+                resposta.update(recusa=True, folha=None)
+                resposta["aviso"] = (
+                    f"O {curto} do dia {dia} não tem mais folha livre; o "
+                    f"sistema recusa o registro até se abrir o do dia "
+                    f"seguinte ou ampliar este.")
+            else:
+                numero = numero_do_proximo_livro(bd, serie)
+                _no_livro_novo(numero)
+                resposta["encerra_livro"] = True
+                resposta["aviso"] = (
+                    f"O {curto} nº {livro['numero']} está esgotado; ao "
+                    f"registrar, o sistema encerra o livro e abre o {curto} "
+                    f"nº {numero}, que começa na folha 1.")
+
+    if resposta["folha"] is not None:
+        resposta["rotulo"] = (
+            LN.faces_de(s, resposta["folha"], n_paginas)[0] if s.folha_nova
+            else rotulo_folha(resposta["folha"], verso=resposta["verso"]))
+    resposta["termo"] = proximo_numero(bd, serie, consumir=False, dia=dia)
+    return resposta
+
+
 def lugar_de(con, tabela: str,
              referencia: int) -> dict | None:
     """O lugar de inicio de um ato, ou None. So LE."""
@@ -1034,6 +1125,10 @@ def panorama(con,
             "livro_numero": aberto["numero"] if aberto else None,
             "dia": aberto["dia"] if aberto else None,
             "folha_livre": folha_livre(bd, aberto) if aberto else None,
+            # O livro aberto que já não recebe ato diz o que a reserva fará
+            # (RC018): «301 de 300» sozinho não avisava que o livro vira.
+            "aviso": (previsao(bd, codigo, dia=aberto["dia"])["aviso"]
+                      if aberto else ""),
             "folhas": int(aberto["folhas"]) if aberto else s.folhas,
             "proximo_numero": (
                 proximo_numero(bd, codigo, consumir=False,

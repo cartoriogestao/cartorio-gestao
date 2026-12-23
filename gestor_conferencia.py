@@ -2922,8 +2922,8 @@ def conferir(con: sqlite3.Connection, hoje: date, *,
     Num banco onde o gestor nunca rodou, `ge_envios` não existe — e a regra
     tem de entender isso como «nada registrado», e não quebrar.
     """
-    from gestor_schema import init_gestor_schema
-    init_gestor_schema(con)
+    from gestor_schema import garantir_gestor_schema
+    garantir_gestor_schema(con)
     achados: list[dict] = []
     for nome, regra in REGRAS:
         try:

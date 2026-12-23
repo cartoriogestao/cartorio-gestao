@@ -320,6 +320,20 @@ def init_gestor_schema(con) -> None:
             bd.escrever(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
 
 
+def garantir_gestor_schema(con) -> None:
+    """`init_gestor_schema` só quando falta tabela ou coluna. Em dia, SÓ LÊ.
+
+    `CREATE TABLE IF NOT EXISTS` passa por `escrever`, que pega a trava única de
+    gravação mesmo sem nada a criar — e a conferência, que só lê, a segurava até
+    o fim (P014, 22/12/2026). Quem lê chama esta; quem sobe o esquema, a outra."""
+    bd = banco(con)
+    tabelas = re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA)
+    if (all(bd.tem_tabela(t) for t in tabelas)
+            and all(bd.tem_coluna(t, c) for t, c, _ in _COLUNAS_TARDIAS)):
+        return
+    init_gestor_schema(con)
+
+
 #: QUEM ESTÁ RESOLVENDO (`quem_resolve`, 26/11/2026): a marca de quem está
 #: cuidando de um problema da Checklist do dia ou de uma fase de projeto. Uma
 #: linha por marca; a que vale é a sem `ate`, e o índice único parcial garante

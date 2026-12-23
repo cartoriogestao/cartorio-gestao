@@ -82,7 +82,7 @@ import onr_conformidade as OC
 import ri_onr
 import tetos_de_entrada as TETO
 from bd_nativo import banco as _bd_de
-from gestor_schema import init_gestor_schema
+from gestor_schema import garantir_gestor_schema, init_gestor_schema
 
 QUEM = "gestor"
 
@@ -1217,7 +1217,7 @@ def conferir(con: sqlite3.Connection, hoje: date, *, pasta_cred=None) -> list[di
     """O que está fora do dia nas três cargas. SÓ LÊ (fora as tabelas que nascem)."""
     import onr_api as API
     import ri_onr_central as ONR
-    init_gestor_schema(con)
+    garantir_gestor_schema(con)
     achados: list[dict] = []
 
     # O AGENTE RODOU? Sem rodada recente, tudo o que segue mede o que ninguém cuidou.

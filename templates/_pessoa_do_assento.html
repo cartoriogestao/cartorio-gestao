@@ -17,7 +17,7 @@
                  nome_obrigatorio=false, perfil='completo',
                  data_obrigatoria=false, pode_declarar_ausente=false,
                  copiar_de=[], pode_retirar=false,
-                 estado_civil_de_conferencia='') %}
+                 estado_civil_de_conferencia='', na_correcao=false) %}
 <details class="panel" style="grid-column:1/-1"
          {% if nome_obrigatorio or form.get(prefixo ~ '_nome') or form.get('retirar_' ~ prefixo) %}open{% endif %}>
   <summary class="panel-head" style="cursor:pointer">
@@ -196,17 +196,35 @@
 
        E O QUE O DECLARANTE DISSER MANDA: a conta so preenche o campo vazio. #}
     {% if perfil == 'completo' %}
+    {# A IDADE QUE VEIO DO ACERVO COM TEXTO (T081, 15/12/2026): «18 (dezoito)
+       anos», «(34) anos», «99[?] anos». Com o `pattern` o navegador travava o
+       «Salvar» da ficha INTEIRA por um campo que ninguém tinha mexido. Ali o
+       `pattern` sai; o texto volta igual e fica como está, e o que for
+       digitado no lugar o servidor confere (`rc_assento.idade_corrigida`). #}
+    {% set idade_gravada = (form.get(prefixo ~ '_idade_no_fato') or '') | string %}
+    {% set idade_do_acervo = idade_gravada
+         and not (idade_gravada.isdigit() and idade_gravada | length <= 3) %}
     <label>Idade na ocasião do fato
       {# SÓ O NÚMERO (26/10/2026): «23 ANOS» derrubou a carga da CRC, que
          aceita até três algarismos na IDADE. #}
       <input name="{{ prefixo }}_idade_no_fato" size="6"
-             inputmode="numeric" pattern="[0-9]{1,3}"
+             {% if not idade_do_acervo %}inputmode="numeric" pattern="[0-9]{1,3}"{% endif %}
              title="Só o número de anos, por exemplo 23"
              data-idade-de="{{ prefixo }}_data_nascimento"
-             value="{{ form.get(prefixo ~ '_idade_no_fato','') }}">
+             value="{{ idade_gravada }}">
+      {% if idade_do_acervo %}
+      <small>Está no acervo como «{{ idade_gravada }}». Pode salvar sem mexer:
+      fica como está. Se trocar, escreva só o número de anos.</small>
+      {% endif %}
+      {% if na_correcao %}
+      <small>Vai no termo por extenso. Na correção a idade <strong>não se
+      calcula</strong>: vale o que estiver escrito aqui, e em branco fica em
+      branco.</small></label>
+      {% else %}
       <small>Vai no termo por extenso. <strong>Calculada</strong> da data de
       nascimento e da data do fato, quando as duas estiverem preenchidas — e o
       que você digitar aqui manda sobre o cálculo.</small></label>
+      {% endif %}
     {% endif %}
 
     {# NATURALIDADE NAO E O LOCAL DO PARTO — relato #37, item 3, de

@@ -243,8 +243,8 @@ def so_digitos(valor: Any) -> str:
     return "".join(c for c in ("" if valor is None else str(valor)) if c.isdigit())
 
 
-def _decimal(valor: Any) -> float | None:
-    """Le valor monetario digitado a brasileira: 1.234,56 e 1234.56."""
+def _decimal(valor: Any, *, casas: int = 2) -> float | None:
+    """Lê um decimal em notação brasileira. Valores monetários usam duas casas."""
     s = ("" if valor is None else str(valor)).strip()
     if not s:
         return None
@@ -252,7 +252,7 @@ def _decimal(valor: Any) -> float | None:
     if "," in s:
         s = s.replace(".", "").replace(",", ".")
     try:
-        return round(float(s), 2)
+        return round(float(s), casas)
     except ValueError:
         return None
 
@@ -552,6 +552,7 @@ def _pessoa(parte: dict, dados: dict) -> dict:
     # já a aceitava (`participacao_<id>`), e o arquivo saía com «não consta»:
     # a conferência aprovava o que o papel não levava (21/10/2026).
     bruto = participacao_da_parte(parte, dados)
+    # Na CTP e na DOI o percentual admite quatro casas decimais.
     participacao = percentual(bruto)
     if participacao:
         reg["participacao"] = participacao

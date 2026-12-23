@@ -29,6 +29,7 @@ O QUE ESTE MÓDULO **NÃO** FAZ, e é o que o separa de `ri_atos`
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import json
@@ -174,7 +175,8 @@ def criar(con: sqlite3.Connection, *, matricula_id: int, tipo: str, teor: str,
 def atualizar(con: sqlite3.Connection, minuta_id: int, *, teor: str,
               agora: str, tipo=None, numero_pretendido=None,
               data_pretendida=None, natureza_titulo=None, protocolo=None,
-              prenotacao=None, partes=None, usuario=None) -> int | None:
+              prenotacao=None, prenotacao_id=None, base_calculo=None,
+              doi_dados=None, partes=None, usuario=None) -> int | None:
     """Guarda a revisão da minuta SEM lavrar. ESCREVE.
 
     POR QUE ISTO EXISTE: revisar pode levar mais de uma sentada. Sem esta
@@ -249,18 +251,48 @@ def atualizar(con: sqlite3.Connection, minuta_id: int, *, teor: str,
     # mexeu neste campo», e não «esvazie». Tratar os dois como a mesma coisa
     # faria uma revisão do teor limpar a natureza do título sem ninguém pedir.
     def _ou_o_que_havia(novo, chave):
-        return m[chave] if novo is None else (_texto(novo) or None)
+        return m.get(chave) if novo is None else (_texto(novo) or None)
+
+    prenotacao_id_novo = m.get("prenotacao_id")
+    if prenotacao_id is not None:
+        bruto_p = _texto(prenotacao_id)
+        if not bruto_p:
+            prenotacao_id_novo = None
+        else:
+            try:
+                pid = int(bruto_p)
+                prenotacao_id_novo = pid if pid > 0 else None
+            except (TypeError, ValueError):
+                prenotacao_id_novo = None
+
+    doi_json_novo = m.get("doi_json")
+    if doi_dados is not None:
+        limpo = {}
+        if isinstance(doi_dados, dict):
+            for k, v in doi_dados.items():
+                chave = _texto(k)
+                valor = _texto(v)
+                if chave.startswith("doi_") and chave != "doi_fracao" and valor:
+                    limpo[chave] = valor
+        doi_json_novo = (
+            json.dumps(limpo, ensure_ascii=False, sort_keys=True)
+            if limpo else None
+        )
 
     bd.escrever(
         """UPDATE ri_minutas SET teor=%s, tipo=%s, numero_pretendido=%s,
                data_pretendida=%s, natureza_titulo=%s, protocolo=%s,
-               prenotacao=%s, atualizado_em=%s, atualizado_por=%s
+               prenotacao=%s, prenotacao_id=%s, base_calculo=%s, doi_json=%s,
+               atualizado_em=%s, atualizado_por=%s
          WHERE id=%s""",
         (teor, tipo_novo, numero,
          _ou_o_que_havia(data_pretendida, "data_pretendida"),
          _ou_o_que_havia(natureza_titulo, "natureza_titulo"),
          _ou_o_que_havia(protocolo, "protocolo"),
          _ou_o_que_havia(prenotacao, "prenotacao"),
+         prenotacao_id_novo,
+         _ou_o_que_havia(base_calculo, "base_calculo"),
+         doi_json_novo,
          agora, usuario, int(minuta_id)))
 
     # AS PARTES DA REVISÃO, E ELAS VÊM DEPOIS DO RESTO DE PROPÓSITO: no mesmo
@@ -269,6 +301,32 @@ def atualizar(con: sqlite3.Connection, minuta_id: int, *, teor: str,
     if partes is not None:
         return guardar_partes(bd, int(minuta_id), partes)
     return None
+
+
+def doi_dados(minuta: dict | None) -> dict[str, str]:
+    """Os campos `doi_*` guardados na revisão da minuta (ou `{}`). Só LÊ."""
+    if not minuta:
+        return {}
+    if hasattr(minuta, "get"):
+        bruto = minuta.get("doi_json")
+    else:
+        try:
+            bruto = minuta["doi_json"]
+        except (KeyError, IndexError, TypeError):
+            bruto = None
+    if not bruto:
+        return {}
+    try:
+        carregado = json.loads(bruto)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(carregado, dict):
+        return {}
+    return {
+        str(k): str(v)
+        for k, v in carregado.items()
+        if str(k).startswith("doi_") and str(k) != "doi_fracao" and str(v or "").strip()
+    }
 
 
 def listar(con: sqlite3.Connection, matricula_id: int, *,
@@ -393,13 +451,14 @@ def guardar_partes(con, minuta_id: int, partes) -> int:
         bd.escrever(
             """INSERT INTO ri_minuta_partes
                (minuta_id, nome, documento_tipo, documento_numero,
-                qualificacao, papel, ordem)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                qualificacao, papel, fracao, ordem)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
             (int(minuta_id), nome,
              (p.get("documento_tipo") or None),
              (str(p.get("documento_numero") or "").strip() or None),
              (str(p.get("qualificacao") or "").strip() or None),
-             (str(p.get("papel") or "").strip() or None), ordem))
+             (str(p.get("papel") or "").strip() or None),
+             (str(p.get("fracao") or "").strip() or None), ordem))
         entraram += 1
     return entraram
 
@@ -407,7 +466,8 @@ def guardar_partes(con, minuta_id: int, partes) -> int:
 def partes(con, minuta_id: int) -> list[dict]:
     """As partes desta minuta, na ordem em que foram guardadas. So LE."""
     return banco(con).ler(
-        """SELECT nome, documento_tipo, documento_numero, qualificacao, papel
+        """SELECT nome, documento_tipo, documento_numero, qualificacao, papel,
+                  fracao
              FROM ri_minuta_partes WHERE minuta_id=%s ORDER BY ordem, id""",
         (int(minuta_id),))
 

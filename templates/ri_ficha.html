@@ -1065,7 +1065,8 @@
        valor e registro sem. Em branco, o selo sai pelo caminho «sem valor
        declarado». #}
     <label data-passo="selo">Valor declarado (base de cálculo)
-      <input name="base_calculo" placeholder="0,00" oninput="cgEcoBase(this)">
+      <input name="base_calculo" placeholder="0,00" oninput="cgEcoBase(this)"
+             value="{{ mn.base_calculo or '' if mn else '' }}">
       <small class="cg-eco-base"></small>
       <small>Obrigatório no item <strong>16.3</strong> (registro com valor declarado) — use o valor do título (ex.: «valor do imóvel e benfeitorias»). Em branco só serve a atos sem valor; isento/gratuito <strong>não</strong> dispensa este campo.</small></label>
     <label class="span2" data-passo="selo">Emolumentos
@@ -1337,6 +1338,29 @@
       <button type="button" class="button" data-passo-voltar>&larr; Voltar</button>
       <button type="button" class="button primary" data-passo-avancar>Avançar</button>
     </div>
+    {% endif %}
+    {% if minuta_doi %}
+    {# Os campos da DOI guardados na revisão vão soltos no formulário (ocultos, sem
+       caixa em volta): bloco sem data-passo ficaria fora da régua dos passos. #}
+    {% for k, v in minuta_doi.items() %}
+    <input type="hidden" name="{{ k }}" value="{{ v }}" data-minuta-doi-campo>
+    {% endfor %}
+    <script>
+    (function () {
+      var f = document.getElementById('form-lavrar-ato');
+      if (!f) return;
+      Array.prototype.slice.call(f.querySelectorAll('input[type="hidden"][data-minuta-doi-campo]')).forEach(function (h) {
+        var alvos = Array.prototype.slice.call(f.querySelectorAll('[name="' + h.name + '"]'))
+          .filter(function (el) { return el !== h; });
+        if (!alvos.length) return;
+        alvos.forEach(function (el) {
+          if (el.type === 'checkbox') el.checked = (h.value === '1' || h.value === 'true' || h.value === 'on');
+          else el.value = h.value;
+        });
+        h.remove();
+      });
+    })();
+    </script>
     {% endif %}
   </form>
 <script>

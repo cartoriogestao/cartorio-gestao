@@ -14,7 +14,9 @@ PORTAL = "https://www.gov.br/pt-br/servicos/enviar-doitu-exclusivo-para-cartorio
 
 
 def normal(texto):
-    claro = unescape(re.sub(r"<[^>]*>", " ", texto or ""))
+    # `[^<>]` e não `[^>]`: com muitos «<» sem «>» a busca voltava a cada um e ficava
+    # quadrática (CodeQL py/polynomial-redos); assim cada «<» só olha até o próximo.
+    claro = unescape(re.sub(r"<[^<>]*>", " ", texto or ""))
     return " ".join(unicodedata.normalize("NFKD", claro).encode(
         "ascii", "ignore").decode().upper().split())
 

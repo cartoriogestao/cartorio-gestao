@@ -84,3 +84,12 @@ def test_insercao_atomica(casa):
             raise RuntimeError("Recusa simulada")
     with casa["db"].connect() as con:
         assert not tu.banco(con).valor("SELECT count(*) FROM doitu_itens")
+
+
+def test_o_texto_cheio_de_menor_que_nao_trava_a_conferencia():
+    """Teor com muitos «<» sem «>» (CodeQL py/polynomial-redos): normaliza em tempo linear."""
+    import time
+    inicio = time.monotonic()
+    assert tu.normal("<" * 200_000 + "Uniao Federal").endswith("UNIAO FEDERAL")
+    assert time.monotonic() - inicio < 2
+    assert tu.normal("<p>Terreno de <b>marinha</b></p>") == "TERRENO DE MARINHA"

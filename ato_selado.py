@@ -5750,6 +5750,35 @@ def _cobrir_com_item_proprio(bd, *, tabela: Any, ato_id: Any, dados: Any,
             "faltam": quadro.get("faltam") or []}
 
 
+def subitem_escolhido_do_ato(con, *, tabela: Any, ato_id: Any, codigo: Any,
+                             referencia: Any = None) -> str | None:
+    """A faixa do caixa (16.9.30) que o ato do RI escolheu, quando o envelope
+    leva o item do TJ (16.9). Só LÊ.
+
+    T085 (15/12/2026): o envelope do RI leva o item, e não o subitem
+    (`subitem_da_faixa`, T082); com três faixas no protocolo, o item sozinho
+    não diz qual delas o ato usa. O subitem vem da referência do selo
+    (`ri_atos:{id}:{codigo}:{n}`, a fila de vários selos, que leva o código
+    antes da redução) ou, no selo único, do `codigo_tj` gravado no ato. Só o
+    RI, e só o subitem cuja faixa é o código do envelope; senão None.
+    """
+    import caixa_protocolo as CXP
+    codigo = str(codigo or "").strip()
+    if (tabela != "ri_atos" or codigo not in CXP.CODIGOS_TJ_DE_FAIXA
+            or not str(ato_id if ato_id is not None else "").strip().isdigit()):
+        return None
+    partes = [p.strip() for p in str(referencia or "").split(":")]
+    if len(partes) >= 3:
+        sub = partes[2]
+    else:
+        bd = banco(con)
+        if not bd.tem_coluna("ri_atos", "codigo_tj"):
+            return None
+        sub = str(bd.valor("SELECT codigo_tj FROM ri_atos WHERE id = %s",
+                           (int(ato_id),)) or "").strip()
+    return sub if CXP.subitem_da_faixa(sub) == codigo else None
+
+
 def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
                   dados: Any, usuario: Any, agora: str, cns: Any = None,
                   atribuicao: Any = None, item_proprio: bool = False,
@@ -5919,7 +5948,11 @@ def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
         # O ITEM COM CRÉDITO DE SELO CANCELADO VEM PRIMEIRO (F016): a unidade
         # devolvida é a que o próximo selo do protocolo usa.
         import selo_credito as SCR
-        lista = CXP.itens_para_o_selo(bd, atendendo["id"], codigo)
+        # Com várias faixas do item no protocolo, vale a que o ato escolheu (T085).
+        lista = CXP.itens_para_o_selo(
+            bd, atendendo["id"], codigo,
+            subitem=subitem_escolhido_do_ato(bd, tabela=tabela, ato_id=ato_id,
+                                             codigo=codigo, referencia=ref))
         com_credito = SCR.itens_com_credito(bd, [it["id"] for it in lista])
         for it in sorted(lista, key=lambda i: int(i["id"]) not in com_credito):
             # A LISTA FOI LIDA SEM PRENDER: outro ato do mesmo protocolo pode
@@ -5960,7 +5993,7 @@ def cobrir_o_selo(con, *, tabela: Any, ato_id: Any, referencia: Any,
     if lib:
         return _gravar_cobertura(bd, forma=FORMA_LIBERADO, liberacao=lib, **gravar)
     quadro = quadro_para_selar(bd, tabela=tabela, ato_id=ato_id,
-                               usuario=usuario, dados=dados)
+                               usuario=usuario, dados=dados, referencia=ref)
     return {"coberto": False, "quadro": quadro,
             "faltam": quadro.get("faltam") or []}
 
@@ -6319,7 +6352,7 @@ def _linha(ok: bool, texto: str, porque: str = "", botao: str | None = None,
 
 
 def quadro_para_selar(con, *, tabela: Any, ato_id: Any, usuario: Any = None,
-                      dados: Any = None) -> dict:
+                      dados: Any = None, referencia: Any = None) -> dict:
     """«Para selar este ato falta:» — item por item, com o botão de cada um. Só LÊ.
 
     É o mesmo quadro na tela do ato, na tela da cobertura e no recado que a
@@ -6358,7 +6391,11 @@ def quadro_para_selar(con, *, tabela: Any, ato_id: Any, usuario: Any = None,
     lanc = (_lancamento_do_ato(bd, tabela, int(ato_id))
             if tabela and ato_id is not None else None)
     atendendo = CXP.em_atendimento(bd, usuario)
-    candidatos = (CXP.itens_para_o_selo(bd, atendendo["id"], codigo_do_envelope(dados))
+    candidatos = (CXP.itens_para_o_selo(
+        bd, atendendo["id"], codigo_do_envelope(dados),
+        subitem=subitem_escolhido_do_ato(bd, tabela=tabela, ato_id=ato_id,
+                                         codigo=codigo_do_envelope(dados),
+                                         referencia=referencia))
                   if atendendo else [])
     liberado = (_liberacao(bd, tabela, int(ato_id))
                 if tabela and ato_id is not None else None)

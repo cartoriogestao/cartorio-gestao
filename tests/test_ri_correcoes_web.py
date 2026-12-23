@@ -128,6 +128,11 @@ def abrir_matricula(s, livro="2", **campos) -> int:
 # leva a dispensa justificada da DOI, e não a declaração.
 NATUREZA_SEM_OPERACAO = "Instituição de condomínio"
 
+# O «TÍTULO DE DOMÍNIO» no teor pede a conferência DOITU desde o #843 (`doitu.sinal`):
+# sem ela a lavratura recusa e nada se lavra. Aqui o titular não é a União (fictício).
+DOITU_OUTRO_TITULAR = {"doitu_dominio": "outro",
+                       "doitu_fonte": "Matrícula de origem, R-01 (fictício)"}
+
 
 def lavrar(s, matricula_id, tipo="R", teor="TEOR DO ATO", **campos) -> int:
     # A NATUREZA E EXIGIDA ANTES DE O ATO NASCER — 15/09/2026. Sem ela a
@@ -215,7 +220,7 @@ def test_renumerar_pela_ficha_refaz_a_cadeia(s):
                 "tipo_ficha='ESTRUTURADA' WHERE id=?", (mid,))
     con.commit()
     con.close()
-    lavrar(s, mid, "R", "R-01/4016 TITULO DE DOMINIO")
+    lavrar(s, mid, "R", "R-01/4016 TITULO DE DOMINIO", **DOITU_OUTRO_TITULAR)
 
     html = tela(s, f"/registro-imoveis/{mid}")
     assert "Hash divergente" not in html, "antes de renumerar a cadeia confere com 4016"
@@ -360,7 +365,7 @@ def test_a_certidao_nao_leva_marcacao_de_odt_no_corpo(s):
     """O defeito real: `<text:p text:style-name="P-just">` no texto certificado."""
     mid = abrir_matricula(s, "2")
     lavrar(s, mid, "R", "R-01 TITULO DE DOMINIO SOB CONDICAO RESOLUTIVA",
-           selo_texto="REGAVD000000OD1Q8BV5TOOZE492")
+           selo_texto="REGAVD000000OD1Q8BV5TOOZE492", **DOITU_OUTRO_TITULAR)
     postar(s, f"/registro-imoveis/{mid}/certidao",
            {"tipo": "INTEIRO_TEOR", "requerente": "MARIA REGO SILVA PEREIRA"},
            origem=f"/registro-imoveis/{mid}")

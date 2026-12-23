@@ -1443,6 +1443,18 @@ def token_da_diferenca(item: dict) -> str:
     return hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16]
 
 
+def _igual_no_sirc(na_inclusao: Any, na_alteracao: Any) -> bool:
+    """Os dois valores são o mesmo texto no SIRC (T087, D1). Só calcula.
+
+    Desde a T087 o texto vai ao SIRC com «—», «–», aspas curvas e «…» trocados
+    pelos de Latin-1 (`sirc_remessa.texto_para_o_sirc`). A inclusão antiga
+    pode ter subido com o «—»; a alteração de agora leva o «-». Os dois lados
+    passam pela mesma troca antes de comparar: a troca não é diferença, e não
+    recusa. Qualquer outra diferença continua diferença."""
+    return (na_inclusao == na_alteracao
+            or SIRC.texto_para_o_sirc(na_inclusao) == SIRC.texto_para_o_sirc(na_alteracao))
+
+
 def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
              muda_dado: bool = False, cpf_do_ato: dict | None = None,
              correcao_da_carga: str = "") -> dict:
@@ -1475,6 +1487,9 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
     `token` — salvo o CPF e o nome depois do casamento, que seguem a régua
     deles. Campo a menos e a mais recusam igual.
 
+    T087 (D1): o valor que só difere pela troca dos sinais para Latin-1
+    (`_igual_no_sirc`) conta como igual.
+
     Devolve `iguais` (a conta), `permitidas`, `a_confirmar` e `recusas` (listas
     de `{campo, inclusao, alteracao, porque}`)."""
     saida: dict = {"iguais": 0, "permitidas": [], "a_confirmar": [], "recusas": []}
@@ -1489,7 +1504,7 @@ def comparar(inclusao: dict[str, str], alteracao: dict[str, str], *,
             saida[lista].append({**item, "porque": porque, **(
                 {"token": token_da_diferenca(item)} if lista == "a_confirmar" else {})})
         elif na_inc and na_alt:
-            if inclusao[c] == alteracao[c]:
+            if _igual_no_sirc(inclusao[c], alteracao[c]):
                 saida["iguais"] += 1
             elif muda_dado:
                 saida["a_confirmar"].append(

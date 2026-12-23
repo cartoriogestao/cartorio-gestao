@@ -22,6 +22,11 @@
   <input name="area" value="{{ im.area or '' }}" placeholder="12,3456 (ha) ou 360,00 (m²)"></label>
 <label class="span2">Denominação (rural) ou logradouro (urbano)
   <input name="denominacao" value="{{ im.denominacao or '' }}" placeholder="Chácara Boa Vista"></label>
+    <small class="muted span2">Endereço urbano • use S/N apenas se o imóvel for comprovadamente sem número. Para imóvel rural, use a lista de imóveis.</small>
+    <label>Número predial<input name="numero_predial" maxlength="10" value="{{ im.numero_predial or '' }}"></label>
+    <label>Bairro<input name="bairro" maxlength="150" value="{{ im.bairro or '' }}"></label>
+    <label>CEP<input name="cep" maxlength="9" value="{{ im.cep or '' }}"></label>
+    <label>Tipo do logradouro<input name="tipo_logradouro" maxlength="30" value="{{ im.tipo_logradouro or '' }}"></label>
 <label class="span2">Localização (rural)
   <input name="localizacao" value="{{ im.localizacao or '' }}"
          placeholder="zona rural do município, povoado ou gleba"></label>

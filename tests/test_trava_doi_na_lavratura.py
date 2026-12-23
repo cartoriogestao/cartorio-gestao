@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import sys
+import secrets
 from pathlib import Path
 
 import pytest
@@ -25,9 +26,16 @@ sys.path.insert(0, str(RAIZ))
 import notas_doi as NDOI  # noqa: E402
 import notas_fases as NF  # noqa: E402
 
-SENHA = "Senha#12345"
-CPF_A = "00000000191"
-CPF_B = "00000004855"
+SENHA = secrets.token_urlsafe(18) + "Aa1!"
+from cpf_cnpj import cpf_valido  # noqa: E402
+
+
+def cpf_de_teste(indice):
+    return next(n for dv in range(100) if cpf_valido(n := f"{indice:09d}{dv:02d}"))
+
+
+CPF_A = cpf_de_teste(1)
+CPF_B = cpf_de_teste(48)
 
 
 # ------------------------------------------------------------ quem aliena, quem adquire
@@ -184,6 +192,8 @@ def _abrir_escritura(s, *, com_imovel=1, doi_transacao=11, partes=()) -> int:
     aid = int(_sql(s, "SELECT MAX(id) id FROM nt_atos")[0]["id"])
     # o que a CEP exige da escritura e não é objeto destes testes
     _sql(s, """UPDATE nt_atos SET valor_transacao=10000000, natureza_censec=14, com_imovel=?,
+                      doi_endereco='Exemplo', doi_numero_predial='10', doi_bairro='Centro',
+                      doi_tipo_logradouro='Rua', doi_cep='65000000',
                       doi_transacao=?, doi_matricula='1234', teor='<p>escritura exemplo</p>'
                WHERE id=?""", (com_imovel, doi_transacao, aid))
     for nome, qualificacao in partes:
@@ -244,3 +254,18 @@ def test_a_ficha_mostra_o_que_falta_na_doi(serventia):
     aid = _abrir_escritura(serventia, doi_transacao=None, partes=VENDA)
     html = serventia["cliente"].get(f"/notas/atos/{aid}").get_data(as_text=True)
     assert "A DOI ainda não sai: falta a operação imobiliária" in html
+
+
+def test_numero_predial_precisa_de_confirmacao_antes_do_livro(serventia):
+    aid = _abrir_escritura(serventia, partes=VENDA)
+    _sql(serventia, "UPDATE nt_atos SET doi_numero_predial=NULL WHERE id=?", (aid,))
+    html = _lancar(serventia, aid)
+    assert "número predial ausente" in html
+    assert not _ato(serventia, aid)["folha"]
+
+
+def test_cpf_ausente_bloqueia_antes_da_folha(serventia):
+    aid = _abrir_escritura(serventia, partes=VENDA)
+    _sql(serventia, "UPDATE nt_ato_partes SET documento=NULL WHERE ato_id=?", (aid,))
+    assert "confira o CPF/CNPJ" in _lancar(serventia, aid)
+    assert not _ato(serventia, aid)["folha"]

@@ -260,7 +260,9 @@ def conferir_participacoes(partes: list[dict], papel: str) -> list[Impedimento]:
     if not partes:
         p.append(Impedimento(papel, f"declaração sem nenhum {papel[:-1]}"))
         return p
-    soma = 0.0
+    from ri_ctp import percentual
+    from decimal import Decimal
+    soma = Decimal("0")
     sem_fracao = [x for x in partes if participacao_nao_consta(x.get("participacao"))]
     if sem_fracao and len(sem_fracao) < len(partes):
         p.append(Impedimento(
@@ -272,14 +274,14 @@ def conferir_participacoes(partes: list[dict], papel: str) -> list[Impedimento]:
     if sem_fracao:
         return p
     for parte in partes:
-        pct = _numero(parte.get("participacao"))
+        pct = percentual(parte.get("participacao"))
         if pct is None:
             p.append(Impedimento(f"{papel}.participacao",
                                  f"{parte.get('nome') or 'parte'} sem percentual "
                                  "de participação na operação (ou marque "
                                  "«não consta», se o título não diz)"))
             continue
-        soma += pct
+        soma += Decimal(str(pct))
     if p:
         return p
     if soma < 99.0 or soma > 100.0:
@@ -648,6 +650,7 @@ def declarar(dec: dict, cns: str, codigo_ibge: str,
         "tipo_parte": dec.get("tipo_parte_transacionada") or "1",
         "valor_parte": dec.get("parte_transacionada"),
         "tipo_imovel": imovel.get("tipo"),
+        "tipo_logradouro": imovel.get("tipo_logradouro"),
         "area_construida": imovel.get("area_construida"),
         "codigo_ibge": imovel.get("municipio_ibge") or codigo_ibge,
         "denominacao": imovel.get("denominacao"),
@@ -688,6 +691,8 @@ def imovel_do_quadro_antigo(ato: dict) -> dict:
             "tipo_imovel": ato.get("doi_tipo_imovel"),
             "denominacao": ato.get("doi_endereco"), "area": ato.get("doi_area"),
             "valor_centavos": None, "base_itbi_centavos": None,
+            "numero_predial": ato.get("doi_numero_predial"), "bairro": ato.get("doi_bairro"),
+            "cep": ato.get("doi_cep"), "tipo_logradouro": ato.get("doi_tipo_logradouro"),
             "do_quadro_antigo": True}
 
 
@@ -717,6 +722,8 @@ def _imovel_para_declarar(imovel: dict) -> dict:
                        "codigo_incra": imovel.get("codigo_incra"),
                        "tipo": imovel.get("tipo_imovel")}
     return base | {"logradouro": imovel.get("denominacao"),
+                   "numero": imovel.get("numero_predial"), "bairro": imovel.get("bairro"),
+                   "cep": imovel.get("cep"), "tipo_logradouro": imovel.get("tipo_logradouro"),
                    "area_terreno": imovel.get("area"),
                    "tipo": imovel.get("tipo_imovel")}
 
@@ -808,8 +815,32 @@ def faltas_da_doi(con: Any, ato: dict, cns: str = "", codigo_ibge: str = "",
         partes = [dict(x) for x in banco(con).ler(
             "SELECT * FROM nt_ato_partes WHERE ato_id = %s ORDER BY id", (ato["id"],))]
     imoveis = imoveis_da_escritura(con, ato)
-    return problemas_das_declaracoes(
+    problemas = problemas_das_declaracoes(
         declaracoes_da_escritura(ato, partes, imoveis, cns, codigo_ibge))
+    if ato.get("situacao") == SITUACAO_RASCUNHO:
+        problemas.extend(conferir_antes_do_livro(imoveis, partes))
+    return problemas
+
+
+def conferir_antes_do_livro(imoveis, partes):
+    """Use os dados do título antes de montar o arquivo com valores padrão."""
+    problemas = []
+    alienantes, adquirentes, _ = lados_das_partes(partes)
+    for idx, p in enumerate(alienantes + adquirentes, 1):
+        if not documento_valido(p.get("documento") or p.get("documento_numero")):
+            problemas.append({"campo": "partes", "motivo": f"confira o CPF/CNPJ da parte {idx}"})
+    for im in imoveis:
+        if im.get("rural"):
+            continue
+        for k, nome, limite in (("denominacao", "logradouro", 255),
+                                ("tipo_logradouro", "tipo do logradouro", 30),
+                                ("numero_predial", "número predial", 10),
+                                ("bairro", "bairro", 150), ("cep", "CEP", 9)):
+            v = str(im.get(k) or "").strip()
+            if not v or len(v) > limite or (k == "cep" and not re.fullmatch(r"[0-9]{5}-?[0-9]{3}", v)):
+                problemas.append({"campo": k, "motivo": f"matrícula {im.get('matricula') or '?'} "
+                                  f"com {nome} ausente ou inválido"})
+    return problemas
 
 
 def declaracao_da_escritura(ato: dict, partes: list[dict], cns: str,
@@ -928,7 +959,9 @@ def declaracao_da_escritura(ato: dict, partes: list[dict], cns: str,
          "imovel": ({"matricula": imovel.get("matricula"),
                      "tipo": imovel.get("tipo_imovel"),
                      "logradouro": imovel.get("denominacao"),
-                     "area": imovel.get("area")}
+                     "numero": imovel.get("numero_predial"), "bairro": imovel.get("bairro"),
+                     "cep": imovel.get("cep"), "tipo_logradouro": imovel.get("tipo_logradouro"),
+                     "area_terreno": imovel.get("area")}
                     if imovel.get("do_quadro_antigo")
                     else _imovel_para_declarar(imovel)),
          "alienantes": alienantes, "adquirentes": adquirentes,

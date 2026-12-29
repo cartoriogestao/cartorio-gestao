@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from datetime import date
+from datetime import date, datetime
 
 from flask import flash, redirect, render_template, request, url_for
 
@@ -32,7 +32,7 @@ MAIOR_JANELA_EM_DIAS = 400
 
 
 def registrar_rotas(app, db, login_required, roles_required, audit,
-                    fmt_date=str):
+                    fmt_date=str, *, pode_rodar_automatico=lambda: True):
     """A ASSINATURA É A DA CASA — ver `ajuda_web.registrar_rotas`."""
 
     usuario_id = app.extensions["usuario_id"]
@@ -62,12 +62,14 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # A TENTATIVA QUE NÃO CHEGOU TAMBÉM FICA ESCRITA. Sem isto, amanhã
             # ninguém distingue «não há ordem nova» de «faz uma semana que não
             # se fala com a Central».
+            falha_transitoria = isinstance(erro, API.CnibFalhaTransitoria)
             with db.transaction() as con:
                 ATZ.anotar(con, de=de, ate=ate, situacao=ATZ.ERRO,
                            agora=db.now(), usuario=usuario,
-                           automatica=automatica, mensagem=str(erro))
+                           automatica=automatica, mensagem=str(erro),
+                           falha_transitoria=falha_transitoria)
             registrar({"de": de, "ate": ate, "situacao": ATZ.ERRO,
-                       "erro": str(erro)[:400]})
+                       "erro": str(erro)[:400], "falha_transitoria": falha_transitoria})
             return str(erro), "danger"
 
         with db.transaction() as con:
@@ -106,10 +108,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         """Onde a página da fila espera entre a Central e o banco."""
         return db.db_path.parent / ATZ.PASTA_DA_GUARDA
 
-    def _rodada_da_fila(*, automatica: bool, usuario, registrar):
+    def _rodada_da_fila(*, automatica: bool, usuario, registrar, hoje=None):
         """Uma rodada da fila, com o mesmo registro da leitura por janela."""
         try:
-            resumo = ATZ.ler_a_fila(db, hoje=date.today(),  # noqa: DTZ011 — relógio da casa
+            dia = hoje or date.today()  # noqa: DTZ011 — relógio da casa
+            resumo = ATZ.ler_a_fila(db, hoje=dia,
                                     pasta=_pasta_da_fila(), usuario=usuario,
                                     automatica=automatica)
         except ATZ.CnibAtualizadorError as erro:
@@ -383,73 +386,95 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
     # ------------------------------------------------------- a rotina diária
 
-    def atualizacao_do_cnib_uma_vez_por_dia() -> None:
-        """A leitura do dia, **na forma do backup automático**.
+    trava_rotina = threading.Lock()
+    timer_da_rotina = None
+    em_rodada = False
 
-        Ela imita `automatic_backup_once` de propósito — trava numa marca do
-        processo, consulta o interruptor, só faz o que ainda não foi feito
-        hoje e **não derruba a tela quando falha**. É o único padrão de
-        trabalho diário que esta casa já tem rodando.
-
-        **E ELA NÃO SEGURA A TELA.** O backup é trabalho de disco e demora o
-        que demora; esta aqui sai para a rede, com prazo de 60 s por página, e
-        prendê-la no `before_request` faria a primeira tela do dia ficar
-        girando enquanto a Central responde. Por isso vai numa linha de fundo,
-        como a descoberta de rede — e cada linha dessas abre a **sua própria**
-        conexão, que é como o `Database` desta casa funciona.
-
-        O QUE ELA NÃO FAZ: a posta em dia. A janela do dia tem uma semana; o
-        atraso de 2023 é outro trabalho, deliberado, que anda mês a mês com
-        alguém olhando. Rotina que sozinha varresse três anos de fila seria a
-        máquina decidindo o tamanho do que pede à Central.
-
-        **COM A FILA AUTORIZADA PELO OFICIAL (23/11/2026)**, ela lê uma rodada
-        da fila em vez da janela. A rodada tem teto próprio
-        (`cnib_api.MAXIMO_DE_PAGINAS_DA_FILA`), e quem decidiu consumir a fila
-        foi gente, na tela.
-        """
-        hoje = date.today()   # noqa: DTZ011 — relógio da casa
-        verificado = app.extensions.get("cnib_verificado")
-        if verificado is True or verificado == hoje.isoformat():
-            return
-        app.extensions["cnib_verificado"] = hoje.isoformat()
-        try:
-            with db.connect() as con:
-                if not ATZ.rotina_ligada(con):
-                    return
-                if ATZ.ja_leu_hoje(con, hoje=hoje):
-                    return
-                if not ATZ.esta_pronto(con)["pronto"]:
-                    return
-                fila = ATZ.fila_autorizada(con) is True
-                de, ate = ATZ.janela_do_dia(con, hoje=hoje)
-        except Exception:   # noqa: BLE001 — ver abaixo
-            # Tela não cai por causa de rotina de fundo. Se o banco não
-            # responde, quem tem de gritar é a tela que o usuário abriu.
+    def _agendar_retentativa(segundos):
+        """Mantém um único despertador para a leitura automática."""
+        nonlocal timer_da_rotina
+        if timer_da_rotina is not None:
             return
 
-        # COM A FILA AUTORIZADA, A ROTINA LÊ A FILA, uma rodada por dia, e não
-        # a janela. As duas no mesmo dia seriam duas idas para o mesmo fim, e a
-        # janela com `True` é justamente a que parou de trazer ordem nova.
-        if fila:
-            _rodada_em_fundo(automatica=True, usuario=None,
-                             registrar=_registrar_do_sistema)
-            return
+        def retomar():
+            nonlocal timer_da_rotina
+            with trava_rotina:
+                timer_da_rotina = None
+            atualizacao_do_cnib_uma_vez_por_dia(retentativa=True)
 
-        registrar = _registrar_do_sistema
+        timer_da_rotina = threading.Timer(segundos, retomar)
+        timer_da_rotina.daemon = True
+        timer_da_rotina.start()
 
-        def trabalhar():
+    def atualizacao_do_cnib_uma_vez_por_dia(*, retentativa=False) -> None:
+        """Inicia a leitura do dia e retoma falhas transitórias sem esperar outra tela."""
+        nonlocal em_rodada
+        agora = datetime.fromisoformat(db.now())
+        hoje = agora.date()
+        intervalo = ATZ.INTERVALO_DE_RETENTATIVA.total_seconds()
+
+        with trava_rotina:
+            verificado = app.extensions.get("cnib_verificado")
+            if verificado is True or em_rodada or (verificado == hoje.isoformat() and not retentativa):
+                return
+            if not pode_rodar_automatico():
+                # Uma contingência pode ter começado depois de programar a leitura.
+                if retentativa:
+                    _agendar_retentativa(intervalo)
+                return
+            app.extensions["cnib_verificado"] = hoje.isoformat()
+
             try:
-                _uma_ida(de=de, ate=ate, automatica=True, usuario=None,
-                         registrar=registrar)
-            except Exception as erro:  # noqa: BLE001 — ver acima
-                try:
-                    db.log(None, "SISTEMA", "CNIB_LEITURA_FALHOU", "CNIB",
-                           None, {"erro": str(erro)[:400]}, **identidade)
-                except Exception:   # noqa: BLE001,S110 — ver acima
-                    pass
+                with db.connect() as con:
+                    if not ATZ.rotina_ligada(con) or not ATZ.esta_pronto(con)["pronto"]:
+                        return
+                    espera = ATZ.espera_da_rotina(con, agora=agora)
+                    if espera is None:
+                        return
+                    if espera > 0:
+                        _agendar_retentativa(espera)
+                        return
+                    fila = ATZ.fila_autorizada(con)
+                    if not fila:
+                        de, ate = ATZ.janela_do_dia(con, hoje=hoje)
+            except Exception:  # noqa: BLE001 — falha da consulta não derruba a tela
+                if retentativa:
+                    _agendar_retentativa(intervalo)
+                return
 
-        threading.Thread(target=trabalhar, name="cnib-atualizador",
-                         daemon=True).start()
+            def trabalhar():
+                nonlocal em_rodada
+                falha_transitoria = False
+
+                def registrar(detalhes):
+                    nonlocal falha_transitoria
+                    falha_transitoria = detalhes.get("falha_transitoria", False)
+                    _registrar_do_sistema(detalhes)
+
+                try:
+                    if fila:
+                        _rodada_da_fila(automatica=True, usuario=None, registrar=registrar, hoje=hoje)
+                    else:
+                        _uma_ida(de=de, ate=ate, automatica=True, usuario=None,
+                                 registrar=registrar)
+                except Exception as erro:  # noqa: BLE001 — linha de fundo
+                    try:
+                        db.log(None, "SISTEMA", "CNIB_LEITURA_FALHOU", "CNIB",
+                               None, {"erro": str(erro)[:400]}, **identidade)
+                    except Exception:  # noqa: BLE001,S110
+                        pass
+                finally:
+                    with trava_rotina:
+                        em_rodada = False
+                        if falha_transitoria:
+                            _agendar_retentativa(intervalo)
+
+            em_rodada = True
+            try:
+                threading.Thread(target=trabalhar, daemon=True,
+                                 name="cnib-fila" if fila else "cnib-atualizador").start()
+            except RuntimeError:
+                em_rodada = False
+                _agendar_retentativa(intervalo)
 
     app.extensions["cnib_uma_vez_por_dia"] = atualizacao_do_cnib_uma_vez_por_dia

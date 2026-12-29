@@ -1,5 +1,15 @@
 # O ATUALIZADOR DO CNIB — 19/09/2026
 
+A primeira leitura automática do dia começa ao abrir o sistema. Quando o
+principal registra uma falha transitória de conexão antes de enviar o pedido
+de ordens, programa outra tentativa para 15 minutos depois, mesmo sem uma
+nova abertura de tela. O horário gravado na última leitura preserva o
+intervalo após reiniciar o servidor. A rotina usa a modalidade já configurada
+(fila autorizada ou janela) e encerra as retentativas quando conclui a leitura.
+Se a resposta de um pedido à fila se perder após o envio, a ocorrência fica
+para conferência, pois a Central pode ter retirado as ordens da fila.
+
+
     «verifique o estado do atualizador da cnib do sistema»
     «o atualizador consegue puxar a base diaria automaticamente?»
     «vamos fazer tudo e arrumar tudo e baixar tudo»

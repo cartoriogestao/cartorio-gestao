@@ -3553,11 +3553,11 @@ def _montar_app(test_config: dict | None = None) -> Flask:
 
     # O ATUALIZADOR DO CNIB tambem vem depois do RI, pela mesma razao: a tela
     # dele aponta para `ri_cnib_pendentes`. Ele registra em `app.extensions` a
-    # rotina diaria, que o `before_request` chama — e que so sai para a rede
-    # quando ha credencial, CPF e nao houve leitura hoje.
+    # rotina diária, que o before_request chama. As retentativas programadas
+    # também consultam a trava de produção antes de sair para a rede.
     import cnib_web
-    cnib_web.registrar_rotas(app, db, login_required, roles_required,
-                             audit, fmt_date)
+    cnib_web.registrar_rotas(app, db, login_required, roles_required, audit, fmt_date,
+                             pode_rodar_automatico=lambda: not MRES.ativo() and not CONT.ativo(db))
     # AS CADEIAS AUTOMÁTICAS (A006): a faixa da TI, do gestor e do administrador
     # quando o CNIB ou a carga da CENSEC param. Depois do CNIB: aponta para as
     # telas dele e da automação.

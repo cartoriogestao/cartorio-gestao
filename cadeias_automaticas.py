@@ -164,19 +164,27 @@ def _elos_da_leitura(con, hoje: date) -> list[dict]:
     saida = []
     # A ÚLTIMA LEITURA QUE TERMINOU DEU ERRO OU FOI RECUSADA: credencial,
     # certificado, rede ou resposta que não se entendeu. Desde a primeira da série.
-    serie, desde, mensagem = 0, None, ""
-    for r in bd.ler("""SELECT situacao, pedida_em, mensagem FROM ri_cnib_leituras
-                        WHERE terminada_em IS NOT NULL ORDER BY id DESC LIMIT 60"""):
-        if r["situacao"] not in (ATZ.ERRO, ATZ.RECUSADA):
-            break
-        serie += 1
-        desde = _dia(r["pedida_em"])
-        mensagem = mensagem or str(r["mensagem"] or "")
+    serie = bd.um("""WITH falhas AS (
+                         SELECT id, pedida_em, mensagem FROM ri_cnib_leituras
+                          WHERE terminada_em IS NOT NULL
+                            AND id > coalesce((
+                                SELECT max(id) FROM ri_cnib_leituras
+                                 WHERE terminada_em IS NOT NULL
+                                   AND situacao NOT IN (%s, %s)
+                            ), 0)
+                     )
+                     SELECT count(*) AS total, min(pedida_em) AS desde,
+                            (SELECT mensagem FROM falhas WHERE coalesce(mensagem, '') <> ''
+                             ORDER BY id DESC LIMIT 1) AS mensagem
+                       FROM falhas HAVING count(*) > 0""", (ATZ.ERRO, ATZ.RECUSADA))
     if serie:
+        desde = _dia(serie["desde"])
+        total = serie["total"]
+        mensagem = serie["mensagem"] or ""
         saida.append(_elo(CNIB, "LEITURA_COM_ERRO",
                           "a leitura da Central está dando erro"
-                          + (f" ({serie} seguidas)" if serie > 1 else ""),
-                          desde, _CENTRAL_DO_CNIB, f"A Central respondeu: «{mensagem[:200]}»"))
+                          + (f" ({total} seguidas)" if total > 1 else ""),
+                          desde, _CENTRAL_DO_CNIB, f"Última tentativa: «{mensagem[:200]}»"))
 
     # A ROTINA NÃO RODA: nenhuma leitura pedida nos últimos dias.
     if ultima_dia is None or (hoje - ultima_dia).days > GC.CNIB_DIAS_TOLERADOS:

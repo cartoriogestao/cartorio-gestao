@@ -575,6 +575,7 @@ CREATE TABLE IF NOT EXISTS ri_cnib_leituras (
     paginas INTEGER NOT NULL DEFAULT 0,
     parou_no_teto INTEGER NOT NULL DEFAULT 0,
     mensagem TEXT,
+    falha_transitoria INTEGER NOT NULL DEFAULT 0,
     automatica INTEGER NOT NULL DEFAULT 0,
     pedida_por INTEGER,
     FOREIGN KEY(pedida_por) REFERENCES users(id)
@@ -920,6 +921,7 @@ CREATE INDEX IF NOT EXISTS ix_ri_qualificacoes_protocolo
 # SCHEMA usa CREATE TABLE IF NOT EXISTS, tabela existente nao ganharia campo
 # novo - por isso a migracao explicita.
 MIGRACOES = (
+    ("ri_cnib_leituras", "falha_transitoria", "INTEGER NOT NULL DEFAULT 0"),
     ("ri_minutas", "prenotacao_id", "INTEGER"),
     ("ri_minutas", "base_calculo", "TEXT"),
     ("ri_minutas", "doi_json", "TEXT"),

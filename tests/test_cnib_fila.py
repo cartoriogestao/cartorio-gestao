@@ -363,15 +363,15 @@ class FilaDoCnibTests(unittest.TestCase):
         import cnib_web as W
         app = SimpleNamespace(extensions={"usuario_id": lambda: None},
                               route=lambda *a, **k: lambda f: f)
-        W.registrar_rotas(app, MagicMock(), lambda f: f, lambda *a: lambda f: f, MagicMock())
-        with patch.object(W, "date") as relogio, \
-             patch.object(W.threading, "Thread") as thread, \
+        db = MagicMock()
+        db.now.return_value = "2026-11-23T08:00:00"
+        W.registrar_rotas(app, db, lambda f: f, lambda *a: lambda f: f, MagicMock())
+        with patch.object(W.threading, "Thread") as thread, \
              patch.object(ATZ, "rotina_ligada", return_value=True), \
-             patch.object(ATZ, "ja_leu_hoje", return_value=False), \
+             patch.object(ATZ, "espera_da_rotina", return_value=0), \
              patch.object(ATZ, "esta_pronto", return_value={"pronto": True}), \
              patch.object(ATZ, "fila_autorizada", return_value=True), \
              patch.object(ATZ, "janela_do_dia", return_value=("2026-11-16", "2026-11-23")):
-            relogio.today.return_value = date(2026, 11, 23)
             app.extensions["cnib_uma_vez_por_dia"]()
         self.assertEqual(thread.call_count, 1)
         self.assertEqual(thread.call_args.kwargs["name"], "cnib-fila")

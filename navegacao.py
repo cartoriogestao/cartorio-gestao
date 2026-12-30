@@ -508,6 +508,10 @@ MODULOS_DA_BARRA: tuple[dict, ...] = (
          ("Configurações", (
              _i("Configurações", "settings", A),
              _i("Selador", "selador_config", AM, antigo="Selador — configuração"),
+             # A FAIXA DAS ROTINAS AUTOMÁTICAS (30/12/2026, pedido do oficial): esconder
+             # ou voltar a mostrar, cadeia por cadeia, os itens da faixa do alto.
+             _i("Faixa das rotinas automáticas", "admin_cadeias_faixa", AM,
+                termos="cnib censec constrijud ocultar mostrar faixa rotina parada"),
              _i("Rede / acesso", "network_status", AM),
              _i("TI e infraestrutura", "assets"),
              _i("Integrações do Protesto", "gestor_protesto_integracoes", A),

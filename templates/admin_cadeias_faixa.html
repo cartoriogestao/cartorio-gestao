@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+{% block heading %}<h1>Faixa das rotinas automáticas</h1>{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head"><span>Cadeias mostradas na faixa do alto das telas</span></div>
+  <p>A faixa «Rotina automática parada» aparece no alto de todas as telas para a TI, o gestor e o administrador quando uma rotina automática para.
+     Aqui se escolhe, cadeia por cadeia, se ela aparece nessa faixa. Ocultar não desliga a rotina nem muda as outras telas da cadeia; só tira os itens dela da faixa.
+     O motivo é obrigatório e cada troca fica registrada na auditoria.</p>
+  <table class="table">
+    <thead>
+      <tr><th>Cadeia</th><th>Na faixa</th><th>Motivo</th><th>Ação</th></tr>
+    </thead>
+    <tbody>
+      {% for l in linhas %}
+      <tr data-cadeia-faixa="{{ l.cadeia }}" data-oculta="{{ 'sim' if l.oculta else 'nao' }}">
+        <td><strong>{{ l.rotulo }}</strong></td>
+        <td>{% if l.oculta %}Oculta{% else %}Aparece{% endif %}</td>
+        <td colspan="2">
+          <form method="post" action="{{ url_for('admin_cadeias_faixa_gravar') }}" class="actions">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="cadeia" value="{{ l.cadeia }}">
+            <input type="text" name="motivo" maxlength="500" required placeholder="Motivo (obrigatório)">
+            {% if l.oculta %}
+            <button class="button primary" type="submit" name="acao" value="mostrar">Mostrar na faixa</button>
+            {% else %}
+            <button class="button" type="submit" name="acao" value="ocultar">Ocultar da faixa</button>
+            {% endif %}
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

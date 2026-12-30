@@ -18,10 +18,17 @@ from conftest import cg_login              # noqa: E402
 
 SENHA = "Senha#12345"
 
+def _elo(cadeia, elo, vermelho):
+    # O molde da faixa usa endpoint, args, onde e titulo.
+    return {"cadeia": cadeia, "elo": elo, "vermelho": vermelho,
+            "rotulo_da_cadeia": cadeia, "titulo": "parou", "desde": None,
+            "endpoint": "dashboard", "args": {}, "onde": "a tela da cadeia"}
+
+
 FICTICIO = {"quantos": 3, "vermelho": True, "elos": [
-    {"cadeia": "CNIB", "elo": "LEITURA", "vermelho": True},
-    {"cadeia": "CENSEC", "elo": "ENVIO", "vermelho": False},
-    {"cadeia": "CONSTRIJUD", "elo": "LEITURA", "vermelho": False},
+    _elo("CNIB", "LEITURA", True),
+    _elo("CENSEC", "ENVIO", False),
+    _elo("CONSTRIJUD", "LEITURA", False),
 ]}
 
 
@@ -134,7 +141,7 @@ def test_a_faixa_deixa_de_mostrar_a_cadeia_oculta_e_volta(cg_casa, monkeypatch):
 def test_so_cnib_parado_e_oculto_a_faixa_some(cg_casa, monkeypatch):
     import cadeias_automaticas as CA
     so = {"quantos": 1, "vermelho": True,
-          "elos": [{"cadeia": "CNIB", "elo": "LEITURA", "vermelho": True}]}
+          "elos": [_elo("CNIB", "LEITURA", True)]}
     monkeypatch.setattr(CA, "aviso", lambda abrir, agora: json.loads(json.dumps(so)))
     c = _entrar(cg_casa, "teste_admin_so_cnib", "ADMIN")
     assert "data-cadeias-aviso" in _faixa(cg_casa, c)

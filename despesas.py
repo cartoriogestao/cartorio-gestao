@@ -788,10 +788,27 @@ def recebedor_diverge(d: Mapping[str, Any], nome: Any, documento: Any) -> str:
     """
     bate = documento_confere(d.get("beneficiario_documento"), documento)
     nome = _texto(nome, 150)
-    if bate is False or (nome and nome_do_recebedor(nome) != nome_do_recebedor(d.get("beneficiario_nome"))):
+    if bate is False or (nome and nome_do_recebedor(nome) != nome_do_recebedor(d.get("beneficiario_nome"))
+                         and not nome_contido_no_do_banco(d.get("beneficiario_nome"), nome)):
         return (f"O banco informa que este pagamento foi para {nome or 'outro CPF/CNPJ'}, e o "
                 f"favorecido cadastrado é {d.get('beneficiario_nome')}.")
     return ""
+
+
+# Sozinhas não dizem de quem é o nome.
+_PALAVRAS_SEM_NOME = frozenset("A E O DA DE DI DO DU DAS DOS LTDA ME EPP EIRELI MEI SA S CIA".split())
+
+
+def nome_contido_no_do_banco(cadastrado: Any, do_banco: Any) -> bool:
+    """O nome do cadastro está dentro do nome que o banco informa? Só calcula.
+
+    Pedido do oficial (30/12/2026): «Mario» no cadastro e «Mario Exemplo da Silva» no
+    banco são a mesma pessoa. Toda palavra do cadastro tem de estar, inteira, no nome do banco; o
+    contrário não vale. CPF/CNPJ diferente continua travando, em `recebedor_diverge`.
+    """
+    palavras = set(_palavras_do_nome(cadastrado)) - _PALAVRAS_SEM_NOME
+    return (any(len(p) >= 3 for p in palavras)
+            and palavras <= set(_palavras_do_nome(do_banco)))
 
 
 def nome_do_recebedor(nome: Any) -> str:

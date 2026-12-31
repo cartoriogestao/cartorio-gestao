@@ -11199,7 +11199,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # mostra o texto que vai congelar. Só lê.
         with db.connect() as con, TEXTOS.lendo_da_casa(con):
             intro = RCIT.introducao(
-                especie=assento["especie"], nome=assento["nome"],
+                especie=assento["especie"],
+                nome=RCE.nome_na_certidao(assento, RCE.pessoas(con, assento_id)),
                 matricula=assento["matricula"],
                 livro=lugar.get("livro") or lugar.get("livro_numero")
                       or assento["livro_volume"],
@@ -11825,8 +11826,11 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # eletrônica não usa (ver AS.CAMINHO_CERTIDAO_ELETRONICA_CRC).
             with db.connect() as con:
                 doc = banco(con).um(
-                    "SELECT nome, cpf_registrado FROM rc_assentos WHERE id=%s",
-                    (assento_id,))
+                    # A PARTE É A DA CERTIDÃO (31/12/2026): o título do assento
+                    # mandou ao Tribunal o pai no lugar do segundo nubente.
+                    "SELECT c.nome, a.cpf_registrado FROM rc_certidoes c "
+                    "JOIN rc_assentos a ON a.id=c.assento_id WHERE c.id=%s",
+                    (certidao_id,))
             envelope = AS.envelope_da_certidao_eletronica_crc(
                 nome_parte=(doc["nome"] if doc else ""),
                 documento=(doc["cpf_registrado"] if doc else None),

@@ -62,6 +62,12 @@ mudou entre elas foi a leitura — não o acervo:
 
 Os 3.666 documentos aproveitados são os mesmos nas cinco.
 
+**O título do casamento saiu errado nessa carga** (visto em 31/12/2026). O
+extrator juntou as duas primeiras pessoas do documento, e a segunda era o pai ou
+a mãe do primeiro nubente: 660 assentos. As pessoas entraram certas. Desde então
+o `importar_padrao` recusa esse título, a certidão e o selo leem os nubentes, e
+`tools/titulos_dos_casamentos_importados.py` corrige os já gravados.
+
 **A quarentena não é marca: é derivada.** Ela é o que a régua da Central
 (`crc_carga.o_que_falta`) retém — o registro entra no livro e **não sobe** até
 ser completado. Das 1.838 primeiras, 1.551 saíram por consertos de leitura, e

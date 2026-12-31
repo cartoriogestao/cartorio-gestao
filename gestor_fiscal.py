@@ -50,6 +50,13 @@ O SALDO DO APARELHO É O QUE PEGA O SELO QUE NÃO PASSOU PELO SISTEMA
     a classe não tiver pares bastantes para isso, a conta vira NAO_MEDIU — o
     zero com cara de medição é o defeito que o gestor existe para não ter.
 
+    E MEDE-SE POR EXERCÍCIO, porque o preço muda na virada do ano (R$ 0,45 em
+    2026; R$ 0,47 a partir de 01/01/2027, RESOL-GP TJMA 118/2026). Com um preço
+    só para todo o período, o mais frequente seguia sendo o de 2026, e cada selo
+    de 2027 sobrava R$ 0,02 — um «selo por fora» que nunca existiu. Nos primeiros
+    dias de janeiro o ano novo ainda não tem pares: ele fica NAO_MEDIU, sem
+    emprestar o preço do anterior, e o ano velho continua medido.
+
 O QUE VIRA TAREFA, E POR QUÊ (ordem do oficial de 06/10: só o que pode gerar
 responsabilidade civil, art. 22 da Lei 8.935)
     - selo do ato que o TJ **não conhece**, ou que o TJ **cancelou** com o ato
@@ -341,12 +348,38 @@ def consultar_portal(con, hoje: date, *, teto: int = TETO_POR_RODADA,
 
 # ------------------------------------------------------ o saldo do aparelho
 
+def _medir_exercicio(pares) -> dict:
+    """O custo de cada classe num exercício, pela queda mais frequente entre os
+    pares dele. `nao_mediu` traz o motivo quando o selo pago não se mediu."""
+    medida = {"pares": len(pares), "custo": {}, "fora_da_conta": {}, "nao_mediu": None}
+    for classe in ("pago", "isento"):
+        quedas = [q for c, q, _d in pares if c == classe]
+        if not quedas:
+            continue
+        valor, vezes = Counter(quedas).most_common(1)[0]
+        if len(quedas) < MIN_PARES_DA_CLASSE or vezes < 0.3 * len(quedas):
+            # Sem um preço que se repita a classe não se mede — e os pares
+            # dela saem da conta, em vez de entrarem com um preço suposto.
+            medida["fora_da_conta"][classe] = (
+                f"{len(quedas)} par(es), o valor mais comum em {vezes}")
+            continue
+        medida["custo"][classe] = valor
+    if medida["custo"].get("pago", 0) <= 0:
+        motivo = medida["fora_da_conta"].get("pago", "nenhum selo pago no período")
+        medida["nao_mediu"] = f"o preço de um selo pago não se mediu ({motivo})"
+    return medida
+
+
 def saldo_do_aparelho(con, desde: str, ate: str | None = None) -> dict:
     """As quedas do saldo do selador entre dois selos seguidos do sistema.
 
-    Devolve o custo medido de cada classe, os pares lidos, as recargas e, por
-    dia, quanto caiu a mais do que os selos do sistema explicam. `nao_mediu`
-    traz o motivo quando a conta não fecha — e então os dias vêm vazios."""
+    Devolve os pares lidos, as recargas e, por dia, quanto caiu a mais do que os
+    selos do sistema explicam. O custo se mede por exercício (o preço do selo
+    muda na virada do ano): `exercicios` traz, por ano («2026»), os `pares`, o
+    `custo` de cada classe, as classes `fora_da_conta` e o `nao_mediu` com o
+    motivo quando a conta daquele ano não fecha — e então os dias dele não
+    entram. `custo`, `fora_da_conta` e `nao_mediu` de fora são os do exercício
+    mais recente; quem fala de um mês usa os do ano dele (`_do_exercicio`)."""
     linhas = [r for r in banco(con).ler(
         """SELECT numero, obtido_em, saldo_remanescente, texto FROM sd_selos
             WHERE obtido_em >= %s AND saldo_remanescente IS NOT NULL
@@ -365,35 +398,31 @@ def saldo_do_aparelho(con, desde: str, ate: str | None = None) -> dict:
                 classe = "isento" if _isento_no_texto(r["texto"]) else "pago"
                 pares.append((classe, queda, _ordem(r["obtido_em"])[:10]))
         anterior = r
+    # O par é do ano do SEGUNDO selo: foi ele que fez o saldo cair.
+    por_ano = defaultdict(list)
+    for par in pares:
+        por_ano[par[2][:4]].append(par)
+    exercicios = {ano: _medir_exercicio(por_ano[ano]) for ano in sorted(por_ano)}
+    ultimo = exercicios[max(exercicios)] if exercicios else _medir_exercicio([])
     saida = {"selos": len(linhas), "pares": len(pares), "recargas": recargas,
-             "custo": {}, "fora_da_conta": {}, "dias": {}, "nao_mediu": None}
-    for classe in ("pago", "isento"):
-        quedas = [q for c, q, _d in pares if c == classe]
-        if not quedas:
-            continue
-        valor, vezes = Counter(quedas).most_common(1)[0]
-        if len(quedas) < MIN_PARES_DA_CLASSE or vezes < 0.3 * len(quedas):
-            # Sem um preço que se repita a classe não se mede — e os pares
-            # dela saem da conta, em vez de entrarem com um preço suposto.
-            saida["fora_da_conta"][classe] = (
-                f"{len(quedas)} par(es), o valor mais comum em {vezes}")
-            continue
-        saida["custo"][classe] = valor
-    if saida["custo"].get("pago", 0) <= 0:
-        motivo = saida["fora_da_conta"].get("pago", "nenhum selo pago no período")
-        saida["nao_mediu"] = f"o preço de um selo pago não se mediu ({motivo})"
-        return saida
-    preco = saida["custo"]["pago"]
+             "custo": ultimo["custo"], "fora_da_conta": ultimo["fora_da_conta"],
+             "dias": {}, "nao_mediu": ultimo["nao_mediu"], "exercicios": exercicios}
     for classe, queda, dia in pares:
-        if (ate and dia > ate) or classe not in saida["custo"]:
+        medida = exercicios[dia[:4]]
+        if (ate and dia > ate) or medida["nao_mediu"] or classe not in medida["custo"]:
             continue
-        sobra = round(queda - saida["custo"][classe], 2)
+        sobra = round(queda - medida["custo"][classe], 2)
         if sobra <= 0.004:
             continue
         d = saida["dias"].setdefault(dia, {"selos": 0, "valor": 0.0})
-        d["selos"] += max(1, round(sobra / preco))
+        d["selos"] += max(1, round(sobra / medida["custo"]["pago"]))
         d["valor"] = round(d["valor"] + sobra, 2)
     return saida
+
+
+def _do_exercicio(saldo: dict, ano: str) -> dict:
+    """A medida do ano pedido; sem nenhum par nele, a de um ano vazio."""
+    return saldo["exercicios"].get(ano) or _medir_exercicio([])
 
 
 # --------------------------------------------------------------- a regra
@@ -533,23 +562,30 @@ def _sem_resposta(con, hoje: date) -> list[dict]:
 
 def _regras_do_saldo(con, hoje: date) -> list[dict]:
     s = saldo_do_aparelho(con, GC.IMPLANTACAO)
-    if s["nao_mediu"]:
-        return [GC._achado(
+    # Um exercício sem medida não cala os outros: em janeiro o ano novo ainda não
+    # tem pares, e o que o ano velho acusou continua acusado.
+    sem_medida = [f"{ano}: {x['nao_mediu']}" for ano, x in s["exercicios"].items()
+                  if x["nao_mediu"]]
+    if not s["exercicios"]:
+        sem_medida = [s["nao_mediu"]]
+    achados = []
+    if sem_medida:
+        achados.append(GC._achado(
             "FISCAL_SALDO:NAO_MEDIU", "FISCAL_SELOS_FORA_DO_SISTEMA", "NAO_MEDIU", "GESTAO",
             "O saldo do selador não deu para medir os selos tirados por fora",
-            s["nao_mediu"], None, "saldo devolvido pelo selador a cada selo")]
+            "; ".join(sem_medida), None, "saldo devolvido pelo selador a cada selo"))
     por_mes = defaultdict(lambda: {"selos": 0, "valor": 0.0, "dias": 0})
     for dia, d in s["dias"].items():
         m = por_mes[dia[:7]]
         m["selos"] += d["selos"]
         m["valor"] = round(m["valor"] + d["valor"], 2)
         m["dias"] += 1
-    return [GC._achado(
+    return achados + [GC._achado(
         f"FISCAL_FORA_DO_SISTEMA:{mes}", "FISCAL_SELOS_FORA_DO_SISTEMA", "ATENCAO", "GESTAO",
         f"{m['selos']} selo(s) saíram do aparelho em {mes[5:]}/{mes[:4]} sem passar pelo "
         f"sistema (R$ {GC._brl(m['valor'])} de saldo)",
         f"Em {m['dias']} dia(s). Preço medido de um selo: R$ "
-        f"{GC._brl(s['custo']['pago'])}. {_quem_tirou_por_fora(mes)} A lista por dia está "
+        f"{GC._brl(_do_exercicio(s, mes[:4])['custo']['pago'])}. {_quem_tirou_por_fora(mes)} A lista por dia está "
         "no relatório fiscal.",
         None, "saldo devolvido pelo selador a cada selo")
         for mes, m in sorted(por_mes.items()) if m["selos"]]
@@ -703,7 +739,7 @@ def relatorio_html(con, ano: int, mes: int, hoje: date) -> str:
             e(("INDEFERIDA — " + (x["motivo_indeferimento"] or "") + " · prazo "
                + str(x["prazo_recurso"] or "—")) if x["analise"] == "INDEFERIDA" else "em análise"))
         for x in r["lista"]) or "<tr><td colspan=7>nenhuma</td></tr>"
-    saldo = r["saldo"]
+    saldo = _do_exercicio(r["saldo"], f"{ano:04d}")
     if saldo["nao_mediu"]:
         bloco_saldo = f"<p class=aviso>Não deu para medir: {e(saldo['nao_mediu'])}.</p>"
     else:
@@ -712,13 +748,13 @@ def relatorio_html(con, ano: int, mes: int, hoje: date) -> str:
             f"<td class=n>R$ {GC._brl(v['valor'])}</td></tr>" for d, v in r["dias"].items()) \
             or "<tr><td colspan=3>nenhum — todo selo que saiu do aparelho passou pelo sistema</td></tr>"
         custo = ", ".join(f"{k}: R$ {GC._brl(v)}" for k, v in saldo["custo"].items())
-        recargas = len(saldo["recargas"])
+        recargas = sum(1 for x in r["saldo"]["recargas"] if x["em"][:4] == f"{ano:04d}")
         fora = "".join(f" Os selos {e(k)}s ficaram fora da conta ({e(v)}): não têm um preço "
                        "que se repita." for k, v in saldo["fora_da_conta"].items())
         bloco_saldo = (
-            f"<p><small>Preço medido de cada selo no período ({custo}), sobre "
+            f"<p><small>Preço medido de cada selo em {ano} ({custo}), sobre "
             f"{saldo['pares']} pares de selos seguidos; {recargas} recarga(s) do saldo "
-            f"no período (pares com recarga não entram na conta).{fora}</small></p>"
+            f"no ano (pares com recarga não entram na conta).{fora}</small></p>"
             f"<table><tr><th>Dia</th><th>Selos por fora</th><th>Saldo a mais</th></tr>{dias}</table>"
             "<p><small>«Por fora» quer dizer: o saldo do aparelho caiu mais do que os selos do "
             "sistema explicam. Quem os tirou o agente não sabe. Até 26/10/2026 o Protesto "

@@ -27,11 +27,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ra_correcoes as CORR
 import ra_digitalizacao as DIGI
 import ra_expurgo as EXP
 import ra_minuta as MIN
+from protocolo_de_teste import o_balcao_ja_recebeu
 
 SENHA = "Senha#12345"
 TEOR = ("AV-01/1.243 - CANCELAMENTO INTEGRAL DO REGISTRO, à vista do "
@@ -822,6 +824,7 @@ class CertidaoPorReproducaoTests(unittest.TestCase):
             app, db = self._casa(td)
             rid = self._registro(db)
             cliente = self._logar(app, db)
+            o_balcao_ja_recebeu(db)
 
             tela = cliente.get(f"/livro3/{rid}").get_data(as_text=True)
             self.assertIn("não há varredura neste registro", tela,
@@ -941,6 +944,7 @@ class CertidaoPorReproducaoTests(unittest.TestCase):
             app, db = self._casa(td)
             rid = self._registro(db)
             cliente = self._logar(app, db)
+            o_balcao_ja_recebeu(db)
             tela = cliente.get(f"/livro3/{rid}").get_data(as_text=True)
             cliente.post(f"/livro3/{rid}/digitalizacao",
                          data={"csrf_token": csrf(tela),

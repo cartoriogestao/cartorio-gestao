@@ -48,6 +48,8 @@ def casa(cg_casa):
     db = cg_casa["db"]
     db.create_user("mario", "MARIO EXEMPLO DOS SANTOS", SENHA, "ADMIN")
     db.create_user("balcao", "QUEM ATENDE", SENHA, "USER")
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(db)
     return {**cg_casa, "oficial": _entrar(cg_casa["app"], "mario"),
             "balcao": _entrar(cg_casa["app"], "balcao")}
 

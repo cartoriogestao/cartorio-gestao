@@ -63,6 +63,8 @@ def s(cg_casa):
     dados = cg_casa['dados']
     bd = cg_casa['db']
     bd.create_user("tabeliao", "MARIO EXEMPLO DOS SANTOS", SENHA, "ADMIN")
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(bd)
     c = app.test_client()
     c.post("/login",
            data={"username": "tabeliao", "password": SENHA,

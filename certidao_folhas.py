@@ -12,9 +12,15 @@ quando a via tinha mais páginas.
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from pathlib import Path
 
 CHARS_POR_FOLHA_TEXTO = 3200
+
+#: A última contagem por texto foi ESTIMADA pelo tamanho do teor (o conversor
+#: de PDF não respondeu)? Quem confere a cobrança antes de numerar precisa saber
+#: (T093, 31/12/2026): só o número contado do papel dá certeza para barrar.
+_ESTIMADA: ContextVar[bool] = ContextVar("certidao_folhas_estimada", default=False)
 
 
 def _texto_plano(html_ou_texto: str | None) -> str:
@@ -98,8 +104,10 @@ def folhas_do_html_como_certidao(html: str | None, *,
     if pdf:
         n = contar_paginas_pdf(pdf)
         if n <= 1 and plain_est > 1:
+            _ESTIMADA.set(True)
             return plain_est
         return n
+    _ESTIMADA.set(True)
     return plain_est
 
 
@@ -111,6 +119,7 @@ def decidir_folhas_antes_de_emitir(
     corpo_html: str | None = None,
     folhas_informadas: int | None = None,
     get_setting=None,
+    rastro: dict | None = None,
 ) -> int:
     """Folhas para o selo na emissão.
 
@@ -119,7 +128,11 @@ def decidir_folhas_antes_de_emitir(
     Se o balcão informar um número MAIOR que o calculado, respeita
     (capa/anexo). Número menor que o calculado é ignorado — era o
     defeito do campo nascendo em 1.
+
+    `rastro`, quando dado, recebe `estimada`: o número saiu do tamanho do
+    texto, e não do papel nem de quem emite.
     """
+    _ESTIMADA.set(False)
     fonte_u = (fonte or "").strip().upper()
     if fonte_u in ("DIGITALIZACAO", "DIGITALIZAÇÃO", "REPRO", "REPRODUCAO"):
         calc = folhas_da_digitalizacao(caminho_digi, paginas_ja=paginas_digi)
@@ -130,6 +143,10 @@ def decidir_folhas_antes_de_emitir(
         informada = int(folhas_informadas) if folhas_informadas is not None else None
     except (TypeError, ValueError):
         informada = None
+    if rastro is not None:
+        rastro["estimada"] = _ESTIMADA.get()
     if informada is not None and informada > calc:
+        if rastro is not None:
+            rastro["estimada"] = False
         return informada
     return max(1, calc)

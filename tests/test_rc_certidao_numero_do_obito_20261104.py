@@ -47,6 +47,8 @@ def _token(html: str) -> str:
 def s(cg_casa):
     app = cg_casa["app"]
     cg_casa["db"].create_user("tabeliao", "MARIO EXEMPLO DOS SANTOS", SENHA, "ADMIN")
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(cg_casa["db"])
     c = app.test_client()
     c.post("/login", data={"username": "tabeliao", "password": SENHA,
                            "csrf_token": _token(c.get("/login").get_data(as_text=True))},

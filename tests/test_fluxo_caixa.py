@@ -42,6 +42,7 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 
 from bd_nativo import banco  # noqa: E402
+from protocolo_de_teste import certidao_de_antes_da_regra  # noqa: E402
 
 SENHA = "Senha#12345"
 #: CPF de ensaio (dígitos válidos, de gerador) — nunca de pessoa da casa.
@@ -1004,16 +1005,28 @@ def test_ri_a_certidao_de_inteiro_teor_so_sela_com_o_protocolo_pago(casa, aparel
 
     Até 22/10/2026 ela era CANCELADA. Decisão do oficial naquele dia, depois
     de as certidões 83 e 84 da produção se cancelarem com o protocolo quitado:
-    «pode ser suspenso, com botão para selar depois do pagamento»."""
+    «pode ser suspenso, com botão para selar depois do pagamento».
+
+    Desde 31/12/2026 (T093, decisão do titular) ela nem se numera sem a
+    cobrança paga. A suspensa que já existe continua se selando depois."""
     import ri_web
     monkeypatch.setattr(ri_web.CFOLHAS, "decidir_folhas_antes_de_emitir", lambda **k: 1)
     mid = _matricula(casa)
     b = _balcao_com_casa(casa)
 
-    t = _texto_da_tela(b.post(f"/registro-imoveis/{mid}/certidao",
-                              {"tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO",
-                               "requerente": INTERESSADO,
-                               "requerente_documento": CPF_DE_ENSAIO}).get_data(as_text=True))
+    def pedir() -> str:
+        return _texto_da_tela(b.post(f"/registro-imoveis/{mid}/certidao",
+                                     {"tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO",
+                                      "requerente": INTERESSADO,
+                                      "requerente_documento": CPF_DE_ENSAIO})
+                              .get_data(as_text=True))
+
+    t = pedir()
+    assert "nenhum número foi usado" in t and "16.24.4" in t, t[-600:]
+    assert not _ler(casa, "SELECT id FROM ri_certidoes"), "numerou sem a cobrança"
+
+    with certidao_de_antes_da_regra(casa["db"], "RI"):
+        t = pedir()
     assert "SEM SELO" in t and "Para selar este ato falta" in t, t[-600:]
     certidoes = _ler(casa, "SELECT * FROM ri_certidoes ORDER BY id")
     assert len(certidoes) == 1
@@ -1135,12 +1148,21 @@ def test_rtd_o_protocolo_sem_item_disponivel_nao_deixa_a_certidao_sair_sem_selo(
     usou, saía EMITIDA e SEM SELO, calada: `_selar_a_certidao_rtdpj` não
     achava item e devolvia vazio. Agora ela é cancelada e a tela diz que o
     protocolo não tem item disponível — nenhum ato sujeito a selo se expede
-    sem ele (LD06; CN-MA art. 130, § 2º)."""
+    sem ele (LD06; CN-MA art. 130, § 2º).
+
+    Desde 31/12/2026 (T093) a recusa vem antes do número; a do selo continua
+    valendo onde a conferência do livro está desligada."""
     b = _balcao_com_casa(casa)
     rid = _registro_rtd(casa)
     pago = pagar_e_atender(b, atribuicao="RTD", servico=990107, atender=False)
     _certidao_do_rtd(b, rid, pago["pid"])
     t = _texto_da_tela(_certidao_do_rtd(b, rid, pago["pid"]).get_data(as_text=True))
+    assert "nenhum número foi usado" in t and "15.10.1" in t, t[-600:]
+    assert [bool(c["cancelada"]) for c in
+            _ler(casa, "SELECT * FROM at_certidoes ORDER BY id")] == [False]
+
+    with certidao_de_antes_da_regra(casa["db"], "RCPJ_RTD"):
+        t = _texto_da_tela(_certidao_do_rtd(b, rid, pago["pid"]).get_data(as_text=True))
     assert "Certidão NÃO emitida" in t and "não tem item disponível" in t, t[-600:]
     certidoes = _ler(casa, "SELECT * FROM at_certidoes ORDER BY id")
     assert [bool(c["cancelada"]) for c in certidoes] == [False, True]
@@ -1167,14 +1189,15 @@ def test_notas_a_certidao_cancelada_devolve_o_item_ao_protocolo(casa, monkeypatc
     with casa["db"].transaction() as con:
         item_id = banco(con).escrever(
             """INSERT INTO cx_protocolo_atos (protocolo_id, descricao, codigo_ato,
-                                              quantidade, valor_total)
-               VALUES (%s, 'Certidão das Notas, de ensaio', '13.12.1', 1, '20,00')
+                                              quantidade, valor_total, quitado)
+               VALUES (%s, 'Certidão das Notas, de ensaio', '13.12.1', 1, '20,00', 1)
                RETURNING id""", (pid,))[0]["id"]
     t = _texto_da_tela(b.post("/notas/certidoes/emitir",
                               {"nome": "NINGUÉM DE TAL", "protocolo_id": str(pid)})
                        .get_data(as_text=True))
     assert "NÃO emitida" in t, t[-500:]
-    assert all(c["cancelada"] for c in _ler(casa, "SELECT * FROM nt_certidoes ORDER BY id"))
+    assert [bool(c["cancelada"]) for c in
+            _ler(casa, "SELECT * FROM nt_certidoes ORDER BY id")] == [True]
     item = _um(casa, "SELECT * FROM cx_protocolo_atos WHERE id = %s", (item_id,))
     assert item["usado_em"] is None and item["usado_por_ato_id"] is None
 

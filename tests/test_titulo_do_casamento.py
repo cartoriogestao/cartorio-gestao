@@ -231,6 +231,32 @@ def test_total_ou_assinatura_diferente_recusa(acervo, cg_db_path, esperados, ass
     assert _titulos(acervo) == antes
 
 
+def test_o_separado_fica_fora_e_aparece_no_relatorio(acervo, cg_db_path, tmp_path):
+    antes, ids = _titulos(acervo), acervo["ids"]
+    lista, tsv = tmp_path / "ids.txt", tmp_path / "antes_depois.tsv"
+    lista.write_text(f"{ids['mae']}\n{ids['certo']}\n", encoding="utf-8")
+    chamada = ["--banco", str(cg_db_path), "--separar", str(lista)]
+    assert FERRAMENTA.main([*chamada, "--relatorio", str(tsv)]) == 0
+    linhas = [x.split("\t") for x in tsv.read_text(encoding="utf-8-sig").splitlines()]
+    assert [(x[0], x[1]) for x in linhas[1:]] == [
+        ("CORRIGIR", str(ids["pai"])), ("SEPARADO", str(ids["mae"])),
+        ("CONFERIR NO LIVRO", str(ids["sem_noiva"]))]
+    m = FERRAMENTA.medir(Path(cg_db_path), separar=frozenset({ids["mae"]}))
+    gravar = ["--confirmar", "--esperados", "1", "--assinatura", m["assinatura"]]
+    # Esquecer o arquivo na gravação recusa, em vez de levar o separado junto.
+    assert FERRAMENTA.main(["--banco", str(cg_db_path), *gravar]) == 1
+    assert _titulos(acervo) == antes
+    assert FERRAMENTA.main([*chamada, *gravar]) == 0
+    assert _titulos(acervo) == {**antes, "pai": CERTO}
+
+
+@pytest.mark.parametrize("texto", ["", "12;Fulano\n", "12\nabc\n"])
+def test_lista_de_separados_ilegivel_recusa(tmp_path, texto):
+    lista = tmp_path / "ids.txt"
+    lista.write_text(texto, encoding="utf-8")
+    assert FERRAMENTA.main(["--banco", "nao-existe", "--separar", str(lista)]) == 1
+
+
 def test_confirmar_sem_o_total_nem_abre_o_banco():
     with pytest.raises(SystemExit):
         FERRAMENTA.main(["--confirmar"])

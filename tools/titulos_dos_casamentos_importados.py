@@ -10,12 +10,16 @@ COMO SE USA
        Mostra o total, a assinatura do conjunto e, no TSV, o antes e o depois.
     2. Gravação, só com o sim do titular, repetindo o que a simulação mostrou:
          python tools/titulos_dos_casamentos_importados.py --confirmar \\
-             --esperados 659 --assinatura <a da simulação>
+             --esperados <o total> --assinatura <a da simulação>
+    3. `--separar ids.txt` (um id de assento por linha) deixa de fora os que a
+       pessoa resolve antes: nubente que na própria ficha difere do livro. Vai
+       igual na simulação e na gravação; sem ele a assinatura não bate.
 
 O QUE ELE GARANTE
     - Só toca em casamento ATIVO vindo da carga (`origem='IMPORTACAO'`) cujo
       título nomeia pai ou mãe de nubente, e só na coluna `nome`.
     - Sem os dois nubentes cadastrados não adivinha: lista para o livro.
+    - O que foi separado não é tocado, e sai no relatório com o antes e o depois.
     - Total ou assinatura diferentes da simulação: recusa, e nada é gravado.
     - Antes de gravar tira a cópia do banco e um JSON com o título de cada um.
     - Grava tudo numa transação só e reconta no fim: se sobrar título errado,
@@ -54,7 +58,21 @@ class Recusa(RuntimeError):
     """O banco não está como a simulação mostrou. Nada foi gravado."""
 
 
-def _levantar(bd, *, travar: bool = False) -> dict:
+def ler_separados(arquivo: str | Path | None) -> frozenset[int]:
+    """Os ids a deixar de fora, um por linha. Linha que não é id recusa tudo."""
+    if not arquivo:
+        return frozenset()
+    linhas = Path(arquivo).read_text(encoding="utf-8-sig").split("\n")
+    ids = [x.strip() for x in linhas if x.strip()]
+    ruins = [x for x in ids if not (x.isascii() and x.isdigit())]
+    if ruins or not ids:
+        raise Recusa(f"{arquivo}: cada linha é o id de um assento, e só. "
+                     "Nada foi gravado.")
+    return frozenset(int(x) for x in ids)
+
+
+def _levantar(bd, *, travar: bool = False,
+              separar: frozenset[int] = frozenset()) -> dict:
     """Os títulos com a filiação no lugar do nubente. SÓ LÊ."""
     assentos = bd.ler(
         "SELECT id, especie, livro_volume, numero, matricula, nome"
@@ -67,7 +85,7 @@ def _levantar(bd, *, travar: bool = False) -> dict:
             " WHERE assento_id = ANY(%s) ORDER BY ordem, id",
             ([a["id"] for a in assentos],)):
         pessoas.setdefault(int(p["assento_id"]), []).append(p)
-    corrigir, listar = [], []
+    corrigir, listar, separados = [], [], []
     for a in assentos:
         dele = pessoas.get(int(a["id"]), [])
         if not TITULO.filiacao_no_titulo(a["nome"], dele):
@@ -76,18 +94,24 @@ def _levantar(bd, *, travar: bool = False) -> dict:
                  "livro": a["livro_volume"], "termo": a["numero"],
                  "matricula": a["matricula"], "antes": a["nome"],
                  "depois": TITULO.titulo_dos_nubentes(dele)}
-        (corrigir if linha["depois"] else listar).append(linha)
+        if not linha["depois"]:
+            listar.append(linha)
+        elif linha["id"] in separar:
+            separados.append(linha)
+        else:
+            corrigir.append(linha)
     base = json.dumps([[x["id"], x["antes"], x["depois"]] for x in corrigir],
                       ensure_ascii=False)
     return {"casamentos": len(assentos), "corrigir": corrigir, "listar": listar,
+            "separados": separados,
             "assinatura": hashlib.sha256(base.encode("utf-8")).hexdigest()[:16]}
 
 
-def medir(caminho: Path) -> dict:
+def medir(caminho: Path, *, separar: frozenset[int] = frozenset()) -> dict:
     """A simulação. Não grava."""
     con = banco_pg.conectar(str(caminho))
     try:
-        return _levantar(abrir_banco(con))
+        return _levantar(abrir_banco(con), separar=separar)
     finally:
         con.rollback()
         con.close()
@@ -101,10 +125,11 @@ def _conferir(m: dict, esperados: int, assinatura: str) -> None:
             "Simule de novo. Nada foi gravado.")
 
 
-def aplicar(caminho: Path, *, esperados: int, assinatura: str) -> dict:
+def aplicar(caminho: Path, *, esperados: int, assinatura: str,
+            separar: frozenset[int] = frozenset()) -> dict:
     """Grava. Confere o conjunto antes da cópia e de novo sob a trava."""
     caminho = Path(caminho)
-    _conferir(medir(caminho), esperados, assinatura)
+    _conferir(medir(caminho, separar=separar), esperados, assinatura)
     agora = datetime.now()
     copia = COPIAS.destino_da_copia(caminho.with_name(
         f"{caminho.stem}.antes-dos-titulos-{agora:%Y%m%d-%H%M%S}{caminho.suffix}"),
@@ -114,7 +139,7 @@ def aplicar(caminho: Path, *, esperados: int, assinatura: str) -> dict:
     try:
         bd = abrir_banco(con)
         bd.travar(TRAVA)
-        m = _levantar(bd, travar=True)
+        m = _levantar(bd, travar=True, separar=separar)
         _conferir(m, esperados, assinatura)
         anterior = copia.with_suffix(".titulos.json")
         anterior.write_text(json.dumps(m["corrigir"], ensure_ascii=False, indent=1),
@@ -132,8 +157,9 @@ def aplicar(caminho: Path, *, esperados: int, assinatura: str) -> dict:
                 details={"titulo_errado": x["antes"], "titulo_certo": x["depois"],
                          "copia": anterior.name},
                 agente=AGENTE, a_mando_de=IDR.PELO_RESPONSAVEL)
-        depois = _levantar(bd)
-        if depois["corrigir"] or len(depois["listar"]) != len(m["listar"]):
+        depois = _levantar(bd, separar=separar)
+        if (depois["corrigir"] or depois["listar"] != m["listar"]
+                or depois["separados"] != m["separados"]):
             raise Recusa("A conferência do fim não fechou. Nada foi gravado.")
         con.commit()
     except BaseException:
@@ -150,6 +176,7 @@ def gravar_relatorio(m: dict, destino: Path) -> None:
         w = csv.writer(f, delimiter="\t")
         w.writerow(("situacao", *COLUNAS))
         for situacao, linhas in (("CORRIGIR", m["corrigir"]),
+                                 ("SEPARADO", m["separados"]),
                                  ("CONFERIR NO LIVRO", m["listar"])):
             w.writerows([situacao, *(x[c] for c in COLUNAS)] for x in linhas)
 
@@ -160,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--banco",
                    default=r"C:\ProgramData\CartorioGestao\cartorio_gestao.sqlite3")
     p.add_argument("--relatorio", help="grava o antes e o depois neste TSV")
+    p.add_argument("--separar", help="arquivo com os ids a deixar de fora")
     p.add_argument("--confirmar", action="store_true", help="grava no banco")
     p.add_argument("--esperados", type=int, help="o total que a simulação mostrou")
     p.add_argument("--assinatura", help="a assinatura que a simulação mostrou")
@@ -167,9 +195,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.confirmar and (args.esperados is None or not args.assinatura):
         p.error("--confirmar pede --esperados e --assinatura, os da simulação")
 
-    m = medir(Path(args.banco))
+    try:
+        separar = ler_separados(args.separar)
+    except Recusa as erro:
+        print(f"RECUSADO: {erro}")
+        return 1
+    m = medir(Path(args.banco), separar=separar)
     print(f"casamentos da carga ........ {m['casamentos']}")
     print(f"títulos a corrigir ......... {len(m['corrigir'])}")
+    print(f"separados .................. {len(m['separados'])}")
     print(f"a conferir no livro ........ {len(m['listar'])}")
     print(f"assinatura do conjunto ..... {m['assinatura']}")
     for x in m["listar"]:
@@ -182,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         r = aplicar(Path(args.banco), esperados=args.esperados,
-                    assinatura=args.assinatura)
+                    assinatura=args.assinatura, separar=separar)
     except Recusa as erro:
         print(f"\nRECUSADO: {erro}")
         return 1

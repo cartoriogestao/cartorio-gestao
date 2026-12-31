@@ -125,8 +125,8 @@
 {# 31/10/2026, pedido do oficial: o livro-caixa do mês até agora e a previsão. Só o ADMIN. #}
 {% if quadro %}
 <section class="panel"><h2>O mês até agora: saldo de R$ {{ reais(quadro.saldo) }}</h2>
-  <p>Recebido no caixa: R$ {{ reais(quadro.receita) }} · despesas lançadas: R$ {{ reais(quadro.despesas) }}
-    <span class="small">(simulação; receita pelo selo, a do Livro Diário: R$ {{ reais(quadro.receita_pelo_selo) }})</span></p>
+  <p>{% if quadro.receita_dos_selos %}Receita pelos selos do Livro Diário{% else %}Receita do carnê-leão, pelo caixa e pelo depósito prévio usado, sem os fundos{% endif %}: R$ {{ reais(quadro.receita) }} · despesas lançadas: R$ {{ reais(quadro.despesas) }}
+    <span class="small">(simulação{% if not quadro.receita_dos_selos %}; receita pelo selo, a do Livro Diário: R$ {{ reais(quadro.receita_pelo_selo) }}{% endif %})</span></p>
   <h3>Previsão de gastos do mês: R$ {{ reais(quadro.previsao) }}. Ainda a sair: R$ {{ reais(quadro.falta_sair) }}</h3>
   <div class="table-wrap"><table>
     <tbody>{% for x in quadro.linhas %}<tr>

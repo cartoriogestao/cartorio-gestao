@@ -160,6 +160,8 @@ def s(cg_casa):
     cg_casa["db"].create_user("mario", "MARIO EXEMPLO DOS SANTOS", SENHA,
                               "ADMIN")
     cg_casa["db"].set_settings({"selo_tabela_custas_em": "20260101"})
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(cg_casa["db"], "14.6.3")
     c = cg_casa["app"].test_client()
     c.post("/login",
            data={"username": "mario", "password": SENHA,
@@ -514,7 +516,7 @@ def test_rtdpj_marca_o_9_e_sela_a_busca_pelo_atos_em_geral(s, gravador):
     tela = s["c"].get(f"/rcpj-rtd/{rid}").get_data(as_text=True)
     assert re.search(r'<option value="15\.11\.9"\s+selected>', tela)
     assert "registro nº 1508" in tela
-    pid = _protocolo(s, "15.10.1")
+    pid = _protocolo(s, "15.10.1", "15.11.3")
     s["c"].post(f"/atribuicoes/certidoes/RCPJ_RTD/{rid}",
                 data={"csrf_token": _token(tela), "requerente": "EMPRESA X",
                       "protocolo_id": str(pid), "busca_formulario": "1",

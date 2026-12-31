@@ -42,6 +42,8 @@ def casa(cg_casa):
     db = cg_casa["db"]
     c = cg_casa["cliente"]
     db.create_user("mario", "MARIO EXEMPLO DOS SANTOS", SENHA, "ADMIN")
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(db)
     c.post("/login",
            data={"username": "mario", "password": SENHA,
                  "csrf_token": _token(c.get("/login").get_data(as_text=True))},

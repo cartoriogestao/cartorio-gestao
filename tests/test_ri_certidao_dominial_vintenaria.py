@@ -143,17 +143,23 @@ def _token(html):
 
 
 def _emitir(casa, mid, tipo, **extra):
+    """Emite paga e selada (T093: sem a cobrança ela nem se numera). A emissão
+    leva ao .odt; o aviso sai na tela seguinte, que é a ficha."""
+    from selador_de_bancada import ligar_o_selador
     tela = casa["c"].get(f"/registro-imoveis/{mid}").get_data(as_text=True)
-    resposta = casa["c"].post(f"/registro-imoveis/{mid}/certidao", data={
-        "csrf_token": _token(tela), "tipo": tipo, "fonte_corpo": "TEXTO",
-        "requerente": "FULANO DE TAL",
-        "requerente_documento": "11144477735", **extra}, follow_redirects=True)
+    with ligar_o_selador(casa):
+        casa["c"].post(f"/registro-imoveis/{mid}/certidao", data={
+            "csrf_token": _token(tela), "tipo": tipo, "fonte_corpo": "TEXTO",
+            "requerente": "FULANO DE TAL",
+            "requerente_documento": "11144477735", **extra})
+    seguinte = casa["c"].get(f"/registro-imoveis/{mid}").get_data(as_text=True)
     con = _con(casa)
     linha = con.execute(
         "SELECT * FROM ri_certidoes ORDER BY id DESC LIMIT 1").fetchone()
     con.close()
     assert linha and linha["tipo"] == tipo, f"a certidão {tipo} não foi emitida"
-    return str(linha["corpo"]), resposta.get_data(as_text=True)
+    assert not linha["cancelada"] and linha["selo_texto"], "não saiu selada"
+    return str(linha["corpo"]), seguinte
 
 
 def test_a_ficha_oferece_os_dois_tipos_e_os_campos_deles(cg_casa_logada):

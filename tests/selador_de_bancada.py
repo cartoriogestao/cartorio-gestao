@@ -108,9 +108,12 @@ def ligar_o_selador(cg_casa, *, tabela_custas_em: str = "2026-01-01",
         # de volta («SELECT id FROM cx_protocolos») pegariam o da bancada. Na
         # hora do selo o teste já montou o dele; e quem foi cadastrado depois
         # da bancada também entra no atendimento.
-        cobrir_de_antes = None
+        # E ANTES DE NUMERAR A CERTIDÃO (T093, 31/12/2026): a conferência da
+        # cobrança vem antes do selo, e encontra o mesmo protocolo pago.
+        cobrir_de_antes = conferir_de_antes = None
         if protocolo_pago:
             import ato_selado as AS
+            import certidao_cobranca_previa as CCP
             try:
                 from protocolo_de_teste import atender_tudo_pago
             except ImportError:
@@ -122,11 +125,19 @@ def ligar_o_selador(cg_casa, *, tabela_custas_em: str = "2026-01-01",
                 return cobrir_de_antes(con, **kw)
 
             AS.cobrir_o_selo = cobrir_com_o_balcao
+            conferir_de_antes = CCP.conferir
+
+            def conferir_com_o_balcao(con, **kw):
+                atender_tudo_pago(con)
+                return conferir_de_antes(con, **kw)
+
+            CCP.conferir = conferir_com_o_balcao
         try:
             yield aparelho
         finally:
             if cobrir_de_antes is not None:
                 AS.cobrir_o_selo = cobrir_de_antes
+                CCP.conferir = conferir_de_antes
     finally:
         aparelho.__exit__(None, None, None)
         CL.esquecer_tokens()

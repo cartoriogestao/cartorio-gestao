@@ -25,6 +25,12 @@ protocolo aberto, pago e atendido pelas telas do balcão):
     8. a liberação do ADMIN para o ato cobre também o selo das ações, com as
        mesmas regras de um selo (titular, 19/11/2026); pedir de novo não vende
        um terceiro selo, e o selo adicional das Notas continua sem ela.
+
+DESDE 31/12/2026 (T093, decisão do titular) a de ônus sem as duas unidades
+pagas nem se numera — medido em `test_certidao_cobranca_previa`. Os itens 2, 3
+e 8 seguem valendo para a que JÁ ESTÁ de pé com o selo incompleto ou sem selo
+(as de antes, as do livro com a chave desligada): é assim que ela se monta aqui
+(`certidao_de_antes_da_regra`), e o resto corre com a conferência ligada.
 """
 from __future__ import annotations
 
@@ -43,6 +49,7 @@ import certidao_folhas as CFOLHAS  # noqa: E402
 from test_fluxo_ri import (  # noqa: E402,F401  (`casa` é a fixture)
     COMPRADORA, ESCREVENTE, SERVICO, _certidao, _clicar, _compra_e_venda,
     _ler, _pede_certidao, _token, _um, casa)
+from protocolo_de_teste import certidao_de_antes_da_regra  # noqa: E402
 
 #: O formulário da certidão de ônus negativa, como o balcão o preenche.
 ONUS = {"onus_formulario": "1", "resultado_onus": "negativa",
@@ -105,6 +112,29 @@ def _pagar_mais(casa, cx: dict, codigo: str, quantidade: int = 1) -> None:
     assert "quitado" in html, html[:600]
 
 
+def _onus_incompleta(casa, matricula: dict, cx: dict) -> dict:
+    """A de ônus com um 16.24.4 só, que hoje se recusa antes do número."""
+    c = casa["balcao"]
+    ficha = f"/registro-imoveis/{matricula['id']}"
+    r = c.post(f"{ficha}/certidao", data=_pedido_de_onus(
+        _token(c.get(ficha).get_data(as_text=True)), cx["numero"]),
+        follow_redirects=True)
+    assert "nenhum número foi usado" in r.get_data(as_text=True)
+    assert not _ler(casa, "SELECT id FROM ri_certidoes"), "numerou sem a cobrança"
+    assert not any(int(i["quantidade_usada"] or 0) for i in _item(casa, cx, "16.24.4"))
+    with certidao_de_antes_da_regra(casa["db"], "RI"):
+        return _certidao(casa, matricula, "ONUS", cx=cx, **ONUS)
+
+
+def _pedido_de_onus(token: str, protocolo: str) -> dict:
+    return {"csrf_token": token, "tipo": "ONUS", "fonte_corpo": "TEXTO", "folhas": "",
+            "requerente": COMPRADORA["nome"],
+            "requerente_documento": COMPRADORA["cpf_fmt"],
+            "finalidade": "Para fins de financiamento", "emolumentos": "",
+            "protocolo": protocolo, "busca_formulario": "1",
+            "busca_item": "16.25.9", **ONUS}
+
+
 def _selar(casa, certidao_id: int, matricula_id: int) -> str:
     """O botão «Selar» da certidão, na ficha da matrícula."""
     c = casa["balcao"]
@@ -153,7 +183,7 @@ def test_com_um_16_24_4_so_o_das_acoes_espera_e_o_selar_completa(casa, folhas):
     f = _compra_e_venda(casa)
     m = f["matricula"]
     cx = _pede_certidao(casa, itens=(("16.24.4", 1),))
-    cert = _certidao(casa, m, "ONUS", cx=cx, **ONUS)
+    cert = _onus_incompleta(casa, m, cx)
     cid = int(cert["linha"]["id"])
 
     # O PRIMEIRO SAI; O DAS AÇÕES FICA ESPERANDO O SEU ITEM — sem «SEM SELO»,
@@ -211,7 +241,7 @@ def test_a_folha_acrescida_que_sai_depois_nao_tira_a_das_acoes_da_fila(casa, fol
     folhas(2)
     f = _compra_e_venda(casa)
     cx = _pede_certidao(casa, itens=(("16.24.4", 1), ("16.24.4.1", 1)))
-    cert = _certidao(casa, f["matricula"], "ONUS", cx=cx, **ONUS)
+    cert = _onus_incompleta(casa, f["matricula"], cx)
     cid = int(cert["linha"]["id"])
     assert set(_por_referencia(casa, cid)) == {
         f"ri_certidoes:{cid}", f"ri_certidoes:{cid}:16.24.4.1"}
@@ -347,12 +377,12 @@ def _onus_sem_pagamento(casa, matricula: dict) -> int:
     c = casa["balcao"]
     ficha = f"/registro-imoveis/{matricula['id']}"
     token = _token(c.get(ficha).get_data(as_text=True))
-    r = c.post(f"{ficha}/certidao", data={
-        "csrf_token": token, "tipo": "ONUS", "fonte_corpo": "TEXTO", "folhas": "",
-        "requerente": COMPRADORA["nome"],
-        "requerente_documento": COMPRADORA["cpf_fmt"],
-        "finalidade": "Para fins de financiamento", "emolumentos": "",
-        "protocolo": "", "busca_formulario": "1", "busca_item": "16.25.9", **ONUS})
+    r = c.post(f"{ficha}/certidao", data=_pedido_de_onus(token, ""),
+               follow_redirects=True)
+    assert "nenhum número foi usado" in r.get_data(as_text=True)
+    assert not _ler(casa, "SELECT id FROM ri_certidoes"), "numerou sem a cobrança"
+    with certidao_de_antes_da_regra(casa["db"], "RI"):
+        r = c.post(f"{ficha}/certidao", data=_pedido_de_onus(token, ""))
     assert r.status_code == 302, r.get_data(as_text=True)[:600]
     linha = _um(casa, "SELECT * FROM ri_certidoes ORDER BY id DESC LIMIT 1")
     assert linha["tipo"] == "ONUS" and not linha["cancelada"], linha
@@ -371,7 +401,7 @@ def test_a_liberacao_do_admin_cobre_tambem_o_selo_das_acoes(casa, folhas):
     f = _compra_e_venda(casa)
     m = f["matricula"]
     cx = _pede_certidao(casa, itens=(("16.24.4", 1),))
-    cert = _certidao(casa, m, "ONUS", cx=cx, **ONUS)
+    cert = _onus_incompleta(casa, m, cx)
     cid = int(cert["linha"]["id"])
     antes = _por_referencia(casa, cid)
     assert set(antes) == {f"ri_certidoes:{cid}"}

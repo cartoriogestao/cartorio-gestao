@@ -477,6 +477,11 @@ class Previa:
         frase = (f"Certidão NÃO emitida, e nenhum número foi usado: falta cobrança "
                  f"{onde}. Falta: {descrever(self.faltas)}. Acrescente o item no "
                  f"protocolo, registre o pagamento e emita de novo.")
+        if not self.protocolos:
+            # O número escrito no campo «Protocolo» da certidão só a cita; quem
+            # paga é o escolhido na lista (ou o que está em atendimento).
+            frase += (" Se já há um protocolo pago para ela, escolha-o na tela, "
+                      "na lista dos que pagam o selo, e emita de novo.")
         if (any(f["papel"] == "folha" for f in self.faltas)
                 and self.livro in LIVROS_QUE_CONTAM_FOLHAS):
             frase += (" Se a contagem de folhas está errada, corrija o número no "

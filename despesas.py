@@ -1317,6 +1317,55 @@ def registrar_pago_fora(con, despesa_id: int, *, agora: datetime, hoje: str, por
     return despesa(bd, despesa_id)
 
 
+#: A baixa destas chega a outro módulo (Protesto e Registro Civil), que não a desfaz.
+REPASSES_DE_OUTRO_MODULO = ("REPASSE_APRESENTANTE", "REPASSE_SERVENTIA_CRC")
+
+
+def cancelar_paga_por_engano(con, despesa_id: int, *, agora: datetime, por: str, papel: str,
+                             motivo: Any) -> dict:
+    """Cancela a despesa registrada à mão como paga, e anula a linha do Livro Diário. ESCREVE.
+
+    Pedido do oficial (31/12/2026): a mesma nota tinha sido lançada duas vezes, e a
+    repetida contava no relatório do mês. Só a PAGA_FORA sem débito do extrato: o que o
+    banco pagou não se desfaz aqui. A linha fica, com o motivo e o dia que estava gravado.
+    """
+    import livro_diario as LD
+    if papel != "ADMIN":
+        raise DespesaError("Só o oficial (ADMIN) cancela despesa registrada como paga.")
+    motivo = _texto(motivo, 500)
+    if len(motivo) < MINIMO_DA_DESCRICAO:
+        raise DespesaError("Diga por que a despesa está sendo cancelada.")
+    bd = banco(con)
+    d = _prender(bd, despesa_id)
+    if d["situacao"] != PAGA_FORA:
+        raise DespesaError("Só se cancela assim a despesa registrada à mão como paga fora do banco.")
+    if d["extrato_id"]:
+        raise DespesaError("Esta despesa está ligada a um débito do extrato: o dinheiro saiu da "
+                           "conta, e ela não se cancela.")
+    if d["categoria"] in REPASSES_DE_OUTRO_MODULO:
+        raise DespesaError("O pagamento deste repasse já pode ter dado baixa em outro módulo: "
+                           "ele não se cancela por aqui.")
+    quando, livro = _carimbo(agora), ""
+    if d["ld_despesa_id"]:
+        linha = int(d["ld_despesa_id"])
+        ja = bd.um("SELECT anulada_em FROM ld_despesas WHERE id = %s", (linha,))
+        if ja and ja["anulada_em"]:
+            livro = f"; a linha {linha} do Livro Diário já estava anulada"
+        else:
+            try:
+                LD.anular_despesa(con, linha, agora=quando, por=por,
+                                  motivo=f"Despesa {int(despesa_id)} cancelada: {motivo}")
+            except LD.DiarioError as erro:
+                raise DespesaError(str(erro)) from erro
+            livro = f"; linha {linha} do Livro Diário anulada"
+    bd.escrever("""UPDATE dp_despesas SET situacao = 'CANCELADA', paga_em = NULL, cancelada_em = %s,
+                          cancelada_por = %s, motivo_cancelamento = %s WHERE id = %s""",
+                (quando, _texto(por, 120), motivo, int(despesa_id)))
+    _evento(bd, despesa_id, "CANCELAR_PAGA", "ok",
+            f"estava paga fora do banco em {_br(d['paga_em'])}{livro}. {motivo}", por, quando)
+    return despesa(bd, despesa_id)
+
+
 # --------------------------------------------------------------- as listas
 
 def listar(con, *, situacao: str | None = None, mes: str | None = None,

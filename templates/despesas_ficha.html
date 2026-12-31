@@ -116,6 +116,18 @@
 </section>
 {% endif %}
 
+{% if papel == 'ADMIN' and d.situacao == 'PAGA_FORA' and not d.extrato_id and d.categoria not in ['REPASSE_APRESENTANTE', 'REPASSE_SERVENTIA_CRC'] %}
+<details class="panel" id="cancelar-paga">
+  <summary><strong>Cancelar: foi registrada como paga por engano</strong></summary>
+  <p class="small">Use quando o lançamento está repetido ou o pagamento não aconteceu. A despesa sai do relatório do mês,
+    e a linha dela no Livro Diário fica anulada. O histórico e os documentos continuam aqui. Não dá para desfazer.</p>
+  <form method="post" action="{{ url_for('despesas_acao', despesa_id=d.id, acao='cancelar_paga') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Por que está sendo cancelada <input name="motivo" size="60" minlength="10" maxlength="500" required></label>
+    <button type="submit">Cancelar a despesa paga</button></form>
+</details>
+{% endif %}
+
 {# Relato #152: o contato de quem recebe o comprovante, e o envio pelo clique. #}
 {% if papel in ['ADMIN', 'MANAGER'] %}
 <section class="panel"><h2>{% if foi_paga %}Demonstrativo de pagamento{% else %}Contato para o demonstrativo{% endif %}</h2>

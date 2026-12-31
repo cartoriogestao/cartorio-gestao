@@ -37,6 +37,7 @@ A CARGA MOSTRA O QUE FEZ, E O QUE NAO FEZ
 from __future__ import annotations
 
 import papeis as PAP
+import hashlib
 import io
 import json
 import re
@@ -60,6 +61,7 @@ import protesto_a_receber_cra as PAR
 # O SELO DE BUSCA QUE VAI JUNTO COM A CERTIDÃO — pedido do oficial,
 # 15/10/2026. As faixas e o envelope moram num lugar só para as atribuições.
 import buscas as BU
+import certidao_cobranca_previa as CCP
 import certidao_folhas as CFOLHAS
 # A CERTIDÃO DAS NOTAS (15/10/2026) — o domínio; as rotas moram aqui, ao lado
 # das outras certidões. O catálogo de modelos dá o texto do oficial.
@@ -557,6 +559,144 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return None
         return BU.escolher(atribuicao, _campo("busca_item"))
 
+
+    # A COBRANÇA DA CERTIDÃO CONFERIDA ANTES DO NÚMERO (T093, 31/12/2026). Até
+    # aqui a certidão era numerada e cancelada quando o selo não saía, e o
+    # número se perdia; a busca e a folha sem pagar só rendiam aviso. A regra
+    # mora em `certidao_cobranca_previa`; aqui fica o que o formulário diz.
+
+    def _o_que_se_cobra_agora(con, busca: str | None) -> dict:
+        """Os itens que `_cobrar_se_pedido` vai lançar para esta certidão. Só LÊ.
+
+        O lançamento só cobre o selo com protocolo (`ato_selado.cobrir_o_selo`,
+        passo 2): sem protocolo, não conta como pagamento.
+        """
+        servicos = [n for n in (numero_digitado(s)
+                                for s in request.form.getlist("cobrar"))
+                    if n is not None]
+        ids = [n for n in (numero_digitado(x) for x in
+                           request.form.getlist("cobrar_protocolo_item"))
+               if n is not None]
+        protocolo = numero_digitado(_campo("protocolo_id"), maximo=MAIOR_INTEGER)
+        if protocolo is None or not (servicos or ids):
+            return {"protocolo_id": protocolo}
+        cobrados = [(c, 1) for c in BU.codigos_dos_servicos(con, servicos)]
+        linhas = banco(con).ler(
+            """SELECT id, codigo_ato, quantidade FROM cx_protocolo_atos
+                WHERE id = ANY(%s) AND protocolo_id = %s
+                  AND servico_codigo IS NOT NULL ORDER BY id""",
+            (ids, protocolo)) if ids else []
+        cobrados += [(str(x["codigo_ato"]), max(1, int(x["quantidade"] or 1)))
+                     for x in linhas if x["codigo_ato"]]
+        if BU.vira_selo(busca) and not BU.busca_entre([c for c, _q in cobrados]):
+            cobrados.append((str(busca), 1))
+        return {"protocolo_id": protocolo, "cobrados": cobrados,
+                "itens_cobrados": [int(x["id"]) for x in linhas],
+                "lancamento": True}
+
+    def _conferir_a_cobranca(con, livro: str, tabela: str, ato_id: int, alvo: str,
+                             exigidos, *, busca: str | None, folhas: dict | None = None,
+                             **mais):
+        """A certidão recém-gravada pode ficar? ESCREVE só o rastro.
+
+        DENTRO da transação que numera, como `PSELO.conferir_antes_de_lavrar`:
+        a recusa (`CCP.CobrancaFaltando`, um `AtoError`) desfaz tudo, e o número
+        do exercício não se gasta. `exigidos(busca)` diz o que a certidão pede;
+        a busca do protocolo vale antes da escolhida na tela, como no selo.
+        """
+        import selo_robo as SR
+        sela = SR.pode_selar_automatico()
+        isento, sem_motivo = False, None
+        try:
+            isento = _gratuidade_do_form()[2]
+        except AS.AtoError as erro:
+            sem_motivo = erro
+
+        def pedidos():
+            return exigidos(CCP.busca_que_vale(
+                con, livro=livro, protocolo_id=cobranca.get("protocolo_id"),
+                busca=busca, cobrados=[c for c, _q in cobranca.get("cobrados", ())]))
+
+        mais.setdefault("so_avisa", "o selo foi digitado à mão" if _campo("selo") else "")
+        try:
+            with banco(con).ponto_de_retorno("o_que_se_cobra_agora"):
+                cobranca = _o_que_se_cobra_agora(con, busca)
+        except Exception:                             # noqa: BLE001 — não trava a certidão
+            app.logger.exception("a cobrança marcada na certidão (%s)", livro)
+            cobranca = {}
+            mais["so_avisa"] = "a cobrança marcada na tela não pôde ser lida"
+        paga = cobranca
+        if livro == "LIVRO3" and not cobranca.get("lancamento"):
+            # O selo do Livro 3 não lê o protocolo do formulário: a tela o põe
+            # em atendimento, e é por ali que ele paga (`cobrir_o_selo`, passo 3).
+            paga = cobranca | {"protocolo_id": None}
+        previa = CCP.conferir(con, livro=livro, alvo=alvo, usuario=usuario_nome(),
+                              exigidos=pedidos, isento=isento, sela=sela,
+                              na_transacao=True, **paga, **mais)
+        if previa.situacao == CCP.DESLIGADA:
+            return None
+        if sem_motivo and sela:
+            raise sem_motivo                # gratuita sem motivo: não se numera
+        if previa.barra:
+            raise CCP.CobrancaFaltando(previa)
+        previa.folhas = folhas
+        CCP.confirmar(con, previa, tabela=tabela, ato_id=int(ato_id), agora=agora())
+        return previa
+
+    def _recusar_a_certidao(erro) -> None:
+        """A recusa da emissão na tela, FORA da transação que voltou atrás. A de
+        cobrança fica também na lista que o oficial pode liberar."""
+        if isinstance(erro, CCP.CobrancaFaltando):
+            CCP.recusar(db, erro.previa, audit=audit, flash=flash, agora=agora())
+        else:
+            flash(str(erro), "danger")
+
+    def _dizer_a_previa(previa, tabela: str, ato_id: int) -> str:
+        """A auditoria da conferência, fora da transação, e o aviso da tela."""
+        if previa is None:
+            return ""
+        for acao, detalhes in CCP.auditorias(previa):
+            audit(acao, tabela, int(ato_id), detalhes)
+        return previa.aviso
+
+    def _resumo_do_pedido(*partes) -> str:
+        """A identificação do pedido sem nome nem documento de ninguém."""
+        return hashlib.sha256("|".join(str(p or "").strip().upper()
+                                       for p in partes).encode()).hexdigest()[:16]
+
+    def _ensaio_da_certidao(emitir) -> dict:
+        """O que `emitir(con)` gravaria, sem gravar: a transação se desfaz, e o
+        número não se gasta. Serve para contar as folhas do teor antes de
+        numerar de verdade, sem segurar a trava do banco enquanto se conta.
+        """
+        class _Desfaz(Exception):
+            pass
+        feito: dict = {}
+        try:
+            with db.transaction() as con:
+                feito.update(emitir(con))
+                raise _Desfaz
+        except _Desfaz:
+            return feito
+
+    def _folhas_antes_de_numerar(*, fonte: str, teor, digitalizacao: dict | None = None):
+        """As folhas da certidão contadas antes do número: `(folhas, certas,
+        correção)`. O campo «folhas» sobe a contagem; o corrigido com
+        justificativa vale no lugar dela. FORA da transação: pode chamar o
+        conversor de PDF. Só LÊ.
+        """
+        rastro: dict = {}
+        try:
+            na_tela = int(_campo("folhas") or 0) or None
+        except ValueError:
+            na_tela = None
+        contadas = CFOLHAS.decidir_folhas_antes_de_emitir(
+            fonte=fonte, caminho_digi=(digitalizacao or {}).get("path"),
+            paginas_digi=(digitalizacao or {}).get("paginas"), corpo_html=teor,
+            folhas_informadas=na_tela, get_setting=db.get_setting, rastro=rastro)
+        correcao = CCP.folhas_do_formulario(request.form, contadas)
+        return (correcao["corrigidas"] if correcao else contadas,
+                bool(correcao) or not rastro.get("estimada"), correcao)
 
     def _caixa_aberto(con) -> dict | None:
         """O caixa aberto de quem está usando o sistema. Só LÊ."""
@@ -1277,7 +1417,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             cns=sv().get("ri_cns"), usuario=usuario_nome(), dados=envelope,
             referencia=referencia)
 
-    def _selar_o_protesto(tabela: str, ato_id: int, tipo: str) -> str:
+    def _selar_o_protesto(tabela: str, ato_id: int, tipo: str,
+                          liberados: list | None = None) -> str:
         """Um selo para cada item cobrado. FALA COM A REDE.
 
         FORA DA TRANSAÇÃO DO ATO, como todo pedido de selo desta casa.
@@ -1295,6 +1436,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # A mesma régua que confere antes de lavrar (29/10/2026).
             itens = _itens_do_selo_do_protesto(con, tabela, tipo,
                                                ids_do_protocolo)
+            # O item que o oficial liberou antes de numerar, e que o protocolo
+            # nem tem (T093): sem isto a certidão liberada não teria selo.
+            itens += [c for c, q in liberados or () for _ in range(q)]
             # O QUE O ENVELOPE LÊ DO ATO — a mesma leitura do selo que
             # faltou, emitido depois (30/10/2026).
             contexto = _contexto_do_selo_do_protesto(con, tabela, ato_id)
@@ -1962,7 +2106,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
 
     def _selar_a_certidao_rtdpj(certidao_id: int, registro_id: int,
                                atribuicao: str, ja_dito: str,
-                               busca: str | None = None) -> str:
+                               busca: str | None = None,
+                               liberados: list | None = None) -> str:
         """Pede selo para a certidão RCPJ/RTD, pelos itens do protocolo.
 
         FALA COM A REDE — fora da transação da certidão, mesma regra de
@@ -1983,6 +2128,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         ids_do_protocolo: list[int] = []
         with db.connect() as con:
             itens = _itens_para_selar(con, ids_do_protocolo)
+            # o que o oficial liberou e o protocolo nem tem (T093)
+            itens = list(itens) + list(liberados or ())
             linha = banco(con).um(
                 """SELECT requerente_nome, requerente_documento
                      FROM rg_registros WHERE id=%s""", (int(registro_id),)
@@ -2226,7 +2373,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                      ja_dito: str, especie=None,
                      folha_escolhida: str | None = None,
                      reselagem: int = 0,
-                     busca: str | None = None) -> str:
+                     busca: str | None = None,
+                     liberados: list | None = None) -> str:
         # `busca` (15/10/2026) e o item de busca escolhido na tela da
         # certidao: vira MAIS UM selo, pelo mesmo caminho da segunda via.
         # HOTFIX-2026-10-09-05: `reselagem` > 0 so vem de «Selar novamente»
@@ -2372,6 +2520,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # mesmo pacote inclusive. O resto fica para o ato dele.
                 if tabela == "rc_atos":
                     itens = AS.itens_selo_do_lancamento_rcpn(tipo, itens)
+                # o que o oficial liberou e o protocolo nem tem (T093)
+                itens += [c for c, q in liberados or () for _ in range(q)]
             folha = None
             folha_invalida = None
             if precisa_folha:
@@ -2994,6 +3144,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # FORA da transação (`get_setting` abre conexão própria).
         data_da_tabela = db.get_setting("selo_tabela_custas_em", "")
         afirmacao_aceita = None
+        previa = None
         try:
             with db.transaction() as con:
                 achados = PCE.buscar(con, nome=nome, documento=documento,
@@ -3013,14 +3164,48 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # item não pago — recusa aqui, e a recusa desfaz a transação
                 # inteira: o número do exercício não se consome.
                 import selo_robo as SR
-                afirmacao_aceita = PSELO.conferir_antes_de_lavrar(
-                    r["tipo"],
-                    lambda: _itens_do_selo_do_protesto(con, "pt_certidoes",
-                                                       r["tipo"]),
-                    tabela="pt_certidoes", con=con,
-                    data_da_tabela=data_da_tabela,
-                    selo_automatico=SR.pode_selar_automatico(),
-                    **_o_que_o_selo_vai_conferir(con))
+                conferencia = {
+                    "tabela": "pt_certidoes", "con": con,
+                    "data_da_tabela": data_da_tabela,
+                    "selo_automatico": SR.pode_selar_automatico(),
+                    **_o_que_o_selo_vai_conferir(con)}
+
+                def _conferir_o_selo(liberados=(), **mais):
+                    return PSELO.conferir_antes_de_lavrar(
+                        r["tipo"], lambda: _itens_do_selo_do_protesto(
+                            con, "pt_certidoes", r["tipo"]) + list(liberados),
+                        **conferencia | mais)
+
+                def _conferir_tudo(**mais):
+                    # A BUSCA E AS QUANTIDADES, que a conferência acima não
+                    # olha (T093, 31/12/2026).
+                    return _conferir_a_cobranca(
+                        con, "PROTESTO", "pt_certidoes", r["certidao_id"],
+                        f"{r['tipo']}:{_resumo_do_pedido(nome, documento, anos)}",
+                        lambda b: CCP.exigidos_do_protesto(busca=b),
+                        busca=busca, **mais)
+
+                try:
+                    afirmacao_aceita = _conferir_o_selo()
+                except PSELO.SeloNaoVaiSairError as erro:
+                    if erro.regra not in (PSELO.REGRA_SEM_ITEM,
+                                          PSELO.REGRA_ITEM_NAO_PAGO):
+                        raise
+                    # Falta cobrança: diz-se tudo o que falta de uma vez, e só
+                    # segue com a liberação do oficial — que não vence as
+                    # outras recusas (a data da tabela, o caixa, o caminho).
+                    # Só pelo formulário, que é de onde saem os itens do selo.
+                    previa = _conferir_tudo(antes=str(erro), atendimento=False)
+                    if previa is None or not previa.liberada:
+                        raise
+                    afirmacao_aceita = _conferir_o_selo(
+                        [c for c, _q in CCP.itens_liberados(
+                            previa, "certidao", "folha")],
+                        lancamento_com_protocolo=True)
+                else:
+                    previa = _conferir_tudo(**(
+                        {"so_avisa": "quem emitiu afirmou que o item serve"}
+                        if afirmacao_aceita else {}))
                 selo_a_mao = _selar_se_pedido(con, "pt_certidoes",
                                               r["certidao_id"], "PROTESTO")
                 aviso = selo_a_mao
@@ -3028,9 +3213,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                            r["certidao_id"], r["tipo"],
                                            busca=busca)
         except (PCE.CertidaoError, AS.AtoError) as erro:
-            flash(str(erro), "danger")
+            _recusar_a_certidao(erro)
             return redirect(url_for("protesto_certidoes", nome=nome,
                                     documento=documento, anos=anos))
+        aviso += _dizer_a_previa(previa, "pt_certidoes", r["certidao_id"])
         if afirmacao_aceita:
             # O CONTRATO COMUM: a afirmação vai à auditoria FORA da transação.
             # A certidão não tem `detalhe_json`: o rastro é a auditoria.
@@ -3041,8 +3227,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if not selo_a_mao:
             # O TIPO E O DA CERTIDAO — negativa, positiva, de cancelamento —,
             # e nao a palavra «CERTIDAO»: e por ele que sai o caminho do selo.
-            recado_do_selo = _selar_o_protesto("pt_certidoes",
-                                               r["certidao_id"], r["tipo"])
+            recado_do_selo = _selar_o_protesto(
+                "pt_certidoes", r["certidao_id"], r["tipo"],
+                liberados=CCP.itens_liberados(previa, "certidao", "folha"))
             aviso += recado_do_selo
         # **QUEM DECIDE LE O RECADO DO SELO**, e nao a soma dos avisos: a
         # marca da especie nao sobrevive a concatenacao, e nao deveria mesmo.
@@ -3058,6 +3245,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                      usuario_nome(), r["certidao_id"]))
                 _soltar_itens_da_certidao_cancelada(con, "pt_certidoes",
                                                     r["certidao_id"])
+                CCP.nao_saiu(con, tabela="pt_certidoes", ato_id=r["certidao_id"])
             audit("PROTESTO_CERTIDAO_NAO_EMITIDA_SELO_FALHOU",
                   "pt_certidoes", r["certidao_id"],
                   {"numero": r["numero"], "ano": r["ano"],
@@ -3237,7 +3425,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     def _selar_a_certidao_das_notas(certidao_id: int, *, folhas: int,
                                     eletronica: bool, busca: str | None,
                                     parte: dict, isento: bool,
-                                    motivo: str | None) -> str:
+                                    motivo: str | None,
+                                    liberados: list | None = None) -> str:
         """Os selos da certidão das Notas. FALA COM A REDE.
 
         UM SELO POR ITEM, pelo caminho medido (`/selo/notas/atos-em-geral`):
@@ -3255,6 +3444,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             return SR.recado_pendente_selo()
         protocolo = numero_digitado(_campo("protocolo_id"))   # LD13
         do_protocolo: list = []
+        # o que o oficial liberou antes de numerar e o protocolo nem tem (T093)
+        liberados = list(liberados or ())
         if protocolo is not None:
             with db.connect() as con:
                 do_protocolo = [
@@ -3268,6 +3459,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         (protocolo,))]
         itens = [(c, max(1, int(q or 1))) for _i, c, q in do_protocolo
                  if c in NCE.ITENS_DA_CERTIDAO]
+        if itens and liberados:
+            # um selo por item: a unidade liberada soma na quantidade dele
+            soma = dict.fromkeys([c for c, _q in itens + liberados], 0)
+            for c, q in itens + liberados:
+                soma[c] += q
+            itens = list(soma.items())
         if not itens:
             itens = NCE.itens_do_selo(folhas, eletronica=eletronica)
         busca_final = BU.busca_entre([c for _i, c, _q in do_protocolo],
@@ -3385,53 +3582,77 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # teor, quando não diz, ou breve relato — a cópia resumida do art. 851.
         tipo_previsto = ((_campo("tipo") or NCE.TIPOS_DO_ATO[0]).upper()
                          if ato_id else None)
-        try:
-            with db.transaction() as con:
+
+        def _emitir(con) -> dict:
+            modelo = None
+            try:
+                if tipo_previsto:
+                    modelo = MODELOS.corpo_de(
+                        con, NCE.CHAVE_DO_MODELO[tipo_previsto])
+            except Exception:                         # noqa: BLE001
                 modelo = None
-                try:
-                    if tipo_previsto:
-                        modelo = MODELOS.corpo_de(
-                            con, NCE.CHAVE_DO_MODELO[tipo_previsto])
-                except Exception:                         # noqa: BLE001
-                    modelo = None
-                r = NCE.emitir(
-                    con, hoje=hoje(), agora=agora(),
-                    # o que não é dígito é «sem ato», como sempre; o que é e
-                    # não cabe no banco é o «Ato não encontrado.» (LD13)
-                    ato_id=(ato_id_n if ato_id_n is not None else -1)
-                    if ato_id.isdigit() else None,
-                    tipo=tipo_previsto,
-                    nome=_campo("nome") or None,
-                    documento=_campo("documento") or None,
-                    periodo_de=_campo("de") or None,
-                    periodo_ate=_campo("ate") or None,
-                    requerente=_campo("requerente") or None,
-                    requerente_documento=_campo("requerente_documento") or None,
-                    finalidade=_campo("finalidade") or None,
-                    eletronica=eletronica, busca_item=busca,
-                    isento=isento, motivo_isencao=motivo,
-                    usuario=usuario_nome(), usuario_funcao=usuario_funcao(),
-                    modelo=modelo if ato_id else _modelo_da_busca(con),
-                    # O SIGILO DO TESTAMENTO (LG04): o requerimento escrito do
-                    # testador ou a certidão de óbito — `NCE.fundamento_do_sigilo`.
-                    requerimento_escrito=(
-                        request.form.get("requerimento_escrito") == "1"),
-                    obito_apresentado=_campo("obito_apresentado") or None)
+            return NCE.emitir(
+                con, hoje=hoje(), agora=agora(),
+                # o que não é dígito é «sem ato», como sempre; o que é e
+                # não cabe no banco é o «Ato não encontrado.» (LD13)
+                ato_id=(ato_id_n if ato_id_n is not None else -1)
+                if ato_id.isdigit() else None,
+                tipo=tipo_previsto,
+                nome=_campo("nome") or None,
+                documento=_campo("documento") or None,
+                periodo_de=_campo("de") or None,
+                periodo_ate=_campo("ate") or None,
+                requerente=_campo("requerente") or None,
+                requerente_documento=_campo("requerente_documento") or None,
+                finalidade=_campo("finalidade") or None,
+                eletronica=eletronica, busca_item=busca,
+                isento=isento, motivo_isencao=motivo,
+                usuario=usuario_nome(), usuario_funcao=usuario_funcao(),
+                modelo=modelo if ato_id else _modelo_da_busca(con),
+                # O SIGILO DO TESTAMENTO (LG04): o requerimento escrito do
+                # testador ou a certidão de óbito — `NCE.fundamento_do_sigilo`.
+                requerimento_escrito=(
+                    request.form.get("requerimento_escrito") == "1"),
+                obito_apresentado=_campo("obito_apresentado") or None)
+
+        previa = folhas = correcao = None
+        certas = True
+        try:
+            if CCP.vale(db, "NOTAS"):
+                # AS FOLHAS ANTES DO NÚMERO (T093): conta-se o teor de um
+                # ensaio que se desfaz, fora da transação que numera.
+                folhas, certas, correcao = _folhas_antes_de_numerar(
+                    fonte="TEXTO", teor=_ensaio_da_certidao(_emitir)["teor"])
+            with db.transaction() as con:
+                r = _emitir(con)
+                if folhas is not None:
+                    previa = _conferir_a_cobranca(
+                        con, "NOTAS", "nt_certidoes", r["certidao_id"],
+                        (f"nt_atos:{ato_id_n}:{tipo_previsto}" if ato_id else
+                         "busca:" + _resumo_do_pedido(
+                             _campo("nome"), _campo("documento"),
+                             _campo("de"), _campo("ate"))),
+                        lambda b: CCP.exigidos_das_notas(
+                            folhas, eletronica=eletronica, busca=b,
+                            folhas_certas=certas),
+                        busca=busca, folhas=correcao)
                 selo_a_mao = _selar_se_pedido(con, "nt_certidoes",
                                               r["certidao_id"], "NOTAS")
                 aviso = selo_a_mao + _cobrar_se_pedido(
                     con, "nt_certidoes", r["certidao_id"], "CERTIDAO",
                     busca=busca)
         except (NCE.CertidaoNotasError, AS.AtoError) as erro:
-            flash(str(erro), "danger")
+            _recusar_a_certidao(erro)
             return redirect(volta)
-        try:
-            folhas_tela = int(_campo("folhas") or 0) or None
-        except ValueError:
-            folhas_tela = None
-        folhas = CFOLHAS.decidir_folhas_antes_de_emitir(
-            fonte="TEXTO", corpo_html=r["teor"],
-            folhas_informadas=folhas_tela, get_setting=db.get_setting)
+        aviso += _dizer_a_previa(previa, "nt_certidoes", r["certidao_id"])
+        if folhas is None:
+            try:
+                folhas_tela = int(_campo("folhas") or 0) or None
+            except ValueError:
+                folhas_tela = None
+            folhas = CFOLHAS.decidir_folhas_antes_de_emitir(
+                fonte="TEXTO", corpo_html=r["teor"],
+                folhas_informadas=folhas_tela, get_setting=db.get_setting)
         with db.transaction() as con:
             banco(con).escrever("UPDATE nt_certidoes SET folhas=%s WHERE id=%s",
                                 (int(folhas), r["certidao_id"]))
@@ -3439,7 +3660,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if not selo_a_mao:
             recado_do_selo = _selar_a_certidao_das_notas(
                 r["certidao_id"], folhas=folhas, eletronica=eletronica,
-                busca=busca, parte=r["parte"], isento=isento, motivo=motivo)
+                busca=busca, parte=r["parte"], isento=isento, motivo=motivo,
+                liberados=CCP.itens_liberados(previa, "certidao", "folha"))
             aviso += recado_do_selo
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
         if motivo_selo:
@@ -3453,6 +3675,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 # o mesmo defeito do RTD: a das Notas também marca antes do selo
                 _soltar_itens_da_certidao_cancelada(con, "nt_certidoes",
                                                     r["certidao_id"])
+                CCP.nao_saiu(con, tabela="nt_certidoes", ato_id=r["certidao_id"])
             audit("NOTAS_CERTIDAO_NAO_EMITIDA_SELO_FALHOU", "nt_certidoes",
                   r["certidao_id"], {"numero": r["numero"], "ano": r["ano"],
                                      "motivo": motivo_selo})
@@ -11591,6 +11814,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             import rc_averiguacao_oficiosa as AV
             with db.connect() as _con_of, TEXTOS.lendo_da_casa(_con_of):
                 de_oficio = TEXTOS.texto(AV.PECA_DE_OFICIO).strip()
+        previa = None
         try:
             with db.transaction() as con:
                 r = RCE.emitir(
@@ -11662,6 +11886,16 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         )
                     # Nao cobra item de certidao paga na 1a via.
                 else:
+                    # A 1ª via é gratuita e não passa por aqui (T093).
+                    inteiro = RCIT.e_inteiro_teor(modo)
+                    previa = _conferir_a_cobranca(
+                        con, "RCPN", "rc_certidoes", r["certidao_id"],
+                        f"rc_assentos:{int(assento_id)}:{modo}",
+                        lambda b: CCP.exigidos_do_rcpn(
+                            inteiro_teor=inteiro, busca=b,
+                            folhas=(CFOLHAS.folhas_por_estimativa_de_texto(r["teor"])
+                                    if inteiro else 1)),
+                        busca=busca)
                     aviso = _selar_se_pedido(con, "rc_certidoes",
                                              r["certidao_id"], "RCPN")
                     cob_msg = _cobrar_se_pedido(con, "rc_certidoes",
@@ -11669,7 +11903,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                                                busca=busca)
         except (RCE.CertidaoRCPNError, AS.AtoError, RCIT.InteiroTeorError,
                 PP.PapelError, RCRIT.RequerimentoError) as erro:
-            flash(str(erro), "danger")
+            _recusar_a_certidao(erro)
             return redirect(volta)
         esp = _especie_do_assento(assento_id)
         with db.connect() as _con_chk:
@@ -11705,8 +11939,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 "rc_certidoes", r["certidao_id"], "CERTIDAO", "RCPN", aviso,
                 especie=esp,
                 folha_escolhida=_folha_seguranca_do_form() or None,
-                busca=busca)
+                busca=busca,
+                liberados=CCP.itens_liberados(previa, "certidao", "folha"))
             aviso = (recado_do_selo or "") + cob_msg
+        aviso += _dizer_a_previa(previa, "rc_certidoes", r["certidao_id"])
         motivo_selo = _motivo_da_falha_do_selo(recado_do_selo)
         if motivo_selo:
             with db.transaction() as con:
@@ -11717,6 +11953,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         WHERE id=%s""",
                     (agora(), usuario_nome(),
                      f"Selo não emitido: {motivo_selo}", r["certidao_id"]))
+                CCP.nao_saiu(con, tabela="rc_certidoes", ato_id=r["certidao_id"])
                 # O requerimento volta a servir: a certidão não saiu (RC011).
                 if requerimento:
                     RCRIT.liberar_da_certidao(con, r["certidao_id"])
@@ -17237,6 +17474,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         # A BUSCA — resposta do oficial, 15/10/2026: RTD/PJ e Livro 3 também
         # levam o selo de busca junto. A escolha se confere antes de numerar.
         chave_do_painel = CE.painel(atribuicao)["chave"]
+        previa = folhas_previas = correcao = None
+        certas = False
         try:
             busca = _busca_do_form(chave_do_painel)
         except BU.BuscaError as _erro_busca:
@@ -17249,35 +17488,71 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             # atos»: a certidão sairia de atos que ninguém pediu (LD13)
             ato_ids = [numero_digitado(x) or -1
                        for x in ato_ids_raw if str(x).isdigit()] or None
+
+            def _emitir(con) -> dict:
+                return CE.emitir(
+                    con, atribuicao, registro_id, hoje=hoje(),
+                    agora=agora(),
+                    requerente=_campo("requerente") or None,
+                    # AS BALIZAS QUE O LIVRO 2 JA TINHA — 21/09/2026.
+                    # O documento de quem pede (nome sozinho tem
+                    # homonimo) e quem assina por extenso: o login
+                    # «mario» nao responde «quem assinou isto?».
+                    requerente_documento=(
+                        _campo("requerente_documento") or None),
+                    finalidade=_campo("finalidade") or None,
+                    usuario=usuario_nome(),
+                    usuario_nome=usuario_nome(),
+                    usuario_funcao=usuario_funcao(),
+                    ato_ids=ato_ids,
+                    fonte_corpo=fonte_corpo or "TEXTO",
+                    digitalizacao=digitalizacao,
+                    # a cidade e a UF do fecho de cada ato (LD05)
+                    sv=sv(),
+                    # no RCPJ, o breve relato (LD05; CN-MA 420, II)
+                    forma=_campo("forma") or "INTEIRO_TEOR")
+
+            # AS FOLHAS ANTES DO NÚMERO (T093, 31/12/2026). No Livro 3, as que
+            # o selo já contava — do arquivo, ou do teor de um ensaio que se
+            # desfaz. No RTD/PJ só a reprodução dá certeza: o teor se estima.
+            if CCP.vale(db, chave_do_painel):
+                if digitalizacao:
+                    folhas_previas, certas, correcao = _folhas_antes_de_numerar(
+                        fonte="DIGITALIZACAO", teor=None, digitalizacao=digitalizacao)
+                elif chave_do_painel == "LIVRO3":
+                    folhas_previas, certas, correcao = _folhas_antes_de_numerar(
+                        fonte="TEXTO", teor=_ensaio_da_certidao(_emitir)["teor"])
+                else:
+                    folhas_previas = 0          # estimadas do teor, adiante
             with db.transaction() as con:
-                r = CE.emitir(con, atribuicao, registro_id, hoje=hoje(),
-                              agora=agora(),
-                              requerente=_campo("requerente") or None,
-                              # AS BALIZAS QUE O LIVRO 2 JA TINHA — 21/09/2026.
-                              # O documento de quem pede (nome sozinho tem
-                              # homonimo) e quem assina por extenso: o login
-                              # «mario» nao responde «quem assinou isto?».
-                              requerente_documento=(
-                                  _campo("requerente_documento") or None),
-                              finalidade=_campo("finalidade") or None,
-                              usuario=usuario_nome(),
-                              usuario_nome=usuario_nome(),
-                              usuario_funcao=usuario_funcao(),
-                              ato_ids=ato_ids,
-                              fonte_corpo=fonte_corpo or "TEXTO",
-                              digitalizacao=digitalizacao,
-                              # a cidade e a UF do fecho de cada ato (LD05)
-                              sv=sv(),
-                              # no RCPJ, o breve relato (LD05; CN-MA 420, II)
-                              forma=_campo("forma") or "INTEIRO_TEOR")
+                r = _emitir(con)
+                if folhas_previas is not None:
+                    def _exigidos(b):
+                        if chave_do_painel == "LIVRO3":
+                            return CCP.exigidos_do_livro3(
+                                folhas_previas, busca=b, folhas_certas=certas)
+                        return CCP.exigidos_do_rtdpj(
+                            busca=b, folhas_certas=certas,
+                            folhas=(folhas_previas
+                                    or CFOLHAS.folhas_por_estimativa_de_texto(r["teor"])))
+                    previa = _conferir_a_cobranca(
+                        con, chave_do_painel, "at_certidoes", r["certidao_id"],
+                        (f"{chave_do_painel}:{int(registro_id)}:"
+                         f"{_campo('forma') or 'INTEIRO_TEOR'}"),
+                        _exigidos, busca=busca, folhas=correcao,
+                        # O RTD/PJ só pede selo pelos itens do formulário: o
+                        # protocolo em atendimento, sozinho, não o sela.
+                        atendimento=(chave_do_painel == "LIVRO3"
+                                     or bool(request.form.getlist("cobrar"))))
                 aviso_selo = _selar_se_pedido(con, "at_certidoes",
                                               r["certidao_id"], atribuicao)
                 aviso_cobranca = _cobrar_se_pedido(
                     con, "at_certidoes", r["certidao_id"], "CERTIDAO",
                     busca=busca)
         except (CE.CertidaoError, AS.AtoError) as erro:
-            flash(str(erro), "danger")
+            _recusar_a_certidao(erro)
             return redirect(volta)
+        aviso_cobranca += _dizer_a_previa(previa, "at_certidoes", r["certidao_id"])
         # **O SELO AUTOMÁTICO SAI AGORA, FORA DA TRANSAÇÃO** — achado do
         # oficial em 11/09/2026: emitir certidão nunca pedia selo sozinho,
         # só o digitado à mão. Só o RCPJ/RTD tem o caminho genérico
@@ -17313,7 +17588,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         if CE.painel(atribuicao)["chave"] == "RCPJ_RTD":
             aviso_selo = _selar_a_certidao_rtdpj(
                 r["certidao_id"], registro_id, atribuicao, aviso_selo,
-                busca=busca)
+                busca=busca,
+                liberados=CCP.itens_liberados(previa, "certidao", "folha"))
         elif CE.painel(atribuicao)["chave"] == "LIVRO3":
             #  AS FOLHAS: na reprodução elas são contadas do arquivo; na
             #  certidão por texto vale uma, que é o que a casa manda quando
@@ -17332,7 +17608,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 _folhas_tela = int((_campo("folhas") or "").strip() or 0) or None
             except ValueError:
                 _folhas_tela = None
-            folhas_da_certidao = CFOLHAS.decidir_folhas_antes_de_emitir(
+            # Desde a T093 a contagem é a da conferência, antes do número.
+            folhas_da_certidao = folhas_previas or CFOLHAS.decidir_folhas_antes_de_emitir(
                 fonte=("DIGITALIZACAO" if digitalizacao else "TEXTO"),
                 caminho_digi=(digitalizacao or {}).get("path"),
                 paginas_digi=(digitalizacao or {}).get("paginas"),
@@ -17356,6 +17633,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                      usuario_nome(), r["certidao_id"]))
                 _soltar_itens_da_certidao_cancelada(con, "at_certidoes",
                                                     r["certidao_id"])
+                CCP.nao_saiu(con, tabela="at_certidoes", ato_id=r["certidao_id"])
             audit("ATRIB_CERTIDAO_NAO_EMITIDA_SELO_FALHOU",
                   "at_certidoes", r["certidao_id"],
                   {"atribuicao": r["atribuicao"], "numero": r["numero"],
@@ -17381,7 +17659,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
     ITENS_DA_CERTIDAO_RTDPJ = ("15.10", "15.11")
 
     def _selar_a_certidao_negativa(certidao_id: int, sigla: str,
-                                   pesquisado: dict) -> str:
+                                   pesquisado: dict,
+                                   liberados: list | None = None) -> str:
         """O selo da certidão negativa, pelos itens do protocolo. FALA COM A REDE.
 
         **O ITEM SE LIGA À CERTIDÃO ANTES DO SELO, E VOLTA SE O SELO NÃO
@@ -17413,7 +17692,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         marcados = {numero_digitado(x) or -1
                     for x in request.form.getlist("protocolo_item_id")
                     if str(x).strip().isdigit()}
-        ligados: list[tuple[int, str, int]] = []
+        ligados: list[tuple[int | None, str, int]] = []
         with db.transaction() as con:
             bd = banco(con)
             disponiveis = CXP.itens_disponiveis(bd, protocolo)
@@ -17435,6 +17714,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     quem=usuario_nome())
                 if gastas:
                     ligados.append((int(it["id"]), codigo, gastas))
+        # o que o oficial liberou e o protocolo nem tem (T093): sem item a gastar
+        ligados += [(None, c, q) for c, q in liberados or ()]
         if not ligados:
             return AS.recado_de_falta(
                 " A certidão saiu SEM SELO: o protocolo escolhido não tem item "
@@ -17463,6 +17744,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                 continue
             recusou = True
             faltou.append(r["motivo"])
+            if item_id is None:
+                continue
             with db.transaction() as con:
                 CXP.devolver_item(con, item_id, quantas=quantidade)
                 banco(con).escrever(
@@ -17511,6 +17794,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
             sigla = str((p or {}).get("atribuicao") or "").strip().upper()
         nome = _campo("nome_pesquisado")
         documento = _campo("documento_pesquisado")
+        previa = None
         try:
             with db.transaction() as con:
                 r = CE.emitir_negativa(
@@ -17521,11 +17805,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                     finalidade=_campo("finalidade") or None,
                     usuario=usuario_nome(), usuario_nome=usuario_nome(),
                     usuario_funcao=usuario_funcao())
-        except (CE.CertidaoError, CXP.ProtocoloError) as erro:
-            flash(str(erro), "danger")
+                previa = _conferir_a_cobranca(
+                    con, "RCPJ_RTD", "at_certidoes", r["certidao_id"],
+                    f"NEGATIVA:{r['sigla']}:{_resumo_do_pedido(nome, documento)}",
+                    lambda b: CCP.exigidos_do_rtdpj(busca=b, negativa=True),
+                    busca=None, atendimento=False)
+        except (CE.CertidaoError, CXP.ProtocoloError, AS.AtoError) as erro:
+            _recusar_a_certidao(erro)
             return volta
         aviso = _selar_a_certidao_negativa(
-            r["certidao_id"], r["sigla"], {"nome": nome, "documento": documento})
+            r["certidao_id"], r["sigla"], {"nome": nome, "documento": documento},
+            liberados=CCP.itens_liberados(previa, "certidao", "folha"))
         with db.connect() as con:
             selo = banco(con).valor(
                 "SELECT selo FROM at_certidoes WHERE id=%s", (r["certidao_id"],))
@@ -17540,6 +17830,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
                         WHERE id=%s""",
                     (f"Selo não emitido: {motivo}", agora(), usuario_nome(),
                      r["certidao_id"]))
+                CCP.nao_saiu(con, tabela="at_certidoes", ato_id=r["certidao_id"])
             audit("ATRIB_CERTIDAO_NAO_EMITIDA_SELO_FALHOU", "at_certidoes",
                   r["certidao_id"], {"negativa": True, "numero": r["numero"],
                                      "ano": r["ano"], "motivo": motivo})
@@ -17550,6 +17841,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit,
         audit("ATRIB_CERTIDAO_NEGATIVA", "at_certidoes", r["certidao_id"],
               {"numero": r["numero"], "ano": r["ano"], "hash": r["hash"],
                "atribuicao": r["sigla"]})
+        aviso = f"{aviso}{_dizer_a_previa(previa, 'at_certidoes', r['certidao_id'])}"
         flash(f"Certidão negativa n. {r['numero']}/{r['ano']} do {r['sigla']} "
               f"emitida.{aviso}", "success")
         return redirect(url_for("atribuicoes_certidao",

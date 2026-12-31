@@ -4980,6 +4980,9 @@ def init_trava_do_selo_schema(con) -> None:
     # que volta ao caixa quando o selo cai (`selo_credito`).
     import selo_credito as SCR
     SCR.init_schema(con)
+    # A COBRANÇA CONFERIDA ANTES DE NUMERAR A CERTIDÃO (T093, 31/12/2026).
+    import certidao_cobranca_previa as CCP
+    CCP.init_schema(con)
     for coluna, tipo in COLUNAS_DA_RESERVA:
         if not bd.tem_coluna("cx_selo_coberturas", coluna):
             bd.escrever(f"ALTER TABLE cx_selo_coberturas ADD COLUMN {coluna} {tipo}")

@@ -19,6 +19,7 @@ from flask import abort, flash, g, redirect, render_template, request, session, 
 import ato_selado as AS
 import caixa_depositos as DEP
 import caixa_protocolo as CXP
+import certidao_cobranca_previa as CCP
 import gratuidade_comprovante as GC
 from bd_nativo import banco
 from seguranca_web import numero_digitado  # LD13: o número que a tela mandou
@@ -641,6 +642,10 @@ def registrar_rotas_do_selo_e_caixa(app, db, login_required, roles_required, aud
               "warning")
         return _voltar(tabela, ato_id)
 
+    def _id_do_form(campo: str) -> int:
+        """O id que o botão mandou; o que não é id do banco é o de ninguém."""
+        return numero_digitado(request.form.get(campo)) or -1
+
     @app.route("/selo/conferencia", methods=["GET", "POST"])
     @roles_required("ADMIN", "MANAGER")
     def selo_conferencia():
@@ -654,6 +659,24 @@ def registrar_rotas_do_selo_e_caixa(app, db, login_required, roles_required, aud
                                        usuario_id=usuario_id(),
                                        justificativa=request.form.get("justificativa"),
                                        agora=agora())
+                    # A certidão só com a cobrança paga (T093, 31/12/2026).
+                    elif acao in ("ligar_livro", "desligar_livro"):
+                        CCP.ligar_livro(con, livro=request.form.get("livro"),
+                                        ligada=(acao == "ligar_livro"),
+                                        papel=usuario_papel(), usuario=usuario_nome(),
+                                        usuario_id=usuario_id(),
+                                        justificativa=request.form.get("justificativa"),
+                                        agora=agora())
+                    elif acao == "liberar_certidao":
+                        CCP.liberar_antes_de_numerar(
+                            con, _id_do_form("barrada_id"),
+                            justificativa=request.form.get("justificativa"),
+                            papel=usuario_papel(), usuario=usuario_nome(),
+                            usuario_id=usuario_id(), agora=agora())
+                    elif acao == "certidao_conferida":
+                        CCP.marcar_conferida(con, _id_do_form("conferir_id"),
+                                             usuario=usuario_nome(),
+                                             usuario_id=usuario_id(), agora=agora())
                     elif acao == "desde" and usuario_papel() == "ADMIN":
                         desde = str(request.form.get("desde") or "").strip()[:10]
                         try:
@@ -682,6 +705,9 @@ def registrar_rotas_do_selo_e_caixa(app, db, login_required, roles_required, aud
                 "prazo": GC.dias_para_ficar_vermelho(con),
                 "aguardando": AS.aguardando_cobertura(con),
                 "desde": AS.desde_da_conferencia(con),
+                "livros": CCP.situacao_dos_livros(con),
+                "barradas": CCP.barradas_para_liberar(con),
+                "a_conferir": CCP.certidoes_para_conferir(con),
             }
             # Um a mais que o limite: é assim que a tela sabe que ficou
             # selo sem cobertura de fora, e diz.

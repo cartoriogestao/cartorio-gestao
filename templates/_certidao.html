@@ -81,6 +81,7 @@
       <label>Folhas da certidão
         <input type="number" name="folhas" value="" min="1" step="1" placeholder="auto">
         <small>O sistema <strong>conta sozinho</strong> antes de emitir (arquivo na reprodução; papel no texto). Preencha só se precisar de um número <em>maior</em> (capa/anexo). Mais de uma folha cobra a <strong>folha acrescida</strong>.</small></label>
+      {% include '_folhas_corrigidas.html' %}
       {% endif %}
       {% if atribuicao == 'LIVRO3' %}
       <label style="grid-column:1/-1">De onde sai o teor

@@ -411,6 +411,88 @@ def test_saldo_sem_pares_bastantes_e_nao_mediu():
     assert a["gravidade"] == "NAO_MEDIU"
 
 
+# O preço do selo muda na virada do ano: R$ 0,45 em 2026, R$ 0,47 a partir de
+# 01/01/2027 (RESOL-GP TJMA 118/2026).
+
+def _virada(con, *, em_2026=40, em_2027=12, por_fora=()):
+    """Selos pagos seguidos, `em_2026` a R$ 0,45 em 30/12 e `em_2027` a R$ 0,47
+    em 04/01. `por_fora` são as posições em que o aparelho perdeu mais um selo,
+    ao preço do ano, sem passar pelo sistema."""
+    s = 500.0
+    for i in range(em_2026 + em_2027):
+        velho = i < em_2026
+        preco = 0.45 if velho else 0.47
+        s = round(s - preco * (2 if i in por_fora else 1), 2)
+        dia = "2026-12-30" if velho else "2027-01-04"
+        _selo(con, 1000 + i, obtido=f"{dia}T10:{i:02d}:00", saldo=s)
+
+
+def test_a_virada_do_preco_nao_inventa_selo_por_fora():
+    """Com um preço só para todo o período, o mais frequente seguia sendo o de
+    2026, e cada selo de 2027 sobrava R$ 0,02 — um «selo por fora» por selo."""
+    con = _banco()
+    _virada(con)
+    r = GF.saldo_do_aparelho(con, GC.IMPLANTACAO)
+    assert r["dias"] == {}
+    assert {ano: x["custo"] for ano, x in r["exercicios"].items()} == {
+        "2026": {"pago": 0.45}, "2027": {"pago": 0.47}}
+    assert "FISCAL_SELOS_FORA_DO_SISTEMA" not in _regras(GF.conferir(con, date(2027, 1, 5)))
+
+
+def test_o_selo_por_fora_aparece_antes_e_depois_da_virada():
+    con = _banco()
+    _virada(con, por_fora=(20, 45, 47))
+    r = GF.saldo_do_aparelho(con, GC.IMPLANTACAO)
+    assert r["dias"] == {"2026-12-30": {"selos": 1, "valor": 0.45},
+                         "2027-01-04": {"selos": 2, "valor": 0.94}}
+    a = {x["chave"]: x for x in
+         _regras(GF.conferir(con, date(2027, 1, 5)))["FISCAL_SELOS_FORA_DO_SISTEMA"]}
+    assert set(a) == {"FISCAL_FORA_DO_SISTEMA:2026-12", "FISCAL_FORA_DO_SISTEMA:2027-01"}
+    assert "Preço medido de um selo: R$ 0,45" in a["FISCAL_FORA_DO_SISTEMA:2026-12"]["detalhe"]
+    assert "Preço medido de um selo: R$ 0,47" in a["FISCAL_FORA_DO_SISTEMA:2027-01"]["detalhe"]
+
+
+def test_o_primeiro_selo_do_ano_ja_custa_o_preco_novo():
+    """O par que atravessa a virada é do ano do selo que fez o saldo cair."""
+    con = _banco()
+    _virada(con, por_fora=(40,))
+    r = GF.saldo_do_aparelho(con, GC.IMPLANTACAO)
+    assert r["dias"] == {"2027-01-04": {"selos": 1, "valor": 0.47}}
+
+
+def test_ano_novo_com_poucos_selos_nao_mede_e_nao_apaga_o_ano_velho():
+    """Nos primeiros dias de janeiro não há pares para medir o preço novo: o ano
+    fica fora da conta com o motivo, sem emprestar o preço de 2026 — e o que
+    2026 já tinha acusado continua acusado."""
+    con = _banco()
+    _virada(con, em_2027=4, por_fora=(20, 42))
+    r = GF.saldo_do_aparelho(con, GC.IMPLANTACAO)
+    assert r["dias"] == {"2026-12-30": {"selos": 1, "valor": 0.45}}
+    assert r["exercicios"]["2026"]["nao_mediu"] is None
+    assert r["exercicios"]["2027"]["custo"] == {}
+    assert "4 par(es)" in r["exercicios"]["2027"]["nao_mediu"]
+    a = {x["chave"]: x for x in
+         _regras(GF.conferir(con, date(2027, 1, 5)))["FISCAL_SELOS_FORA_DO_SISTEMA"]}
+    assert set(a) == {"FISCAL_FORA_DO_SISTEMA:2026-12", "FISCAL_SALDO:NAO_MEDIU"}
+    assert a["FISCAL_SALDO:NAO_MEDIU"]["gravidade"] == "NAO_MEDIU"
+    assert "2027" in a["FISCAL_SALDO:NAO_MEDIU"]["detalhe"]
+
+
+def test_o_relatorio_de_cada_mes_traz_o_preco_do_seu_ano():
+    con = _banco()
+    _virada(con)
+    hoje = date(2027, 1, 5)
+    dezembro = GF.relatorio_html(con, 2026, 12, hoje)
+    janeiro = GF.relatorio_html(con, 2027, 1, hoje)
+    assert "pago: R$ 0,45" in dezembro and "0,47" not in dezembro
+    assert "pago: R$ 0,47" in janeiro and "0,45" not in janeiro
+    # Janeiro ainda sem medida não esconde o relatório de dezembro.
+    con = _banco()
+    _virada(con, em_2027=4)
+    assert "pago: R$ 0,45" in GF.relatorio_html(con, 2026, 12, hoje)
+    assert "Não deu para medir" in GF.relatorio_html(con, 2027, 1, hoje)
+
+
 # ------------------------------------------------- o gestor e o relatório
 
 def test_o_gestor_conhece_o_agente():

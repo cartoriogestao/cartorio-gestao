@@ -91,7 +91,10 @@ def test_a_atribuicao_vem_do_protocolo_do_ato_ou_do_deposito(con):
 
 def test_forma_gratuito_com_valor_e_incoerencia(con):
     _lan(con, "672,60", forma="GRATUITO", desc="ATA NOTARIAL")
-    assert len(GF.apurar_mes(con, 2026, 9)["incoerentes"]) == 1
+    _lan(con, "100,00")
+    r = GF.apurar_mes(con, 2026, 9)
+    assert len(r["incoerentes"]) == 1 and r["gratuitos_com_valor"] == [1, 672.6]
+    assert sum(r["receita"].values()) == 100.0 and r["entrou"] == {"PIX": 100.0}, "não entrou dinheiro"
 
 
 def test_fundos_e_isentos_saem_do_selo(con):

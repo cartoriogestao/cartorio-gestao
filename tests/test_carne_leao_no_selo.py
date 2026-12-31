@@ -217,3 +217,21 @@ def test_o_avulso_sem_protocolo_continua_no_pagamento(casa):
                        '45,33', 0, %s)""",
             (AGORA,))
     assert _apurar(db, "2026-10")["caixa"] == 4533
+
+
+@pytest.mark.parametrize("selado_em", ["2026-10-07", None])
+def test_o_gratuito_com_o_valor_da_tabela_nao_e_receita(casa, selado_em):
+    """A quitação em lote «Ato gratuito» deixa o valor da tabela no lançamento (31/12/2026)."""
+    gratuito = _item_pago(casa["db"], "2026-10-05", "300,00", selado_em=selado_em)
+    _item_pago(casa["db"], "2026-10-05", "100,00", selado_em="2026-10-07")
+    with casa["db"].transaction() as con:
+        banco(con).escrever("UPDATE cx_lancamentos SET forma_pagamento = 'GRATUITO' WHERE id = %s", (gratuito,))
+    a = _apurar(casa["db"], "2026-10")
+    assert a["receita"] == 10000
+    assert any("1 lançamento(s) do mês com a forma «Ato gratuito»" in x for x in a["avisos"])
+    assert _apurar(casa["db"], "2026-12")["receita"] == 0, "sem selo, também não entra em 31/12"
+
+
+def test_sem_gratuito_com_valor_nao_ha_aviso(casa):
+    _item_pago(casa["db"], "2026-10-05", "100,00", selado_em="2026-10-07")
+    assert not any("Ato gratuito" in x for x in _apurar(casa["db"], "2026-10")["avisos"])

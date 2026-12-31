@@ -188,6 +188,7 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
     r: dict = {"comp": comp, "entrou": {}, "receita": {}, "por_operador": {},
                "troco": 0.0, "gratuitos": [0, 0.0], "excluidos": [0, 0.0],
                "estornos": [0, 0.0], "incoerentes": [], "sem_atrib": 0,
+               "gratuitos_com_valor": [0, 0.0],
                "saidas": {"qtd": 0, "total": 0.0, "por_natureza": {}},
                "outras_entradas": [0, 0.0], "valores_de_terceiros": [0, 0.0]}
     lans = bd.ler(
@@ -234,6 +235,10 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
         if forma == "GRATUITO" and valor > 0:
             r["incoerentes"].append(
                 f"{lan['data']} — «{lan['descricao']}»: forma GRATUITO com valor R$ {_brl(valor)}")
+            # NÃO ENTROU DINHEIRO (31/12/2026): fica à vista, fora da receita e do «entrou».
+            r["gratuitos_com_valor"][0] += 1
+            r["gratuitos_com_valor"][1] += valor
+            continue
         atr = _atribuicao(lan)
         r["sem_atrib"] += atr == "sem identificação"
         if lan["natureza"] == "DEPOSITO_PREVIO":
@@ -261,7 +266,7 @@ def apurar_mes(con, ano: int, mes: int) -> dict:
         op = _nome_do_operador(bd, lan["operador"])
         r["por_operador"][op] = r["por_operador"].get(op, 0.0) + valor
         if forma != "DEPOSITO_PREVIO":
-            nome = {"PIX": "PIX", "DINHEIRO": "Dinheiro", "GRATUITO": "Marcado gratuito",
+            nome = {"PIX": "PIX", "DINHEIRO": "Dinheiro",
                     "PG_ONR": "PG feito pela ONR",
                     "PG_CRC": "PG feito pela CRC",
                     "A_RECEBER_CRA": "A receber pela CRA (desistência do banco)",
@@ -393,6 +398,7 @@ Saldo de depósitos ainda não usados (dinheiro de clientes em guarda): <b>R$ {_
 
 <h2>4. Gratuidades lançadas no caixa</h2>
 <p>{r['gratuitos'][0]} ato(s) de valor zero, com R$ {_brl(r['gratuitos'][1])} de emolumentos — base da compensação.</p>
+<p>Marcados como gratuitos com o valor preenchido, fora da receita: {r['gratuitos_com_valor'][0]} (R$ {_brl(r['gratuitos_com_valor'][1])}). Estão na lista do fim.</p>
 
 <h2>5. Fechamento: selos × receita</h2>
 <p class=aviso>Selos declaram R$ {_brl(s['total'])}; a receita reconhecida no caixa é R$ {_brl(receita)};

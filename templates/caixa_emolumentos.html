@@ -5,7 +5,7 @@
 <div class="actions"><a class="button" href="{{ url_for('caixa') }}">&larr; Caixa</a></div>
 
 <div class="notice">
-  A tabela veio do <strong>sistema antigo</strong>. Não se digita aqui: uma cópia editável à mão seria uma segunda verdade,
+  A tabela veio do <strong>sistema antigo</strong> e, a partir de 2027, do anexo da Resolução do Tribunal. Não se digita aqui: uma cópia editável à mão seria uma segunda verdade,
   e no dia em que as duas divergissem ninguém saberia qual está certa.
 </div>
 
@@ -29,6 +29,43 @@
   {% endif %}{% endfor %}
   <div class="stat"><strong>{{ vigencias|length }}</strong><small>vigências no histórico</small></div>
 </section>
+
+{% if exercicio %}
+<section class="panel" data-exercicio>
+  <div class="panel-head"><span>{{ exercicio.descricao }}</span></div>
+  <div style="padding:14px">
+  {% if exercicio.carregada %}
+    <p class="small"><strong>Carregada.</strong>
+      {% if exercicio.em_vigor %}Vale para os protocolos deste ano.{% else %}Passa a valer em {{ exercicio.inicio[8:10] }}/{{ exercicio.inicio[5:7] }}/{{ exercicio.inicio[:4] }}.{% endif %}
+      Os protocolos do ano anterior continuam na tabela deles, mesmo que o item entre agora.</p>
+    {% if user.role == 'ADMIN' %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="acao" value="versao_do_selo">
+      <input type="hidden" name="pelo_protocolo" value="{{ '0' if selo_do_protocolo else '1' }}">
+      <p class="small">Versão da tabela no selo:
+        <strong>{{ 'a do ano do protocolo' if selo_do_protocolo else 'a do dia do selo' }}</strong>.
+        Troque só se o selador do Tribunal recusar a versão do ano anterior.</p>
+      <button class="button secondary">{{ 'Usar a do dia do selo' if selo_do_protocolo else 'Usar a do ano do protocolo' }}</button>
+    </form>
+    {% endif %}
+  {% elif exercicio.divergencias %}
+    <p class="small"><strong>Não pode ser carregada:</strong> {{ exercicio.divergencias|length }} ponto(s) não fecham com a tabela atual.</p>
+    <ul class="small">{% for d in exercicio.divergencias[:10] %}<li>{{ d }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="small">Ainda não foi carregada. Conferida agora com a tabela atual: {{ exercicio.itens }} itens com preço e
+      {{ exercicio.faixas }} faixas, todos iguais ao valor atual vezes o índice da Resolução.</p>
+    {% if user.role == 'ADMIN' %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="acao" value="carregar_exercicio">
+      <button>Carregar a tabela nova</button>
+    </form>
+    {% else %}<p class="small">Quem carrega é o administrador.</p>{% endif %}
+  {% endif %}
+  </div>
+</section>
+{% endif %}
 
 <div class="notice">
   <strong>Os fundos são percentuais do emolumento:</strong>

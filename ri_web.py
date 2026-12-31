@@ -5192,7 +5192,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 codigos_escolhidos = [codigo_tj]
             itens_calc = RITEOR.calcular_itens(
                 _cx, codigos_escolhidos,
-                base_calculo=base_calculo)
+                base_calculo=base_calculo, protocolo_id=protocolo_caixa_id)
         if codigos_escolhidos and not codigo_tj:
             codigo_tj = codigos_escolhidos[0]
         # O TEOR GUARDA O ATO, E NAO O CARIMBO — correcao de 15/09/2026, a
@@ -7993,7 +7993,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return redirect(url_for("ri_ficha", matricula_id=m["id"]))
         with db.connect() as _cx:
             emolumentos = RITEOR.frase_emolumentos_curta(
-                RITEOR.calcular_itens(_cx, cobranca["codigos"], base_calculo=None))
+                RITEOR.calcular_itens(
+                    _cx, cobranca["codigos"], base_calculo=None,
+                    protocolo_id=numero_digitado(request.form.get("protocolo_id"))))
 
         with db.transaction() as con:
             bd = banco(con)

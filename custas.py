@@ -345,25 +345,16 @@ def vigencia_do_dia(con: sqlite3.Connection, data: Any = None) -> dict:
     nao casou com nenhuma faixa.
     """
     dia = _dia(data)
-    bd = banco(con)
-    if bd.tem_coluna("cx_vigencias", "inicio") and bd.tem_coluna("cx_vigencias", "fim"):
-        linha = bd.um(
-            """SELECT codigo, descricao, inicio, fim FROM cx_vigencias
-                WHERE inicio IS NOT NULL AND inicio <= %s
-                  AND (fim IS NULL OR fim >= %s)
-                ORDER BY inicio DESC, codigo LIMIT 1""", (dia, dia))
-        if linha:
-            return {"codigo": int(linha["codigo"]), "descricao": linha["descricao"],
-                    "inicio": linha["inicio"], "fim": linha["fim"],
-                    "dia": dia, "exata": True}
-    corrente = bd.um(
-        "SELECT codigo, descricao FROM cx_vigencias WHERE vigente=1 ORDER BY codigo LIMIT 1")
-    if not corrente:
+    achada = emolumentos.vigencia_do_dia(con, dia)
+    if not achada:
         raise CustasError(
             "Não há tabela de emolumentos carregada. Importe a tabela do "
             "sistema antigo antes de cobrar.")
-    return {"codigo": int(corrente["codigo"]), "descricao": corrente["descricao"],
-            "inicio": None, "fim": None, "dia": dia, "exata": False}
+    codigo, exata = achada
+    linha = banco(con).um("SELECT * FROM cx_vigencias WHERE codigo = %s", (codigo,))
+    return {"codigo": codigo, "descricao": linha["descricao"],
+            "inicio": linha["inicio"] if exata else None,
+            "fim": linha["fim"] if exata else None, "dia": dia, "exata": exata}
 
 
 # ---------------------------------------------------------------- conferir
@@ -475,7 +466,7 @@ def calcular(con: sqlite3.Connection, *, servico: int | None = None,
     if not vig["exata"]:
         saida.setdefault("avisos", []).append(
             f"A data {vig['dia']} não casou com nenhuma vigência com período "
-            f"gravado; foi usada a tabela marcada como corrente "
+            f"gravado; foi usada a tabela mais próxima "
             f"({vig['descricao'] or vig['codigo']}). Confira antes de cobrar.")
     return saida
 

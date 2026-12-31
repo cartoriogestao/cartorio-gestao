@@ -2078,7 +2078,9 @@ def total_previsto_do_selo(con, *, caminho: Any, dados: Any) -> dict | None:
     if tabela is None or base <= 0 or not bd.tem_tabela("cx_faixas"):
         return None
     from caixa_schema import reais
-    faixa = EMOL.faixa_por_valor(bd, reais(base), tabela)
+    import emolumentos_exercicio as EXERC
+    faixa = EMOL.faixa_por_valor(bd, reais(base), tabela,
+                                 EXERC.vigencia_do_envelope(bd, dados))
     if not faixa:
         return None
     if _metade_do_valor_da_16_3(codigo):
@@ -3168,6 +3170,14 @@ def cobrar(con: sqlite3.Connection, *, tabela: str, ato_id: int,
         if motivo:
             raise AtoError(motivo)
         forma_pagamento = FORMA_A_RECEBER_CRA
+    # O ATO PROTOCOLIZADO NO ANO ANTERIOR NÃO LEVA O REAJUSTE (Resolução-GP
+    # 120/2026, art. 1º): a data do protocolo segura a do ato. No Protesto quem
+    # diz a data é a protocolização do título (`protesto_posteriori`).
+    if protocolo_id is not None and tabela != "pt_atos":
+        import emolumentos as EMOL
+        do_protocolo = EMOL.data_do_protocolo(con, protocolo_id)
+        if do_protocolo:
+            data_do_ato = min(do_protocolo, str(data_do_ato or hoje)[:10])
     conta = calcular_custas(con, servico=servico, data=data_do_ato,
                             quantidade=quantidade, base=base,
                             gratuidade_codigo=gratuidade_codigo,
@@ -3707,6 +3717,14 @@ def obter_selo(db, pasta_de_dados: Any, *, caminho: str, dados: dict,
                 # O TOTAL PREVISTO CONTRA O ITEM QUE PAGA (03/12/2026, selo
                 # 27717): antes do aparelho, com a reserva na mão. O selo que
                 # já existe (`do_sid`) não se compra de novo, e não se confere.
+                import emolumentos_exercicio as EXERC
+                # A VERSÃO DA TABELA É A QUE COBROU O ATO, num lugar só para
+                # toda tela que sela: o protocolo de 2026 sai com a de 2026.
+                dados = EXERC.versao_no_envelope(
+                    con, dados, tabela=tabela, ato_id=ato_id,
+                    protocolo_id=(reserva or {}).get("protocolo_id"),
+                    item_id=(reserva or {}).get("item_id")
+                    or cobertura.get("item_id"), hoje=agora)
                 if not do_sid:
                     diverge = total_diverge_do_item(
                         con, caminho=caminho, dados=dados,

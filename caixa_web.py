@@ -16,6 +16,7 @@ from pathlib import Path
 from flask import Response, abort, flash, redirect, render_template, request, url_for
 
 import emolumentos as EMOL
+import emolumentos_exercicio as EXERC
 import fraude as FR
 import caixa_depositos as DEP
 import caixa_exigencia as CXEX
@@ -167,7 +168,7 @@ def html_do_recibo(con, r, *, settings, emitido_por, funcao, data_extenso,
     return MODELOS.sem_o_que_executa(modelo, html)
 
 
-def _atos_da_tabela(db, busca, limite=LIMITE_DA_BUSCA_DE_ATOS):
+def _atos_da_tabela(db, busca, limite=LIMITE_DA_BUSCA_DE_ATOS, protocolo_id=None):
     """Os atos da tabela do tribunal que casam com a busca. **SO LE.**
 
     E' a MESMA consulta para os dois caminhos que mostram a lista: a pagina do
@@ -183,7 +184,9 @@ def _atos_da_tabela(db, busca, limite=LIMITE_DA_BUSCA_DE_ATOS):
     if not termo:
         return []
     with db.connect() as con:
-        return EMOL.buscar(con, termo, limite=limite)
+        # O preço da lista é o que o clique lança: o da tabela do protocolo.
+        return EMOL.buscar(con, termo, limite=limite,
+                           vigencia=EMOL.vigencia_do_protocolo(con, protocolo_id))
 
 
 def segunda_assinatura_do_estorno(db, *, papel: str, usuario_id: int,
@@ -2034,14 +2037,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         soma = EMOL.somar_itens(atos)
         pendente = EMOL.somar_itens([a for a in atos if not a["quitado"]])
         busca = (request.args.get("busca_ato") or "").strip()
-        achados = _atos_da_tabela(db, busca)
+        achados = _atos_da_tabela(db, busca, protocolo_id=protocolo_id)
         # O TETO DO ART. 37 SOBRE OS REGISTROS DE GARANTIA (item 16.31).
         # **Só mede.** Como o teto se conta — por tipo de garantia ou pela soma
         # de todos os registros do título — está em disputa entre os colegas,
         # com ofício na corregedoria; quem decide é quem assina.
         with db.connect() as con:
             acima_do_teto = EMOL.garantias_acima_do_teto(
-                atos, EMOL.teto_geral(con))
+                atos, EMOL.teto_geral(
+                    con, EMOL.vigencia_do_protocolo(con, protocolo_id)))
         # QUANTOS FALTAM QUITAR — RELATO #52. A contagem vem daqui, e nao de uma
         # conta no modelo: o botao de quitar tudo diz o numero no proprio rotulo,
         # e rotulo que conta errado e' pior que rotulo nenhum.
@@ -2624,7 +2628,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not q1("SELECT id FROM cx_protocolos WHERE id=%s", (protocolo_id,)):
             abort(404)
         busca = (request.args.get("busca") or "").strip()
-        achados = _atos_da_tabela(db, busca) if busca else []
+        achados = (_atos_da_tabela(db, busca, protocolo_id=protocolo_id)
+                   if busca else [])
         # Sem termo: devolve fragmento explicito (antes saiam ~5 bytes vazios).
         return render_template("_atos_da_tabela_fragmento.html",
                                achados=achados,
@@ -2864,8 +2869,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 flash("O numero de imoveis precisa ser um numero inteiro.", "danger")
                 return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
             with db.connect() as con:
+                # A TABELA É A DO DIA DO PROTOCOLO: o ato protocolizado em 2026
+                # não leva o reajuste de 2027 (Resolução-GP 120/2026, art. 1º).
+                vigencia = EMOL.vigencia_do_protocolo(con, protocolo_id)
+                de_outro_ano = vigencia != EMOL.vigencia_em_vigor(con)
                 if codigo_atalho:
-                    cod = EMOL.servico_pelo_codigo_tj(con, codigo_atalho)
+                    cod = EMOL.servico_pelo_codigo_tj(con, codigo_atalho, vigencia)
                     if cod is None:
                         flash(
                             f"Não encontrei o item {codigo_atalho} na tabela "
@@ -2878,7 +2887,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 item = EMOL.calcular_item(
                     con, servico=numero_digitado(servico),
                     tabela=numero_digitado(tabela),
-                    base=base, quantidade=quantidade, imoveis=imoveis)
+                    base=base, quantidade=quantidade, imoveis=imoveis,
+                    vigencia=vigencia)
             if not item:
                 flash("Não encontrei esse ato na tabela vigente. "
                       "Confira o código ou o valor do negócio.", "danger")
@@ -2938,7 +2948,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     de_um = EMOL.calcular_item(
                         con, servico=numero_digitado(servico),
                         tabela=numero_digitado(tabela),
-                        base=base, quantidade=1, imoveis=imoveis)
+                        base=base, quantidade=1, imoveis=imoveis,
+                        vigencia=vigencia)
                 motivo = (CXP.por_que_nao_dividir(de_um, item, quantidade)
                           if de_um else "o item de uma unidade não foi achado")
                 if motivo:
@@ -3002,6 +3013,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             aviso = (" O valor ficou acima do teto da tabela: confira, porque daí "
                      "em diante o cálculo costuma ter regra própria."
                      if item.get("acima_do_teto") else "")
+            if de_outro_ano:
+                aviso += (" O preço é o da tabela do ano em que este protocolo foi "
+                          "aberto; serviço novo se pede em protocolo novo.")
             # A DIVISÃO APARECE NA FRASE, e não só na coluna da tabela: quem
             # acabou de digitar «3 imóveis» precisa ver que a base que valeu foi
             # um terço, para conferir antes de fechar o orçamento.
@@ -3377,7 +3391,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return redirect(url_for("caixa_protocolo", protocolo_id=protocolo_id))
         soma = EMOL.somar_itens(itens)
         s = db.get_settings()
-        vig = q1("SELECT codigo FROM cx_vigencias WHERE vigente=1 ORDER BY codigo")
+        with db.connect() as con:
+            vig = EMOL.vigencia_do_protocolo(con, protocolo_id)
 
         from jinja2.sandbox import SandboxedEnvironment
         env = SandboxedEnvironment(autoescape=False)
@@ -3389,7 +3404,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             p=dict(p), itens=itens, soma=soma,
             extenso=por_extenso(soma["total_centavos"]),
             orcamento=(p["tipo"] == "ORCAMENTO"), aviso=_aviso,
-            vigencia=vig["codigo"] if vig else "—",
+            vigencia=vig or "—",
             sv=bloco_serventia(),
             documento=mascarar_documento(p["interessado_documento"]),
             telefone=mascarar_telefone(p["telefone"]),
@@ -3413,7 +3428,30 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     def caixa_emolumentos():
         """Consulta da tabela do TJMA, importada do E-Ofício."""
         with db.connect() as con:
-            if request.method == "POST" and request.form.get("acao") == "importar":
+            acao = request.form.get("acao") if request.method == "POST" else None
+            if acao in ("carregar_exercicio", "versao_do_selo"):
+                # Tabela de preço e versão do selo valem para a casa inteira.
+                if usuario_papel() != "ADMIN":
+                    abort(403)
+                if acao == "versao_do_selo":
+                    valor = "1" if request.form.get("pelo_protocolo") == "1" else "0"
+                    db.set_settings({EXERC.VERSAO_PELO_PROTOCOLO: valor})
+                    audit("SELO_VERSAO_DA_TABELA", "EMOLUMENTO", None,
+                          {"pelo_protocolo": valor})
+                    flash("Versão da tabela no selo: "
+                          + ("a do ano do protocolo." if valor == "1"
+                             else "a do dia do selo."), "success")
+                    return redirect(url_for("caixa_emolumentos"))
+                try:
+                    with db.transaction() as tcon:
+                        rel = EXERC.carregar(tcon, agora=db.now())
+                except EXERC.ExercicioError as erro:
+                    flash(str(erro), "danger")
+                    return redirect(url_for("caixa_emolumentos"))
+                audit("EMOLUMENTOS_EXERCICIO_CARREGADO", "EMOLUMENTO", None, rel)
+                flash(rel["frase"], "success")
+                return redirect(url_for("caixa_emolumentos"))
+            if acao == "importar":
                 # A pasta e a do arquivo achado, nao a pasta de trabalho.
                 achados = procurar_arquivos("dom_servico.jsonl")
                 caixa_dir = achados[0].parent if achados else None
@@ -3423,8 +3461,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash("Não encontrei a pasta EXPORT_CAIXA_EOFICIO. "
                           "Rode o EXPORTAR_CAIXA.cmd.", "danger")
                     return redirect(url_for("caixa_emolumentos"))
-                with db.transaction() as tcon:
-                    rel = EMOL.importar(tcon, caixa_dir, ri_dir)
+                try:
+                    with db.transaction() as tcon:
+                        rel = EMOL.importar(tcon, caixa_dir, ri_dir)
+                except ValueError as erro:
+                    flash(str(erro), "danger")
+                    return redirect(url_for("caixa_emolumentos"))
                 audit("EMOLUMENTOS_IMPORTADOS", "EMOLUMENTO", None, rel)
                 conf = rel.get("conferencia", {})
                 flash(f"Tabela importada: {rel['servicos']} atos, {rel['valores']} "
@@ -3436,7 +3478,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
 
             vigencias = [dict(r) for r in
                          banco(con).ler("SELECT * FROM cx_vigencias ORDER BY codigo DESC")]
-            vigente = next((v["codigo"] for v in vigencias if v["vigente"]), None)
+            vigente = EMOL.vigencia_em_vigor(con) if vigencias else None
+            exercicio = EXERC.situacao(con) if vigencias else None
             busca = (request.args.get("busca") or "").strip()
             resultados = EMOL.buscar(con, busca) if busca else []
             valor = (request.args.get("valor") or "").strip()
@@ -3446,7 +3489,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             faixa = EMOL.faixa_por_valor(con, valor, tabela) if valor else None
 
         return render_template("caixa_emolumentos.html", vigencias=vigencias,
-                               vigente=vigente, busca=busca, resultados=resultados,
+                               vigente=vigente, exercicio=exercicio,
+                               selo_do_protocolo=db.get_setting(
+                                   EXERC.VERSAO_PELO_PROTOCOLO, "1") != "0",
+                               busca=busca, resultados=resultados,
                                valor=valor, tabela=tabela, faixa=faixa,
                                TABELAS=EMOL.TABELAS_FAIXA,
                                PERCENTUAIS=EMOL.PERCENTUAIS)

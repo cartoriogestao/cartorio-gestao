@@ -126,7 +126,9 @@ def item_pelo_valor_declarado(con, titulo: dict) -> dict | None:
     if not valor or not any(c.isdigit() for c in valor):
         return None
     try:
-        faixa = EMO.faixa_por_valor(con, valor, tabela=TABELA_DO_VALOR_DECLARADO)
+        faixa = EMO.faixa_por_valor(
+            con, valor, tabela=TABELA_DO_VALOR_DECLARADO,
+            vigencia=EMO.vigencia_do_protocolo(con, titulo.get("protocolo_geral_id")))
     except (ValueError, TypeError):
         return None
     return dict(faixa) if faixa else None

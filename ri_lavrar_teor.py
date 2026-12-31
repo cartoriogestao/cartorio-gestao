@@ -161,8 +161,9 @@ def valores_para_o_carimbo(selo_texto: str | None) -> str:
     return SNP.linha_de_valores(selo_texto)
 
 
-def servico_do_codigo_tj(con: sqlite3.Connection, codigo_tj: str) -> dict | None:
-    """O servico da tabela vigente com aquele codigo TJ. So le."""
+def servico_do_codigo_tj(con: sqlite3.Connection, codigo_tj: str,
+                         vigencia: int | None = None) -> dict | None:
+    """O servico da tabela (a de hoje) com aquele codigo TJ. So le."""
     codigo = str(codigo_tj or "").strip()
     if not codigo:
         return None
@@ -172,11 +173,10 @@ def servico_do_codigo_tj(con: sqlite3.Connection, codigo_tj: str) -> dict | None
              FROM cx_servicos s
              LEFT JOIN cx_servico_valores v
                     ON v.servico = s.codigo
-                   AND v.vigencia = (SELECT codigo FROM cx_vigencias
-                                      WHERE vigente=1 ORDER BY codigo LIMIT 1)
+                   AND v.vigencia = %s
             WHERE s.codigo_tj=%s AND COALESCE(s.ativo,1)=1
             ORDER BY s.codigo LIMIT 1""",
-        (codigo,),
+        (vigencia if vigencia is not None else EMO.vigencia_em_vigor(con), codigo),
     )
     if not r:
         return None
@@ -189,19 +189,23 @@ def calcular_itens(
     *,
     base_calculo: Any = None,
     quantidade: int = 1,
+    protocolo_id: Any = None,
 ) -> list[dict]:
-    """Calcula cada item escolhido, pela tabela vigente. So le/calcula.
+    """Calcula cada item escolhido, pela tabela do protocolo. So le/calcula.
+
+    Sem `protocolo_id`, vale a tabela de hoje.
 
     Item que a tabela nao tem volta so com codigo e descricao (se houver),
     sem inventar valor — melhor faltar a conta do que afirmar zero sobre
     ato oneroso.
     """
     saida: list[dict] = []
+    vigencia = EMO.vigencia_do_protocolo(con, protocolo_id)
     for codigo in codigos_tj or []:
         codigo = str(codigo or "").strip()
         if not codigo:
             continue
-        serv = servico_do_codigo_tj(con, codigo)
+        serv = servico_do_codigo_tj(con, codigo, vigencia)
         if not serv or serv.get("servico") is None:
             saida.append({
                 "codigo_tj": codigo,
@@ -214,7 +218,7 @@ def calcular_itens(
         try:
             item = EMO.calcular_item(
                 con, servico=int(serv["servico"]),
-                quantidade=max(1, int(quantidade or 1)))
+                quantidade=max(1, int(quantidade or 1)), vigencia=vigencia)
         except Exception:  # noqa: BLE001
             item = None
         if not item:

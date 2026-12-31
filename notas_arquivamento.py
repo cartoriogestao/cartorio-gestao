@@ -228,14 +228,14 @@ def _chave_do_item(ato_id: int) -> str:
     return f"nt_atos:{int(ato_id)}:{CODIGO_DO_ARQUIVAMENTO}"
 
 
-def _servico_do_arquivamento(con: Any) -> int | None:
-    """O serviço 13.30 que tem valor na tabela vigente. So LE."""
+def _servico_do_arquivamento(con: Any, vigencia: int | None) -> int | None:
+    """O serviço 13.30 que tem valor na tabela do protocolo. So LE."""
     r = banco(con).um(
         """SELECT s.codigo FROM cx_servicos s
              JOIN cx_servico_valores v ON v.servico = s.codigo
-             JOIN cx_vigencias g ON g.codigo = v.vigencia AND g.vigente = 1
-            WHERE s.codigo_tj = %s ORDER BY s.ativo DESC, s.codigo LIMIT 1""",
-        (CODIGO_DO_ARQUIVAMENTO,))
+            WHERE v.vigencia = %s AND s.codigo_tj = %s
+            ORDER BY s.ativo DESC, s.codigo LIMIT 1""",
+        (vigencia, CODIGO_DO_ARQUIVAMENTO))
     return int(r["codigo"]) if r else None
 
 
@@ -286,8 +286,10 @@ def lancar_item_no_protocolo(con: Any, ato: Any,
         raise ArquivamentoError(
             f"o item 13.30 do protocolo já foi quitado com {meu['quantidade']} folha(s); "
             f"para mudar para {folhas}, estorne no caixa antes de confirmar.")
-    servico = _servico_do_arquivamento(con)
-    item = (EMOL.calcular_item(con, servico=servico, quantidade=int(folhas))
+    vigencia = EMOL.vigencia_do_protocolo(con, pid)
+    servico = _servico_do_arquivamento(con, vigencia)
+    item = (EMOL.calcular_item(con, servico=servico, quantidade=int(folhas),
+                               vigencia=vigencia)
             if servico else None)
     if not item:
         return {"lancado": False, "acao": None, "item_id": None,

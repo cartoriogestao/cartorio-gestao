@@ -233,13 +233,15 @@ def versao_no_envelope(con, dados: Any, *, tabela: Any = None, ato_id: Any = Non
     cobrado pela tabela velha, e o de 2027 pela nova. Troca só a data; o prefixo
     da atribuição (`01` a `05`) fica. Sem período gravado, devolve como veio.
     """
+    hoje = str(hoje)[:10]
+    if hoje < T27.INICIO:
+        return dados                # uma tabela só: o selo sai como sempre saiu
     bd = banco(con)
     if protocolo_id is None and str(item_id or "").strip().isdigit():
         protocolo_id = bd.valor("SELECT protocolo_id FROM cx_protocolo_atos WHERE id = %s",
                                 (int(item_id),))
     if not isinstance(dados, dict) or not bd.tem_tabela("cx_vigencias"):
         return dados
-    hoje = str(hoje)[:10]
     pelo_protocolo = not bd.tem_tabela("settings") or bd.valor(
         "SELECT value FROM settings WHERE key = %s", (VERSAO_PELO_PROTOCOLO,)) != "0"
     dia = (_dia_do_ato(bd, tabela=tabela, ato_id=ato_id, protocolo_id=protocolo_id,

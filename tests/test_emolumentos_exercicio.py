@@ -234,6 +234,12 @@ def test_o_selo_leva_a_versao_da_tabela_que_cobrou(con, hoje, abertura, data):
         assert novo.replace(data, "20260101") == copia, "só a data muda"
 
 
+def test_antes_da_virada_o_selo_sai_como_veio_sem_ler_o_banco():
+    envelope = _envelopes()[0]
+    assert EXERC.versao_no_envelope(None, envelope, protocolo_id=1,
+                                    hoje="2026-12-31T23:59:00") is envelope
+
+
 def test_no_protesto_a_versao_e_a_da_protocolizacao_do_titulo(con, hoje):
     """Apontado em 2026 e retirado em 2027: vale a protocolização. O cancelamento,
     não: o CN-MA (art. 925, § 11, II) manda a tabela do dia do pedido."""

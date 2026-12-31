@@ -808,10 +808,15 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None,
     campos = {
         "Protocolo": numero,
         "ApresentanteNome": apresentante,
-        "ApresentanteEmail": email or None,
-        "ApresentanteDDDTelefone": fone[0] if (fone and modo == "S") else None,
-        "ApresentanteNumeroTelefone": fone[1] if (fone and modo == "S") else None,
-        "ApresentanteCPFCNPJ": doc or None,
+        # OPCIONAL VAZIO VAI DECLARADO (31/12/2026, chamado CS1032563): o ONR
+        # atribuiu o «código 0 — Não foi possível prosseguir» à falta das tags
+        # de telefone no XML. O campo opcional sem valor sobe como tag vazia,
+        # nunca omitido — como já se fazia na Penhora Online. O telefone segue
+        # sem ir quando o aviso é por e-mail.
+        "ApresentanteEmail": email or "",
+        "ApresentanteDDDTelefone": fone[0] if (fone and modo == "S") else "",
+        "ApresentanteNumeroTelefone": fone[1] if (fone and modo == "S") else "",
+        "ApresentanteCPFCNPJ": doc or "",
         # OS VALORES VÃO SEMPRE (09/12/2026). O WSDL os declara `decimal` com
         # minOccurs=1, embora o manual os diga opcionais, e duas provas sem eles
         # voltaram com «código 0 — Erro de sistema». O depósito é o prévio da
@@ -823,7 +828,7 @@ def campos_do_titulo(p: dict, ev: dict, senha: str | None = None,
         "DataPrevisaoEntrega": data_do_onr(str(p["data_limite"])[:10], HORA_DA_PREVISAO),
         "ModoNotificacaoStatus": modo,
         "InteressadoNome": apresentante,
-        "InteressadoCPFCNPJ": doc or None,
+        "InteressadoCPFCNPJ": doc or "",
         "NaturezaTitulo": natureza,
         # A SENHA DE CONSULTA (27/11/2026): o serviço a exige (código 36). Quem
         # a põe é o envio (`senha_do_titulo`); a prévia mostra uma máscara.

@@ -272,7 +272,10 @@ def test_redacao_nova_o_admin_digita_o_que_faltou_e_nao_contraria_o_pdf(con):
 @pytest.mark.parametrize("arquivo,diz", [(b"", "Escolha o PDF"), (b"PK zip", "não é um PDF"),
                                          (b"%PDF-1.4 quebrado", "não abre"),
                                          (pdf_de("curto"), "não tem texto"),
-                                         (pdf_de("Outro ofício qualquer. " * 20), "Não achei no PDF")])
+                                         (pdf_de("Outro ofício qualquer. " * 20), "Não achei no PDF")],
+                         # nome fixo: o /ID do PDF gerado muda a cada segundo, e os processos do xdist
+                         # coletavam casos de nome diferente («Different tests were collected»)
+                         ids=["vazio", "zip", "pdf_quebrado", "pdf_sem_texto", "outro_pdf"])
 def test_arquivo_errado_e_recusado_em_portugues(con, arquivo, diz):
     with pytest.raises(EXERC.ExercicioError, match=diz + ".*Nada foi gravado"):
         EXERC.receber(con, arquivo, agora=AGORA)

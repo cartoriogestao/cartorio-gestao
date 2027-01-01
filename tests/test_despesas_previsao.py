@@ -289,3 +289,15 @@ def test_a_guia_vem_preenchida_sem_vencimento_e_so_para_o_titular(cg_casa_logada
     c = casa["app"].test_client()
     cg_login(c, "gerente", "Senha#12345")
     assert "500,00" not in c.get("/administrativo/despesas/nova?iss=2026-10").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("pelos_selos, rotulo, ausente", [
+    (True, "Receita pelos selos do Livro Diário: R$", "Receita do carnê-leão, pelo caixa"),
+    (False, "Receita do carnê-leão, pelo caixa e pelo depósito prévio usado", "Receita pelos selos do Livro"),
+])
+def test_o_quadro_diz_de_onde_vem_a_receita(cg_casa_logada, monkeypatch, pelos_selos, rotulo, ausente):
+    monkeypatch.setattr(DV.CL, "apurar", lambda c, comp: {
+        "receita": 123456, "imposto": None, "pelos_selos": pelos_selos})
+    monkeypatch.setattr(DW, "date", _Hoje)
+    html = cg_casa_logada["c"].get(LISTA).get_data(as_text=True)
+    assert rotulo in html and ausente not in html and "Recebido no caixa" not in html

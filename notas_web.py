@@ -4912,7 +4912,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash(f"Ato NÃO lançado: {erro_valor}", "danger")
                     return redirect(url_for("notas_ato", ato_id=ato_id))
                 if valor_selo:
-                    faixa_selo = _faixa_por_valor_em_centavos(valor_selo)
+                    faixa_selo = _faixa_por_valor_em_centavos(valor_selo, a)
                     if (not faixa_selo or not faixa_selo.get("codigo_tj")
                             or faixa_selo.get("acima_do_teto")):
                         flash("Ato NÃO lançado: não foi possível achar a faixa "
@@ -5213,7 +5213,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     flash(f"O selo não foi pedido: {erro_valor}", "danger")
                     return redirect(url_for("notas_ato", ato_id=ato_id))
                 if valor_selo:
-                    faixa_selo = _faixa_por_valor_em_centavos(valor_selo)
+                    faixa_selo = _faixa_por_valor_em_centavos(valor_selo, a)
                     if (not faixa_selo or not faixa_selo.get("codigo_tj")
                             or faixa_selo.get("acima_do_teto")):
                         flash("O selo não foi pedido: não foi possível achar a "
@@ -5857,23 +5857,30 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         return {"selo_caminhos": fora, "selo_sem_caminho": False,
                 "selo_aviso": aviso}
 
-    def _faixa_por_valor_em_centavos(valor_centavos):
+    def _faixa_por_valor_em_centavos(valor_centavos, a):
         """A faixa do 13.1 (tabela 3) para um valor em CENTAVOS. SÓ LÊ.
 
         O valor vai ao `faixa_por_valor` como TEXTO em reais, e não como
         inteiro: `centavos()` trata inteiro abaixo de 10.000.000 como REAIS, e
         o valor do ato está em centavos. Uma área de R$ 38.815,53 (3.881.553)
         era lida como R$ 3.881.553,00 e caía na faixa errada.
+
+        A TABELA É A DO PROTOCOLO DO ATO `a`: os limites das faixas mudam a cada
+        ano, e pela tabela nova a escritura paga em dezembro pediria outro item.
         """
         with db.connect() as con:
-            return EMOL.faixa_por_valor(con, reais(int(valor_centavos)), tabela=3)
+            return EMOL.faixa_por_valor(
+                con, reais(int(valor_centavos)), tabela=3,
+                vigencia=EMOL.vigencia_do_protocolo(con, a["protocolo_id"]))
 
     def _faixa_da_escritura(a):
         try:
-            return _faixa_por_valor_em_centavos(int(a["valor_transacao"]))
+            return _faixa_por_valor_em_centavos(int(a["valor_transacao"]), a)
         except (TypeError, ValueError):
             with db.connect() as con:
-                return EMOL.faixa_por_valor(con, a["valor_transacao"], tabela=3)
+                return EMOL.faixa_por_valor(
+                    con, a["valor_transacao"], tabela=3,
+                    vigencia=EMOL.vigencia_do_protocolo(con, a["protocolo_id"]))
 
     def _valor_do_selo_da_tela(a) -> tuple[int | None, str | None]:
         """O campo «valor deste selo» (R$): `(centavos, None)`, `(None, None)` se vazio ou `(None, erro)`.
@@ -5995,7 +6002,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if not valor_centavos or int(valor_centavos) <= 0:
             return False, "Informe o valor declarado deste imóvel."
         valor_centavos = int(valor_centavos)
-        faixa = _faixa_por_valor_em_centavos(valor_centavos)
+        faixa = _faixa_por_valor_em_centavos(valor_centavos, a)
         if not faixa or not faixa.get("codigo_tj") or faixa.get("acima_do_teto"):
             return False, ("Não foi possível achar a faixa do 13.1 para R$ "
                            f"{reais(valor_centavos)}; revise a tabela de custas.")
@@ -6095,7 +6102,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if ((a["tipo"] or "").upper() not in AS.TIPOS_COBRADOS_PELA_FAIXA
                 or not valor):
             return None
-        faixa = (_faixa_por_valor_em_centavos(valor) if valor_centavos
+        faixa = (_faixa_por_valor_em_centavos(valor, a) if valor_centavos
                  else _faixa_da_escritura(a))
         if not faixa or not faixa.get("codigo_tj") or faixa.get("acima_do_teto"):
             return "não foi possível conferir a faixa vigente da escritura; revise a tabela de custas"

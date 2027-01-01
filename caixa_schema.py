@@ -386,6 +386,26 @@ CREATE TABLE IF NOT EXISTS cx_faixas (
 );
 CREATE INDEX IF NOT EXISTS ix_cx_faixas ON cx_faixas(vigencia, tabela);
 
+-- A tabela do ano novo, como o PDF da Resolucao do Tribunal a traz. Fica aqui
+-- ate o ADMIN a conferir e carregar (`emolumentos_exercicio`), e depois como
+-- prova de onde vieram os precos: o arquivo, quem enviou e quem carregou.
+CREATE TABLE IF NOT EXISTS cx_tabelas_recebidas (
+    codigo bigint PRIMARY KEY,
+    norma TEXT NOT NULL,
+    descricao TEXT NOT NULL,
+    inicio TEXT NOT NULL,
+    indice TEXT NOT NULL,
+    teto bigint NOT NULL,
+    dados TEXT NOT NULL,
+    arquivo TEXT,
+    sha256 TEXT NOT NULL,
+    recebida_em TEXT NOT NULL,
+    recebida_por TEXT,
+    carregada_em TEXT,
+    carregada_por TEXT,
+    aceitos TEXT
+);
+
 -- Vem antes de `cx_rejeitados`: a chave estrangeira de la aponta para ca, e o
 -- PostgreSQL so a aceita com a tabela-alvo ja criada.
 CREATE TABLE IF NOT EXISTS cx_importacoes (

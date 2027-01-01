@@ -51,6 +51,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
+import emolumentos as EMOL
 from bd_nativo import banco
 
 
@@ -257,11 +258,10 @@ def servico_da_busca(con, codigo: Any) -> int | None:
         """SELECT s.codigo FROM cx_servicos s
              LEFT JOIN cx_servico_valores v
                     ON v.servico = s.codigo
-                   AND v.vigencia = (SELECT codigo FROM cx_vigencias
-                                      WHERE vigente = 1)
+                   AND v.vigencia = %s
             WHERE s.codigo_tj = %s
             ORDER BY (v.total IS NULL), s.ativo DESC, s.codigo
-            LIMIT 1""", (str(codigo or "").strip(),))
+            LIMIT 1""", (EMOL.vigencia_em_vigor(con), str(codigo or "").strip()))
     return int(linha["codigo"]) if linha else None
 
 

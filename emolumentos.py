@@ -180,8 +180,69 @@ def codigo_tj_do_atalho(chave: str) -> str | None:
     return codigo or None
 
 
-def servico_pelo_codigo_tj(con, codigo_tj: str) -> int | None:
-    """Codigo interno do servico ativo, com valor na vigencia vigente.
+def vigencia_do_dia(con, dia: str) -> tuple[int, bool] | None:
+    """(tabela, se o periodo dela contem o dia AAAA-MM-DD). So LE.
+
+    O DIA ANTERIOR A TODA TABELA COM PERIODO fica na mais antiga delas, e nao
+    na corrente: com a de 2027 carregada, o ato de 2025 (cuja tabela nao tem
+    periodo gravado) passaria a sair pelo preco de 2027.
+    """
+    bd = banco(con)
+    if bd.tem_coluna("cx_vigencias", "inicio") and bd.tem_coluna("cx_vigencias", "fim"):
+        r = bd.um("""SELECT codigo FROM cx_vigencias
+                      WHERE inicio IS NOT NULL AND inicio <= %s
+                        AND (fim IS NULL OR fim >= %s)
+                      ORDER BY inicio DESC, codigo LIMIT 1""", (dia, dia))
+        if r:
+            return int(r["codigo"]), True
+        r = bd.um("""SELECT codigo, inicio FROM cx_vigencias
+                      WHERE inicio IS NOT NULL ORDER BY inicio, codigo LIMIT 1""")
+        if r and dia < str(r["inicio"])[:10]:
+            return int(r["codigo"]), False
+    r = bd.um("SELECT codigo FROM cx_vigencias WHERE vigente=1 ORDER BY codigo LIMIT 1")
+    return (int(r["codigo"]), False) if r else None
+
+
+def vigencia_em_vigor(con, dia: str | None = None) -> int | None:
+    """O codigo da tabela que vale no dia (hoje, sem `dia`). So LE.
+
+    PELA DATA, E NAO PELA MARCA `vigente=1`: a marca so muda quando alguem a
+    muda, e na virada do ano o caixa seguiria cobrando pela tabela velha ate
+    alguem lembrar. Sem periodo gravado, vale a marca, como sempre foi.
+    None quando nao ha tabela carregada.
+    """
+    achada = vigencia_do_dia(con, dia or date.today().isoformat())
+    return achada[0] if achada else None
+
+
+def data_do_protocolo(con, protocolo_id: Any) -> str | None:
+    """O dia que escolhe a tabela deste protocolo, ou None (vale hoje). So LE.
+
+    O REAJUSTE NAO ALCANCA O QUE JA ESTAVA PROTOCOLIZADO: a Resolucao-GP
+    120/2026, art. 1o, paragrafo unico, deixa os atos protocolizados em 2026
+    na tabela de 2026, mesmo que o item so entre no protocolo em 2027.
+
+    O PROTOCOLO DE SO CALCULO NAO PROTOCOLIZOU ATO NENHUM: o orcamento vale a
+    tabela de hoje, e o que virou servico vale a do dia em que virou.
+    """
+    if protocolo_id is None:
+        return None
+    p = banco(con).um("SELECT * FROM cx_protocolos WHERE id = %s",
+                      (int(protocolo_id),))
+    if not p or str(p.get("tipo") or "SERVICO").upper() == "ORCAMENTO":
+        return None
+    dia = str(p.get("servico_desde") or p.get("data_abertura") or "").strip()[:10]
+    return dia or None
+
+
+def vigencia_do_protocolo(con, protocolo_id: Any) -> int | None:
+    """A tabela que vale para os itens deste protocolo. So LE."""
+    return vigencia_em_vigor(con, data_do_protocolo(con, protocolo_id))
+
+
+def servico_pelo_codigo_tj(con, codigo_tj: str,
+                           vigencia: int | None = None) -> int | None:
+    """Codigo interno do servico ativo, com valor na vigencia (a de hoje).
 
     O atalho manda o codigo do TJ (`16.22.4.1`); `calcular_item` pede o
     `cx_servicos.codigo`. Sem linha de valor na vigencia nao ha o que cobrar
@@ -190,14 +251,16 @@ def servico_pelo_codigo_tj(con, codigo_tj: str) -> int | None:
     codigo = str(codigo_tj or "").strip()
     if not codigo:
         return None
+    if vigencia is None:
+        vigencia = vigencia_em_vigor(con)
     r = banco(con).um(
         """SELECT s.codigo FROM cx_servicos s
            JOIN cx_servico_valores v ON v.servico = s.codigo
-           JOIN cx_vigencias g ON g.codigo = v.vigencia AND g.vigente = 1
-           WHERE s.codigo_tj = %s AND s.ativo = 1 AND v.total IS NOT NULL
+           WHERE s.codigo_tj = %s AND v.vigencia = %s
+             AND s.ativo = 1 AND v.total IS NOT NULL
            ORDER BY s.codigo
            LIMIT 1""",
-        (codigo,))
+        (codigo, vigencia))
     return int(r["codigo"]) if r else None
 
 
@@ -273,6 +336,15 @@ def importar(con, pasta_caixa: Path, pasta_ri: Path | None = None) -> dict:
             "Rode o EXPORTAR_CAIXA.cmd.")
 
     bd = banco(con)
+    # A TABELA DO EXERCICIO NAO VEM DO SISTEMA ANTIGO: ela entra pelo PDF da
+    # Resolucao (`emolumentos_exercicio`). Esta carga apaga tudo antes de
+    # gravar, e apagaria junto a tabela em vigor.
+    import emolumentos_exercicio as EXERC
+    do_tribunal = EXERC.ha_tabela_carregada(bd)
+    if do_tribunal:
+        raise ValueError(
+            f"A {do_tribunal} está carregada, e importar do sistema antigo a "
+            f"apagaria. Nada foi alterado.")
     bd.escrever("DELETE FROM cx_servico_valores")
     bd.escrever("DELETE FROM cx_faixas")
     bd.escrever("DELETE FROM cx_servicos")
@@ -485,10 +557,9 @@ def valor_do_servico(con, codigo_servico: int, vigencia: int | None = None) -> d
     """Quanto custa um ato hoje, com os fundos discriminados."""
     bd = banco(con)
     if vigencia is None:
-        linha = bd.um("SELECT codigo FROM cx_vigencias WHERE vigente=1 ORDER BY codigo")
-        if not linha:
+        vigencia = vigencia_em_vigor(bd)
+        if vigencia is None:
             return None
-        vigencia = linha["codigo"]
     r = bd.um(
         """SELECT s.codigo, s.codigo_tj, s.descricao, v.emolumentos, v.ferc,
                   v.femp, v.fadep, v.ferrfis, v.total, v.vigencia
@@ -509,10 +580,9 @@ def faixa_por_valor(con, valor: Any, tabela: int = TABELA_RI,
     """
     bd = banco(con)
     if vigencia is None:
-        linha = bd.um("SELECT codigo FROM cx_vigencias WHERE vigente=1 ORDER BY codigo")
-        if not linha:
+        vigencia = vigencia_em_vigor(bd)
+        if vigencia is None:
             return None
-        vigencia = linha["codigo"]
     alvo = centavos(valor)
     for r in bd.ler(
             """SELECT de, ate, codigo_tj, emolumentos, ferc, femp, fadep,
@@ -714,11 +784,9 @@ def teto_geral(con, vigencia: int | None = None) -> int:
     """
     bd = banco(con)
     if vigencia is None:
-        linha = bd.um(
-            "SELECT codigo FROM cx_vigencias WHERE vigente=1 ORDER BY codigo")
-        if not linha:
+        vigencia = vigencia_em_vigor(bd)
+        if vigencia is None:
             return 0
-        vigencia = linha["codigo"]
     ultima = bd.um(
         """SELECT emolumentos FROM cx_faixas WHERE vigencia=%s AND tabela=%s
            ORDER BY COALESCE(substring(replace(replace(ate,'.',''),',','.')
@@ -858,8 +926,7 @@ def buscar(con, termo: str, vigencia: int | None = None, limite: int = 60) -> li
     """
     bd = banco(con)
     if vigencia is None:
-        linha = bd.um("SELECT codigo FROM cx_vigencias WHERE vigente=1 ORDER BY codigo")
-        vigencia = linha["codigo"] if linha else None
+        vigencia = vigencia_em_vigor(bd)
     termo = (termo or "").strip()
     if not termo:
         return []

@@ -1,31 +1,40 @@
-"""A tabela de emolumentos do exercício novo: conferir, carregar e escolher.
+"""A tabela de emolumentos do exercício novo: receber, conferir, carregar e escolher.
+
+A TABELA MORA NO BANCO, E NÃO NO PROGRAMA (decisão do titular, 01/01/2027)
+    O ADMIN envia na tela o PDF da Resolução do Tribunal; `emolumentos_anexo` o
+    lê, e o que ele traz fica em `cx_tabelas_recebidas`. Conferida e carregada,
+    vira vigência, preços e faixas nas mesmas tabelas de sempre. Ano novo não
+    pede versão nova do sistema.
 
 POR QUE NÃO É `emolumentos.importar`
-    Aquela carga copia o sistema antigo e apaga tudo antes de gravar. A tabela
-    do ano novo não vem mais de lá: vem do anexo da Resolução do Tribunal, que
-    está em `emolumentos_2027.py`. Aqui a carga SÓ ACRESCENTA — a tabela do ano
-    anterior continua inteira, porque os atos protocolizados nele não levam o
-    reajuste (Resolução-GP TJMA nº 120/2026, art. 1º, parágrafo único).
+    Aquela carga copia o sistema antigo e apaga tudo antes de gravar. Aqui a
+    carga SÓ ACRESCENTA — a tabela do ano anterior continua inteira, porque os
+    atos protocolizados nele não levam o reajuste (Resolução-GP TJMA nº
+    120/2026, art. 1º, parágrafo único).
 
 A CARGA NÃO DEPENDE DO DIA EM QUE É FEITA
     Ela grava o período das duas tabelas, e daí em diante quem escolhe é a data
     (`emolumentos.vigencia_em_vigor`). Carregada em dezembro, só passa a valer
     em 1º de janeiro; carregada em 4 de janeiro, vale na hora.
 
-O QUE ELA RECUSA
-    A tabela inteira, se um só valor não fechar: item sem preço de um lado e com
-    preço do outro, valor que não é o do ano anterior vezes o índice da
-    Resolução, soma que não dá o total, faixa a mais ou a menos. Tabela pela
-    metade cobra errado sem ninguém ver.
+O QUE A CONFERÊNCIA DIZ
+    Cada valor novo é comparado com o do ano anterior vezes o índice. O que não
+    fecha cai em duas listas: `impede` (a tabela está quebrada, e não entra) e
+    `confirmar` (o valor está íntegro, mas não é o do índice — o Tribunal pode
+    ter mudado aquele item por outra razão). A segunda só entra com o ADMIN
+    dizendo que conferiu no anexo. Muitos itens fora do índice não são mudança
+    do Tribunal, e sim arquivo ou índice errado: aí impede.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from decimal import Decimal
 from datetime import date, timedelta
 from typing import Any
 
 import emolumentos as EMOL
-import emolumentos_2027 as T27
+import emolumentos_anexo as ANEXO
 from bd_nativo import banco
 from caixa_schema import centavos, reais
 
@@ -35,85 +44,197 @@ from caixa_schema import centavos, reais
 #: o balcão volta a selar.
 VERSAO_PELO_PROTOCOLO = "selo_versao_da_tabela_pelo_protocolo"
 
+#: Até a véspera deste dia a casa só teve UMA tabela com selo (a de 2026), e o
+#: envelope sai como veio. É data da história, e não do exercício: não se muda.
+PRIMEIRA_VIRADA = "2027-01-01"
+
 #: O «até» da última faixa, como a tabela da casa o escreve.
 SEM_LIMITE = 99999999999999
 
+#: A Tabela XVIII (contratos marítimos) não é de atribuição desta serventia: os
+#: itens dela estão no catálogo sem preço, e assim continuam.
+FORA_DA_CASA = ("18.",)
+
+#: Acima disto, «fora do índice» é arquivo ou índice errado.
+MAXIMO_A_CONFIRMAR = 20
+
 FUNDOS = ("ferc", "fadep", "femp", "ferrfis")
+SEM_PRECO = (0, 0, 0, 0, 0, 0)
 _TOLERANCIA = Decimal("1")          # um centavo, do arredondamento do Tribunal
 
 
 class ExercicioError(ValueError):
-    """A carga foi recusada; nada foi gravado."""
+    """A tabela foi recusada; nada foi gravado."""
 
 
-#: O último dia da tabela anterior.
-VESPERA = (date.fromisoformat(T27.INICIO) - timedelta(days=1)).isoformat()
+# ------------------------------------------------------------ receber o PDF
+
+def _vespera(inicio: str) -> str:
+    return (date.fromisoformat(inicio) - timedelta(days=1)).isoformat()
 
 
-def _anterior(bd) -> int | None:
-    """A tabela do ano anterior: a do último dia antes da nova. Só LÊ."""
-    return EMOL.vigencia_em_vigor(bd, VESPERA)
+def _dia(iso: str) -> str:
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}"
 
 
-def _linhas_da_nova(bd, anterior: int) -> tuple[list[dict], list[dict]]:
+def _tem_a_tabela(bd) -> bool:
+    return bool(bd.tem_tabela("cx_tabelas_recebidas"))
+
+
+def _abrir(linha: dict | None) -> dict | None:
+    """A linha do banco, com o conteúdo do anexo aberto."""
+    return {**linha, **json.loads(linha["dados"])} if linha else None
+
+
+def _a_carregar(bd) -> dict | None:
+    return _abrir(bd.um("SELECT * FROM cx_tabelas_recebidas WHERE carregada_em IS NULL "
+                        "ORDER BY codigo DESC LIMIT 1")) if _tem_a_tabela(bd) else None
+
+
+def _ultima_carregada(bd) -> dict | None:
+    return bd.um("SELECT codigo, norma, descricao, inicio, carregada_em FROM cx_tabelas_recebidas "
+                 "WHERE carregada_em IS NOT NULL ORDER BY inicio DESC LIMIT 1"
+                 ) if _tem_a_tabela(bd) else None
+
+
+def ha_tabela_carregada(con) -> str | None:
+    """A descrição da última tabela que entrou pelo PDF, ou None. Só LÊ."""
+    ultima = _ultima_carregada(banco(con))
+    return ultima["descricao"] if ultima else None
+
+
+def receber(con, pdf: bytes, *, agora: str, arquivo: str = "", por: str = "",
+            informado: dict | None = None) -> dict:
+    """Lê o PDF e guarda no banco o que ele traz. NÃO muda preço nenhum. ESCREVE.
+
+    Uma tabela por vez fica à espera: enviar outro PDF troca a que esperava.
+    """
+    try:
+        lido = ANEXO.ler_pdf(pdf, informado)
+    except ANEXO.AnexoError as erro:
+        raise ExercicioError(f"{erro} Nada foi gravado.") from erro
+    bd = banco(con)
+    bd.travar("cx_vigencias:exercicio")
+    codigo = int(lido["inicio"].replace("-", ""))
+    descricao = f"Tabela de {lido['inicio'][:4]} — {lido['norma']}"
+    if bd.um("SELECT codigo FROM cx_vigencias WHERE codigo = %s OR inicio >= %s",
+             (codigo, lido["inicio"])):
+        raise ExercicioError(f"Já há tabela carregada que começa em {_dia(lido['inicio'])} ou "
+                             f"depois. Nada foi alterado.")
+    bd.escrever("DELETE FROM cx_tabelas_recebidas WHERE carregada_em IS NULL")
+    dados = {k: lido[k] for k in ("itens", "limites", "sem_soma", "poupa_o_protocolado")}
+    bd.escrever(
+        """INSERT INTO cx_tabelas_recebidas
+               (codigo, norma, descricao, inicio, indice, teto, dados, arquivo, sha256,
+                recebida_em, recebida_por)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (codigo, lido["norma"], descricao, lido["inicio"], lido["indice"], lido["teto"],
+         json.dumps(dados, ensure_ascii=False), str(arquivo or "")[:200],
+         hashlib.sha256(pdf).hexdigest(), agora, por))
+    return {"codigo": codigo, "descricao": descricao, "inicio": lido["inicio"],
+            "indice": lido["indice"], "itens_no_anexo": len(lido["itens"])}
+
+
+# ----------------------------------------------------------------- conferir
+
+def _linhas_da_nova(bd, nova: dict, anterior: int) -> tuple[list[dict], list[dict]]:
     """(valores, faixas) da tabela nova, na ordem da anterior. Só LÊ."""
+    itens, limites = nova["itens"], nova["limites"]
     valores = []
     for r in bd.ler(
             """SELECT v.servico, v.id_tj, s.codigo_tj, v.emolumentos, v.total
                  FROM cx_servico_valores v JOIN cx_servicos s ON s.codigo = v.servico
                 WHERE v.vigencia = %s ORDER BY v.id""", (anterior,)):
         codigo = str(r["codigo_tj"] or "").strip()
-        valores.append({**r, "codigo_tj": codigo,
-                        "novo": T27.ITENS.get(codigo, (0, 0, 0, 0, 0, 0))})
+        valores.append({**r, "codigo_tj": codigo, "novo": itens.get(codigo, SEM_PRECO)})
     faixas = []
-    novas = {(t, f[0]): f for t, lista in T27.FAIXAS.items() for f in lista}
     for r in bd.ler(
             """SELECT tabela, de, ate, codigo_tj, emolumentos, total, id_tj
                  FROM cx_faixas WHERE vigencia = %s ORDER BY id""", (anterior,)):
         codigo = str(r["codigo_tj"] or "").strip()
-        faixas.append({**r, "codigo_tj": codigo,
-                       "nova": novas.get((int(r["tabela"]), codigo)),
-                       "novo": T27.ITENS.get(codigo, (0, 0, 0, 0, 0, 0))})
+        faixas.append({**r, "codigo_tj": codigo, "limites": limites.get(codigo),
+                       "novo": itens.get(codigo, SEM_PRECO)})
     return valores, faixas
 
 
-def _confere_indice(velho: Any, novo: int) -> bool:
-    esperado = Decimal(centavos(velho)) * Decimal(T27.INDICE)
-    return abs(Decimal(novo) - esperado) <= _TOLERANCIA
+def _pelo_indice(velho: Any, novo: int, indice: str) -> bool:
+    return abs(Decimal(novo) - Decimal(centavos(velho)) * Decimal(indice)) <= _TOLERANCIA
 
 
-def divergencias(valores: list[dict], faixas: list[dict]) -> list[str]:
-    """O que impede a carga, em frases. Só calcula."""
+def _conferir_valores(nova: dict, linhas: list[dict]) -> list[str]:
     import custas
     # O arredondamento do próprio Tribunal que a casa já conhece (o 15.17).
     conhecidas = {(d["codigo_tj"], d["campo"]) for d in custas.DIVERGENCIAS_CONHECIDAS}
-    fora = []
-    for r in valores + faixas:
+    fora = {}
+    for r in linhas:
         codigo, novo = r["codigo_tj"] or "(sem código)", r["novo"]
-        if sum(novo[:5]) != novo[5]:
-            fora.append(f"{codigo}: a soma não dá o total da tabela nova")
-        if not _confere_indice(r["emolumentos"], novo[0]):
-            fora.append(f"{codigo}: era {r['emolumentos']}, passaria a {reais(novo[0])}, "
-                        f"e não é o índice de {T27.INDICE}")
+        if centavos(r["emolumentos"]) and not novo[5]:
+            fora[codigo] = f"{codigo}: custa {r['emolumentos']} hoje e não está no anexo"
+            continue
+        if not _pelo_indice(r["emolumentos"], novo[0], nova["indice"]):
+            fora[codigo] = (f"{codigo}: era {r['emolumentos'] or '0,00'}, passaria a "
+                            f"{reais(novo[0])}, e não é o índice")
         for nome, valor in zip(FUNDOS, novo[1:5]):
             esperado = novo[0] * Decimal(str(EMOL.PERCENTUAIS[nome]))
             if (codigo, nome) not in conhecidas and abs(valor - esperado) > _TOLERANCIA:
-                fora.append(f"{codigo}: o {nome.upper()} não é o percentual do emolumento")
-    faltam = set(T27.ITENS) - {r["codigo_tj"] for r in valores}
-    fora += [f"{c}: está na tabela nova e não tem preço na anterior" for c in sorted(faltam)]
-    da_casa = {(int(r["tabela"]), r["codigo_tj"]) for r in faixas}
-    da_nova = {(t, f[0]) for t, lista in T27.FAIXAS.items() for f in lista}
-    fora += [f"faixa {c} da tabela {t}: só existe em uma das duas"
-             for t, c in sorted(da_casa ^ da_nova)]
-    if len(da_casa) != len(faixas):
-        fora.append("há faixa repetida na tabela anterior")
+                fora.setdefault(codigo, f"{codigo}: o {nome.upper()} não é o percentual "
+                                        f"do emolumento")
+    return list(fora.values())
+
+
+def _conferir_faixas(nova: dict, faixas: list[dict]) -> tuple[list[str], list[str]]:
+    """(impede, confirmar): as faixas têm de cobrir tudo, sem buraco nem sobra."""
+    impede, confirmar = [], []
+    por_tabela: dict[int, list[dict]] = {}
     for r in faixas:
-        if r["nova"] and r["nova"][1] and not _confere_indice(r["de"], r["nova"][1]):
-            fora.append(f"faixa {r['codigo_tj']}: o começo da faixa não é o índice")
-    teto = T27.ITENS[T27.FAIXAS[EMOL.TABELA_RI][-1][0]][0]
-    if teto != T27.TETO:
-        fora.append(f"o teto do art. 37 é {reais(T27.TETO)}, e a última faixa dá {reais(teto)}")
-    return fora
+        por_tabela.setdefault(int(r["tabela"]), []).append(r)
+    precos = set(nova["itens"])
+    for tabela, linhas in sorted(por_tabela.items()):
+        nome = f"tabela de faixas {tabela}"
+        codigos = [r["codigo_tj"] for r in linhas]
+        if len(set(codigos)) != len(codigos):
+            impede.append(f"{nome}: há faixa repetida na tabela anterior")
+        raizes = {c.rsplit(".", 1)[0] for c in codigos}
+        no_anexo = {c for c in precos if c.rsplit(".", 1)[0] in raizes}
+        for c in sorted(no_anexo ^ set(codigos)):
+            impede.append(f"faixa {c}: só existe em uma das duas tabelas")
+        if any(r["limites"] is None for r in linhas):
+            impede += [f"faixa {r['codigo_tj']}: não li de quanto a quanto ela vai"
+                       for r in linhas if r["limites"] is None and r["codigo_tj"] in no_anexo]
+            continue
+        ordem = sorted((r["limites"] for r in linhas), key=lambda x: x[0])
+        if (ordem[0][0] != 0 or ordem[-1][1] is not None
+                or any(a[1] is None or b[0] != a[1] + 1 for a, b in zip(ordem, ordem[1:]))):
+            impede.append(f"{nome}: há buraco ou sobra entre uma faixa e outra")
+        for r in linhas:
+            if r["limites"][0] and not _pelo_indice(r["de"], r["limites"][0], nova["indice"]):
+                confirmar.append(f"faixa {r['codigo_tj']}: começava em {r['de']}, passaria a "
+                                 f"{reais(r['limites'][0])}, e não é o índice")
+    return impede, confirmar
+
+
+def conferir(nova: dict, valores: list[dict], faixas: list[dict]) -> dict:
+    """{'impede': [...], 'confirmar': [...]}, em frases. Só calcula."""
+    impede, confirmar = _conferir_faixas(nova, faixas)
+    confirmar = _conferir_valores(nova, valores + faixas) + confirmar
+    da_casa = {r["codigo_tj"] for r in valores + faixas}
+    impede += [f"{c}: no PDF, a soma não dá o total" for c in nova["sem_soma"]
+               if not c.startswith(FORA_DA_CASA)]
+    confirmar += [f"{c}: tem preço no anexo ({reais(v[5])}) e não tem na casa; continuaria sem"
+                  for c, v in nova["itens"].items()
+                  if v[5] and c not in da_casa and not c.startswith(FORA_DA_CASA)]
+    ultima = [r["novo"][0] for r in faixas if int(r["tabela"]) == EMOL.TABELA_RI
+              and r["limites"] and r["limites"][1] is None]
+    if ultima != [nova["teto"]]:
+        impede.append(f"o limite máximo da Resolução é {reais(nova['teto'])}, e a última faixa "
+                      f"do 16.3 dá {reais(ultima[0]) if ultima else 'nada'}")
+    if len(confirmar) > MAXIMO_A_CONFIRMAR:
+        impede.append(f"{len(confirmar)} valores não são os do ano anterior vezes o índice: o "
+                      f"arquivo ou o índice está errado")
+    if not nova["poupa_o_protocolado"]:
+        confirmar.append("a Resolução não diz que o ato já protocolizado fica na tabela do ano "
+                         "dele, e é assim que o sistema cobra")
+    return {"impede": impede, "confirmar": confirmar}
 
 
 def _marcar_a_corrente(bd) -> int | None:
@@ -126,80 +247,114 @@ def _marcar_a_corrente(bd) -> int | None:
 
 
 def situacao(con) -> dict:
-    """O que a tela diz da tabela nova. Só LÊ."""
+    """O que a tela diz: a tabela à espera e a última carregada. Só LÊ."""
     bd = banco(con)
-    base = {"descricao": T27.DESCRICAO, "norma": T27.NORMA, "inicio": T27.INICIO,
-            "codigo": T27.CODIGO}
-    if bd.um("SELECT codigo FROM cx_vigencias WHERE codigo = %s", (T27.CODIGO,)):
-        return {**base, "carregada": True, "divergencias": [],
-                "em_vigor": EMOL.vigencia_em_vigor(bd) == T27.CODIGO}
-    anterior = _anterior(bd)
+    ultima = _ultima_carregada(bd)
+    if ultima:
+        ultima = {**ultima, "inicio_br": _dia(ultima["inicio"]),
+                  "em_vigor": EMOL.vigencia_em_vigor(bd) == int(ultima["codigo"])}
+    nova = _a_carregar(bd)
+    if nova:
+        anterior = EMOL.vigencia_em_vigor(bd, _vespera(nova["inicio"]))
+        valores, faixas = _linhas_da_nova(bd, nova, anterior) if anterior else ([], [])
+        percentual = (Decimal(nova["indice"]) - 1) * 100
+        nova = {**{k: nova[k] for k in ("codigo", "norma", "descricao", "inicio", "sha256",
+                                        "arquivo", "recebida_por")},
+                "inicio_br": _dia(nova["inicio"]), "teto_br": reais(nova["teto"]),
+                "indice_br": f"{percentual.normalize():f}".replace(".", ",") + "%",
+                "itens": sum(1 for r in valores if r["novo"][5]), "faixas": len(faixas),
+                "amostra": _amostra(valores), **conferir_com(nova, anterior, valores, faixas)}
+    return {"nova": nova, "ultima": ultima}
+
+
+def conferir_com(nova: dict, anterior: int | None, valores: list, faixas: list) -> dict:
     if anterior is None:
-        return {**base, "carregada": False, "em_vigor": False,
-                "divergencias": ["não há tabela anterior carregada para conferir"]}
-    valores, faixas = _linhas_da_nova(bd, anterior)
-    return {**base, "carregada": False, "em_vigor": False,
-            "itens": sum(1 for r in valores if r["novo"][5]), "faixas": len(faixas),
-            "divergencias": divergencias(valores, faixas)}
+        return {"impede": ["não há tabela anterior carregada para conferir"], "confirmar": []}
+    return conferir(nova, valores, faixas)
 
 
-def carregar(con, *, agora: str) -> dict:
-    """Acrescenta a tabela nova e grava o período das duas. ESCREVE.
+def _amostra(valores: list[dict], quantos: int = 6) -> list[dict]:
+    """Alguns itens, de ponta a ponta da tabela, para o ADMIN bater com o PDF."""
+    com = [r for r in valores if r["novo"][5] and centavos(r["total"])]
+    passo = max(1, len(com) // quantos)
+    return [{"codigo_tj": r["codigo_tj"], "antes": r["total"], "depois": reais(r["novo"][5])}
+            for r in com[::passo][:quantos]]
+
+
+# ----------------------------------------------------------------- carregar
+
+def carregar(con, *, agora: str, por: str = "", aceitar: bool = False,
+             sha256: str | None = None) -> dict:
+    """Acrescenta a tabela que espera e grava o período das duas. ESCREVE.
 
     Quem chama abre a transação: recusada no meio, nada fica. Chamada de novo,
     não duplica nem regrava preço — só acerta a marca da tabela corrente.
+    `sha256` é o do arquivo que o ADMIN viu conferido: trocado no meio, recusa.
     """
     bd = banco(con)
     bd.travar("cx_vigencias:exercicio")
-    if bd.um("SELECT codigo FROM cx_vigencias WHERE codigo = %s", (T27.CODIGO,)):
-        corrente = _marcar_a_corrente(bd)
-        return {"vigencia": T27.CODIGO, "ja_carregada": True, "vigente": corrente,
-                "frase": f"A {T27.DESCRICAO} já estava carregada. Nenhum preço foi alterado."}
-    velha = _anterior(bd)
-    if velha is None:
-        raise ExercicioError("Não há tabela de emolumentos carregada para conferir a nova. "
-                             "Nada foi gravado.")
-    valores, faixas = _linhas_da_nova(bd, velha)
-    fora = divergencias(valores, faixas)
-    if fora:
+    nova = _a_carregar(bd)
+    if nova is None:
+        ultima = _ultima_carregada(bd)
+        if ultima is None:
+            raise ExercicioError("Envie primeiro o PDF da Resolução. Nada foi gravado.")
+        return {"vigencia": int(ultima["codigo"]), "ja_carregada": True,
+                "vigente": _marcar_a_corrente(bd),
+                "frase": f"A {ultima['descricao']} já estava carregada. Nenhum preço foi alterado."}
+    if sha256 is not None and sha256 != nova["sha256"]:
+        raise ExercicioError("O PDF à espera mudou depois que esta tela foi aberta. Confira de "
+                             "novo antes de carregar. Nada foi gravado.")
+    codigo, inicio = int(nova["codigo"]), nova["inicio"]
+    vespera = _vespera(inicio)
+    velha = EMOL.vigencia_em_vigor(bd, vespera)
+    valores, faixas = _linhas_da_nova(bd, nova, velha) if velha else ([], [])
+    fora = conferir_com(nova, velha, valores, faixas)
+    pontos = fora["impede"] or ([] if aceitar else fora["confirmar"])
+    if pontos:
         raise ExercicioError(
-            f"A {T27.DESCRICAO} NÃO foi carregada: {len(fora)} ponto(s) não fecham com a "
-            f"tabela anterior ({velha}) — {'; '.join(fora[:3])}. Nada foi gravado.")
+            f"A {nova['descricao']} NÃO foi carregada: {len(pontos)} ponto(s) não fecham com a "
+            f"tabela anterior — {'; '.join(pontos[:3])}. Nada foi gravado.")
     # Só preenche o que está vazio: período já gravado pela casa não se troca.
     bd.escrever("UPDATE cx_vigencias SET inicio = COALESCE(inicio, %s), "
                 "fim = COALESCE(fim, %s) WHERE codigo = %s",
-                (T27.INICIO_DA_ANTERIOR, VESPERA, velha))
+                (f"{vespera[:4]}-01-01", vespera, velha))
     bd.escrever(
         """INSERT INTO cx_vigencias
                (codigo, descricao, vigente, servicos, faixas, importado_em, inicio, fim)
            VALUES (%s,%s,0,%s,%s,%s,%s,NULL)""",
-        (T27.CODIGO, T27.DESCRICAO, len(valores), len(faixas), agora, T27.INICIO))
+        (codigo, nova["descricao"], len(valores), len(faixas), agora, inicio))
     for r in valores:
         emol, ferc, fadep, femp, ferrfis, total = map(reais, r["novo"])
         bd.escrever(
             """INSERT INTO cx_servico_valores
                    (servico, vigencia, emolumentos, ferc, femp, fadep, ferrfis, total, id_tj)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (r["servico"], T27.CODIGO, emol, ferc, femp, fadep, ferrfis, total, r["id_tj"]))
+            (r["servico"], codigo, emol, ferc, femp, fadep, ferrfis, total, r["id_tj"]))
     for r in faixas:
         emol, ferc, fadep, femp, ferrfis, total = map(reais, r["novo"])
-        _, de, ate = r["nova"]
+        de, ate = r["limites"]
         bd.escrever(
             """INSERT INTO cx_faixas
                    (tabela, vigencia, de, ate, codigo_tj, emolumentos, ferc, femp,
                     fadep, ferrfis, total, id_tj)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (r["tabela"], T27.CODIGO, reais(de), reais(SEM_LIMITE if ate is None else ate),
+            (r["tabela"], codigo, reais(de), reais(SEM_LIMITE if ate is None else ate),
              r["codigo_tj"], emol, ferc, femp, fadep, ferrfis, total, r["id_tj"]))
+    bd.escrever("UPDATE cx_tabelas_recebidas SET carregada_em = %s, carregada_por = %s, "
+                "aceitos = %s WHERE codigo = %s",
+                (agora, por, json.dumps(fora["confirmar"], ensure_ascii=False), codigo))
     corrente = _marcar_a_corrente(bd)
     itens = sum(1 for r in valores if r["novo"][5])
-    quando = ("já vale para os protocolos deste ano" if corrente == T27.CODIGO
-              else f"passa a valer em {T27.INICIO[8:]}/{T27.INICIO[5:7]}/{T27.INICIO[:4]}")
-    return {"vigencia": T27.CODIGO, "ja_carregada": False, "anterior": velha,
+    quando = ("já vale para os protocolos deste ano" if corrente == codigo
+              else f"passa a valer em {_dia(inicio)}")
+    conferidos = ("todos conferidos com a tabela anterior vezes o índice" if not fora["confirmar"]
+                  else f"com {len(fora['confirmar'])} ponto(s) fora do índice aceito(s) por você")
+    return {"vigencia": codigo, "ja_carregada": False, "anterior": velha,
             "vigente": corrente, "itens": itens, "faixas": len(faixas),
-            "frase": (f"{T27.DESCRICAO} carregada: {itens} itens com preço e {len(faixas)} "
-                      f"faixas, todos conferidos com a tabela anterior vezes o índice. Ela "
-                      f"{quando}; os protocolos do ano anterior continuam na tabela deles.")}
+            "aceitos": fora["confirmar"], "arquivo_sha256": nova["sha256"],
+            "frase": (f"{nova['descricao']} carregada: {itens} itens com preço e {len(faixas)} "
+                      f"faixas, {conferidos}. Ela {quando}; os protocolos do ano anterior "
+                      f"continuam na tabela deles.")}
 
 
 # ----------------------------------------------------------- a versão no selo
@@ -234,7 +389,7 @@ def versao_no_envelope(con, dados: Any, *, tabela: Any = None, ato_id: Any = Non
     da atribuição (`01` a `05`) fica. Sem período gravado, devolve como veio.
     """
     hoje = str(hoje)[:10]
-    if hoje < T27.INICIO:
+    if hoje < PRIMEIRA_VIRADA:
         return dados                # uma tabela só: o selo sai como sempre saiu
     bd = banco(con)
     if protocolo_id is None and str(item_id or "").strip().isdigit():

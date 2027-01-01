@@ -336,13 +336,14 @@ def importar(con, pasta_caixa: Path, pasta_ri: Path | None = None) -> dict:
             "Rode o EXPORTAR_CAIXA.cmd.")
 
     bd = banco(con)
-    # A TABELA DO EXERCICIO NAO VEM DO SISTEMA ANTIGO: ela entra pelo anexo da
+    # A TABELA DO EXERCICIO NAO VEM DO SISTEMA ANTIGO: ela entra pelo PDF da
     # Resolucao (`emolumentos_exercicio`). Esta carga apaga tudo antes de
     # gravar, e apagaria junto a tabela em vigor.
-    import emolumentos_2027 as T27
-    if bd.um("SELECT codigo FROM cx_vigencias WHERE codigo = %s", (T27.CODIGO,)):
+    import emolumentos_exercicio as EXERC
+    do_tribunal = EXERC.ha_tabela_carregada(bd)
+    if do_tribunal:
         raise ValueError(
-            f"A {T27.DESCRICAO} está carregada, e importar do sistema antigo a "
+            f"A {do_tribunal} está carregada, e importar do sistema antigo a "
             f"apagaria. Nada foi alterado.")
     bd.escrever("DELETE FROM cx_servico_valores")
     bd.escrever("DELETE FROM cx_faixas")

@@ -3429,7 +3429,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         """Consulta da tabela do TJMA, importada do E-Ofício."""
         with db.connect() as con:
             acao = request.form.get("acao") if request.method == "POST" else None
-            if acao in ("carregar_exercicio", "versao_do_selo"):
+            if acao in ("receber_exercicio", "carregar_exercicio", "versao_do_selo"):
                 # Tabela de preço e versão do selo valem para a casa inteira.
                 if usuario_papel() != "ADMIN":
                     abort(403)
@@ -3442,9 +3442,29 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                           + ("a do ano do protocolo." if valor == "1"
                              else "a do dia do selo."), "success")
                     return redirect(url_for("caixa_emolumentos"))
+                if acao == "receber_exercicio":
+                    enviado = request.files.get("pdf")
+                    pdf = enviado.read(EXERC.ANEXO.LIMITE_BYTES + 1) if enviado else b""
+                    try:
+                        with db.transaction() as tcon:
+                            rel = EXERC.receber(
+                                tcon, pdf, agora=db.now(), por=usuario_nome(),
+                                arquivo=enviado.filename if enviado else "",
+                                informado={c: request.form.get(c)
+                                           for c in EXERC.ANEXO.ROTULOS})
+                    except EXERC.ExercicioError as erro:
+                        flash(str(erro), "danger")
+                        return redirect(url_for("caixa_emolumentos"))
+                    audit("EMOLUMENTOS_TABELA_RECEBIDA", "EMOLUMENTO", None, rel)
+                    flash(f"{rel['descricao']}: PDF lido. Nenhum preço mudou ainda — confira "
+                          "abaixo e carregue.", "success")
+                    return redirect(url_for("caixa_emolumentos"))
                 try:
                     with db.transaction() as tcon:
-                        rel = EXERC.carregar(tcon, agora=db.now())
+                        rel = EXERC.carregar(
+                            tcon, agora=db.now(), por=usuario_nome(),
+                            aceitar=request.form.get("aceitar") == "1",
+                            sha256=request.form.get("sha256") or "")
                 except EXERC.ExercicioError as erro:
                     flash(str(erro), "danger")
                     return redirect(url_for("caixa_emolumentos"))
@@ -3489,7 +3509,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             faixa = EMOL.faixa_por_valor(con, valor, tabela) if valor else None
 
         return render_template("caixa_emolumentos.html", vigencias=vigencias,
-                               vigente=vigente, exercicio=exercicio,
+                               vigente=vigente, exercicio=exercicio, TABELA_NOVA_MB=EXERC.ANEXO.LIMITE_BYTES // 1024 // 1024,
                                selo_do_protocolo=db.get_setting(
                                    EXERC.VERSAO_PELO_PROTOCOLO, "1") != "0",
                                busca=busca, resultados=resultados,

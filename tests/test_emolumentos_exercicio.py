@@ -1,20 +1,26 @@
 """A virada da tabela de emolumentos: carga de 2027 e a escolha pelo protocolo.
 
 `emolumentos_2026.json` é a tabela de 2026 INTEIRA da casa (571 itens e 270
-faixas, valores públicos do Tribunal). A de 2027 vem do PDF da Resolução-GP
-120/2026; conferir uma contra a outra vezes o índice é conferir duas fontes
-independentes.
+faixas, valores públicos do Tribunal). `anexo_tjma_2027.txt` é o texto do PDF da
+Resolução-GP 120/2026; conferir uma contra a outra vezes o índice é conferir
+duas fontes independentes. Os testes remontam o PDF e o enviam, como na tela.
+
+NENHUM ANO NO PROGRAMA: há um teste que carrega 2028, com uma Resolução
+inventada, sem mudar uma linha do sistema.
 
 A regra que mais importa: o ato PROTOCOLIZADO em 2026 não leva o reajuste
 (art. 1º, parágrafo único), mesmo cobrado e selado em 2027.
 """
 from __future__ import annotations
 
+import functools
+import io
 import json
 import re
 import sqlite3
 import sys
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pytest
@@ -26,14 +32,55 @@ from banco_de_teste import conexao_de_teste      # noqa: E402
 import ato_selado as AS                           # noqa: E402
 import custas                                     # noqa: E402
 import emolumentos as EMOL                        # noqa: E402
-import emolumentos_2027 as T27                    # noqa: E402
+import emolumentos_anexo as ANEXO                 # noqa: E402
 import emolumentos_exercicio as EXERC             # noqa: E402
 from bd_nativo import banco                       # noqa: E402
 from caixa_schema import centavos, init_caixa_schema  # noqa: E402
 
 BASE = json.loads((Path(__file__).parent / "emolumentos_2026.json").read_text("utf-8"))
 AGORA = "2027-01-04T08:00:00"
-V26, V27 = 10022, T27.CODIGO
+V26, V27, V28 = 10022, 20270101, 20280101
+TEXTO_2027 = (Path(__file__).parent / "anexo_tjma_2027.txt").read_text("utf-8")
+
+
+@functools.lru_cache(maxsize=None)
+def pdf_de(texto: str) -> bytes:
+    """Um PDF com este texto, uma linha por linha."""
+    import pymupdf
+    linhas, doc = [x.rstrip() for x in texto.split("\n")], pymupdf.open()
+    for n in range(0, len(linhas), 60):
+        doc.new_page(width=1400, height=800).insert_text(
+            (20, 30), linhas[n:n + 60], fontsize=8)
+    return doc.tobytes()
+
+
+def resolucao_de_2028(indice: str = "1.03", **trocas) -> str:
+    """Uma Resolução INVENTADA para 2028: a de 2027 com 3% a mais."""
+    k, lido = Decimal(indice), ANEXO.ler_texto(TEXTO_2027)
+    vezes = lambda c: int((Decimal(c) * k).quantize(Decimal(1), ROUND_HALF_UP))
+    br = lambda c: "R$ " + f"{c / 100:,.2f}".replace(",", "x").replace(".", ",").replace("x", ".")
+    artigos = TEXTO_2027[:TEXTO_2027.index("TABELA XIII")]
+    for velho, novo in (("Nº 120, DE 14 DE DEZEMBRO DE 2026", "Nº 999, DE 10 DE DEZEMBRO DE 2027"),
+                        ("monetariamente em 4,888680%", "monetariamente em 3,000000%"),
+                        ("1º de janeiro de 2027", "1º de janeiro de 2028"),
+                        ("R$ 22.426,18", br(vezes(lido["teto"])))):
+        assert velho in artigos
+        artigos = artigos.replace(velho, novo)
+    linhas = [artigos, "TABELA XIII"]
+    for codigo, v in lido["itens"].items():
+        novo = trocas.get(codigo) or [vezes(x) for x in v[:5]]
+        faixa = ""
+        if codigo in lido["limites"]:
+            de, ate = lido["limites"][codigo]
+            de = vezes(de - 1) + 1 if de else 0
+            faixa = (f"A partir de {br(de)}" if ate is None
+                     else f"De {br(de)} a {br(vezes(ate))}" if de else f"Até {br(vezes(ate))}")
+        linhas.append(" ".join([codigo, "Ato", faixa, *map(br, novo), br(sum(novo))]))
+    return "\n".join(linhas)
+
+
+def receber(con, texto: str = TEXTO_2027, **k) -> dict:
+    return EXERC.receber(con, pdf_de(texto), agora=AGORA, **k)
 
 
 def semear_2026(bd) -> None:
@@ -60,6 +107,7 @@ def con():
         c.execute(f"CREATE TABLE IF NOT EXISTS {t} (id INTEGER PRIMARY KEY)")
     init_caixa_schema(c)
     semear_2026(banco(c))
+    receber(c)
     c.commit()
     return c
 
@@ -81,9 +129,11 @@ def hoje(monkeypatch):
 def casa(cg_casa_logada, hoje):
     with cg_casa_logada["db"].transaction() as c:
         bd = banco(c)
-        for t in ("cx_servico_valores", "cx_faixas", "cx_servicos", "cx_vigencias"):
+        for t in ("cx_servico_valores", "cx_faixas", "cx_servicos", "cx_vigencias",
+                  "cx_tabelas_recebidas"):
             bd.escrever(f"DELETE FROM {t}")
         semear_2026(bd)
+        receber(c)
     hoje("2027-01-04")
     return cg_casa_logada
 
@@ -103,8 +153,116 @@ def servico(tj: str) -> int:
 
 def test_a_tabela_de_2027_e_a_de_2026_vezes_o_indice_em_todos_os_itens(con):
     s = EXERC.situacao(con)
-    assert s["divergencias"] == []
-    assert (s["itens"], s["faixas"], s["carregada"]) == (430, 270, False)
+    assert (s["nova"]["impede"], s["nova"]["confirmar"], s["ultima"]) == ([], [], None)
+    assert (s["nova"]["itens"], s["nova"]["faixas"]) == (430, 270)
+    assert (s["nova"]["norma"], s["nova"]["inicio"], s["nova"]["indice_br"], s["nova"]["teto_br"]) == (
+        "Resolução-GP TJMA nº 120/2026", "2027-01-01", "4,88868%", "22.426,18")
+
+
+def test_receber_o_pdf_nao_muda_preco_nenhum(con, hoje):
+    hoje("2027-01-04")
+    bd = banco(con)
+    assert bd.valor("SELECT count(*) FROM cx_vigencias") == 2
+    assert bd.valor("SELECT count(*) FROM cx_servico_valores") == 571
+    assert EMOL.valor_do_servico(con, servico("16.1"))["total"] == "43,37"
+
+
+def test_o_ano_seguinte_entra_so_com_o_pdf(con, hoje):
+    """2028 com uma Resolução inventada: nenhuma linha do programa fala nesse ano."""
+    EXERC.carregar(con, agora=AGORA)
+    receber(con, resolucao_de_2028())
+    nova = EXERC.situacao(con)["nova"]
+    assert (nova["codigo"], nova["impede"], nova["confirmar"]) == (V28, [], [])
+    rel = EXERC.carregar(con, agora=AGORA)
+    assert (rel["vigencia"], rel["anterior"], rel["itens"], rel["faixas"]) == (V28, V27, 430, 270)
+    periodos = [tuple(r.values()) for r in banco(con).ler(
+        "SELECT codigo, inicio, fim FROM cx_vigencias WHERE inicio IS NOT NULL ORDER BY inicio")]
+    assert periodos == [(V26, "2026-01-01", "2026-12-31"), (V27, "2027-01-01", "2027-12-31"),
+                        (V28, "2028-01-01", None)]
+    hoje("2028-01-03")
+    for dia, vig, total in (("2026-12-30", V26, "43,37"), ("2027-12-30", V27, "45,48"),
+                            ("2028-01-03", V28, "46,85")):
+        pid = protocolo(con, dia)
+        v = EMOL.vigencia_do_protocolo(con, pid)
+        assert (v, EMOL.calcular_item(con, servico=servico("16.1"), vigencia=v)["total"]) == (vig, total)
+        selo = EXERC.versao_no_envelope(con, _envelopes()[0], protocolo_id=pid, hoje="2028-01-03")
+        assert selo["dadosSelo"]["versaoTabelaDeCustas"] == "02" + dia[:4] + "0101"
+
+
+def test_item_que_o_tribunal_mudou_fora_do_indice_so_entra_com_o_aceite(con):
+    EXERC.carregar(con, agora=AGORA)
+    receber(con, resolucao_de_2028(**{"16.1": [5000, 150, 200, 200, 50]}))
+    nova = EXERC.situacao(con)["nova"]
+    assert nova["impede"] == [] and [x[:5] for x in nova["confirmar"]] == ["16.1:"]
+    with pytest.raises(EXERC.ExercicioError, match="16.1.*Nada foi gravado"):
+        EXERC.carregar(con, agora=AGORA)
+    rel = EXERC.carregar(con, agora=AGORA, aceitar=True, por="FULANA DE EXEMPLO")
+    assert len(rel["aceitos"]) == 1
+    guardado = banco(con).um("SELECT * FROM cx_tabelas_recebidas WHERE codigo=%s", (V28,))
+    assert guardado["carregada_por"] == "FULANA DE EXEMPLO" and "16.1" in guardado["aceitos"]
+    assert EMOL.valor_do_servico(con, servico("16.1"), V28)["total"] == "56,00"
+
+
+@pytest.mark.parametrize("trocar,por,diz", [
+    ("monetariamente em 4,888680%", "monetariamente em 6,888680%", "índice está errado"),
+    ("16.1 Prenotações de título levado a registro R$ 40,61",
+     "16.1 Prenotações de título levado a registro R$ 40,71", "16.1: no PDF, a soma"),
+    ("16.3.3 De R$ 8.068,65 a", "16.3.3 De R$ 8.100,00 a", "buraco ou sobra"),
+    ("estabelecido em R$ 22.426,18", "estabelecido em R$ 22.000,00", "limite máximo"),
+    ("16.3.4 De", "16.3.99 De", "faixa 16.3.4: só existe em uma")])
+def test_tabela_quebrada_nao_entra_nem_com_o_aceite(con, trocar, por, diz):
+    assert TEXTO_2027.count(trocar) == 1
+    receber(con, TEXTO_2027.replace(trocar, por))
+    assert any(diz in x for x in EXERC.situacao(con)["nova"]["impede"])
+    with pytest.raises(EXERC.ExercicioError, match="Nada foi gravado"):
+        EXERC.carregar(con, agora=AGORA, aceitar=True)
+    assert banco(con).valor("SELECT count(*) FROM cx_vigencias") == 2
+
+
+def test_sem_a_regra_do_protocolado_a_tela_pede_o_aceite(con):
+    receber(con, TEXTO_2027.replace("não será aplicado", "será aplicado"))
+    nova = EXERC.situacao(con)["nova"]
+    assert nova["impede"] == [] and len(nova["confirmar"]) == 1 and "protocolizado" in nova["confirmar"][0]
+
+
+def test_redacao_nova_o_admin_digita_o_que_faltou_e_nao_contraria_o_pdf(con):
+    outra = TEXTO_2027.replace("entra em vigor no dia 1º de janeiro de 2027", "produz efeitos já")
+    with pytest.raises(EXERC.ExercicioError, match="entra em vigor"):
+        receber(con, outra)
+    assert receber(con, outra, informado={"inicio": "2027-01-01", "indice": ""})["codigo"] == V27
+    with pytest.raises(EXERC.ExercicioError, match="não é o que o PDF diz"):
+        receber(con, informado={"indice": "5,10"})
+    assert receber(con, informado={"indice": "4,88868", "teto": "R$ 22.426,18"})["codigo"] == V27
+    for errado in ({"inicio": "ontem"}, {"indice": "x"}, {"teto": "mil"}):
+        with pytest.raises(EXERC.ExercicioError, match="não serve"):
+            receber(con, outra, informado=errado)
+
+
+@pytest.mark.parametrize("arquivo,diz", [(b"", "Escolha o PDF"), (b"PK zip", "não é um PDF"),
+                                         (b"%PDF-1.4 quebrado", "não abre"),
+                                         (pdf_de("curto"), "não tem texto"),
+                                         (pdf_de("Outro ofício qualquer. " * 20), "Não achei no PDF")])
+def test_arquivo_errado_e_recusado_em_portugues(con, arquivo, diz):
+    with pytest.raises(EXERC.ExercicioError, match=diz + ".*Nada foi gravado"):
+        EXERC.receber(con, arquivo, agora=AGORA)
+    assert EXERC.situacao(con)["nova"]["codigo"] == V27, "a que esperava continua"
+
+
+def test_outro_pdf_troca_o_que_esperava_e_o_carregado_nao_volta(con):
+    receber(con, TEXTO_2027 + "\n")
+    assert banco(con).valor("SELECT count(*) FROM cx_tabelas_recebidas") == 1
+    with pytest.raises(EXERC.ExercicioError, match="mudou depois"):
+        EXERC.carregar(con, agora=AGORA, sha256="de-outro-arquivo")
+    EXERC.carregar(con, agora=AGORA, sha256=EXERC.situacao(con)["nova"]["sha256"])
+    with pytest.raises(EXERC.ExercicioError, match="Já há tabela carregada"):
+        receber(con)
+
+
+def test_sem_pdf_enviado_nao_ha_o_que_carregar(con):
+    banco(con).escrever("DELETE FROM cx_tabelas_recebidas")
+    assert EXERC.situacao(con) == {"nova": None, "ultima": None}
+    with pytest.raises(EXERC.ExercicioError, match="Envie primeiro"):
+        EXERC.carregar(con, agora=AGORA)
 
 
 def test_a_carga_so_acrescenta_e_nao_toca_na_de_2026(con, hoje):
@@ -334,9 +492,16 @@ def _post(c, url, **dados):
 
 def test_o_admin_carrega_pela_tela_e_o_item_entra_pelo_ano_do_protocolo(casa):
     c, db = casa["c"], casa["db"]
-    antes = c.get("/caixa/emolumentos").get_data(as_text=True)
+    with db.transaction() as con:
+        banco(con).escrever("DELETE FROM cx_tabelas_recebidas")
+    vazia = c.get("/caixa/emolumentos").get_data(as_text=True)
+    assert "Enviar o PDF da Resolução" in vazia and "Carregar a tabela nova" not in vazia
+    antes = _post(c, "/caixa/emolumentos", acao="receber_exercicio",
+                  pdf=(io.BytesIO(pdf_de(TEXTO_2027)), "resolucao.pdf")).get_data(as_text=True)
+    assert "Nenhum preço mudou ainda" in antes
     assert "Carregar a tabela nova" in antes and "430 itens" in antes
-    depois = _post(c, "/caixa/emolumentos", acao="carregar_exercicio").get_data(as_text=True)
+    sha = re.search(r'name="sha256" value="([0-9a-f]+)"', antes).group(1)
+    depois = _post(c, "/caixa/emolumentos", acao="carregar_exercicio", sha256=sha).get_data(as_text=True)
     assert "carregada: 430 itens com preço e 270 faixas" in depois
     assert "Carregar a tabela nova" not in depois
     with db.transaction() as con:
@@ -359,13 +524,14 @@ def test_quem_nao_e_admin_nao_carrega(casa):
     c = casa["app"].test_client()
     cg_login(c, "carla", "Senha#12345")
     assert "Carregar a tabela nova" not in c.get("/caixa/emolumentos").get_data(as_text=True)
-    for acao in ("carregar_exercicio", "versao_do_selo"):
+    for acao in ("receber_exercicio", "carregar_exercicio", "versao_do_selo"):
         assert _post(c, "/caixa/emolumentos", acao=acao).status_code == 403
 
 
 def test_a_chave_da_versao_do_selo_se_troca_na_tela(casa):
     c, db = casa["c"], casa["db"]
-    _post(c, "/caixa/emolumentos", acao="carregar_exercicio")
+    with db.transaction() as con:
+        EXERC.carregar(con, agora=AGORA)
     for valor in ("0", "1"):
         _post(c, "/caixa/emolumentos", acao="versao_do_selo", pelo_protocolo=valor)
         assert db.get_setting(EXERC.VERSAO_PELO_PROTOCOLO, "1") == valor

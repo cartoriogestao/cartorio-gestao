@@ -122,7 +122,8 @@ def receber(con, pdf: bytes, *, agora: str, arquivo: str = "", por: str = "",
         raise ExercicioError(f"Já há tabela carregada que começa em {_dia(lido['inicio'])} ou "
                              f"depois. Nada foi alterado.")
     bd.escrever("DELETE FROM cx_tabelas_recebidas WHERE carregada_em IS NULL")
-    dados = {k: lido[k] for k in ("itens", "limites", "sem_soma", "poupa_o_protocolado")}
+    dados = {k: lido[k] for k in ("itens", "limites", "sem_soma", "pela_metade",
+                                  "poupa_o_protocolado")}
     bd.escrever(
         """INSERT INTO cx_tabelas_recebidas
                (codigo, norma, descricao, inicio, indice, teto, dados, arquivo, sha256,
@@ -169,7 +170,9 @@ def _conferir_valores(nova: dict, linhas: list[dict]) -> list[str]:
     for r in linhas:
         codigo, novo = r["codigo_tj"] or "(sem código)", r["novo"]
         if centavos(r["emolumentos"]) and not novo[5]:
-            fora[codigo] = f"{codigo}: custa {r['emolumentos']} hoje e não está no anexo"
+            if codigo not in nova["pela_metade"] + nova["sem_soma"]:    # esses já impedem
+                fora[codigo] = (f"{codigo}: custa {r['total']} hoje e não está no anexo; "
+                                f"ficará SEM PREÇO (0,00)")
             continue
         if not _pelo_indice(r["emolumentos"], novo[0], nova["indice"]):
             fora[codigo] = (f"{codigo}: era {r['emolumentos'] or '0,00'}, passaria a "
@@ -220,6 +223,9 @@ def conferir(nova: dict, valores: list[dict], faixas: list[dict]) -> dict:
     da_casa = {r["codigo_tj"] for r in valores + faixas}
     impede += [f"{c}: no PDF, a soma não dá o total" for c in nova["sem_soma"]
                if not c.startswith(FORA_DA_CASA)]
+    com_preco = {r["codigo_tj"] for r in valores + faixas if centavos(r["emolumentos"])}
+    impede += [f"{c}: no PDF, só li parte dos valores" for c in nova["pela_metade"]
+               if c in com_preco]
     confirmar += [f"{c}: tem preço no anexo ({reais(v[5])}) e não tem na casa; continuaria sem"
                   for c, v in nova["itens"].items()
                   if v[5] and c not in da_casa and not c.startswith(FORA_DA_CASA)]

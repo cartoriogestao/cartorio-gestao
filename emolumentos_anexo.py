@@ -23,7 +23,8 @@ MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
 
 #: As tabelas XIII a XVIII da Lei 9.109/2009 são as dos serviços extrajudiciais.
 _CODIGO = re.compile(r"(?m)^(1[3-8](?:\.\d+)+)\.?(?=\s|$)")
-_VALOR = re.compile(r"R\$\s*([\d.]+,\d{2})")
+#: O «R$» é opcional: o PDF que chega pelo malote perde alguns deles.
+_VALOR = re.compile(r"(?<![\d.,/])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d%])")
 _CABECALHO = ("Tribunal de Justiça do Maranhão", "www.tjma", "CÓDIGO ATOS")
 
 
@@ -84,8 +85,8 @@ def _dos_artigos(texto: str) -> dict:
     }
 
 
-def _das_tabelas(texto: str) -> tuple[dict, dict, list]:
-    """(valores, limites das faixas, códigos cuja soma não fecha)."""
+def _das_tabelas(texto: str) -> tuple[dict, dict, list, list]:
+    """(valores, limites das faixas, códigos sem soma, códigos lidos pela metade)."""
     inicio = texto.find("TABELA XIII")
     linhas = (linha.strip() for linha in texto[max(inicio, 0):].split("\n"))
     corpo = "\n".join(x for x in linhas if x and not x.startswith(_CABECALHO))
@@ -93,12 +94,15 @@ def _das_tabelas(texto: str) -> tuple[dict, dict, list]:
     itens: dict[str, list[int]] = {}
     limites: dict[str, list] = {}
     sem_soma: list[str] = []
+    pela_metade: list[str] = []
     for n, achado in enumerate(achados):
         fim = achados[n + 1].start() if n + 1 < len(achados) else len(corpo)
         trecho, codigo = corpo[achado.end():fim], achado.group(1)
         valores = [_cent(v) for v in _VALOR.findall(trecho)]
-        if len(valores) < 6:
-            continue                    # título, ou nota que só cita um valor
+        if len(valores) < 6:            # título, nota que cita um valor, ou linha que perdeu algum
+            if valores:
+                pela_metade.append(codigo)
+            continue
         seis = valores[-6:]
         if sum(seis[:5]) != seis[5] or itens.get(codigo, seis) != seis:
             sem_soma.append(codigo)     # soma que não fecha, ou código com dois preços
@@ -110,7 +114,7 @@ def _das_tabelas(texto: str) -> tuple[dict, dict, list]:
         aberta = re.search(r"a partir de|acima de", trecho, re.I)
         limites[codigo] = ([antes[-1], None] if aberta
                            else [0, antes[0]] if len(antes) == 1 else antes)
-    return itens, limites, sem_soma
+    return itens, limites, sem_soma, [c for c in pela_metade if c not in itens]
 
 
 def _informado(campo: str, texto: str):
@@ -157,10 +161,11 @@ def ler_texto(texto: str, informado: dict | None = None) -> dict:
     if faltam:
         raise AnexoError("Não achei no PDF " + ", ".join(faltam) + ". Confira se é a Resolução "
                          "que atualiza a tabela; se for, digite o que falta e envie de novo.")
-    itens, limites, sem_soma = _das_tabelas(texto)
+    itens, limites, sem_soma, pela_metade = _das_tabelas(texto)
     if not itens:
         raise AnexoError("O PDF não traz as tabelas de valores. Envie a Resolução com o anexo.")
-    return {**lido, "itens": itens, "limites": limites, "sem_soma": sem_soma}
+    return {**lido, "itens": itens, "limites": limites, "sem_soma": sem_soma,
+            "pela_metade": pela_metade}
 
 
 def ler_pdf(pdf: bytes, informado: dict | None = None) -> dict:

@@ -219,6 +219,37 @@ def test_tabela_quebrada_nao_entra_nem_com_o_aceite(con, trocar, por, diz):
     assert banco(con).valor("SELECT count(*) FROM cx_vigencias") == 2
 
 
+def test_o_valor_sem_cifrao_do_pdf_do_malote_e_lido(con):
+    """No PDF do malote, o «R$» de alguns valores some (visto no 16.3.8 e no 16.45.16)."""
+    linha = "16.3.8 De R$ 24.623,53 a R$ 30.779,38 R$ 451,07 R$ 13,53 R$ 18,04"
+    assert TEXTO_2027.count(linha) == 1
+    receber(con, TEXTO_2027.replace(linha, linha.replace("R$ 13,53 R$", "13,53 ")))
+    nova = EXERC.situacao(con)["nova"]
+    assert (nova["impede"], nova["confirmar"]) == ([], [])
+
+
+def test_linha_que_perdeu_numeros_impede_e_a_tela_diz_onde_baixar(casa):
+    """O 13.1.23 do malote veio sem os limites da faixa e sem o FERC."""
+    linha = next(x for x in TEXTO_2027.split("\n") if x.startswith("13.1.23 "))
+    quebrada = "13.1.23 De R$ a R$ R$ 16.201,22 R$ R$ 648,05 R$ 648,05 R$ 162,01 R$ 18.145,37"
+    with casa["db"].transaction() as con:
+        receber(con, TEXTO_2027.replace(linha, quebrada))
+        assert "13.1.23: no PDF, só li parte dos valores" in EXERC.situacao(con)["nova"]["impede"]
+        with pytest.raises(EXERC.ExercicioError, match="Nada foi gravado"):
+            EXERC.carregar(con, agora=AGORA, aceitar=True)
+    html = casa["c"].get("/caixa/emolumentos").get_data(as_text=True)
+    assert "baixe a Resolução no site do Tribunal" in html and "Carregar a tabela nova" not in html
+
+
+def test_item_que_sumiu_do_anexo_avisa_que_fica_sem_preco(con):
+    linha = next(x for x in TEXTO_2027.split("\n") if x.startswith("16.1 "))
+    receber(con, TEXTO_2027.replace(linha, ""))
+    nova = EXERC.situacao(con)["nova"]
+    assert nova["confirmar"] == ["16.1: custa 43,37 hoje e não está no anexo; ficará SEM PREÇO (0,00)"]
+    with pytest.raises(EXERC.ExercicioError, match="SEM PREÇO.*Nada foi gravado"):
+        EXERC.carregar(con, agora=AGORA)
+
+
 def test_sem_a_regra_do_protocolado_a_tela_pede_o_aceite(con):
     receber(con, TEXTO_2027.replace("não será aplicado", "será aplicado"))
     nova = EXERC.situacao(con)["nova"]

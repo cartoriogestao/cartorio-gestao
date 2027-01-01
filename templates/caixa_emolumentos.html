@@ -41,6 +41,7 @@
     {% if nova.impede %}
     <p class="small"><strong>Não pode ser carregada:</strong> {{ nova.impede|length }} ponto(s) não fecham.</p>
     <ul class="small">{% for d in nova.impede[:10] %}<li>{{ d }}</li>{% endfor %}</ul>
+    <p class="small">Se este PDF chegou pelo malote, baixe a Resolução no site do Tribunal e envie de novo: a cópia do malote perde alguns números.</p>
     {% else %}
     <p class="small">Conferida agora com a tabela anterior: {{ nova.itens }} itens com preço e {{ nova.faixas }} faixas,
       {% if nova.confirmar %}com {{ nova.confirmar|length }} ponto(s) para você conferir no anexo.{% else %}todos iguais ao valor anterior vezes o índice.{% endif %}</p>

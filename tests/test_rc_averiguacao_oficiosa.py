@@ -30,6 +30,7 @@ import json
 import re
 import sys
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -325,7 +326,7 @@ def test_o_oficio_cita_a_certidao_selada_e_o_suposto_pai(casa):
     assert r.status_code == 200, _avisos(c.get(f"/rcpn/{aid}").get_data(as_text=True))
     assert r.mimetype == "application/vnd.oasis.opendocument.text"
     texto = _texto_do_odt(r.data)
-    assert "OFÍCIO N.º 001/2026" in texto                       # a série da casa
+    assert f"OFÍCIO N.º 001/{date.today().year}" in texto                       # a série da casa
     assert "Vara Única da Comarca de Cidade Exemplo" in texto
     assert "Lei n.º 8.560, de 29 de dezembro de 1992, art. 2º" in texto
     assert "a fim de ser averiguada oficiosamente a procedência da alegação" in texto
@@ -347,7 +348,7 @@ def test_o_oficio_cita_a_certidao_selada_e_o_suposto_pai(casa):
     assert _um(db, "SELECT count(*) AS n FROM rc_certidoes")["n"] == certidoes_antes
     # o número fica na série e no termo, com o hash
     termo = _um(db, "SELECT * FROM rc_termos_paternidade WHERE assento_id=%s", (aid,))
-    assert termo["oficio_numero"] == "001/2026"
+    assert termo["oficio_numero"] == f"001/{date.today().year}"
     assert termo["oficio_gerado_por"] == "CARLA EXEMPLO"
     assert len(termo["oficio_hash"]) == 64
     serie = _ler(db, "SELECT * FROM oficios_expedidos")
@@ -358,7 +359,7 @@ def test_o_oficio_cita_a_certidao_selada_e_o_suposto_pai(casa):
     assert serie[0]["hash"] == termo["oficio_hash"]
     log = json.loads(_um(db, "SELECT details FROM audit_logs WHERE action=%s",
                          ("RCPN_AVERIGUACAO_OFICIO_GERADO",))["details"])
-    assert log["hash"] == termo["oficio_hash"] and log["numero"] == "001/2026"
+    assert log["hash"] == termo["oficio_hash"] and log["numero"] == f"001/{date.today().year}"
     assert log["certidao_selo"] == "SELO-FICTICIO-0001"
     assert log["remessa_requerimento_id"] == termo["remessa_requerimento_id"]
 
@@ -369,7 +370,7 @@ def test_reimprimir_o_oficio_nao_gasta_numero(casa):
     assert _oficio(c, aid).status_code == 200
     r = _oficio(c, aid)
     assert r.status_code == 200
-    assert "OFÍCIO N.º 001/2026" in _texto_do_odt(r.data)
+    assert f"OFÍCIO N.º 001/{date.today().year}" in _texto_do_odt(r.data)
     assert len(_ler(db, "SELECT id FROM oficios_expedidos")) == 1
     logs = [json.loads(x["details"]) for x in _ler(
         db, "SELECT details FROM audit_logs WHERE action=%s ORDER BY id",
@@ -389,7 +390,7 @@ def test_reimprimir_o_oficio_nao_gasta_numero(casa):
                    'ANA EXEMPLO DA SILVA', 'teor fictício', 'SELO-FICTICIO-0003',
                    '2026-12-06T09:00:00') RETURNING id""", (outro,))[0]["id"]
         RCRIT.vincular_certidao(con, rid, cid, agora="2026-12-06T09:00:00")
-    assert "OFÍCIO N.º 002/2026" in _texto_do_odt(_oficio(c, outro).data)
+    assert f"OFÍCIO N.º 002/{date.today().year}" in _texto_do_odt(_oficio(c, outro).data)
 
 
 def test_a_materia_reservada_ao_juiz_nao_impede_a_remessa_ao_juiz(casa):

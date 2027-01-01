@@ -56,6 +56,7 @@ from livro_nucleo import por_extenso
 from pt_schema import normalizar_nome
 import rc_matricula as MAT
 import rc_textos as TEXTOS
+import rc_titulo_casamento as TITULO
 from rc_campos_do_acervo import local_nascimento_do_arquivo
 
 # OS MODELOS, um por espécie, medidos nas 145 certidões reais.
@@ -457,6 +458,21 @@ def _e_junta(nomes: list[str]) -> str:
     return ", ".join(limpos[:-1]) + " e " + limpos[-1]
 
 
+def nome_na_certidao(assento: dict, pessoas_do_assento: list[dict]) -> str:
+    """De quem é a certidão. Só calcula.
+
+    No casamento são os dois nubentes, lidos das pessoas do assento, como no
+    campo «NOMES» do corpo. Até 31/12/2026 era o título (`rc_assentos.nome`), e
+    a carga de 13/09 o trouxe com a filiação no lugar do segundo nubente. Sem os
+    dois nubentes cadastrados, e nas outras espécies, vale o título.
+    """
+    if TITULO.e_casamento(assento.get("especie")):
+        casal = TITULO.titulo_dos_nubentes(pessoas_do_assento)
+        if casal:
+            return casal
+    return str(assento.get("nome") or "")
+
+
 # --------------------------------------------------------------- o teor
 
 
@@ -716,7 +732,7 @@ def montar_teor(*, assento: dict, pessoas_do_assento: list[dict],
     linhas: list[str] = [modelo_cnj["titulo"], ""]
 
     # --------------------------------------------------- quem, e a matrícula
-    linhas += _linha("NOME:", a.get("nome"))
+    linhas += _linha("NOME:", nome_na_certidao(a, pessoas_do_assento))
     papel_principal = ({"NASCIMENTO": "REGISTRADO", "NATIMORTO": "REGISTRADO",
                         "OBITO": "FALECIDO",
                         **{e: "REGISTRADO" for e in ESPECIES_DO_LIVRO_E}}
@@ -1321,6 +1337,7 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
     do_assento = pessoas(bd, assento_id)
     especie = str(assento["especie"] or "").upper()
     quem = _por_papel(do_assento)
+    nome = nome_na_certidao(assento, do_assento)
     if especie == "NASCIMENTO" and not (quem.get("PAI") or quem.get("MAE")):
         raise CertidaoRCPNError(
             f"O assento de {assento['nome']} está sem filiação, e a filiação é "
@@ -1350,7 +1367,7 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
         try:
             if modo == IT.INTEIRO_TEXTO:
                 intro = IT.introducao(
-                    especie=especie, nome=assento["nome"],
+                    especie=especie, nome=nome,
                     matricula=assento["matricula"],
                     livro=lugar.get("livro") or lugar.get("livro_numero")
                           or assento["livro_volume"],
@@ -1374,7 +1391,7 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
                         "inteiro teor por cópia reprográfica é a fotografia do "
                         "livro — sem ela o papel promete o que não entrega.")
                 intro = IT.introducao(
-                    especie=especie, nome=assento["nome"],
+                    especie=especie, nome=nome,
                     matricula=assento["matricula"],
                     livro=lugar.get("livro") or lugar.get("livro_numero")
                           or assento["livro_volume"],
@@ -1410,7 +1427,7 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
     # `hash_certidao` carimbou, e a conferencia de «este e o teor que
     # saiu?» passaria a falhar em toda certidao nova.
     teor = sem_linha_de_assinatura_a_mao(teor)
-    impressao = hash_certidao(numero, ano, str(assento["nome"]), teor, agora)
+    impressao = hash_certidao(numero, ano, nome, teor, agora)
     try:
         certidao_id = bd.escrever(
             """INSERT INTO rc_certidoes(numero, ano, assento_id, especie,
@@ -1421,7 +1438,7 @@ def emitir(con, assento_id: int, *, sv: dict, hoje: str,
                    imagem_margem_esq_cm, imagem_margem_sup_cm)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                RETURNING id""",
-            (numero, ano, int(assento_id), especie, assento["nome"],
+            (numero, ano, int(assento_id), especie, nome,
              assento["matricula"], (requerente or "").strip() or None,
              (finalidade or "").strip() or None, len(atos), teor, impressao,
              agora, usuario, modo, teor_colado_limpo, img_caminho,

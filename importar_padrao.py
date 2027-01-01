@@ -64,6 +64,7 @@ import re
 import sqlite3
 from typing import Any
 
+import rc_titulo_casamento as TITULO
 from bd_nativo import banco
 
 FORMATO = "CARTORIO_GESTAO_IMPORTACAO"
@@ -772,6 +773,19 @@ def conferir(con, texto: str, *,
         if porque:
             _recusa(porque)
             continue
+
+        # O TÍTULO DO CASAMENTO SÃO OS NUBENTES (31/12/2026): a carga de
+        # 13/09 trouxe 660 com o pai ou a mãe no lugar do segundo nubente.
+        if especie == "RCPN_ASSENTO" and TITULO.e_casamento(
+                valores.get("especie")):
+            intruso = TITULO.filiacao_no_titulo(
+                valores.get("nome"), pessoas_lidas)
+            if intruso:
+                certo = TITULO.titulo_dos_nubentes(pessoas_lidas)
+                _recusa(f"o «nome» do casamento traz «{intruso}», que é pai ou "
+                        "mãe de nubente; ali vão os dois nubentes"
+                        + (f": «{certo}»" if certo else ""))
+                continue
 
         entram.append({"linha": n, "chave": chave,
                        "valores": {k: v for k, v in valores.items()

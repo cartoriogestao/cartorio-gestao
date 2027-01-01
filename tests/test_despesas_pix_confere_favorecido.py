@@ -68,6 +68,29 @@ def test_o_recebedor_diverge_pelo_documento_ou_pelo_nome():
     assert "RAZAO SOCIAL LTDA" in DP.recebedor_diverge(empresa, "RAZAO SOCIAL LTDA", "00000010000127")
 
 
+@pytest.mark.parametrize("cadastrado, do_banco, contido", [
+    ("Mario", "MARIO EXEMPLO DA SILVA", True),
+    ("José Silva", "JOSE EXEMPLO DA SILVA", True),
+    ("Exemplo Ltda", "EXEMPLO 2 SERVICOS EM TECNOLOGIA", True),
+    ("Mario Exemplo", "MARIO", False),                 # o banco diz menos que o cadastro
+    ("Mario Souza", "MARIO EXEMPLO DA SILVA", False),  # sobrenome que o banco não tem
+    ("Ana", "MARIANA EXEMPLO", False),                 # pedaço de palavra não vale
+    ("da", "MARIO DA SILVA", False),
+    ("M", "M EXEMPLO", False),
+    ("", "MARIO EXEMPLO", False),
+])
+def test_nome_do_cadastro_contido_no_do_banco(cadastrado, do_banco, contido):
+    assert DP.nome_contido_no_do_banco(cadastrado, do_banco) is contido
+
+
+def test_o_nome_curto_confere_mas_outro_documento_trava():
+    d = {"beneficiario_nome": "Mario", "beneficiario_documento": "00000000191"}
+    assert DP.recebedor_diverge(d, "MARIO EXEMPLO DA SILVA", "***.000.001-**") == ""
+    assert DP.recebedor_diverge(d, "MARIO EXEMPLO DA SILVA", "") == ""
+    assert "MARIO EXEMPLO" in DP.recebedor_diverge(d, "MARIO EXEMPLO DA SILVA", "***.777.888-**")
+    assert "CARLA EXEMPLO" in DP.recebedor_diverge(d, "CARLA EXEMPLO", "***.000.001-**")
+
+
 # ------------------------------------------------------ antes de pagar
 
 def test_pix_por_chave_exige_o_documento(cg_casa_logada):

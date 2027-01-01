@@ -13,6 +13,8 @@ Dois jeitos, como na casa:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from bd_nativo import banco
 
 AGORA = "2026-10-19T09:00:00"
@@ -131,3 +133,40 @@ def atender_tudo_pago(con) -> dict | None:
         if not CXP.em_atendimento(bd, nome):
             CXP.atender(bd, usuario=nome, protocolo=p["numero"], agora=AGORA)
     return p
+
+
+# A CERTIDÃO SÓ SE NUMERA COM A COBRANÇA PAGA (T093, decisão do titular de
+# 31/12/2026). O teste que emite certidão para medir outra coisa — o texto, a
+# data, o papel — monta antes o balcão que recebeu; a regra roda de verdade.
+
+def o_balcao_ja_recebeu(db, *buscas: str) -> dict | None:
+    """`atender_tudo_pago` numa transação própria, para a montagem do teste.
+    Chamar depois de cadastrar os usuários: é por eles que se atende. `buscas`
+    são os itens de busca que o cliente também pagou."""
+    with db.transaction() as con:
+        p = atender_tudo_pago(con)
+        for codigo in buscas:
+            banco(con).escrever(
+                """INSERT INTO cx_protocolo_atos (protocolo_id, descricao,
+                       codigo_ato, quantidade, valor_total, quitado, quitado_em,
+                       quitado_por)
+                   VALUES (%s, %s, %s, 9999, '10,00', 1, %s, 'BANCADA')""",
+                (p["protocolo_id"], f"Item da bancada {codigo}", codigo, AGORA))
+        return p
+
+
+@contextmanager
+def certidao_de_antes_da_regra(db, livro: str):
+    """A certidão que ficou SEM SELO, para medir o que se faz com ela depois.
+
+    Ela ainda existe: as emitidas antes do T093, as do livro com a chave
+    desligada e as que passaram em dúvida. Aqui se desliga a chave do livro só
+    durante a emissão; o «Selar», a fila e a liberação correm com ela ligada.
+    """
+    import certidao_cobranca_previa as CCP
+    chave = CCP.chave_do_livro(livro)
+    db.set_settings({chave: CCP.DESLIGADA})
+    try:
+        yield
+    finally:
+        db.set_settings({chave: "LIGADA"})

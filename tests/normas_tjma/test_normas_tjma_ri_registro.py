@@ -664,6 +664,10 @@ def test_art_549_certidao_por_indicador_pessoal_exige_requerente_e_finalidade(ca
     depende de identificação segura do requerente e da indicação da
     finalidade; art. 551: formulário com nome, documento e o motivo do pedido
     (proteção de dados — LGPD)."""
+    # Com a certidão já paga: sem isso ela pararia na cobrança (T093), e o teste
+    # passaria sem medir o requerente nem a finalidade.
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(casa["db"])
     html = casa["c"].get("/registro-imoveis/indicador-pessoal").get_data(as_text=True)
     casa["c"].post("/registro-imoveis/certidao-negativa", data={
         "csrf_token": _token(html), "modo": "PESSOA",

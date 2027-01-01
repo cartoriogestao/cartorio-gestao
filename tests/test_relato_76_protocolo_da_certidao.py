@@ -210,6 +210,8 @@ def test_protocolo_encerrado_nao_volta_para_a_lista(cg_casa_logada):
 
 
 def _emitir(casa, mid, protocolo):
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(casa["db"])
     tela = casa["c"].get(f"/registro-imoveis/{mid}").get_data(as_text=True)
     # `ONUS` e não `NEGATIVA`: a «certidão negativa de matrícula» saiu da tela
     # em 18/09/2026 (problema #75) porque não certifica ESTA matrícula — o texto

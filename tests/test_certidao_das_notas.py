@@ -79,6 +79,8 @@ def s(cg_casa):
     cg_casa["db"].create_user("mario", "MARIO EXEMPLO DOS SANTOS", SENHA,
                               "ADMIN")
     cg_casa["db"].set_settings({"selo_tabela_custas_em": "20260101"})
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(cg_casa["db"], "13.13.2")
     c = cg_casa["app"].test_client()
     tela = c.get("/login").get_data(as_text=True)
     token = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', tela).group(1)

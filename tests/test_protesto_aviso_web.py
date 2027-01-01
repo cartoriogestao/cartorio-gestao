@@ -18,6 +18,7 @@ import re
 import sqlite3
 import sys
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -172,9 +173,15 @@ def test_endereco_do_balcao_vale_so_para_aquele_aviso(s):
 def test_a_ficha_mostra_os_avisos_ja_emitidos(s):
     tid = titulo_apontado(s)
     emitir(s, tid)
-    emitir(s, tid)
+    # O segundo aviso igual só sai com a confirmação e o motivo (01/12/2026).
+    emitir(s, tid, confirmo_segundo="1",
+           motivo_segundo="o primeiro papel se perdeu na entrega")
     html = s["c"].get(f"/protesto/{tid}").get_data(as_text=True)
-    assert "2/2026" in html and "1/2026" in html
+    ano = date.today().year              # a numeração é do ano da emissão
+    # O número inteiro: «2/2026» também é pedaço do vencimento 05/02/2026, e
+    # era ele que o teste achava, com o segundo aviso recusado.
+    for numero in (1, 2):
+        assert re.search(rf"(?<![\d/]){numero}/{ano}\b", html), numero
     assert "esperando desfecho" in html
 
 
@@ -248,7 +255,7 @@ def test_publicar_o_edital_lavra_a_intimacao_por_edital(s):
     html = s["c"].post(f"/protesto/avisos/{aid}/edital",
                        data={"csrf_token": _token(tela)},
                        follow_redirects=True).get_data(as_text=True)
-    assert "ED-2026-0001" in html
+    assert f"ED-{date.today().year}-0001" in html
     assert "intimação por edital foi lavrada" in html
 
     con = _con(s)

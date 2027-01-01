@@ -52,10 +52,18 @@ def _quitar(b, p: dict, **campos) -> str:
     return " · ".join(F._flashes(html))
 
 
+def _aprovacao_se_virou_o_ano(pago: date) -> dict:
+    """Nos primeiros dias de janeiro, «há 3 dias» é do ano anterior, e a regra pede a aprovação de
+    outra pessoa. Quem testa outra coisa a manda junto; a recusa sem ela tem teste próprio."""
+    return {"aprovador": "oficial", "senha_aprovador": F.SENHA} if pago.year < HOJE.year else {}
+
+
 def _anterior(dias: int = 3, **mais) -> dict:
-    return {"pago_antes": "1", "data_pagamento": (HOJE - timedelta(days=dias)).isoformat(),
+    pago = HOJE - timedelta(days=dias)
+    aprovacao = {} if "data_pagamento" in mais else _aprovacao_se_virou_o_ano(pago)
+    return {"pago_antes": "1", "data_pagamento": pago.isoformat(),
             "comprovante": "E2E00000000000000000000000000000", "justificativa": "PIX feito antes da vinda ao balcão",
-            **mais}
+            **aprovacao, **mais}
 
 
 def _lancamento(b, p: dict) -> dict | None:
@@ -136,7 +144,8 @@ def test_o_carne_leao_e_o_caixa_fechado_nao_mudam(balcao):  # noqa: F811
     finally:
         con.close()
     pago = HOJE.replace(day=1) - timedelta(days=1)          # o último dia do mês passado
-    _quitar(balcao, p, **_anterior(**{"data_pagamento": pago.isoformat()}))
+    _quitar(balcao, p, **_anterior(**{"data_pagamento": pago.isoformat()},
+                                     **_aprovacao_se_virou_o_ano(pago)))
     lan = _lancamento(balcao, p)
     assert lan["data_pagamento"] == pago.isoformat()
     con = banco_pg_con(balcao)

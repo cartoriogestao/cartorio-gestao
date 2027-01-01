@@ -23,6 +23,64 @@
   </form>
   {% endif %}
 </div></details>
+{# A COBRANÇA CONFERIDA ANTES DE NUMERAR A CERTIDÃO (T093, 31/12/2026): a chave
+   de cada livro, as barradas (que o oficial pode liberar, uma vez cada) e as
+   que passaram porque o sistema não teve certeza. #}
+{% if livros %}
+{{ abre('certidao-livros', 'Certidão só com a cobrança paga, por livro', (livros | selectattr('ligada') | list | length) ~ ' de ' ~ (livros | length) ~ ' ligados', aberto=livros | rejectattr('ligada') | list | length > 0) }}<div class="cg-quadro-corpo">
+  <p>Ligada, a certidão não recebe número enquanto faltar pagar no protocolo a certidão, a busca ou a folha acrescida.
+     {% if not trava_ligada %}<strong>Com a trava do selo pago desligada, nenhum livro confere.</strong>{% endif %}</p>
+  <table><thead><tr><th>Livro</th><th>Conferência</th>{% if eh_admin %}<th>Mudar</th>{% endif %}</tr></thead><tbody>
+  {% for l in livros %}
+    <tr><td>{{ l.nome }}</td><td>{{ 'LIGADA' if l.ligada else 'DESLIGADA' }}</td>
+    {% if eh_admin %}<td><form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="livro" value="{{ l.livro }}">
+      {% if l.ligada %}
+      <label>Justificativa <input name="justificativa" required minlength="15"></label>
+      <button class="button danger" type="submit" name="acao" value="desligar_livro">Desligar</button>
+      {% else %}
+      <button class="button primary" type="submit" name="acao" value="ligar_livro">Ligar</button>
+      {% endif %}
+    </form></td>{% endif %}</tr>
+  {% endfor %}
+  </tbody></table>
+</div></details>
+{{ abre('certidao-barradas', 'Certidões barradas por falta de cobrança', (barradas | length) ~ ' pedido(s)', aberto=barradas | length > 0) }}<div class="cg-quadro-corpo">
+  {% if barradas %}
+  <p><small>Nenhuma recebeu número. A liberação vale uma vez, para o mesmo pedido e o mesmo escrevente, e só para o que está na coluna «Falta»; o pagamento continua pendente.</small></p>
+  <table><thead><tr><th>Quando</th><th>Livro</th><th>Escrevente</th><th>Protocolo</th><th>Falta</th><th>Liberação</th></tr></thead><tbody>
+  {% for b in barradas %}
+    <tr><td>{{ (b.barrada_em or '')[:16]|replace('T', ' ') }}{% if b.vezes > 1 %} ({{ b.vezes }} vezes){% endif %}</td>
+        <td>{{ b.nome_do_livro }}</td><td>{{ b.usuario or '' }}</td><td>{{ b.protocolo or 'nenhum' }}</td><td>{{ b.falta }}</td>
+        <td>{% if b.liberada_em %}Liberada por {{ b.liberada_por or '' }}: {{ b.justificativa }}. Falta emitir.
+        {% elif eh_admin %}<form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="barrada_id" value="{{ b.id }}">
+          <label>Justificativa <input name="justificativa" required minlength="15"></label>
+          <button class="button" type="submit" name="acao" value="liberar_certidao">Liberar uma emissão</button>
+        </form>{% else %}Só o oficial libera.{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table>
+  {% else %}<p>Nenhuma.</p>{% endif %}
+</div></details>
+{{ abre('certidao-conferir', 'Certidões emitidas para conferir a cobrança', (a_conferir | length) ~ ' certidão(ões)', aberto=a_conferir | length > 0) }}<div class="cg-quadro-corpo">
+  {% if a_conferir %}
+  <table><thead><tr><th>Quando</th><th>Certidão</th><th>Escrevente</th><th>Por quê</th><th></th></tr></thead><tbody>
+  {% for c in a_conferir %}
+    <tr><td>{{ (c.criado_em or '')[:16]|replace('T', ' ') }}</td>
+        <td><a href="{{ url_for('selo_cobertura', tabela=c.tabela, ato_id=c.ato_id) }}">{{ c.nome_do_livro }} {{ c.ato_id }}</a></td>
+        <td>{{ c.usuario or '' }}</td><td>{{ c.motivo }}</td>
+        <td><form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="conferir_id" value="{{ c.id }}">
+          <button class="button" type="submit" name="acao" value="certidao_conferida">Conferida</button>
+        </form></td></tr>
+  {% endfor %}
+  </tbody></table>
+  {% else %}<p>Nenhuma.</p>{% endif %}
+</div></details>
+{% endif %}
 {{ abre('conferencia-liberados', 'Selos liberados sem cobertura', (liberados | length) ~ ' selo(s)', aberto=liberados | length > 0) }}<div class="cg-quadro-corpo">
   {% if liberados %}
   <table><thead><tr><th>Ato</th><th>Selo</th><th>Quem obteve</th><th>Liberado por</th><th>Justificativa</th></tr></thead><tbody>

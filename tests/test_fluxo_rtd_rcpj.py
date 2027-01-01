@@ -60,6 +60,7 @@ sys.path.insert(0, str(RAIZ / "tests"))
 from bd_nativo import banco  # noqa: E402
 from conftest import cg_login  # noqa: E402
 from navegador_de_teste import postar_e_seguir  # noqa: E402
+from protocolo_de_teste import certidao_de_antes_da_regra  # noqa: E402
 import rg_registro as RG  # noqa: E402
 
 SENHA = "Senha#12345"
@@ -1193,7 +1194,10 @@ def test_a_negativa_sem_pagamento_nao_sai_sem_selo_e_o_item_volta(casa):
     """O caminho de erro do selo (CN-MA art. 130, § 2º): o item de certidão do
     protocolo não foi pago, a trava do selo pago recusa — e a certidão NÃO
     sai sem selo: fica cancelada com o motivo, nenhum selo é vendido, e o item
-    volta ao protocolo (nem gasto, nem ligado a certidão nenhuma)."""
+    volta ao protocolo (nem gasto, nem ligado a certidão nenhuma).
+
+    Desde 31/12/2026 (T093) ela é recusada antes do número; o cancelamento
+    continua valendo onde a conferência do livro está desligada."""
     b = Balcao(casa)
     b.abrir_caixa()
     r = b.c.post("/caixa/protocolos", data={
@@ -1204,9 +1208,21 @@ def test_a_negativa_sem_pagamento_nao_sai_sem_selo_e_o_item_volta(casa):
     url = f"/caixa/protocolos/{pid}"
     r = b.post(f"{url}/itens", url, acao="acrescentar", servico=str(_servico("15.10.1")))
     assert "Item 15.10.1 acrescentado" in _avisos(r), _avisos(r)
-    r = b.post("/atribuicoes/certidoes/RCPJ_RTD/negativa", "/atribuicoes/certidoes",
-               nome_pesquisado="BELTRANO DE EXEMPLO", documento_pesquisado=CPF,
-               requerente="FULANA REQUERENTE DE EXEMPLO", protocolo_id=str(pid))
+
+    def pedir():
+        return b.post("/atribuicoes/certidoes/RCPJ_RTD/negativa",
+                      "/atribuicoes/certidoes",
+                      nome_pesquisado="BELTRANO DE EXEMPLO", documento_pesquisado=CPF,
+                      requerente="FULANA REQUERENTE DE EXEMPLO", protocolo_id=str(pid))
+
+    r = pedir()
+    assert "nenhum número foi usado" in _avisos(r), _avisos(r)
+    assert not b.ler("SELECT id FROM at_certidoes"), "numerou sem a cobrança"
+    item = b.um("SELECT * FROM cx_protocolo_atos WHERE protocolo_id=%s", (pid,))
+    assert item["usado_em"] is None and item["usado_por_ato_id"] is None
+
+    with certidao_de_antes_da_regra(casa["db"], "RCPJ_RTD"):
+        r = pedir()
     assert "NÃO emitida" in _avisos(r), _avisos(r)
     cert = b.um("SELECT * FROM at_certidoes ORDER BY id DESC LIMIT 1")
     assert cert["cancelada"] == 1 and not cert["selo"]

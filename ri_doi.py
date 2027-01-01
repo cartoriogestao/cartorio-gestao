@@ -85,7 +85,7 @@ def _sem_acento(texto: Any) -> str:
 
 
 def _texto_do_teor(teor: Any) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(teor or "")))
+    return re.sub(r"\s+", " ", re.sub(r"<[^<>]+>", " ", str(teor or "")))
 
 
 def natureza_sugerida(ato: dict, operacao: str = "") -> str:
@@ -143,7 +143,7 @@ def parcelas_do_teor(teor: Any) -> dict | None:
     Devolve None quando não acha as três coisas: meia leitura não sugere nada.
     """
     t = _texto_do_teor(teor)
-    m = re.search(r"(\d+)\s*\([^)]*\)\s*presta[çc][õo]es\s+anuais", t, re.I)
+    m = re.search(r"(?<!\d)(\d{1,4})\s*\([^()]*\)\s*presta[çc][õo]es\s+anuais", t, re.I)
     if not m:
         return None
     trecho = t[m.start(): m.start() + 600]

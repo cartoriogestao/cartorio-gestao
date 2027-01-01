@@ -353,7 +353,7 @@ def test_a_soma_de_conta_vazia_nao_estoura():
 
 # ------------------------------------------------------- import da vigencia
 
-def test_o_import_marca_a_vigencia_corrente_pela_data_e_nao_pelo_codigo(tmp_path):
+def test_o_import_marca_a_vigencia_corrente_pela_data_e_nao_pelo_codigo(tmp_path, monkeypatch):
     con = banco()
     (tmp_path / "dom_servico.jsonl").write_text(
         json.dumps({"intCodigoServico": 25, "strCodigoTJ": "17.2",
@@ -368,6 +368,15 @@ def test_o_import_marca_a_vigencia_corrente_pela_data_e_nao_pelo_codigo(tmp_path
         json.dumps({"intChave": v["codigo"], "dtmPeriodo1": v["inicio"],
                     "dtmPeriodo2": v["fim"], "strDescricao": v["descricao"]})
         for v in REAIS["vigencias"]) + "\n", encoding="utf-8")
+    # O «hoje» e fixo: a amostra vai ate 31/12/2026, e em 2027 nenhum periodo
+    # dela conteria o dia (a carga cairia, com aviso, no maior codigo).
+
+    class _Em2026(emolumentos.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 8, 21)
+
+    monkeypatch.setattr(emolumentos, "date", _Em2026)
     rel = emolumentos.importar(con, tmp_path)
     # 99999 e o maior codigo, mas nao contem hoje. A corrente e a de 2026.
     assert rel["vigente"] == VIGENCIA_2026

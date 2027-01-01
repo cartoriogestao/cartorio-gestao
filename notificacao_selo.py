@@ -161,12 +161,14 @@ def lancar_item(con, protocolo_id: int) -> dict:
                       (int(protocolo_id),))
     if not protocolo:
         raise NotificacaoSeloError("Não achei o protocolo para lançar o 16.23.")
-    codigo = EMOL.servico_pelo_codigo_tj(bd, CODIGO)
+    vigencia = EMOL.vigencia_do_protocolo(bd, protocolo_id)
+    codigo = EMOL.servico_pelo_codigo_tj(bd, CODIGO, vigencia)
     if codigo is None:
         raise NotificacaoSeloError(
             "Não encontrei o item 16.23 na tabela de emolumentos vigente. "
             "Sem o preço da tabela não lanço o item.")
-    item = EMOL.calcular_item(bd, servico=codigo, quantidade=1)
+    item = EMOL.calcular_item(bd, servico=codigo, quantidade=1,
+                              vigencia=vigencia)
     if not item:
         raise NotificacaoSeloError(
             "A tabela vigente não devolveu valor para o item 16.23.")

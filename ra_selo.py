@@ -51,6 +51,7 @@ from __future__ import annotations
 from typing import Any
 
 import ato_selado as AS
+import emolumentos as EMOL
 from bd_nativo import banco
 
 # O LIVRO QUE VAI DENTRO DO SELO. **`'3'`, e nao o volume da matricula** — no
@@ -133,11 +134,10 @@ def itens_disponiveis(con) -> list[tuple[str, str]]:
         """SELECT s.codigo_tj, MAX(s.descricao) AS descricao
              FROM cx_servicos s
              JOIN cx_servico_valores v ON v.servico=s.codigo
-             JOIN cx_vigencias g ON g.codigo=v.vigencia AND g.vigente=1
-            WHERE s.ativo=1 AND s.codigo_tj ILIKE '16.%'
+            WHERE v.vigencia=%s AND s.ativo=1 AND s.codigo_tj ILIKE '16.%%'
               AND v.total IS NOT NULL
             GROUP BY s.codigo_tj
-            ORDER BY s.codigo_tj""")
+            ORDER BY s.codigo_tj""", (EMOL.vigencia_em_vigor(con),))
     return [(str(r["codigo_tj"]), str(r["descricao"] or "")) for r in linhas]
 
 

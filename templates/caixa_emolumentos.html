@@ -5,7 +5,7 @@
 <div class="actions"><a class="button" href="{{ url_for('caixa') }}">&larr; Caixa</a></div>
 
 <div class="notice">
-  A tabela veio do <strong>sistema antigo</strong>. Não se digita aqui: uma cópia editável à mão seria uma segunda verdade,
+  A tabela veio do <strong>sistema antigo</strong> e, a partir de 2027, do PDF da Resolução do Tribunal, enviado nesta tela. Não se digita aqui: uma cópia editável à mão seria uma segunda verdade,
   e no dia em que as duas divergissem ninguém saberia qual está certa.
 </div>
 
@@ -29,6 +29,82 @@
   {% endif %}{% endfor %}
   <div class="stat"><strong>{{ vigencias|length }}</strong><small>vigências no histórico</small></div>
 </section>
+
+{% if exercicio and (exercicio.nova or exercicio.ultima or user.role == 'ADMIN') %}
+{% set nova = exercicio.nova %}{% set ultima = exercicio.ultima %}
+<section class="panel" data-exercicio>
+  <div class="panel-head"><span>{{ nova.descricao if nova else 'Tabela do ano novo' }}</span></div>
+  <div style="padding:14px">
+  {% if nova %}
+    <p class="small"><strong>Recebida, ainda não carregada.</strong> Nenhum preço mudou.
+      O PDF diz: índice de {{ nova.indice_br }}, em vigor em {{ nova.inicio_br }}, limite máximo de R$ {{ nova.teto_br }}.</p>
+    {% if nova.impede %}
+    <p class="small"><strong>Não pode ser carregada:</strong> {{ nova.impede|length }} ponto(s) não fecham.</p>
+    <ul class="small">{% for d in nova.impede[:10] %}<li>{{ d }}</li>{% endfor %}</ul>
+    <p class="small">Se este PDF chegou pelo malote, baixe a Resolução no site do Tribunal e envie de novo: a cópia do malote perde alguns números.</p>
+    {% else %}
+    <p class="small">Conferida agora com a tabela anterior: {{ nova.itens }} itens com preço e {{ nova.faixas }} faixas,
+      {% if nova.confirmar %}com {{ nova.confirmar|length }} ponto(s) para você conferir no anexo.{% else %}todos iguais ao valor anterior vezes o índice.{% endif %}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Código TJ</th><th style="text-align:right">Total hoje</th><th style="text-align:right">Total novo</th></tr></thead>
+      <tbody>{% for r in nova.amostra %}<tr><td>{{ r.codigo_tj }}</td>
+        <td style="text-align:right">{{ r.antes }}</td><td style="text-align:right"><strong>{{ r.depois }}</strong></td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% if user.role == 'ADMIN' %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="acao" value="carregar_exercicio">
+      <input type="hidden" name="sha256" value="{{ nova.sha256 }}">
+      {% if nova.confirmar %}
+      <ul class="small">{% for d in nova.confirmar %}<li>{{ d }}</li>{% endfor %}</ul>
+      <p class="small"><label><input type="checkbox" name="aceitar" value="1" required> Conferi estes pontos no anexo da Resolução e aceito.</label></p>
+      {% endif %}
+      <button>Carregar a tabela nova</button>
+    </form>
+    {% else %}<p class="small">Quem carrega é o administrador.</p>{% endif %}
+    {% endif %}
+  {% endif %}
+  {% if ultima %}
+    <p class="small"><strong>{{ ultima.descricao }}: carregada.</strong>
+      {% if ultima.em_vigor %}Vale para os protocolos deste ano.{% else %}Começa em {{ ultima.inicio_br }}.{% endif %}
+      Os protocolos do ano anterior continuam na tabela deles, mesmo que o item entre agora.</p>
+    {% if user.role == 'ADMIN' %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="acao" value="versao_do_selo">
+      <input type="hidden" name="pelo_protocolo" value="{{ '0' if selo_do_protocolo else '1' }}">
+      <p class="small">Versão da tabela no selo:
+        <strong>{{ 'a do ano do protocolo' if selo_do_protocolo else 'a do dia do selo' }}</strong>.
+        Troque só se o selador do Tribunal recusar a versão do ano anterior.</p>
+      <button class="button secondary">{{ 'Usar a do dia do selo' if selo_do_protocolo else 'Usar a do ano do protocolo' }}</button>
+    </form>
+    {% endif %}
+  {% endif %}
+  {% if user.role == 'ADMIN' %}
+    <details {% if not nova and not ultima %}open{% endif %} style="margin-top:12px">
+      <summary>{{ 'Enviar outro PDF no lugar deste' if nova else 'Enviar o PDF da Resolução do ano novo' }}</summary>
+      <form method="post" enctype="multipart/form-data" style="margin-top:10px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="acao" value="receber_exercicio">
+        <p class="small">É a Resolução-GP que o Tribunal publica em dezembro, com o anexo dos valores (até {{ TABELA_NOVA_MB }} MB).
+          Enviar só lê e confere: o preço muda quando você carregar.</p>
+        <label>PDF da Resolução <input type="file" name="pdf" accept="application/pdf" required></label>
+        <details style="margin:10px 0">
+          <summary class="small">O sistema disse que não achou alguma informação?</summary>
+          <div class="filters">
+            <label>Resolução <input name="norma" maxlength="80" placeholder="Resolução-GP TJMA nº 120/2026"></label>
+            <label>Em vigor desde <input type="date" name="inicio"></label>
+            <label>Índice (%) <input name="indice" maxlength="12" placeholder="4,888680"></label>
+            <label>Limite máximo (R$) <input name="teto" maxlength="16" placeholder="22.426,18"></label>
+          </div>
+        </details>
+        <button class="button{% if nova or ultima %} secondary{% endif %}">Enviar e conferir</button>
+      </form>
+    </details>
+  {% endif %}
+  </div>
+</section>
+{% endif %}
 
 <div class="notice">
   <strong>Os fundos são percentuais do emolumento:</strong>

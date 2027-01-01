@@ -34,7 +34,8 @@ class ReferenciaAcervoTests(unittest.TestCase):
           CREATE TABLE ri_cnib_leituras(id INTEGER PRIMARY KEY,de TEXT,ate TEXT,pedida_em TEXT,
             terminada_em TEXT,situacao TEXT,lidas INTEGER,novas INTEGER,atualizadas INTEGER,
             canceladas INTEGER,paginas INTEGER,parou_no_teto INTEGER,mensagem TEXT,
-            automatica INTEGER,pedida_por INTEGER);
+            automatica INTEGER,pedida_por INTEGER,
+            falha_transitoria INTEGER NOT NULL DEFAULT 0);
         ''')
         return con
 
@@ -81,18 +82,21 @@ class ReferenciaAcervoTests(unittest.TestCase):
     def test_rotina_volta_a_rodar_no_dia_seguinte_sem_reiniciar_servidor(self):
         import cnib_web as W
         app=SimpleNamespace(extensions={'usuario_id':lambda:None},route=lambda *a,**k:lambda f:f)
-        W.registrar_rotas(app,MagicMock(),lambda f:f,lambda *a:lambda f:f,MagicMock())
-        with patch.object(W,'date') as relogio, patch.object(W.threading,'Thread') as thread, \
+        db = MagicMock()
+        db.now.return_value = "2026-10-04T08:00:00"
+        W.registrar_rotas(app,db,lambda f:f,lambda *a:lambda f:f,MagicMock())
+        with patch.object(W.threading,'Thread') as thread, \
              patch.object(A,'rotina_ligada',return_value=True), \
-             patch.object(A,'ja_leu_hoje',return_value=False), \
+             patch.object(A,'espera_da_rotina',return_value=0), \
              patch.object(A,'esta_pronto',return_value={'pronto':True}), \
              patch.object(A,'fila_autorizada',return_value=False), \
+             patch.object(A,'ler_da_central', return_value={}), \
              patch.object(A,'janela_do_dia',return_value=('2026-10-01','2026-10-04')):
-            relogio.today.return_value=date(2026,10,4)
             app.extensions['cnib_uma_vez_por_dia']()
             app.extensions['cnib_uma_vez_por_dia']()
             self.assertEqual(thread.call_count,1)
-            relogio.today.return_value=date(2026,10,5)
+            thread.call_args.kwargs["target"]()
+            db.now.return_value = "2026-10-05T08:00:00"
             app.extensions['cnib_uma_vez_por_dia']()
             self.assertEqual(thread.call_count,2)
 

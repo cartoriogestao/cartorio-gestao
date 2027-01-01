@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -59,10 +60,11 @@ def test_autuar_pela_tela_suspende_e_a_ficha_da_prenotacao_aponta_o_procedimento
     c = cg_casa_logada["c"]
     db, pid = _base(cg_casa_logada)
     iid = _autuar_pela_tela(c, pid)
+    ano = date.today().year                                     # a numeração é do ano em que se autua
     ficha = c.get(f"/registro-imoveis/intimacoes/{iid}").get_data(as_text=True)
-    assert "Intimação fiduciária n. 1/2026" in ficha and "suspensa e não vence" in ficha
+    assert f"Intimação fiduciária n. 1/{ano}" in ficha and "suspensa e não vence" in ficha
     prenot = c.get(f"/registro-imoveis/protocolo/{pid}").get_data(as_text=True)
-    assert "Requerimento de intimação fiduciária n. 1/2026" in prenot
+    assert f"Requerimento de intimação fiduciária n. 1/{ano}" in prenot
     assert "Retomar a contagem" not in prenot
     assert 'value="INTIMACAO_FIDUCIARIA"' not in prenot
 

@@ -32,6 +32,7 @@ import ato_selado as AS
 from bd_nativo import ERROS_DO_BANCO, banco
 # O SELO DE BUSCA QUE VAI JUNTO COM A CERTIDÃO — pedido do oficial, 15/10/2026.
 import buscas as BU
+import certidao_cobranca_previa as CCP
 import certidao_folhas as CFOLHAS
 import selador_config as SELCFG
 import cancelamento_certidao as CANC
@@ -966,6 +967,46 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         if r["selado"]:
             return f" Busca {busca}: selo {r['numero']}."
         return f" A busca {busca} ficou SEM SELO: {r['motivo']}"
+
+    def _conferir_a_cobranca_do_ri(*, alvo: str, tipo: str, finalidade,
+                                   busca: str | None, isento: bool, contar,
+                                   selo_a_mao: bool = False):
+        """A cobrança da certidão, ANTES de numerar. Só LÊ. (T093, 31/12/2026)
+
+        `contar(rastro)` conta as folhas do teor pronto; o número corrigido na
+        tela, com justificativa, vale no lugar dele. Devolve `(previa, folhas)`
+        — as folhas são as que o selo vai cobrar logo adiante —, ou
+        `(None, None)` com a conferência do livro desligada. Estoura `AtoError`
+        só na correção mal preenchida.
+        """
+        if not CCP.vale(db, "RI"):
+            return None, None
+        import selo_robo as SR
+        rastro: dict = {}
+        try:
+            folhas = contar(rastro)
+        except Exception:                             # noqa: BLE001 — não trava a certidão
+            app.logger.exception("folhas da certidão do RI antes de numerar")
+            folhas = None
+        correcao = CCP.folhas_do_formulario(request.form, folhas)
+        if correcao:
+            folhas = correcao["corrigidas"]
+
+        def exigidos():
+            if folhas is None:
+                raise RuntimeError("as folhas da certidão não puderam ser contadas")
+            return CCP.exigidos_do_ri(
+                tipo, folhas, digital=AS.e_certidao_digital_do_ri(finalidade),
+                busca=busca, folhas_certas=bool(correcao) or not rastro.get("estimada"))
+
+        with db.connect() as con:
+            previa = CCP.conferir(
+                con, livro="RI", alvo=alvo, usuario=app.extensions["usuario_nome"](),
+                exigidos=exigidos, isento=isento, sela=SR.pode_selar_automatico(),
+                finalidade=finalidade,
+                so_avisa="o selo foi digitado à mão" if selo_a_mao else "")
+        previa.folhas = correcao
+        return previa, folhas
 
     def _pedir_os_selos_da_certidao_do_ri(*, certidao_id: int, tipo: str,
                                           folhas, requerente,
@@ -5192,7 +5233,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 codigos_escolhidos = [codigo_tj]
             itens_calc = RITEOR.calcular_itens(
                 _cx, codigos_escolhidos,
-                base_calculo=base_calculo)
+                base_calculo=base_calculo, protocolo_id=protocolo_caixa_id)
         if codigos_escolhidos and not codigo_tj:
             codigo_tj = codigos_escolhidos[0]
         # O TEOR GUARDA O ATO, E NAO O CARIMBO — correcao de 15/09/2026, a
@@ -7993,7 +8034,9 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return redirect(url_for("ri_ficha", matricula_id=m["id"]))
         with db.connect() as _cx:
             emolumentos = RITEOR.frase_emolumentos_curta(
-                RITEOR.calcular_itens(_cx, cobranca["codigos"], base_calculo=None))
+                RITEOR.calcular_itens(
+                    _cx, cobranca["codigos"], base_calculo=None,
+                    protocolo_id=numero_digitado(request.form.get("protocolo_id"))))
 
         with db.transaction() as con:
             bd = banco(con)
@@ -10743,8 +10786,31 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             return _voltar_negativa(modo, busca, bairro, tipo_ru, so_prop)
         corpo = RINEG.limpar_corpo(corpo)
 
+        def _contar_folhas(rastro=None):
+            return CFOLHAS.decidir_folhas_antes_de_emitir(
+                fonte="TEXTO", caminho_digi=None, paginas_digi=None,
+                corpo_html=corpo, folhas_informadas=None,
+                get_setting=db.get_setting, rastro=rastro)
+
+        # A COBRANÇA INTEIRA ANTES DO NÚMERO (T093, 31/12/2026). O alvo leva só
+        # um resumo do que se pesquisou: nome de pessoa não vai à lista.
+        try:
+            previa, folhas_previas = _conferir_a_cobranca_do_ri(
+                alvo=(f"{tipo_cert}:"
+                      + hashlib.sha256(f"{modo}|{busca}|{bairro}|{tipo_ru}|"
+                                       f"{pessoa_chave}".encode()).hexdigest()[:16]),
+                tipo=tipo_cert, finalidade=finalidade, busca=item_busca,
+                isento=isento, contar=_contar_folhas)
+        except AS.AtoError as erro:
+            flash(str(erro), "danger")
+            return _voltar_negativa(modo, busca, bairro, tipo_ru, so_prop)
+        if previa and previa.barra:
+            CCP.recusar(db, previa, audit=audit, flash=flash, agora=db.now())
+            return _voltar_negativa(modo, busca, bairro, tipo_ru, so_prop)
+
         validade = RINEG.validade_ate(hoje)
-        with db.transaction() as con:
+        sem_cobranca = CCP.RecusaGuardada()
+        with sem_cobranca, db.transaction() as con:
             bd = banco(con)
             bd.travar("ri_certidoes.numero")
             ultimo = bd.valor(
@@ -10774,6 +10840,15 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                  1 if isento else 0, motivo_isencao),
             )[0]["id"]
             certidao_id = int(certidao_id)
+            if previa:
+                CCP.confirmar(con, previa, tabela="ri_certidoes",
+                              ato_id=certidao_id, agora=db.now())
+        if sem_cobranca.previa:
+            CCP.recusar(db, sem_cobranca.previa, audit=audit, flash=flash,
+                        agora=db.now())
+            return _voltar_negativa(modo, busca, bairro, tipo_ru, so_prop)
+        for acao, detalhes in CCP.auditorias(previa) if previa else ():
+            audit(acao, "RI_CERTIDAO", certidao_id, detalhes)
 
         audit("RI_CERTIDAO_POSITIVA_EMITIDA" if positiva else "RI_CERTIDAO_NEGATIVA_EMITIDA",
               "RI_CERTIDAO", certidao_id,
@@ -10791,10 +10866,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         aguardando = False
         pedido = {"saiu": [], "faltou": [], "aguardando": False}
         try:
-            folhas = CFOLHAS.decidir_folhas_antes_de_emitir(
-                fonte="TEXTO", caminho_digi=None, paginas_digi=None,
-                corpo_html=corpo, folhas_informadas=None,
-                get_setting=db.get_setting)
+            folhas = folhas_previas or _contar_folhas()
             folhas_contadas_msg = (
                 f" {folhas} folha(s) contabilizada(s) pelo sistema."
                 if folhas else "")
@@ -10850,6 +10922,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         WHERE id=%s""",
                     (f"Selo nao emitido: {motivo_selo}", quando, quem,
                      certidao_id))
+                CCP.nao_saiu(con, tabela="ri_certidoes", ato_id=certidao_id)
             audit("RI_CERTIDAO_NAO_EMITIDA_SELO_FALHOU", "RI_CERTIDAO",
                   certidao_id, {"numero": numero, "ano": hoje.year,
                                 "tipo": tipo_cert, "hash": h,
@@ -10871,7 +10944,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         flash(
             f"{nome_cert} n. {numero}/{hoje.year} emitida. "
             f"Valida ate {validade}. O teor foi congelado nesta data."
-            f"{folhas_contadas_msg}{recado_do_selo}",
+            f"{folhas_contadas_msg}{recado_do_selo}{previa.aviso if previa else ''}",
             "success")
         return redirect(url_for("ri_certidao_odt", certidao_id=certidao_id))
 
@@ -11598,7 +11671,12 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             except ValueError:
                 paginas = None
         try:
-            folhas = CFOLHAS.decidir_folhas_antes_de_emitir(
+            # O número que o escrevente corrigiu ao emitir vale aqui também
+            # (T093): recontar traria de volta a contagem errada.
+            with db.connect() as con:
+                corrigidas = CCP.folhas_corrigidas(
+                    con, tabela="ri_certidoes", ato_id=int(certidao_id))
+            folhas = corrigidas or CFOLHAS.decidir_folhas_antes_de_emitir(
                 fonte=fonte, caminho_digi=caminho_digi, paginas_digi=paginas,
                 corpo_html=c["corpo"], folhas_informadas=None,
                 get_setting=db.get_setting)
@@ -11945,6 +12023,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
             fonte_pedida = "TEXTO"
 
         digi_info = None
+        n_paginas = None
         proximo = q1("SELECT COALESCE(MAX(numero),0)+1 n FROM ri_certidoes WHERE ano=%s",
                      (hoje.year,))["n"]
         contexto["certidao_numero"] = proximo
@@ -12001,8 +12080,43 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                       f"{SEGWEB.erro_do_modelo(erro, 'ri_certidao')}", "danger")
                 return redirect(url_for("ri_ficha", matricula_id=matricula_id))
 
+        def _contar_folhas(rastro=None):
+            try:
+                _folhas_tela = int((request.form.get("folhas") or "").strip() or 0) or None
+            except ValueError:
+                _folhas_tela = None
+            return CFOLHAS.decidir_folhas_antes_de_emitir(
+                fonte=fonte_pedida,
+                caminho_digi=(digi_info or {}).get("digi_path") if digi_info else None,
+                paginas_digi=n_paginas,
+                corpo_html=corpo,
+                folhas_informadas=_folhas_tela,
+                get_setting=db.get_setting,
+                rastro=rastro,
+            )
+
+        # A COBRANÇA INTEIRA ANTES DO NÚMERO — pedido de uma operadora e
+        # decisão do titular (T093, 31/12/2026). Até aqui a certidão era
+        # numerada e gravada, e a folha acrescida ou a busca sem pagar só
+        # rendiam um aviso. Quem reserva e gasta a unidade continua sendo o
+        # selo, logo adiante: esta conferência só lê.
+        selo_a_mao = bool((request.form.get("selo_texto") or "").strip())
+        try:
+            previa, folhas_previas = _conferir_a_cobranca_do_ri(
+                alvo=f"ri_matriculas:{int(matricula_id)}:{tipo}", tipo=tipo,
+                finalidade=AS.finalidade_da_certidao_do_ri_pelo_form(request.form),
+                busca=busca, isento=isento, contar=_contar_folhas,
+                selo_a_mao=selo_a_mao)
+        except AS.AtoError as erro:
+            flash(str(erro), "danger")
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+        if previa and previa.barra:
+            CCP.recusar(db, previa, audit=audit, flash=flash, agora=db.now())
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+
         recusa_de_dentro = RTRANS.RecusaGuardada()
-        with recusa_de_dentro, db.transaction() as con:
+        sem_cobranca = CCP.RecusaGuardada()
+        with sem_cobranca, recusa_de_dentro, db.transaction() as con:
             bd = banco(con)
             # A TRAVA DO NÚMERO PRIMEIRO, E A LINHA DA REVISÃO DEPOIS (LH15) —
             # a ordem da casa: a trava de assunto antes do `FOR UPDATE`. A
@@ -12115,8 +12229,17 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                      contexto.get("onus_proprietario_conferencia"),
                      contexto.get("onus_proprietario_justificativa") or None,
                      certidao_id))
+            if previa:
+                CCP.confirmar(con, previa, tabela="ri_certidoes",
+                              ato_id=certidao_id, agora=db.now())
         if recusa_de_dentro.erro is not None:
             return _recusa_da_transcricao(recusa_de_dentro.erro)
+        if sem_cobranca.previa:
+            CCP.recusar(db, sem_cobranca.previa, audit=audit, flash=flash,
+                        agora=db.now())
+            return redirect(url_for("ri_ficha", matricula_id=matricula_id))
+        for acao, detalhes in CCP.auditorias(previa) if previa else ():
+            audit(acao, "RI_CERTIDAO", certidao_id, detalhes)
 
         audit("RI_CERTIDAO_EMITIDA", "RI_CERTIDAO", certidao_id,
               {"numero": numero, "ano": hoje.year, "tipo": tipo,
@@ -12200,18 +12323,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                 # contabilize quantas folhas irá ter". Na digitalização
                 # conta o arquivo; no texto, o papel (PDF) / estimativa.
                 # O campo da tela, se maior, ainda vale (capa/anexo).
-                try:
-                    _folhas_tela = int((request.form.get("folhas") or "").strip() or 0) or None
-                except ValueError:
-                    _folhas_tela = None
-                folhas = CFOLHAS.decidir_folhas_antes_de_emitir(
-                    fonte=fonte_pedida,
-                    caminho_digi=(digi_info or {}).get("digi_path") if digi_info else None,
-                    paginas_digi=locals().get("n_paginas"),
-                    corpo_html=corpo,
-                    folhas_informadas=_folhas_tela,
-                    get_setting=db.get_setting,
-                )
+                # Desde a T093 a contagem é a da conferência, antes do número.
+                folhas = folhas_previas or _contar_folhas()
                 folhas_contadas_msg = (
                     f" {folhas} folha(s) contabilizada(s) pelo sistema."
                     if folhas else "")
@@ -12282,6 +12395,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                         WHERE id=%s""",
                     (f"Selo não emitido: {motivo_selo}", quando, quem,
                      certidao_id))
+                CCP.nao_saiu(con, tabela="ri_certidoes", ato_id=certidao_id)
             audit("RI_CERTIDAO_NAO_EMITIDA_SELO_FALHOU", "RI_CERTIDAO",
                   certidao_id, {"numero": numero, "ano": hoje.year,
                                 "tipo": tipo, "matricula": m["numero"],
@@ -12308,7 +12422,7 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
         flash(f"{_nome_emitida} nº {numero}/{hoje.year} emitida. "
               f"Válida até {validade}. O teor foi congelado nesta data."
               f"{folhas_contadas_msg}"
-              f"{recado_do_selo}",
+              f"{recado_do_selo}{previa.aviso if previa else ''}",
               "success" if "SEM SELO" not in recado_do_selo else "warning")
         if RTRANS.recado_da_emissao(transcricao):
             flash(RTRANS.recado_da_emissao(transcricao).strip(), "warning")

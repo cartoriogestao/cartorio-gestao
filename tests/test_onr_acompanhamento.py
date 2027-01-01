@@ -328,10 +328,12 @@ def test_o_primeiro_cadastra_o_titulo_e_o_seguinte_vai_como_status(con, pasta):
     assert "<DataProtocolo>2026-10-20 09:15:00</DataProtocolo>" in titulo
     assert "<DataPrevisaoEntrega>2026-11-17 19:00:00</DataPrevisaoEntrega>" in titulo
     assert "<IDTipoStatus>4</IDTipoStatus>" in titulo and "<TipoSolicitacao>1<" in titulo
-    assert "ApresentanteDDDTelefone" not in titulo
-    # a ordem que vai é a do contrato
+    # opcional sem valor vai como tag VAZIA, nunca omitido (ONR, CS1032563)
+    assert "<ApresentanteDDDTelefone></ApresentanteDDDTelefone>" in titulo
+    assert "<ApresentanteNumeroTelefone></ApresentanteNumeroTelefone>" in titulo
+    # vão TODOS os campos do contrato, na ordem dele
     nomes = re.findall(r"<(\w+)>", titulo.split("<oRequest>")[1].split("</oRequest>")[0])
-    assert nomes == [c for c in W.CAMPOS["InsertTituloAT"] if c in nomes]
+    assert nomes == list(W.CAMPOS["InsertTituloAT"])
     (status,) = onr.de("InsertStatusAT")
     assert "<IDTitulo>900</IDTitulo>" in status and "<IDTipoStatus>7</IDTipoStatus>" in status
     assert all(CHAVE not in x for _, _, x in onr.chamadas)
@@ -401,6 +403,7 @@ def test_sem_meio_de_avisar_o_apresentante_espera_com_a_frase(con, pasta):
     (titulo,) = onr.de("InsertTituloAT")
     assert "<ModoNotificacaoStatus>S</ModoNotificacaoStatus>" in titulo
     assert "<ApresentanteDDDTelefone>99</ApresentanteDDDTelefone>" in titulo
+    assert "<ApresentanteEmail></ApresentanteEmail>" in titulo
 
 
 def test_falha_de_transporte_para_a_rodada(con, pasta):

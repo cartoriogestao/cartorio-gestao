@@ -48,7 +48,8 @@ AS DUAS RECEITAS DO MÊS, E POR QUE ELAS DIFEREM
 
 DE ONDE SAI CADA NÚMERO
     - Recebido no caixa: `cx_lancamentos` de natureza RECEBIMENTO, sem troco,
-      sem estorno, sem excluído, sem gratuidade (valor zero) e sem o USO de
+      sem estorno, sem excluído, sem gratuidade (valor zero ou forma GRATUITO,
+      mesmo com o valor da tabela preenchido) e sem o USO de
       depósito (aquele dinheiro entrou antes, e quem o conta é o livro do
       depósito). Só o EMOLUMENTO é receita do titular: os fundos são repasse
       (CN-MA art. 191). Quando o lançamento não discrimina os fundos — e no
@@ -836,6 +837,27 @@ ITENS_SEM_SELO_PROPRIO: frozenset[str] = frozenset({
 })
 
 
+def _forma_gratuita(lan: Mapping[str, Any]) -> bool:
+    """O lançamento foi quitado como «Ato gratuito»? Só calcula.
+
+    A quitação em lote grava a gratuidade na forma e deixa o valor da tabela no lançamento
+    (`caixa_protocolo.item_gratuito`). Até 31/12/2026 esse valor somava na
+    receita, sem ter entrado dinheiro.
+    """
+    return str(lan["forma_pagamento"] or "").strip().upper() == "GRATUITO"
+
+
+def _gratuitos_com_valor(bd, comp: str) -> tuple[int, int]:
+    """Quantos gratuitos lançados no mês têm valor preenchido, e a soma deles. Só LÊ."""
+    valores = [centavos(lan["valor"]) for lan in bd.ler(
+        """SELECT valor, forma_pagamento FROM cx_lancamentos
+            WHERE data >= %s AND data < %s AND natureza = 'RECEBIMENTO' AND sentido = 'ENTRADA'
+              AND COALESCE(estornado, 0) = 0 AND COALESCE(excluido, 0) = 0 ORDER BY id""",
+        _limites(comp)) if _forma_gratuita(lan)]
+    valores = [v for v in valores if v > 0]
+    return len(valores), sum(valores)
+
+
 def _recebido_no_caixa(bd, comp: str, forma: str, bp: int, criterio: str = SELO
                        ) -> tuple[list[dict], list[dict], list[dict]]:
     """Os recebimentos do caixa reconhecidos no mês (só o emolumento), as «outras entradas»
@@ -896,6 +918,8 @@ def _recebido_no_caixa(bd, comp: str, forma: str, bp: int, criterio: str = SELO
         valor = centavos(lan["valor"])
         if valor <= 0:
             continue                      # gratuidade: valor zero
+        if _forma_gratuita(lan):
+            continue                      # gratuidade com o valor da tabela: não entrou dinheiro
         descricao = str(lan["descricao"] or "")
         if lan["natureza"] == "VALOR_DE_TERCEIRO":
             # O dinheiro do outro cartório na materialização (F010, 25/11/2026):
@@ -1183,6 +1207,11 @@ def _apurar(bd, comp: str, cfg: Mapping[str, str], livro_dep: dict,
         if comp == cfg["carne_leao_selo_desde"]:
             avisos.append("Primeiro mês pelos selos: o que já foi contado no caixa ou no depósito em mês "
                           "anterior e foi selado agora conta outra vez. Confira com o contador.")
+    gratuitos, valor_gratuito = (0, 0) if pelos_selos else _gratuitos_com_valor(bd, comp)
+    if gratuitos:
+        avisos.append(f"{gratuitos} lançamento(s) do mês com a forma «Ato gratuito» e valor preenchido (R$ "
+                      f"{reais(valor_gratuito)}) ficaram fora da receita: não entrou dinheiro. Se algum foi "
+                      f"pago, corrija a forma de pagamento no caixa.")
     if outras:
         avisos.append(f"{len(outras)} «outra entrada» no caixa (R$ "
                       f"{reais(sum(o['valor'] for o in outras))}) sem a resposta de quem a "

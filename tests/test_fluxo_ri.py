@@ -70,6 +70,7 @@ from caixa_schema import reais  # noqa: E402
 from cpf_cnpj import cnpj_valido, formatar_cnpj, formatar_cpf  # noqa: E402
 from test_trava_doi_na_lavratura import cpf_de_teste  # noqa: E402
 from doi_de_teste import fracoes_da_doi  # noqa: E402
+from protocolo_de_teste import certidao_de_antes_da_regra  # noqa: E402
 
 
 def cnpj_de_teste(indice):
@@ -1775,7 +1776,7 @@ def test_o_cancelamento_da_hipoteca_e_averbado_selado_e_a_certidao_volta_a_ser_n
     ], "termo do cancelamento")
     _sem_sobra(termo, "termo do cancelamento")
 
-    cert = _certidao(casa, m, "ONUS", cx=_pede_certidao(casa),
+    cert = _certidao(casa, m, "ONUS", cx=_pede_certidao(casa, itens=_ITENS_DO_ONUS),
                      onus_formulario="1", resultado_onus="negativa",
                      resultado_acoes="negativa", proprietario_conferido="1")
     _confere(cert["papel"], [("NADA CONSTA", "a hipoteca cancelada não é mais ônus")],
@@ -3031,7 +3032,10 @@ def test_a_certidao_sem_protocolo_atendido_espera_o_selo_e_sela_depois(casa):
     sem selo.
 
     Agora: a certidão fica de pé e SEM poder ser impressa, e o «Selar» da
-    ficha pede o selo depois, com as mesmas referências da emissão."""
+    ficha pede o selo depois, com as mesmas referências da emissão.
+
+    Desde 31/12/2026 (T093) o pedido assim é recusado antes do número, e a
+    tela diz o que falta; a que já está de pé sem selo segue como acima."""
     f = _compra_e_venda(casa)
     cx = _protocolo_geral(casa, interessado=COMPRADORA,
                           itens=[("16.24.4", 1), ("16.24.4.1", 9)])
@@ -3042,12 +3046,19 @@ def test_a_certidao_sem_protocolo_atendido_espera_o_selo_e_sela_depois(casa):
     m = f["matricula"]
     ficha = f"/registro-imoveis/{m['id']}"
     token = _token(c.get(ficha).get_data(as_text=True))
-    r = c.post(f"{ficha}/certidao", data={
+    pedido = {
         "csrf_token": token, "tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO",
         "folhas": "", "requerente": COMPRADORA["nome"],
         "requerente_documento": COMPRADORA["cpf_fmt"],
         "finalidade": "Para fins de financiamento", "emolumentos": "",
-        "protocolo": cx["numero"]})
+        "protocolo": cx["numero"]}
+    recado = _recados(c.post(f"{ficha}/certidao", data=pedido,
+                             follow_redirects=True).get_data(as_text=True))
+    assert "nenhum número foi usado" in recado and "16.24.4" in recado, recado
+    assert not _ler(casa, "SELECT id FROM ri_certidoes"), "numerou sem a cobrança"
+
+    with certidao_de_antes_da_regra(casa["db"], "RI"):
+        r = c.post(f"{ficha}/certidao", data=pedido)
     assert r.status_code == 302 and ".odt" not in r.headers["Location"], (
         _destino_em_texto(c, r))
     linha = _um(casa, "SELECT * FROM ri_certidoes ORDER BY id DESC LIMIT 1")
@@ -3084,6 +3095,32 @@ def test_a_certidao_sem_protocolo_atendido_espera_o_selo_e_sela_depois(casa):
     selos = _ler(casa, "SELECT numero FROM sd_selos WHERE tabela='ri_certidoes' "
                        "AND ato_id=%s", (linha["id"],))
     assert len({s["numero"] for s in selos}) == len(selos)
+
+
+def test_o_protocolo_pago_escolhido_na_tela_emite_a_certidao_de_primeira(casa):
+    """T093, 31/12/2026: a mesma situação do teste de cima. O protocolo pago só
+    ESCRITO no campo «Protocolo» não paga, e a recusa manda escolhê-lo na lista;
+    escolhido, a certidão sai com o número 1, selada, sem liberação nenhuma."""
+    f = _compra_e_venda(casa)
+    cx = _protocolo_geral(casa, interessado=COMPRADORA,
+                          itens=[("16.24.4", 1), ("16.24.4.1", 9)])
+    c = casa["balcao"]
+    _clicar(c, "/selo/cobertura", "/selo/cobertura/atender", encerrar="1")
+    ficha = f"/registro-imoveis/{f['matricula']['id']}"
+    pedido = {
+        "csrf_token": _token(c.get(ficha).get_data(as_text=True)),
+        "tipo": "INTEIRO_TEOR", "fonte_corpo": "TEXTO", "folhas": "",
+        "requerente": COMPRADORA["nome"],
+        "requerente_documento": COMPRADORA["cpf_fmt"],
+        "finalidade": "Para fins de financiamento", "protocolo": cx["numero"]}
+    recado = _recados(c.post(f"{ficha}/certidao", data=pedido,
+                             follow_redirects=True).get_data(as_text=True))
+    assert "escolha-o na tela" in recado, recado
+    assert not _ler(casa, "SELECT id FROM ri_certidoes")
+
+    c.post(f"{ficha}/certidao", data=pedido | {"protocolo_selo": str(cx["id"])})
+    (linha,) = _ler(casa, "SELECT * FROM ri_certidoes")
+    assert linha["numero"] == 1 and linha["selo_texto"] and not linha["cancelada"]
 
 
 def test_sem_atendimento_a_prenotacao_e_a_abertura_selam_pelo_protocolo_escolhido(casa):

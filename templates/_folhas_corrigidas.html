@@ -1,0 +1,11 @@
+{# A contagem de folhas errada, corrigida por quem emite (T093, 31/12/2026).
+   Vale para a conferência da cobrança, antes do número, e para o selo; vai à
+   auditoria. Quem lê é `certidao_cobranca_previa.folhas_do_formulario`. Fica
+   recolhido: é exceção, e não campo de todo dia. #}
+<details class="span2" style="grid-column:1/-1">
+  <summary>A contagem de folhas do sistema está errada</summary>
+  <label>Número certo de folhas
+    <input type="number" name="folhas_corrigidas" value="" min="1" max="9999" step="1"></label>
+  <label>Justificativa <small>(pelo menos 15 letras; vai à auditoria)</small>
+    <input name="folhas_justificativa" maxlength="500"></label>
+</details>

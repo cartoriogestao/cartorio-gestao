@@ -60,6 +60,8 @@ def casa(cg_casa):
     db.create_user("mario", "MARIO EXEMPLO DOS SANTOS", SENHA, "ADMIN")
     db.set_settings({"ri_cns": "000000", "ri_cidade": "Cidade Exemplo",
                      "ri_uf": "MA"})
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(db)
     c.post("/login",
            data={"username": "mario", "password": SENHA,
                  "csrf_token": _token(c.get("/login").get_data(as_text=True))},

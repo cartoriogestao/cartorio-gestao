@@ -248,7 +248,8 @@ def quadro_do_mes(con, hoje: date) -> dict:
     receita = int(caixa["receita"])
     return {"competencia": comp, "linhas": linhas, "falta_sair": falta_sair,
             "previsao": ja_saiu + falta_sair,
-            "receita": receita, "receita_pelo_selo": int(livro["receita_bruta"]),
+            "receita": receita, "receita_dos_selos": bool(caixa.get("pelos_selos")),
+            "receita_pelo_selo": int(livro["receita_bruta"]),
             "despesas": pago_no_livro, "saldo": receita - pago_no_livro,
             "sobra": receita - pago_no_livro - falta_sair,
             "imposto_do_mes": caixa["imposto"], "imposto_do_mes_pendente": pendencias_fiscais(caixa),

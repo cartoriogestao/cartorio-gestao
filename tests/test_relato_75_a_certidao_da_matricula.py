@@ -95,6 +95,8 @@ def _emitir(casa, mid, tipo="INTEIRO_TEOR") -> str:
 
     É o corpo gravado, e não o que a tela mostra: é ele o papel que sai.
     """
+    from protocolo_de_teste import o_balcao_ja_recebeu
+    o_balcao_ja_recebeu(casa["db"])
     tela = casa["c"].get(f"/registro-imoveis/{mid}").get_data(as_text=True)
     casa["c"].post(f"/registro-imoveis/{mid}/certidao", data={
         "csrf_token": _token(tela), "tipo": tipo,

@@ -85,7 +85,9 @@ guardados, e quem os interpreta é quem tem o processo na mão.
 """
 from __future__ import annotations
 
+import errno
 import json
+import socket
 import time
 import unicodedata
 import urllib.parse
@@ -140,6 +142,10 @@ MAXIMO_DE_PAGINAS = 200
 
 class CnibError(RuntimeError):
     """Não deu para falar com o CNIB. Mensagem pronta para o balcão."""
+
+
+class CnibFalhaTransitoria(CnibError):
+    """Falha de conexão que ocorreu antes de enviar o pedido de ordens."""
 
 
 class CnibRecusou(CnibError, ValueError):
@@ -430,7 +436,17 @@ def _bater_cru(metodo: str, caminho: str, *, base: str | None = None,
             user_agent=HTTP.USER_AGENT_PADRAO,
         ).como_dict()
     except HTTP.CentralHttpError as erro:
-        raise CnibError(
+        # Uma falha de DNS ou de abertura da conexão não consumiu a fila.
+        # O mesmo vale para a perda da resposta à autenticação, antes do
+        # pedido de ordens. Uma resposta perdida da fila pode ter consumido
+        # ordens e fica para conferência de quem opera o CNIB.
+        falha_antes_do_pedido = isinstance(erro.causa, (socket.gaierror, ConnectionRefusedError))
+        rede_indisponivel = getattr(erro.causa, "errno", None) in (
+            errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH)
+        falha_na_autenticacao = url_absoluta and (
+            rede_indisponivel or isinstance(erro.causa, (TimeoutError, ConnectionError)))
+        classe = CnibFalhaTransitoria if falha_antes_do_pedido or falha_na_autenticacao else CnibError
+        raise classe(
             f"Não consegui falar com o CNIB em {rotulo}: "
             f"{erro.causa or erro}. Confira a internet da serventia e tente "
             f"de novo."

@@ -704,8 +704,8 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
     def despesas_acao(despesa_id: int, acao: str):
         f, papel = request.form, usuario_papel()
         try:
-            if acao in ("autorizar", "devolver", "cancelar", "pago_fora", "documento",
-                        "ajustar_valor"):
+            if acao in ("autorizar", "devolver", "cancelar", "cancelar_paga", "pago_fora",
+                        "documento", "ajustar_valor"):
                 with db.transaction() as con:
                     if acao == "ajustar_valor":
                         DP.ajustar_valor(con, despesa_id, agora=_agora(), por=usuario_nome(),
@@ -726,6 +726,10 @@ def registrar_rotas(app, db, login_required, roles_required, audit, fmt_date=str
                     elif acao == "cancelar":
                         DP.cancelar(con, despesa_id, agora=_agora(), por=usuario_nome(),
                                     papel=papel, motivo=f.get("motivo"))
+                    elif acao == "cancelar_paga":
+                        DP.cancelar_paga_por_engano(con, despesa_id, agora=_agora(),
+                                                    por=usuario_nome(), papel=papel,
+                                                    motivo=f.get("motivo"))
                     elif acao == "pago_fora":
                         DP.registrar_pago_fora(con, despesa_id, agora=_agora(),
                                                hoje=date.today().isoformat(),

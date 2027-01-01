@@ -338,9 +338,6 @@ def test_art_802_p5_imovel_rural_sem_codigo_do_incra_trava(con):
     assert any(f["campo"] == "codigo_incra" for f in faltas)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "LACUNA art. 798, § 1º: escritura de imóvel rural com parte sem CPF não tem "
-    "falta na DOI nem trava própria"))
 def test_art_798_p1_imovel_rural_exige_cpf_de_todas_as_partes(con):
     """Art. 798, § 1º: na qualificação das partes em imóvel rural é obrigatório o CPF."""
     a = _escritura_com_imovel(con, partes=(("FULANO EXEMPLO", "VENDEDOR", None),

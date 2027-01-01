@@ -65,7 +65,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +90,7 @@ PEDIDA, OK, VAZIA, RECUSADA, ERRO = "PEDIDA", "OK", "VAZIA", "RECUSADA", "ERRO"
 # anotada, para a lista mostrar o que aconteceu, e conta como tentativa do dia
 # (`ja_leu_hoje`), mas não diz que a base está em dia.
 SITUACOES_QUE_ANDAM: frozenset[str] = frozenset({OK})
+INTERVALO_DE_RETENTATIVA = timedelta(minutes=15)
 
 # O MAIOR PEDAÇO QUE A JANELA DO DIA PEDE. Sem a vazia mover a marca, a janela
 # volta até a última leitura que trouxe ordem, e cresceria um dia por dia
@@ -299,21 +300,40 @@ def leituras(con: sqlite3.Connection, limite: int = 30) -> list[dict]:
         (int(limite),))
 
 
-def ja_leu_hoje(con: sqlite3.Connection, *, hoje: date) -> bool:
-    """Já houve tentativa hoje? **Tentativa, e não sucesso.**
+def _tentativa_de_hoje(con: sqlite3.Connection, hoje: date) -> dict | None:
+    dia = hoje.isoformat()
+    return banco(con).um(
+        """SELECT situacao, terminada_em, falha_transitoria, mensagem
+             FROM ri_cnib_leituras WHERE pedida_em >= %s AND pedida_em < %s
+               AND ate >= %s ORDER BY id DESC LIMIT 1""", (dia, dia + "z", dia))
 
-    A rotina diária pergunta isto antes de sair para a rede. Contar só o
-    sucesso faria uma Central fora do ar virar uma tentativa por tela aberta —
-    dezenas por hora, cada uma esperando o tempo do prazo.
-    """
-    # O DIA SE COMPARA POR FAIXA, E NÃO POR RECORTE. `substr()` muda de nome
-    # fora do SQLite, e o teto deste módulo é zero; o `z` no limite de cima é o
-    # mesmo truque do razão dos selos — ele passa do `T`, do espaço e de todo
-    # dígito, e a comparação continua sendo de texto.
+
+def ja_leu_hoje(con: sqlite3.Connection, *, hoje: date) -> bool:
+    """Diz se já houve uma tentativa na janela do dia, inclusive malsucedida."""
+    # A tela do reserva também usa esta leitura, mesmo antes de a nova
+    # coluna chegar no esquema replicado.
     dia = hoje.isoformat()
     return banco(con).um(
         "SELECT 1 AS um FROM ri_cnib_leituras WHERE pedida_em >= %s AND pedida_em < %s "
-        "AND ate>=%s LIMIT 1", (dia, dia + "z", dia)) is not None
+        "AND ate >= %s LIMIT 1", (dia, dia + "z", dia)) is not None
+
+
+def espera_da_rotina(con: sqlite3.Connection, *, agora: datetime) -> float | None:
+    """Segundos até a próxima tentativa. None quando o dia não pede outra."""
+    ultima = _tentativa_de_hoje(con, agora.date())
+    if ultima is None:
+        return 0
+    if not ultima["terminada_em"]:
+        # Uma leitura manual pode estar em andamento. Confira o resultado
+        # depois, sem consumir outra página em paralelo.
+        return INTERVALO_DE_RETENTATIVA.total_seconds()
+    if ultima["situacao"] != ERRO:
+        return None
+    # As falhas de resolução que antecedem a coluna nova também podem ser retomadas.
+    if not (ultima["falha_transitoria"] or "getaddrinfo failed" in (ultima["mensagem"] or "")):
+        return None
+    proxima = datetime.fromisoformat(ultima["terminada_em"]) + INTERVALO_DE_RETENTATIVA
+    return max(0, (proxima - agora).total_seconds())
 
 
 # ------------------------------------------------------------------ janelas
@@ -661,17 +681,19 @@ def _somar(con, leitura_id: int, contas: dict) -> None:
 
 
 def _fechar(db, leitura_id: int, *, situacao: str, mensagem: str,
-            parou_no_teto: bool = False) -> dict:
+            parou_no_teto: bool = False, falha_transitoria: bool = False) -> dict:
     with db.transaction() as con:
         bd = banco(con)
         bd.escrever(
             """UPDATE ri_cnib_leituras
-                  SET situacao=%s, terminada_em=%s, mensagem=%s, parou_no_teto=%s
+                  SET situacao=%s, terminada_em=%s, mensagem=%s, parou_no_teto=%s,
+                      falha_transitoria=%s
                 WHERE id=%s""",
-            (situacao, db.now(), mensagem, 1 if parou_no_teto else 0, leitura_id))
+            (situacao, db.now(), mensagem, int(parou_no_teto), int(falha_transitoria), leitura_id))
         linha = bd.um("SELECT * FROM ri_cnib_leituras WHERE id=%s", (leitura_id,))
     return {"situacao": situacao, "mensagem": mensagem,
             "parou_no_teto": parou_no_teto,
+            "falha_transitoria": falha_transitoria,
             **{k: int(linha[k]) for k in
                ("lidas", "novas", "atualizadas", "canceladas", "paginas")}}
 
@@ -746,7 +768,8 @@ def ler_a_fila(db, *, hoje: date, pasta: Path, usuario: int | None = None,
                 p = chamar(cpf_usuario=cpf)
             except API.CnibError as erro:
                 return _fechar(db, leitura_id, situacao=ERRO,
-                               mensagem=f"Fila da serventia, página {numero}: {erro}")
+                               mensagem=f"Fila da serventia, página {numero}: {erro}",
+                               falha_transitoria=isinstance(erro, API.CnibFalhaTransitoria))
             if p.get("forma") == "outra":
                 return _fechar(db, leitura_id, situacao=RECUSADA, mensagem=(
                     f"Fila da serventia, página {numero}: a Central respondeu "
@@ -810,7 +833,7 @@ def anotar(con: sqlite3.Connection, *, de: str, ate: str, situacao: str,
            agora: str, usuario: int | None = None, automatica: bool = False,
            mensagem: str = "", lidas: int = 0, novas: int = 0,
            atualizadas: int = 0, canceladas: int = 0, paginas: int = 0,
-           parou_no_teto: bool = False) -> int:
+           parou_no_teto: bool = False, falha_transitoria: bool = False) -> int:
     """Uma linha em `ri_cnib_leituras`. **Também para o que deu errado.**
 
     A rota chama isto direto quando a rede falhou: a tentativa que não chegou
@@ -824,10 +847,10 @@ def anotar(con: sqlite3.Connection, *, de: str, ate: str, situacao: str,
         """INSERT INTO ri_cnib_leituras
               (de, ate, pedida_em, terminada_em, situacao, lidas, novas,
                atualizadas, canceladas, paginas, parou_no_teto, mensagem,
-               automatica, pedida_por)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               automatica, pedida_por, falha_transitoria)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
            RETURNING id""",
         (de, ate, agora, agora, situacao, lidas, novas, atualizadas,
          canceladas, paginas, 1 if parou_no_teto else 0, mensagem or None,
-         1 if automatica else 0, usuario))
+         int(automatica), usuario, int(falha_transitoria)))
     return int(novo[0]["id"])

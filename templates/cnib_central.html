@@ -187,11 +187,10 @@
       Ele não é segredo e fica no banco; o <code>client_secret</code> não &mdash;
       esse mora fora, em <code>%PROGRAMDATA%</code>, porque o banco viaja no
       backup.</p>
-    <p class="small muted">A rotina roda quando alguém abre o sistema, uma vez
-      por dia, numa linha de fundo &mdash; ela não segura a tela. Dia em que
-      ninguém abrir o sistema é dia sem leitura, e é por isso que a janela
-      volta uma semana atrás. <strong>Ela não faz a posta em dia acima</strong>:
-      o tamanho do que se pede à Central é decisão de gente.</p>
+    <p class="small muted">A primeira leitura do dia começa quando alguém abre o sistema.
+      Se a conexão falhar antes do pedido de ordens, a rotina tenta novamente
+      a cada 15 minutos. A janela normal volta uma semana atrás. Use a seção acima
+      para consultar períodos mais antigos.</p>
   </div>
 </section>
 
